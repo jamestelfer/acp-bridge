@@ -13,8 +13,11 @@ builds:
       - "-trimpath"
     ldflags:
       - "-w -s"
+      # A release build reports its tag's version and release=true. A snapshot
+      # build reports snapshot.version_template below and release=false.
       - "-X main.version={{.Version}}"
-      - "-X main.commit={{.Commit}}"
+      - "-X main.release={{ not .IsSnapshot }}"
+      - "-X main.commit={{.ShortCommit}}"
       - "-X main.date={{.Date}}"
     env:
       - CGO_ENABLED=0
@@ -25,6 +28,13 @@ builds:
     goarch:
       - amd64
       - arm64
+
+# An unreleased build reports the version committed in version.txt, which
+# release-please keeps in step with .release-please-manifest.json, plus a
+# build metadata naming the commit, so it never sorts before the release it
+# follows. This matches `just build`.
+snapshot:
+  version_template: '{{ trim (mustReadFile "version.txt") }}+dev.{{ .ShortCommit }}'
 
 # The release workflow attests every file listed here. Keep the name stable:
 # the workflow reads dist/checksums.txt.

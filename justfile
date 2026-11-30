@@ -13,12 +13,17 @@ test *args:
 snapshots *args:
     UPDATE_SNAPS=true go test ./... {{args}}
 
-# Build the binary
+# Build the binary as an unreleased build: the version in version.txt plus +dev.<short commit>
 build *args:
     #!/usr/bin/env bash
     set -euo pipefail
     mkdir -p dist
-    env CGO_ENABLED=0 go build -trimpath -o dist/crush-acp-bridge {{args}} ./cmd/crush-acp-bridge
+    commit="$(git rev-parse --short HEAD 2>/dev/null || true)"
+    version="$(tr -d '[:space:]' < version.txt)+dev${commit:+.${commit}}"
+    date="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    env CGO_ENABLED=0 go build -trimpath \
+        -ldflags "-X main.version=${version} -X main.commit=${commit} -X main.date=${date}" \
+        -o dist/crush-acp-bridge {{args}} ./cmd/crush-acp-bridge
 
 # Run linter
 lint:
