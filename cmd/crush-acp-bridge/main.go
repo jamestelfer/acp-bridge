@@ -16,6 +16,7 @@ import (
 	"github.com/urfave/cli/v3"
 
 	"github.com/jamestelfer/crush-acp-bridge/internal/bridge"
+	"github.com/jamestelfer/crush-acp-bridge/internal/buildinfo"
 	"github.com/jamestelfer/crush-acp-bridge/internal/crush"
 	"github.com/jamestelfer/crush-acp-bridge/internal/crushserver"
 )
@@ -36,11 +37,12 @@ func main() {
 // streams so it can be exercised from tests without a process boundary.
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	log := slog.New(slog.NewTextHandler(stderr, nil))
+	b := build()
 
 	cmd := &cli.Command{
 		Name:      "crush-acp-bridge",
 		Usage:     "Serve a Crush server session to an editor over ACP on stdio",
-		Version:   buildVersion(),
+		Version:   versionText(b),
 		ArgsUsage: " ",
 		Writer:    stdout,
 		ErrWriter: stderr,
@@ -120,6 +122,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 				socket:   cmd.String("crush-socket"),
 				crushBin: cmd.String("crush-bin"),
 				listen:   cmd.String("listen"),
+				build:    b,
 			}, stdin, stdout)
 		},
 		// A usage error is the operator's mistake, not a runtime failure, and
@@ -162,6 +165,7 @@ type serveOptions struct {
 	socket   string // the shared server's socket or pipe when not Crush's default
 	crushBin string
 	listen   string
+	build    buildinfo.Info // advertised to the editor
 }
 
 // serve relays ACP traffic until the editor disconnects. Crush is opened in
@@ -224,8 +228,8 @@ func serve(ctx context.Context, log *slog.Logger, opts serveOptions, stdin io.Re
 		return client.OpenWorkspace(ctx, cwd)
 	}
 	log.Info("serving ACP on stdio",
-		"crush_url", crushURL, "managed", opts.managed, "shared", opts.shared, "force_cwd", opts.forceCwd)
-	if err := bridge.Serve(ctx, open, stdin, stdout, bridge.WithLogger(log)); err != nil && !errors.Is(err, context.Canceled) {
+		"version", opts.build.Version, "crush_url", crushURL, "managed", opts.managed, "shared", opts.shared, "force_cwd", opts.forceCwd)
+	if err := bridge.Serve(ctx, open, stdin, stdout, bridge.WithLogger(log), bridge.WithBuild(opts.build)); err != nil && !errors.Is(err, context.Canceled) {
 		return err
 	}
 	return nil

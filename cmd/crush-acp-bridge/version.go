@@ -1,38 +1,63 @@
 package main
 
-import "runtime/debug"
+import (
+	"regexp"
+	"runtime/debug"
+	"strings"
 
-// Build metadata. version is injected at release time via
-// -ldflags "-X main.version=… -X main.commit=… -X main.date=…" (GoReleaser).
-// For plain `go build`/`go install` these stay empty and buildVersion() derives
-// a value from the embedded build info instead.
+	"github.com/jamestelfer/crush-acp-bridge/internal/buildinfo"
+)
+
+// Build metadata, injected with
+// -ldflags "-X main.version=… -X main.release=… -X main.commit=… -X main.date=…".
+// `just build` and the GoReleaser snapshot build set version to the contents
+// of version.txt plus "+dev.<short commit>"; a GoReleaser release build sets it
+// to the tag's version and release to "true". For plain `go build`/`go install`
+// these stay empty and build() derives a value from the embedded build info.
 var (
 	version = ""
+	release = ""
 	commit  = ""
 	date    = ""
 )
 
-// buildVersion always returns a non-empty version string: `--version` must
-// print something useful for a plain `go build` too, where the ldflags above
-// are never applied.
-func buildVersion() string {
+// build describes this binary. Its Version is never empty.
+func build() buildinfo.Info {
 	if version != "" {
-		v := version
-		if commit != "" {
-			v += " (" + commit
-			if date != "" {
-				v += ", " + date
-			}
-			v += ")"
-		}
-		return v
+		return buildinfo.Info{Version: version, Release: release == "true"}
 	}
-	info, ok := debug.ReadBuildInfo()
+	return fallbackBuild(debug.ReadBuildInfo())
+}
+
+// versionText is the `--version` output: the version, then the commit and
+// build date when they were injected. It is never empty, because urfave/cli
+// only wires the built-in --version flag when Command.Version is set.
+func versionText(b buildinfo.Info) string {
+	v := b.Version
+	if commit != "" {
+		v += " (" + commit
+		if date != "" {
+			v += ", " + date
+		}
+		v += ")"
+	}
+	return v
+}
+
+// releaseTag matches a release module version: vX.Y.Z with no prerelease or
+// build metadata. Go pseudo-versions and "+dirty" builds carry one or the
+// other, so they never match.
+var releaseTag = regexp.MustCompile(`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
+
+// fallbackBuild derives the build from the build info Go embeds when no
+// ldflags were applied. `go install …@vX.Y.Z` records the tag as the main
+// module's version, which makes it a release.
+func fallbackBuild(info *debug.BuildInfo, ok bool) buildinfo.Info {
 	if !ok {
-		return "(devel)"
+		return buildinfo.Info{Version: "(devel)"}
 	}
 	if v := info.Main.Version; v != "" && v != "(devel)" {
-		return v
+		return buildinfo.Info{Version: strings.TrimPrefix(v, "v"), Release: releaseTag.MatchString(v)}
 	}
 	var rev string
 	var modified bool
@@ -45,13 +70,13 @@ func buildVersion() string {
 		}
 	}
 	if rev == "" {
-		return "(devel)"
+		return buildinfo.Info{Version: "(devel)"}
 	}
 	if len(rev) > 12 {
 		rev = rev[:12]
 	}
 	if modified {
-		return rev + "-dirty"
+		rev += "-dirty"
 	}
-	return rev
+	return buildinfo.Info{Version: rev}
 }

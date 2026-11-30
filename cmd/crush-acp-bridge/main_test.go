@@ -68,15 +68,22 @@ func (f *fakeCrush) deletedSessions() []string {
 // disconnects the editor.
 func runEditor(t *testing.T, srv *fakeCrush, editorCwd string, extraArgs ...string) (code int, stderr string) {
 	t.Helper()
+	code, _, stderr = runEditorOutput(t, srv, editorCwd, extraArgs...)
+	return code, stderr
+}
+
+// runEditorOutput is runEditor that also returns the ACP messages the bridge
+// wrote to stdout.
+func runEditorOutput(t *testing.T, srv *fakeCrush, editorCwd string, extraArgs ...string) (code int, stdout, stderr string) {
+	t.Helper()
 
 	stdinR, stdinW := io.Pipe()
 	// The bridge's goroutines may still log after run returns.
-	var stdout bytes.Buffer
-	var errBuf syncBuffer
+	var out, errBuf syncBuffer
 	done := make(chan int, 1)
 	go func() {
 		args := append([]string{"crush-acp-bridge", "--crush-url", srv.URL}, extraArgs...)
-		done <- run(args, stdinR, &stdout, &errBuf)
+		done <- run(args, stdinR, &out, &errBuf)
 	}()
 
 	// run may exit without reading stdin (a usage error), so write from a
@@ -91,7 +98,7 @@ func runEditor(t *testing.T, srv *fakeCrush, editorCwd string, extraArgs ...stri
 		select {
 		case code = <-done: // exited early, for example on a usage error
 			_ = stdinR.Close()
-			return code, errBuf.String()
+			return code, out.String(), errBuf.String()
 		case <-deadline:
 			require.FailNow(t, "Crush was never asked to open a directory")
 		case <-time.After(10 * time.Millisecond):
@@ -104,7 +111,44 @@ func runEditor(t *testing.T, srv *fakeCrush, editorCwd string, extraArgs ...stri
 	case <-time.After(5 * time.Second):
 		require.FailNow(t, "run did not return after the editor disconnected")
 	}
-	return code, errBuf.String()
+	return code, out.String(), errBuf.String()
+}
+
+// The editor sees the injected build version in the initialize response.
+func TestRunAdvertisesTheBuildVersionToTheEditor(t *testing.T) {
+	for name, injected := range map[string]string{"injected": "0.1.0+dev.abc1234", "fallback": ""} {
+		t.Run(name, func(t *testing.T) {
+			setBuildVars(t, injected, "", "", "")
+			srv := newFakeCrush(t)
+
+			code, stdout, stderr := runEditorOutput(t, srv, "/editor/project")
+
+			require.Equal(t, exitOK, code, "stderr: %s", stderr)
+			assert.Equal(t, build().Version, initializeAgentVersion(t, stdout))
+			assert.NotEmpty(t, build().Version)
+		})
+	}
+}
+
+// initializeAgentVersion finds the response to the initialize request (id 1)
+// in the bridge's stdout and returns its agentInfo.version.
+func initializeAgentVersion(t *testing.T, stdout string) string {
+	t.Helper()
+	for line := range strings.Lines(stdout) {
+		var msg struct {
+			ID     int `json:"id"`
+			Result struct {
+				AgentInfo struct {
+					Version string `json:"version"`
+				} `json:"agentInfo"`
+			} `json:"result"`
+		}
+		if json.Unmarshal([]byte(line), &msg) == nil && msg.ID == 1 {
+			return msg.Result.AgentInfo.Version
+		}
+	}
+	require.FailNow(t, "no initialize response on stdout", stdout)
+	return ""
 }
 
 func TestRunOpensCrushInTheDirectoryTheEditorSends(t *testing.T) {
@@ -144,16 +188,6 @@ func TestRunReportsUnreachableCrushServer(t *testing.T) {
 
 	assert.Equal(t, exitFailure, code)
 	assert.Contains(t, stderr.String(), "is `crush server` running")
-}
-
-func TestRunVersionFlagPrintsVersionAndSucceeds(t *testing.T) {
-	var stdout, stderr bytes.Buffer
-
-	code := run([]string{"crush-acp-bridge", "--version"}, strings.NewReader(""), &stdout, &stderr)
-
-	require.Equal(t, exitOK, code, "stderr: %s", stderr.String())
-	assert.NotEmpty(t, strings.TrimSpace(stdout.String()))
-	assert.Contains(t, stdout.String(), buildVersion())
 }
 
 func TestRunHelpFlagPrintsUsageAndSucceeds(t *testing.T) {

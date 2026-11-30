@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/jamestelfer/crush-acp-bridge/internal/bridge"
+	"github.com/jamestelfer/crush-acp-bridge/internal/buildinfo"
 	"github.com/jamestelfer/crush-acp-bridge/internal/crush"
 	"github.com/jamestelfer/crush-acp-bridge/internal/translate"
 )
@@ -195,6 +196,26 @@ func TestInitializeAdvertisesSessionLoadListAndResume(t *testing.T) {
 	assert.NotNil(t, caps.SessionCapabilities.List)
 	assert.NotNil(t, caps.SessionCapabilities.Resume)
 	assert.Nil(t, caps.SessionCapabilities.Close, "session/close is not implemented")
+}
+
+func TestInitializeAdvertisesTheBuildVersion(t *testing.T) {
+	conn := connect(t, newFakeCrush("s1", nil), &editor{},
+		bridge.WithBuild(buildinfo.Info{Version: "0.1.0+dev.abc1234"}))
+
+	info := initialize(t, conn).AgentInfo
+
+	require.NotNil(t, info)
+	assert.Equal(t, "crush-acp-bridge", info.Name)
+	assert.Equal(t, "0.1.0+dev.abc1234", info.Version)
+}
+
+func TestInitializeWithoutABuildAdvertisesADevelVersion(t *testing.T) {
+	conn := connect(t, newFakeCrush("s1", nil), &editor{})
+
+	info := initialize(t, conn).AgentInfo
+
+	require.NotNil(t, info)
+	assert.Equal(t, "(devel)", info.Version)
 }
 
 // replyText is the assistant text a fresh translator finds in events.

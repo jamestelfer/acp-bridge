@@ -104,6 +104,16 @@ Cite PRs, issues, ADRs, tests or file paths, never commit hashes. Branches are s
 
 release-please opens a release PR from Conventional Commits on `main`. Merging it creates a draft release and pushes the `v*` tag; `release.yml` then runs the shared chinmina GoReleaser workflow, which builds the matrix, generates `install.sh` via binstaller, attests provenance, publishes the draft, and commits the Homebrew cask to `jamestelfer/homebrew-tap` and the Nix recipe to `jamestelfer/nixpkgs`. The workflows mint keyless tokens through octo-sts, against the `release-please-crush-acp-bridge`, `release-crush-acp-bridge` and `release-tap` trust policies in `jamestelfer/.github`. Repository configuration follows `docs/reference/repository-configuration.md` in `chinmina/.github`.
 
+## Versioning
+
+`version.txt` is the committed version. release-please (`release-type: simple`) rewrites it, alongside `.release-please-manifest.json`, in every release PR. Every build injects the version through ldflags into `cmd/crush-acp-bridge/version.go`:
+
+- `just build` and `just xbuild` (GoReleaser snapshot) build an unreleased build: `version.txt` plus semver build metadata, such as `0.1.0+dev.3a54b2e`. Build metadata, unlike a prerelease suffix, never sorts before the release it follows.
+- The GoReleaser release build reports the tag's version and sets `main.release=true`.
+- Plain `go build`/`go install` falls back to Go's embedded build info. It is a release only when the module version is a release tag (`vX.Y.Z`, as `go install …@v0.1.0` records), never for a pseudo-version or `(devel)`.
+
+`main` passes the result to `bridge` as `buildinfo.Info`, which `--version` and the ACP `initialize` response's `agentInfo.version` both report. `Info.Release` distinguishes release from unreleased builds.
+
 ## Major dependencies
 
 Use Context7 for up-to-date documentation — do not guess at APIs. Query the Context7 ID before using any unfamiliar or version-sensitive API (Go 1.27 and several of these post-date the knowledge cutoff). Every ID below has been resolved and confirmed to exist; do not invent one.
@@ -111,7 +121,7 @@ Use Context7 for up-to-date documentation — do not guess at APIs. Query the Co
 | Library / source | Context7 ID | Notes |
 |---|---|---|
 | `github.com/urfave/cli/v3` | `/urfave/cli` | **The CLI framework. All command line argument handling uses urfave/cli v3** — never `flag`, never a hand-rolled parser. Note v3 is `cli.Command`, not v2's `cli.App`, so most v2 answers do not transfer |
-| GoReleaser | `/goreleaser/goreleaser` | Release/snapshot builds; ldflags inject `main.version`/`commit`/`date` |
+| GoReleaser | `/goreleaser/goreleaser` | Release/snapshot builds; ldflags inject `main.version`/`release`/`commit`/`date` (see Versioning) |
 | `github.com/stretchr/testify` | `/stretchr/testify` | All unit-test assertions; use `assert` for independent checks and `require` for prerequisites |
 | `github.com/gkampitakis/go-snaps` | `/gkampitakis/go-snaps` | All golden/snapshot tests; JSON uses `snaps.MatchJSON` |
 

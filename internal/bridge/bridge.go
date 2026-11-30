@@ -17,6 +17,7 @@ import (
 
 	"github.com/coder/acp-go-sdk"
 
+	"github.com/jamestelfer/crush-acp-bridge/internal/buildinfo"
 	"github.com/jamestelfer/crush-acp-bridge/internal/crush"
 	"github.com/jamestelfer/crush-acp-bridge/internal/translate"
 )
@@ -57,6 +58,12 @@ func WithLogger(l *slog.Logger) Option {
 	return func(a *Agent) { a.log = l }
 }
 
+// WithBuild sets the build the bridge reports to the editor. The default is
+// an unreleased build with version "(devel)".
+func WithBuild(b buildinfo.Info) Option {
+	return func(a *Agent) { a.build = b }
+}
+
 // Serve runs the ACP agent over in and out until the peer disconnects or ctx
 // ends. Each ACP session opens Crush in the directory the editor sends. Before
 // it returns, Serve deletes the sessions it created that are still empty.
@@ -72,6 +79,7 @@ func Serve(ctx context.Context, open Opener, in io.Reader, out io.Writer, opts .
 		questions:  chatFallbackQuestionHandler{},
 		serveCtx:   ctx,
 		log:        slog.New(slog.DiscardHandler),
+		build:      buildinfo.Info{Version: "(devel)"},
 	}
 	for _, opt := range opts {
 		opt(a)
@@ -122,6 +130,7 @@ type Agent struct {
 	conn     *acp.AgentSideConnection
 	serveCtx context.Context
 	log      *slog.Logger
+	build    buildinfo.Info // reported in Initialize
 
 	mu         sync.Mutex
 	workspaces map[string]*workspace        // by directory
@@ -245,7 +254,7 @@ func (a *Agent) Initialize(_ context.Context, req acp.InitializeRequest) (acp.In
 	}
 	return acp.InitializeResponse{
 		ProtocolVersion: acp.ProtocolVersionNumber,
-		AgentInfo:       &acp.Implementation{Name: "crush-acp-bridge", Version: "0.0.0"},
+		AgentInfo:       &acp.Implementation{Name: "crush-acp-bridge", Version: a.build.Version},
 		AgentCapabilities: acp.AgentCapabilities{
 			LoadSession:        true,
 			PromptCapabilities: promptCapabilities,
