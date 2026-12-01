@@ -45,6 +45,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		Usage:     "Serve a Crush server session to an editor over ACP on stdio",
 		Version:   versionText(b),
 		ArgsUsage: " ",
+		Description: "Each run writes a diagnostic file (see --log-dir and --log-level). To find out why a turn\n" +
+			"was stuck, failed or wrong, give your agent this skill:\n" + skillURL(b),
 		Writer:    stdout,
 		ErrWriter: stderr,
 		Flags: []cli.Flag{
