@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"slices"
 )
 
 // The ACP taps change a JSON-RPC line only by adding or removing the
@@ -34,7 +35,7 @@ func objectAt(line []byte, from, to int) (object, bool) {
 	body := bytes.TrimRight(rangeBytes[lead:], " \t\r\n")
 	base := from + lead
 
-	dec := jsontext.NewDecoder(bytes.NewReader(body))
+	dec := jsontext.NewDecoder(bytes.NewReader(body), decodeOptions)
 	if tok, err := dec.ReadToken(); err != nil || tok.Kind() != '{' {
 		return object{}, false
 	}
@@ -47,7 +48,7 @@ func objectAt(line []byte, from, to int) (object, bool) {
 		}
 		keyEnd, keyLen := int(dec.InputOffset()), len(key)
 		var name string
-		if json.Unmarshal(key, &name) != nil {
+		if json.Unmarshal(key, &name, decodeOptions) != nil {
 			return object{}, false
 		}
 		val, err := dec.ReadValue()
@@ -62,14 +63,20 @@ func objectAt(line []byte, from, to int) (object, bool) {
 	return obj, true
 }
 
+// find returns the last member named key, as the SDK's decoder does when a name
+// repeats.
 func (o object) find(key string) (member, int, bool) {
-	for i, m := range o.members {
+	for i, m := range slices.Backward(o.members) {
 		if m.key == key {
 			return m, i, true
 		}
 	}
 	return member{}, 0, false
 }
+
+// decodeOptions make the taps read what the SDK reads: a repeated name and an
+// invalid UTF-8 byte are accepted rather than rejected.
+var decodeOptions = json.JoinOptions(jsontext.AllowDuplicateNames(true), jsontext.AllowInvalidUTF8(true))
 
 func splice(b []byte, from, to int, insert string) []byte {
 	out := make([]byte, 0, len(b)-(to-from)+len(insert))
@@ -160,7 +167,7 @@ func stripTraceparent(line []byte) ([]byte, string) {
 		return line, ""
 	}
 	var value string
-	if json.Unmarshal(line[tp.valStart:tp.valEnd], &value) != nil {
+	if json.Unmarshal(line[tp.valStart:tp.valEnd], &value, decodeOptions) != nil {
 		return line, ""
 	}
 	if len(metaObj.members) == 1 {
