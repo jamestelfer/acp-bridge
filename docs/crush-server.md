@@ -8,8 +8,8 @@ All paths are under `/v1`. Workspace paths are under `/workspaces/{id}`, where `
 
 | Method and path | Body or query | Use |
 |---|---|---|
-| `GET /health` | | Liveness. The bridge pings it at start-up and polls it while a server starts. |
-| `POST /workspaces` | `path`, `client_id`, `env` | Opens a project. Returns `id`. `client_id` must be a version 4 UUID. |
+| `GET /health` | | Liveness. The body is empty. The bridge pings it at start-up and polls it while a server starts. |
+| `POST /workspaces` | `path`, `client_id`, `env` | Opens a project. Returns `id`, and `version`, the server's Crush version (such as `v0.103.0`); it is the only response the bridge uses that carries the version. `client_id` must be a version 4 UUID. |
 | `GET …/events` | `?client_id=` | The workspace's SSE stream. |
 | `POST …/current-session` | `?client_id=`; `session_id` | Reports which session the client views. Permission requests reach only the client viewing the session. |
 | `POST …/sessions` | `title` | Creates a session. Returns `id`. |
@@ -31,7 +31,7 @@ All paths are under `/v1`. Workspace paths are under `/workspaces/{id}`, where `
 
 A failed request carries a JSON body, `{"message": "…"}`. The client includes the message in its error.
 
-- `409 Conflict`: the session is busy. Returned for a prompt while a turn runs, and for a main agent change during a turn. The client maps it to `crush.ErrBusy`.
+- `409 Conflict`: the session is busy. Returned for a prompt while a turn runs, including a turn another client started, and for a main agent change during a turn. The client maps it to `crush.ErrBusy`.
 - `404 Not Found`: no such workspace, session or resource. The client maps it to `crush.ErrNotFound`.
 - `400 Bad Request` with `agent coordinator not initialized` for a prompt: the workspace has no agent, because no provider had credentials when it opened. The client maps it to `crush.ErrNoProvider`.
 - `500` with `failed to connect to database: data directory already in use by another crush process`: another server holds the project's data directory.

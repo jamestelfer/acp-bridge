@@ -31,7 +31,7 @@ linters:
     - revive        # Flexible linting framework
     - depguard      # Enforce project dependency boundaries
 
-    # Logging and diagnostics invariants (docs/diagnostics-requirements.md F1)
+    # Logging and diagnostics invariants (ADR 14)
     - sloglint      # Structured, context-carrying slog calls
     - forbidigo     # Output and wrapper boundaries
 
@@ -58,7 +58,7 @@ linters:
             - $all
           deny:
             - pkg: log$
-              desc: Log with log/slog through the logger from internal/diag; the standard log package writes to stderr (E5, E6).
+              desc: Log with log/slog through the logger from internal/diag; the standard log package writes to stderr.
 
     sloglint:
       no-global: all            # use the logger the code was given, never slog.Default
@@ -77,7 +77,7 @@ linters:
       analyze-types: true
       forbid:
         - pattern: ^os\.(Stdout|Stderr)$
-          msg: stdout carries ACP and stderr is limited to E6's cases; only cmd/crush-acp-bridge/main.go touches either. Take an io.Writer.
+          msg: stdout carries ACP, and stderr only usage errors, the diagnostics warning and the fatal-error line; only cmd/crush-acp-bridge/main.go touches either. Take an io.Writer.
         - pattern: ^(print|println)$
           msg: write to the injected writer or log through the diag logger; stdout carries ACP.
         - pattern: ^fmt\.(Print|Println|Printf)$
@@ -141,7 +141,7 @@ linters:
           - gocritic
           - bodyclose  # mock http.Response bodies are closed by the code under test
 
-      # Output and wrapper boundaries (F1). Each exemption waives only the rule
+      # Output and wrapper boundaries. Each exemption waives only the rule
       # its path owns (the text filter), so a path cannot break the others.
       - path: ^cmd/crush-acp-bridge/main\.go$
         linters:
@@ -157,7 +157,7 @@ linters:
         linters:
           - forbidigo
         text: 'os\.Std(out|err)|`(print|println)`|fmt\.Print'
-        # Tests may print (E6 exempts test code); they follow the other rules.
+        # Tests may print; they follow the other rules.
       - path: ^internal/diag/
         linters:
           - forbidigo

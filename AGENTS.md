@@ -66,6 +66,13 @@ Tool versions (Go, golangci-lint, goreleaser, just, Crush, gcloud, Node) are pin
 - A package containing go-snaps tests must call `snaps.Clean` from its
   `TestMain` so obsolete snapshots fail the normal test run and can be removed
   during regeneration.
+- Repeat a test with separate `go test` runs, not `-count=N`: go-snaps names
+  snapshots by call order, so a second iteration in one run fails.
+- End an SSE replay snapshot at the turn's final message: the events after it
+  (`run_complete`, `agent_event`) race the prompt response, so the snapshot
+  flakes under `-race`.
+- Test a recipe in the diagnose skill only on what the previous recipe printed:
+  looking IDs up by prefix once hid a real defect.
 
 ## Test doubles for Crush
 
