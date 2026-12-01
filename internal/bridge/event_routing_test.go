@@ -2,6 +2,7 @@ package bridge_test
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/jamestelfer/crush-acp-bridge/internal/bridge"
 	"github.com/jamestelfer/crush-acp-bridge/internal/diag/diagtest"
+	"github.com/jamestelfer/crush-acp-bridge/internal/translate"
 )
 
 // diagServe serves the bridge with its diagnostics captured.
@@ -336,4 +338,89 @@ func TestSessionBookkeepingAfterATurnIsUnattributedAndNamesTheTurn(t *testing.T)
 	}, 3*time.Second, 10*time.Millisecond)
 	assert.Contains(t, late.String("unattributed"), "ms earlier")
 	assert.Nil(t, late["after_turn_end"], "it is not placed on the old turn")
+}
+
+// answerThenWait answers the batch, then keeps running until Crush's notification
+// that the batch is resolved cancels its context, as a handler that is slow to
+// return does.
+type answerThenWait struct{ answered chan struct{} }
+
+func (h answerThenWait) Handle(ctx context.Context, backend bridge.Backend, u translate.Update) error {
+	if _, err := backend.AnswerQuestions(ctx, u.BatchID, nil); err != nil {
+		return err
+	}
+	close(h.answered)
+	<-ctx.Done()
+	return nil
+}
+
+func TestQuestionAnsweredBeforeCrushsNotificationEndsOkNotAbandoned(t *testing.T) {
+	tr := loadTrace(t, "question-batch.sse").firstTurn(t, "end_turn")
+	before, after := splitAtBatch(t, tr)
+	backend := newFakeCrush(tr.sessionID(t), before)
+	backend.onAnswer = after // the notification arrives as the answer lands
+	h := answerThenWait{answered: make(chan struct{})}
+	conn, rec := diagServe(t, backend, &editor{}, bridge.WithQuestionHandler(h))
+	sid := start(t, conn)
+
+	prompt(t, conn, sid, questionPrompt)
+
+	assert.Empty(t, settled(t, rec))
+	var end diagtest.Record
+	for _, s := range rec.Find("span.start") {
+		if s.String("op") == "question" {
+			for _, e := range rec.Find("span.end") {
+				if e.String("span_id") == s.String("span_id") {
+					end = e
+				}
+			}
+		}
+	}
+	require.NotNil(t, end)
+	assert.Equal(t, "ok", end.String("status"), "it was answered; the notification came after")
+}
+
+func TestQuestionWithdrawnBeforeItWasAnsweredEndsAbandoned(t *testing.T) {
+	tr := loadTrace(t, "question-batch.sse").firstTurn(t, "end_turn")
+	before, _ := splitAtBatch(t, tr)
+	backend := newFakeCrush(tr.sessionID(t), before)
+	h := blockingHandler{started: make(chan struct{}), ended: make(chan error, 1)}
+	conn, rec := diagServe(t, backend, &editor{}, bridge.WithQuestionHandler(h))
+	sid := start(t, conn)
+
+	done := promptAsync(t, conn, sid, questionPrompt)
+	<-h.started
+	require.NoError(t, conn.Cancel(t.Context(), acp.CancelNotification{SessionId: sid}))
+	require.NoError(t, <-h.ended)
+	backend.push(trace{finishEvent(t, tr)})
+	require.NoError(t, awaitPrompt(t, done).err)
+
+	var reason string
+	require.Eventually(t, func() bool {
+		for _, s := range rec.Find("span.start") {
+			if s.String("op") != "question" {
+				continue
+			}
+			for _, e := range rec.Find("span.end") {
+				if e.String("span_id") == s.String("span_id") {
+					reason = e.String("reason")
+					return e.String("status") == "abandoned"
+				}
+			}
+		}
+		return false
+	}, 3*time.Second, 10*time.Millisecond)
+	assert.Contains(t, reason, "withdrawn before it was answered")
+}
+
+// finishEvent is the message that ends the turn in the trace.
+func finishEvent(t *testing.T, tr trace) []byte {
+	t.Helper()
+	for _, data := range slices.Backward(tr) {
+		if strings.Contains(string(data), `"reason":"end_turn"`) {
+			return data
+		}
+	}
+	require.FailNow(t, "no end_turn finish in the trace")
+	return nil
 }
