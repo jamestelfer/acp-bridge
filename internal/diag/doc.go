@@ -65,6 +65,9 @@
 //	              string; an empty payload is recorded as ""
 //	unattributed  why the record is on this span although it does not belong to it
 //
+// A crush.http span's end record also carries read_error when a successful
+// response's body could not be read in full and the caller wanted no result.
+//
 // A crush_http wire record is one request (direction "out") or one response
 // (direction "in") of a crush.http span, and also carries http.method,
 // http.path and headers, an object of header name to a list of values. A

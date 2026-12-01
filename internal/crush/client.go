@@ -184,11 +184,16 @@ func (c *Client) do(ctx context.Context, method, path string, in, out any) (err 
 	if resp.StatusCode/100 != 2 {
 		return responseError(method, path, resp)
 	}
+	if out == nil {
+		// A caller that wants no result never needed the body, so a read
+		// failure is not an error for it; the span still shows it.
+		if readErr != nil {
+			status = append(status, slog.String("read_error", readErr.Error()))
+		}
+		return nil
+	}
 	if readErr != nil {
 		return fmt.Errorf("%s %s: %w", method, path, readErr)
-	}
-	if out == nil {
-		return nil
 	}
 	return json.Unmarshal(data, out)
 }
