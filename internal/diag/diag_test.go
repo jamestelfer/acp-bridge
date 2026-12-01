@@ -1,0 +1,367 @@
+package diag_test
+
+import (
+	"context"
+	"encoding/json/v2"
+	"errors"
+	"fmt"
+	"log/slog"
+	"maps"
+	"testing"
+
+	"github.com/gkampitakis/go-snaps/snaps"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/jamestelfer/crush-acp-bridge/internal/diag"
+	"github.com/jamestelfer/crush-acp-bridge/internal/diag/diagtest"
+)
+
+// stable replaces the random and timed parts of records, keeping which IDs
+// match which, so a snapshot shows the shape.
+func stable(t *testing.T, recs []diagtest.Record) []byte {
+	t.Helper()
+	names := map[string]string{}
+	name := func(prefix, id string) string {
+		if id == "" {
+			return ""
+		}
+		key := prefix + id
+		if _, ok := names[key]; !ok {
+			names[key] = fmt.Sprintf("%s%d", prefix, len(names)+1)
+		}
+		return names[key]
+	}
+	out := make([]diagtest.Record, len(recs))
+	for i, r := range recs {
+		c := maps.Clone(r)
+		delete(c, "time")
+		if _, ok := c["duration_ms"]; ok {
+			c["duration_ms"] = "<duration>"
+		}
+		for _, k := range []string{"trace_id"} {
+			if s, ok := c[k].(string); ok {
+				c[k] = name("trace-", s)
+			}
+		}
+		for _, k := range []string{"span_id", "parent_span_id"} {
+			if s, ok := c[k].(string); ok && c["remote_parent"] != true || k == "span_id" {
+				c[k] = name("span-", s)
+			}
+		}
+		out[i] = c
+	}
+	b, err := json.Marshal(out, json.Deterministic(true))
+	require.NoError(t, err)
+	return b
+}
+
+func TestIDsAreW3CFormat(t *testing.T) {
+	ctx, rec := diagtest.New(t)
+	seen := map[string]bool{}
+	for range 50 {
+		_, span := diag.Start(ctx, diag.OpACPRequest)
+		sc := span.Context()
+		assert.Regexp(t, `^[0-9a-f]{32}$`, sc.TraceID)
+		assert.Regexp(t, `^[0-9a-f]{16}$`, sc.SpanID)
+		assert.True(t, sc.IsValid())
+		assert.False(t, seen[sc.TraceID], "trace IDs are unique")
+		seen[sc.TraceID] = true
+		span.End()
+	}
+	assert.Len(t, rec.Find("span.start"), 50)
+}
+
+func TestRootSpanRecords(t *testing.T) {
+	ctx, rec := diagtest.New(t)
+
+	_, span := diag.Start(ctx, diag.OpACPRequest, diag.Attrs(slog.String("acp_session_id", "sess-1"), slog.String("method", "session/new")))
+	span.End(slog.String("crush_session_id", "crush-9"))
+
+	snaps.MatchJSON(t, stable(t, rec.Records()))
+	end := rec.Find("span.end")[0]
+	assert.InDelta(t, 0, end["duration_ms"], 1000)
+	assert.Equal(t, "ok", end.String("status"))
+}
+
+func TestChildSpanIsPartOfTheParentsTrace(t *testing.T) {
+	ctx, rec := diagtest.New(t)
+
+	rctx, root := diag.Start(ctx, diag.OpACPRequest)
+	_, tool := diag.Start(rctx, diag.OpToolCall, diag.Attrs(slog.String("tool_call_id", "call-1")))
+	tool.End()
+	root.End()
+
+	snaps.MatchJSON(t, stable(t, rec.Records()))
+	starts := rec.Find("span.start")
+	require.Len(t, starts, 2)
+	assert.Equal(t, starts[0].String("trace_id"), starts[1].String("trace_id"))
+	assert.Equal(t, starts[0].String("span_id"), starts[1].String("parent_span_id"))
+	assert.Nil(t, starts[1]["unparented"])
+}
+
+func TestEveryRootKindStartsATraceEvenWithAParentInContext(t *testing.T) {
+	for _, op := range []diag.Op{diag.OpStartup, diag.OpACPRequest, diag.OpForeignTurn, diag.OpSubscribe, diag.OpReconnect, diag.OpCleanup} {
+		t.Run(string(op), func(t *testing.T) {
+			ctx, _ := diagtest.New(t)
+			pctx, parent := diag.Start(ctx, diag.OpACPRequest)
+			_, span := diag.Start(pctx, op)
+
+			assert.NotEqual(t, parent.Context().TraceID, span.Context().TraceID)
+			span.End()
+			parent.End()
+		})
+	}
+}
+
+func TestChildKindWithoutAParentBecomesAnUnparentedRoot(t *testing.T) {
+	ctx, rec := diagtest.NewUnchecked(t)
+
+	_, span := diag.Start(ctx, diag.OpToolCall)
+	span.End()
+
+	snaps.MatchJSON(t, stable(t, rec.Records()))
+	start := rec.Find("span.start")[0]
+	assert.Equal(t, true, start["unparented"])
+	assert.Contains(t, rec.Problems(), "unparented span: tool_call")
+}
+
+func TestFailedAndAbandonedSpans(t *testing.T) {
+	ctx, rec := diagtest.New(t)
+	rctx, root := diag.Start(ctx, diag.OpACPRequest)
+
+	_, failed := diag.Start(rctx, diag.OpCrushCall)
+	failed.Fail(errors.New("connection refused"), slog.Int("http.status", 0))
+	_, abandoned := diag.Start(rctx, diag.OpToolCall)
+	abandoned.Abandon("turn ended first")
+	root.End()
+
+	snaps.MatchJSON(t, stable(t, rec.Records()))
+}
+
+func TestSpanClosesOnce(t *testing.T) {
+	ctx, rec := diagtest.New(t)
+	_, span := diag.Start(ctx, diag.OpACPRequest)
+	span.End()
+	span.Fail(errors.New("late"))
+	span.Abandon("later")
+
+	require.Len(t, rec.Find("span.end"), 1)
+	assert.Equal(t, "ok", rec.Find("span.end")[0].String("status"))
+}
+
+func TestSpanContextHeldOnAStructParentsLaterWork(t *testing.T) {
+	ctx, rec := diagtest.New(t)
+	rctx, root := diag.Start(ctx, diag.OpACPRequest)
+	held := root.Context()
+	root.End()
+	_ = rctx
+
+	later := diag.ContextWith(ctx, held)
+	_, span := diag.Start(later, diag.OpToolCall)
+	span.End()
+
+	starts := rec.Find("span.start")
+	require.Len(t, starts, 2)
+	assert.Equal(t, held.TraceID, starts[1].String("trace_id"))
+	assert.Equal(t, held.SpanID, starts[1].String("parent_span_id"))
+	got, ok := diag.SpanFrom(later)
+	assert.True(t, ok)
+	assert.Equal(t, held, got)
+}
+
+func TestSpanLinksToAnotherTrace(t *testing.T) {
+	ctx, rec := diagtest.New(t)
+	_, a := diag.Start(ctx, diag.OpACPRequest)
+	_, stream := diag.Start(ctx, diag.OpSubscribe, diag.Links(a.Context()))
+	stream.End()
+	a.End()
+
+	links, ok := rec.Find("span.start")[1]["links"].([]any)
+	require.True(t, ok)
+	require.Len(t, links, 1)
+	assert.Equal(t, map[string]any{"trace_id": a.Context().TraceID, "span_id": a.Context().SpanID}, links[0])
+}
+
+func TestParseTraceparent(t *testing.T) {
+	const trace, span = "4bf92f3577b34da6a3ce929d0e0e4736", "00f067aa0ba902b7"
+	tests := map[string]struct {
+		in   string
+		want diag.RemoteParent
+		ok   bool
+	}{
+		"valid":          {"00-" + trace + "-" + span + "-01", diag.RemoteParent{TraceID: trace, SpanID: span}, true},
+		"not sampled":    {"00-" + trace + "-" + span + "-00", diag.RemoteParent{TraceID: trace, SpanID: span}, true},
+		"empty":          {"", diag.RemoteParent{}, false},
+		"wrong version":  {"01-" + trace + "-" + span + "-01", diag.RemoteParent{}, false},
+		"short trace id": {"00-abc-" + span + "-01", diag.RemoteParent{}, false},
+		"zero trace id":  {"00-00000000000000000000000000000000-" + span + "-01", diag.RemoteParent{}, false},
+		"zero span id":   {"00-" + trace + "-0000000000000000-01", diag.RemoteParent{}, false},
+		"upper case":     {"00-" + "4BF92F3577B34DA6A3CE929D0E0E4736" + "-" + span + "-01", diag.RemoteParent{}, false},
+		"non hex flags":  {"00-" + trace + "-" + span + "-zz", diag.RemoteParent{}, false},
+		"missing flags":  {"00-" + trace + "-" + span, diag.RemoteParent{}, false},
+		"extra field":    {"00-" + trace + "-" + span + "-01-x", diag.RemoteParent{}, false},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			got, ok := diag.ParseTraceparent(tc.in)
+			assert.Equal(t, tc.ok, ok)
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}
+
+func TestTraceparentRoundTrips(t *testing.T) {
+	ctx, _ := diagtest.New(t)
+	_, span := diag.Start(ctx, diag.OpACPRequest)
+	defer span.End()
+
+	got, ok := diag.ParseTraceparent(span.Context().Traceparent())
+
+	require.True(t, ok)
+	assert.Equal(t, diag.RemoteParent{TraceID: span.Context().TraceID, SpanID: span.Context().SpanID}, got)
+}
+
+func TestRootWithARemoteParentContinuesTheEditorsTrace(t *testing.T) {
+	ctx, rec := diagtest.New(t)
+	remote := diag.RemoteParent{TraceID: "4bf92f3577b34da6a3ce929d0e0e4736", SpanID: "00f067aa0ba902b7"}
+
+	rctx, root := diag.Start(ctx, diag.OpACPRequest, diag.WithRemoteParent(remote))
+	_, child := diag.Start(rctx, diag.OpToolCall)
+	child.End()
+	root.End()
+
+	starts := rec.Find("span.start")
+	assert.Equal(t, remote.TraceID, starts[0].String("trace_id"))
+	assert.Equal(t, remote.SpanID, starts[0].String("parent_span_id"))
+	assert.Equal(t, true, starts[0]["remote_parent"])
+	assert.NotEqual(t, remote.SpanID, starts[0].String("span_id"), "the bridge's span has its own ID")
+	assert.Equal(t, remote.TraceID, starts[1].String("trace_id"), "children stay in the editor's trace")
+	assert.Nil(t, starts[1]["remote_parent"])
+	snaps.MatchJSON(t, stable(t, rec.Records()))
+}
+
+func TestRemoteParentIsIgnoredForAChildKind(t *testing.T) {
+	ctx, rec := diagtest.New(t)
+	remote := diag.RemoteParent{TraceID: "4bf92f3577b34da6a3ce929d0e0e4736", SpanID: "00f067aa0ba902b7"}
+	rctx, root := diag.Start(ctx, diag.OpACPRequest)
+
+	_, child := diag.Start(rctx, diag.OpToolCall, diag.WithRemoteParent(remote))
+	child.End()
+	root.End()
+
+	start := rec.Find("span.start")[1]
+	assert.Equal(t, root.Context().TraceID, start.String("trace_id"))
+	assert.Equal(t, root.Context().SpanID, start.String("parent_span_id"))
+	assert.Nil(t, start["remote_parent"])
+}
+
+func TestRecordWithNoSpanIsItsOwnTrace(t *testing.T) {
+	ctx, rec := diagtest.New(t)
+	logger := slog.New(slog.DiscardHandler)
+	_ = logger
+
+	l := loggerOf(ctx, rec)
+	l.InfoContext(ctx, "acp sdk says hello", "component", "acp-go-sdk")
+	l.InfoContext(ctx, "crush server output", "line", "listening")
+
+	recs := rec.Records()
+	require.Len(t, recs, 2)
+	for _, r := range recs {
+		assert.Len(t, r.String("trace_id"), 32)
+		assert.Len(t, r.String("span_id"), 16)
+		assert.Equal(t, true, r["one_record_trace"])
+	}
+	assert.NotEqual(t, recs[0].String("trace_id"), recs[1].String("trace_id"))
+	assert.Empty(t, rec.Problems(), "a one-record trace is allowed")
+	snaps.MatchJSON(t, stable(t, recs))
+}
+
+func TestOrdinaryRecordsCarryTheSpansContextAndAreNotFiltered(t *testing.T) {
+	ctx, rec := diagtest.New(t)
+	rctx, root := diag.Start(ctx, diag.OpACPRequest)
+
+	loggerOf(ctx, rec).InfoContext(rctx, "opening workspace", "env", "ANTHROPIC_API_KEY=sk-live-123")
+	root.End()
+
+	r := rec.Find("opening workspace")[0]
+	assert.Equal(t, root.Context().TraceID, r.String("trace_id"))
+	assert.Equal(t, root.Context().SpanID, r.String("span_id"))
+	assert.Nil(t, r["one_record_trace"])
+	assert.Equal(t, "ANTHROPIC_API_KEY=sk-live-123", r.String("env"), "content is recorded verbatim")
+}
+
+func TestWireRecords(t *testing.T) {
+	ctx, rec := diagtest.New(t)
+	rctx, root := diag.Start(ctx, diag.OpACPRequest)
+
+	diag.Wire(rctx, diag.WireRecord{Protocol: diag.ProtocolACP, Direction: diag.In, Payload: []byte(`{"jsonrpc":"2.0","id":1,"method":"initialize"}`)})
+	diag.Wire(rctx, diag.WireRecord{Protocol: diag.ProtocolCrushSSE, Direction: diag.In, Payload: []byte("data: not json"), Unattributed: "event for an untracked session"})
+	root.End()
+
+	wire := rec.Find("wire")
+	require.Len(t, wire, 2)
+	assert.Equal(t, "DEBUG", wire[0].String("level"))
+	assert.Equal(t, map[string]any{"jsonrpc": "2.0", "id": float64(1), "method": "initialize"}, wire[0]["payload"], "JSON is embedded, not escaped")
+	assert.InDelta(t, len(`{"jsonrpc":"2.0","id":1,"method":"initialize"}`), wire[0]["bytes"], 0)
+	assert.Equal(t, "data: not json", wire[1]["payload"])
+	assert.Equal(t, "event for an untracked session", wire[1].String("unattributed"))
+	assert.Nil(t, wire[0]["unattributed"])
+	snaps.MatchJSON(t, stable(t, rec.Records()))
+}
+
+func TestWireIsDebugOnly(t *testing.T) {
+	var buf lockedBuffer
+	ctx := diag.WithLogger(t.Context(), diag.NewLogger(&buf, slog.LevelInfo))
+	rctx, root := diag.Start(ctx, diag.OpACPRequest)
+
+	diag.Wire(rctx, diag.WireRecord{Protocol: diag.ProtocolACP, Direction: diag.Out, Payload: []byte(`{}`)})
+	root.End()
+
+	assert.NotContains(t, buf.String(), `"wire"`)
+}
+
+func TestSpansWithNoLoggerInContextAreSilent(t *testing.T) {
+	assert.NotPanics(t, func() {
+		ctx, span := diag.Start(context.Background(), diag.OpACPRequest)
+		diag.Wire(ctx, diag.WireRecord{Payload: []byte(`{}`)})
+		span.End()
+	})
+}
+
+func TestCaptureReportsWhatTheHarnessForbids(t *testing.T) {
+	ctx, rec := diagtest.NewUnchecked(t)
+	_, never := diag.Start(ctx, diag.OpACPRequest)
+	_ = never
+	_, unparented := diag.Start(ctx, diag.OpToolCall)
+	unparented.End()
+
+	problems := rec.Problems()
+
+	assert.Contains(t, problems, "span started and never ended: acp.request")
+	assert.Contains(t, problems, "unparented span: tool_call")
+}
+
+func TestCaptureReportsARecordWithoutTraceContext(t *testing.T) {
+	_, rec := diagtest.NewUnchecked(t)
+	_, err := rec.Write([]byte(`{"msg":"bare","level":"INFO"}` + "\n"))
+	require.NoError(t, err)
+
+	assert.Equal(t, []string{"record without trace context: bare"}, rec.Problems())
+}
+
+func TestCaptureSeesAPayloadRecordedTwice(t *testing.T) {
+	ctx, rec := diagtest.New(t)
+	rctx, root := diag.Start(ctx, diag.OpACPRequest)
+	line := diag.WireRecord{Protocol: diag.ProtocolACP, Direction: diag.In, Payload: []byte(`{"id":1}`)}
+
+	diag.Wire(rctx, line)
+	assert.Empty(t, rec.WireDuplicates())
+	diag.Wire(rctx, diag.WireRecord{Protocol: diag.ProtocolACP, Direction: diag.Out, Payload: []byte(`{"id":1}`)})
+	assert.Empty(t, rec.WireDuplicates(), "the other direction is another payload")
+	diag.Wire(rctx, line)
+	root.End()
+
+	require.Len(t, rec.WireDuplicates(), 1)
+	assert.Contains(t, rec.WireDuplicates()[0], `{"id":1}`)
+}
