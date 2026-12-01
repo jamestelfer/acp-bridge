@@ -132,7 +132,10 @@
 //	cleanup             root: clean-up
 //	acp.out             child: one request the bridge sends the editor, under the
 //	                    span that sent it; starts with rpc.method and rpc.id,
-//	                    ends with the editor's response
+//	                    ends with the editor's response, or abandoned (reason
+//	                    "withdrawn by the bridge") when the bridge sends
+//	                    $/cancel_request; a response that still arrives is
+//	                    recorded on the span and does not change how it ended
 //	tool_call           child: a tool call within a turn
 //	permission          child: a permission exchange
 //	elicitation         child: an elicitation exchange
