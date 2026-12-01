@@ -102,6 +102,9 @@ type Update struct {
 	// Provider is the Crush provider of the model that ran the turn, set for
 	// TurnEnded when Crush records it.
 	Provider string
+	// Model is the model that ran the turn, set for TurnEnded when Crush
+	// records it.
+	Model string
 	// ErrorTitle and ErrorDetail are Crush's account of a turn that ended in
 	// an error, set for TurnEnded when Crush gives one.
 	ErrorTitle  string
@@ -180,6 +183,7 @@ type message struct {
 	SessionID string `json:"session_id"`
 	Role      string `json:"role"`
 	Provider  string `json:"provider"`
+	Model     string `json:"model"`
 	Parts     []part `json:"parts"`
 }
 
@@ -358,7 +362,7 @@ func (t *Translator) finish(msg message, data jsontext.Value) ([]Update, error) 
 		return nil, nil
 	}
 	t.ended[msg.ID] = true
-	u := Update{Kind: TurnEnded, MessageID: msg.ID, StopReason: reason, Provider: msg.Provider}
+	u := Update{Kind: TurnEnded, MessageID: msg.ID, StopReason: reason, Provider: msg.Provider, Model: msg.Model}
 	if d.Reason == "error" {
 		u.ErrorTitle, u.ErrorDetail = stripEscapes(d.Message), stripEscapes(d.Details)
 	}

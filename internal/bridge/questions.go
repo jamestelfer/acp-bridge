@@ -9,6 +9,7 @@ import (
 	"github.com/coder/acp-go-sdk"
 
 	"github.com/jamestelfer/crush-acp-bridge/internal/crush"
+	"github.com/jamestelfer/crush-acp-bridge/internal/diag"
 	"github.com/jamestelfer/crush-acp-bridge/internal/translate"
 )
 
@@ -44,19 +45,30 @@ func (a *Agent) askQuestions(s *session, u *translate.Update) {
 	}
 	// Paseo shows a request from the tool call it already holds, so the
 	// questions go to the tool call first.
-	a.send(acp.SessionId(u.SessionID), acp.UpdateToolCall(
+	tool, _ := a.ctxFor(s, "", u.ToolCallID)
+	a.send(tool, acp.SessionId(u.SessionID), acp.UpdateToolCall(
 		acp.ToolCallId(u.ToolCallID),
 		acp.WithUpdateTitle(batchTitle(u.Questions)),
 		acp.WithUpdateContent([]acp.ToolCallContent{acp.ToolContent(acp.TextBlock(batchText(u.Questions)))}),
 	))
 
-	ctx, run := a.beginBatch(u)
+	key := askKey(u.BatchID, u.ToolCallID)
+	askCtx := a.startAsk(s, diag.OpQuestion, key, u.ToolCallID,
+		slog.String("batch_id", u.BatchID), slog.Int("questions", len(u.Questions)))
+	ctx, run := a.beginBatch(askCtx, u)
 	// A handler may wait minutes on the editor; do not stall the event loop.
 	go func(u translate.Update, backend Backend) {
-		if err := a.questionHandler().Handle(ctx, backend, u); err != nil {
+		err := a.questionHandler().Handle(ctx, backend, u)
+		switch {
+		case ctx.Err() != nil:
+			a.endAsk(s, key, nil, "the batch was withdrawn")
+		case err != nil:
 			a.log.Warn("question outcome not delivered",
 				"error", err, "batch_id", u.BatchID, "session_id", u.SessionID)
 			a.dropBatch(u.BatchID, run)
+			a.endAsk(s, key, err, "")
+		default:
+			a.endAsk(s, key, nil, "")
 		}
 	}(*u, a.backend(s.cwd))
 }
@@ -77,8 +89,8 @@ func (a *Agent) setQuestionHandler(h questionHandler) {
 // after it is answered, until Crush resolves it, its tool call finishes or the
 // session is cancelled, so a re-delivery in between is ignored. Registering
 // happens on the event loop, so a later event for the batch always finds it.
-func (a *Agent) beginBatch(u *translate.Update) (context.Context, uint64) {
-	ctx, cancel := context.WithCancel(a.serveCtx)
+func (a *Agent) beginBatch(base context.Context, u *translate.Update) (context.Context, uint64) {
+	ctx, cancel := context.WithCancel(base)
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.batchRuns++

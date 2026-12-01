@@ -413,7 +413,8 @@ func TestFailedTurnCarriesCrushsErrorAndProvider(t *testing.T) {
 
 	require.Equal(t, []translate.Update{{
 		Kind: translate.TurnEnded, SessionID: "s-1", MessageID: "m-1", StopReason: "error",
-		Provider: "vertexai", ErrorTitle: "Provider Error", ErrorDetail: "credentials: could not find default credentials",
+		Provider: "vertexai", Model: "gemini-4-hydrogen",
+		ErrorTitle: "Provider Error", ErrorDetail: "credentials: could not find default credentials",
 	}}, updates)
 }
 

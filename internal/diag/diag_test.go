@@ -102,7 +102,7 @@ func TestChildSpanIsPartOfTheParentsTrace(t *testing.T) {
 }
 
 func TestEveryRootKindStartsATraceEvenWithAParentInContext(t *testing.T) {
-	for _, op := range []diag.Op{diag.OpStartup, diag.OpACPIn, diag.OpForeignTurn, diag.OpSubscribe, diag.OpReconnect, diag.OpCleanup} {
+	for _, op := range []diag.Op{diag.OpStartup, diag.OpACPIn, diag.OpCrushTurn, diag.OpSubscribe, diag.OpReconnect, diag.OpCleanup} {
 		t.Run(op.String(), func(t *testing.T) {
 			ctx, _ := diagtest.New(t)
 			pctx, parent := diag.Start(ctx, diag.OpACPIn)
