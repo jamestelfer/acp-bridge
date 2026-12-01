@@ -1,0 +1,680 @@
+package bridge_test
+
+import (
+	"bufio"
+	"context"
+	"encoding/json/v2"
+	"io"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/coder/acp-go-sdk"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/jamestelfer/crush-acp-bridge/internal/bridge"
+	"github.com/jamestelfer/crush-acp-bridge/internal/diag"
+	"github.com/jamestelfer/crush-acp-bridge/internal/diag/diagtest"
+)
+
+// rawBridge is a bridge whose ACP lines the test writes and reads itself, with
+// its diagnostics captured.
+type rawBridge struct {
+	t     *testing.T
+	in    *io.PipeWriter
+	lines chan string
+	rec   *diagtest.Capture
+	done  chan struct{}
+}
+
+func startRaw(t *testing.T, backend *fakeCrush, opts ...bridge.Option) *rawBridge {
+	t.Helper()
+	base, rec := diagtest.NewUnchecked(t)
+	ctx, cancel := context.WithCancel(base)
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	r := &rawBridge{t: t, in: inW, lines: make(chan string, 1024), rec: rec, done: make(chan struct{})}
+	open := func(context.Context, string) (bridge.Backend, error) { return backend.open(), nil }
+	go func() {
+		defer close(r.done)
+		_ = bridge.Serve(ctx, open, inR, outW, opts...)
+		_ = outW.Close()
+	}()
+	go func() {
+		sc := bufio.NewScanner(outR)
+		sc.Buffer(make([]byte, 0, 1<<20), 16<<20)
+		for sc.Scan() {
+			r.lines <- sc.Text()
+		}
+		close(r.lines)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		_ = inW.Close()
+		<-r.done
+	})
+	return r
+}
+
+func (r *rawBridge) send(line string) {
+	r.t.Helper()
+	_, err := io.WriteString(r.in, line+"\n")
+	require.NoError(r.t, err)
+}
+
+func (r *rawBridge) next() string {
+	r.t.Helper()
+	select {
+	case line, ok := <-r.lines:
+		require.True(r.t, ok, "stdout closed")
+		return line
+	case <-time.After(5 * time.Second):
+		require.FailNow(r.t, "no line on stdout")
+		return ""
+	}
+}
+
+// span returns the start and end records of the span of op whose rpc.method is
+// method, waiting for the end.
+func spanOf(t *testing.T, rec *diagtest.Capture, op, method string) (start, end diagtest.Record) {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		start, end = nil, nil
+		for _, r := range rec.Find("span.start") {
+			if r.String("op") == op && r.String("rpc.method") == method {
+				start = r
+			}
+		}
+		if start == nil {
+			return false
+		}
+		for _, r := range rec.Find("span.end") {
+			if r.String("span_id") == start.String("span_id") {
+				end = r
+			}
+		}
+		return end != nil
+	}, 3*time.Second, 5*time.Millisecond, "no ended %s span for %s", op, method)
+	return start, end
+}
+
+func wireOn(rec *diagtest.Capture, spanID, direction string) []diagtest.Record {
+	var out []diagtest.Record
+	for _, r := range rec.Find("wire") {
+		if r.String("span_id") == spanID && r.String("direction") == direction {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+const (
+	editorTrace = "4bf92f3577b34da6a3ce929d0e0e4736"
+	editorSpan  = "00f067aa0ba902b7"
+)
+
+func TestEditorTraceparentContinuesItsTraceAndTheStampNeverReachesStdout(t *testing.T) {
+	r := startRaw(t, newFakeCrush("sess-1", nil))
+	original := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"_meta":{"traceparent":"00-` + editorTrace + `-` + editorSpan + `-01","baggage":"k=v"},"protocolVersion":1}}`
+
+	r.send(original)
+	response := r.next()
+
+	assert.NotContains(t, response, "traceparent", "nothing the bridge added reaches stdout")
+	start, end := spanOf(t, r.rec, "acp.in", "initialize")
+	assert.Equal(t, editorTrace, start.String("trace_id"), "the editor's trace continues")
+	assert.Equal(t, editorSpan, start.String("parent_span_id"))
+	assert.Equal(t, true, start["remote_parent"])
+	assert.NotEqual(t, editorSpan, start.String("span_id"))
+	assert.Equal(t, "ok", end.String("status"))
+
+	in := wireOn(r.rec, start.String("span_id"), "in")
+	require.Len(t, in, 1)
+	payload, err := json.Marshal(in[0]["payload"], json.Deterministic(true))
+	require.NoError(t, err)
+	assert.Contains(t, string(payload), editorSpan, "the editor's own traceparent is in the recorded payload")
+	assert.Contains(t, string(payload), "baggage", "other _meta fields are recorded as sent")
+	assert.Len(t, wireOn(r.rec, start.String("span_id"), "out"), 1)
+	assert.Empty(t, r.rec.WireDuplicates())
+}
+
+func TestNegotiatedCapabilitiesAreOnTheInitializeSpan(t *testing.T) {
+	r := startRaw(t, newFakeCrush("sess-1", nil))
+
+	r.send(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{"elicitation":{"form":{}}},"clientInfo":{"name":"zed","version":"1"}}}`)
+	r.next()
+
+	_, end := spanOf(t, r.rec, "acp.in", "initialize")
+	assert.Equal(t, true, end["elicitation_form"])
+	caps, ok := end["client.capabilities"].(map[string]any)
+	require.True(t, ok, "capabilities are embedded JSON: %v", end)
+	assert.Contains(t, caps, "elicitation")
+	assert.Equal(t, map[string]any{"name": "zed", "version": "1"}, end["client.info"])
+}
+
+func TestSessionIDLearnedDuringSessionNewIsOnItsEndRecord(t *testing.T) {
+	r := startRaw(t, newFakeCrush("sess-1", nil))
+	r.send(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}`)
+	r.next()
+
+	r.send(`{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/p","mcpServers":[]}}`)
+	r.next()
+
+	start, end := spanOf(t, r.rec, "acp.in", "session/new")
+	assert.NotContains(t, start, "session_id", "the session did not exist when the request began")
+	assert.Equal(t, "sess-1", end.String("session_id"))
+	assert.InDelta(t, 2, start["rpc.id"], 0)
+}
+
+func TestRejectedRequestsAreRecordedAndTheirSpansEndWithAnError(t *testing.T) {
+	r := startRaw(t, newFakeCrush("sess-1", nil))
+
+	r.send(`{"jsonrpc":"2.0","id":7,"method":"no/such","params":{}}`)
+	r.send(`{"jsonrpc":"2.0","id":8,"method":"session/prompt","params":{"sessionId":5}}`)
+	r.next()
+	r.next()
+
+	for method, code := range map[string]float64{"no/such": -32601, "session/prompt": -32602} {
+		start, end := spanOf(t, r.rec, "acp.in", method)
+		assert.Equal(t, "error", end.String("status"), method)
+		assert.InDelta(t, code, end["rpc.error_code"], 0, method)
+		assert.Equal(t, "WARN", end.String("level"))
+		assert.Len(t, wireOn(r.rec, start.String("span_id"), "in"), 1, method)
+		assert.Len(t, wireOn(r.rec, start.String("span_id"), "out"), 1, "the error response is recorded: %s", method)
+	}
+}
+
+func TestMalformedLineIsAOneRecordTrace(t *testing.T) {
+	r := startRaw(t, newFakeCrush("sess-1", nil))
+
+	r.send(`{"jsonrpc":"2.0","id":1,"method":"initialize"`)
+
+	var bad diagtest.Record
+	require.Eventually(t, func() bool {
+		for _, w := range r.rec.Find("wire") {
+			if strings.Contains(w.String("unattributed"), "malformed JSON") {
+				bad = w
+			}
+		}
+		return bad != nil
+	}, 3*time.Second, 5*time.Millisecond)
+	assert.Equal(t, "in", bad.String("direction"))
+	assert.Equal(t, true, bad["one_record_trace"])
+	assert.Contains(t, bad.String("payload"), `"method":"initialize"`, "the line is recorded as received")
+	assert.NotEqual(t, '}', bad.String("payload")[len(bad.String("payload"))-1], "and still malformed")
+}
+
+func TestEOFAbandonsRequestsStillInFlight(t *testing.T) {
+	backend := newFakeCrush("sess-1", nil) // a prompt that Crush never finishes
+	r := startRaw(t, backend)
+	r.send(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}`)
+	r.next()
+	r.send(`{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/p","mcpServers":[]}}`)
+	r.next()
+	r.send(`{"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{"sessionId":"sess-1","prompt":[{"type":"text","text":"hi"}]}}`)
+	require.Eventually(t, func() bool {
+		backend.mu.Lock()
+		defer backend.mu.Unlock()
+		return len(backend.prompts) == 1
+	}, 3*time.Second, 5*time.Millisecond)
+
+	require.NoError(t, r.in.Close())
+	<-r.done
+
+	_, end := spanOf(t, r.rec, "acp.in", "session/prompt")
+	assert.Equal(t, "abandoned", end.String("status"))
+	assert.Equal(t, "connection closed", end.String("reason"))
+}
+
+func TestCancelRequestIsRecordedOnTheRequestItNames(t *testing.T) {
+	backend := newFakeCrush("sess-1", nil)
+	r := startRaw(t, backend)
+	r.send(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}`)
+	r.next()
+	r.send(`{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/p","mcpServers":[]}}`)
+	r.next()
+	r.send(`{"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{"sessionId":"sess-1","prompt":[{"type":"text","text":"hi"}]}}`)
+	require.Eventually(t, func() bool {
+		backend.mu.Lock()
+		defer backend.mu.Unlock()
+		return len(backend.prompts) == 1
+	}, 3*time.Second, 5*time.Millisecond)
+
+	r.send(`{"jsonrpc":"2.0","method":"$/cancel_request","params":{"requestId":3}}`)
+
+	start, _ := spanOf(t, r.rec, "acp.in", "session/prompt")
+	require.Eventually(t, func() bool { return len(wireOn(r.rec, start.String("span_id"), "in")) == 2 }, 3*time.Second, 5*time.Millisecond,
+		"the prompt and the cancel of it are both on the prompt's span")
+	for _, s := range r.rec.Find("span.start") {
+		assert.NotEqual(t, "$/cancel_request", s.String("rpc.method"), "a cancel_request is not a request of its own")
+	}
+}
+
+func TestSessionCancelLinksToTheTurnItCancels(t *testing.T) {
+	backend := newFakeCrush("sess-1", nil)
+	r := startRaw(t, backend)
+	r.send(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}`)
+	r.next()
+	r.send(`{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/p","mcpServers":[]}}`)
+	r.next()
+	r.send(`{"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{"sessionId":"sess-1","prompt":[{"type":"text","text":"hi"}]}}`)
+	require.Eventually(t, func() bool {
+		backend.mu.Lock()
+		defer backend.mu.Unlock()
+		return len(backend.prompts) == 1
+	}, 3*time.Second, 5*time.Millisecond)
+
+	r.send(`{"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"sess-1"}}`)
+
+	prompt, _ := spanOf(t, r.rec, "acp.in", "session/prompt")
+	cancel, end := spanOf(t, r.rec, "acp.in", "session/cancel")
+	links, ok := cancel["links"].([]any)
+	require.True(t, ok, "the cancel links to the turn: %v", cancel)
+	assert.Equal(t, map[string]any{"trace_id": prompt.String("trace_id"), "span_id": prompt.String("span_id")}, links[0])
+	assert.NotEqual(t, prompt.String("trace_id"), cancel.String("trace_id"), "a cancel is a trace of its own")
+	assert.Equal(t, "ok", end.String("status"), "a notification's span ends with its handler")
+	assert.Equal(t, "sess-1", cancel.String("session_id"))
+}
+
+func TestEveryACPLineOfATurnIsRecordedOnceOnItsSpan(t *testing.T) {
+	tr := loadTrace(t, "long-text-cancel.sse")
+	turn := tr.firstTurn(t, "end_turn")
+	backend := newFakeCrush(tr.sessionID(t), turn)
+	base, rec := diagtest.NewUnchecked(t)
+	ed := &editor{}
+	s := serveIn(t, base, func(context.Context, string) (bridge.Backend, error) { return backend.open(), nil }, ed, nil)
+	sid := start(t, s.conn)
+
+	resp := prompt(t, s.conn, sid, tcpPrompt)
+	require.Equal(t, acp.StopReasonEndTurn, resp.StopReason)
+
+	for _, method := range []string{"initialize", "session/new", "session/prompt"} {
+		start, end := spanOf(t, rec, "acp.in", method)
+		assert.Equal(t, "ok", end.String("status"), method)
+		assert.Len(t, wireOn(rec, start.String("span_id"), "in"), 1, method)
+		assert.Len(t, wireOn(rec, start.String("span_id"), "out"), 1, method)
+	}
+	updates := 0
+	for _, w := range rec.Find("wire") {
+		if m, ok := w["payload"].(map[string]any); ok && m["method"] == "session/update" && w.String("direction") == "out" {
+			updates++
+		}
+	}
+	assert.Equal(t, len(ed.snapshot()), updates, "every session/update the editor got was recorded once")
+	assert.Empty(t, rec.WireDuplicates())
+	for _, w := range rec.Find("wire") {
+		line, err := json.Marshal(w["payload"])
+		require.NoError(t, err)
+		assert.NotContains(t, string(line), "traceparent", "no stamp is in a recorded outbound line")
+	}
+}
+
+// TestPromptPathUpdatesAreAttributedToTheTurn is turned on by the slice that
+// routes Crush events onto the turn's span (#88): until then session/update,
+// permission and question messages go out on the serve context, so they are
+// recorded as one-record traces rather than on the prompt's span.
+func TestPromptPathUpdatesAreAttributedToTheTurn(t *testing.T) {
+	t.Skip("session/update and permission requests are not yet sent under the turn's span (#88)")
+}
+
+func TestEveryAgentMethodProducesOnlyItsOwnTrace(t *testing.T) {
+	backend := newFakeCrush("sess-1", nil)
+	base, rec := diagtest.NewUnchecked(t)
+	s := serveIn(t, base, func(context.Context, string) (bridge.Backend, error) { return backend.open(), nil }, &editor{}, nil)
+	conn := s.conn
+	sid := start(t, conn)
+
+	calls := []struct {
+		method string
+		do     func(ctx context.Context) error
+	}{
+		{"initialize", func(ctx context.Context) error {
+			_, err := conn.Initialize(ctx, acp.InitializeRequest{ProtocolVersion: acp.ProtocolVersionNumber})
+			return err
+		}},
+		{"session/new", func(ctx context.Context) error {
+			_, err := conn.NewSession(ctx, acp.NewSessionRequest{Cwd: "/other", McpServers: []acp.McpServer{}})
+			return err
+		}},
+		{"session/list", func(ctx context.Context) error {
+			_, err := conn.ListSessions(ctx, acp.ListSessionsRequest{})
+			return err
+		}},
+		{"session/load", func(ctx context.Context) error {
+			_, err := conn.LoadSession(ctx, acp.LoadSessionRequest{SessionId: sid, Cwd: "/p", McpServers: []acp.McpServer{}})
+			return err
+		}},
+		{"session/resume", func(ctx context.Context) error {
+			_, err := conn.ResumeSession(ctx, acp.ResumeSessionRequest{SessionId: sid, Cwd: "/p"})
+			return err
+		}},
+		{"session/set_mode", func(ctx context.Context) error {
+			_, err := conn.SetSessionMode(ctx, acp.SetSessionModeRequest{SessionId: sid, ModeId: "coder"})
+			return err
+		}},
+		{"session/set_config_option", func(ctx context.Context) error {
+			_, err := conn.SetSessionConfigOption(ctx, acp.SetSessionConfigOptionRequest{
+				ValueId: &acp.SetSessionConfigOptionValueId{SessionId: sid, ConfigId: "model", Value: "m"}})
+			return err
+		}},
+		{"authenticate", func(ctx context.Context) error {
+			_, err := conn.Authenticate(ctx, acp.AuthenticateRequest{MethodId: "x"})
+			return err
+		}},
+		{"logout", func(ctx context.Context) error { _, err := conn.Logout(ctx, acp.LogoutRequest{}); return err }},
+		{"session/close", func(ctx context.Context) error {
+			_, err := conn.CloseSession(ctx, acp.CloseSessionRequest{SessionId: sid})
+			return err
+		}},
+		{"session/delete", func(ctx context.Context) error {
+			_, err := conn.DeleteSession(ctx, acp.DeleteSessionRequest{SessionId: sid})
+			return err
+		}},
+		{"session/cancel", func(ctx context.Context) error {
+			return conn.Cancel(ctx, acp.CancelNotification{SessionId: sid})
+		}},
+	}
+	for _, tc := range calls {
+		t.Run(tc.method, func(t *testing.T) {
+			before := len(rec.Records())
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+
+			_ = tc.do(ctx) // some of these are refused: the span still records it
+
+			start, end := spanOf(t, rec, "acp.in", tc.method)
+			_ = end
+			own := start.String("trace_id")
+			for _, r := range rec.Records()[before:] {
+				assert.NotEqual(t, true, r["unparented"], "no unparented span: %v", r)
+				assert.NotEqual(t, true, r["unknown_op"])
+				if r.String("trace_id") == own {
+					continue
+				}
+				// Opening a workspace subscribes to its events in a trace of
+				// its own, which links to the request that caused it.
+				assert.True(t, r["one_record_trace"] == true || isSubscribeTrace(rec, r.String("trace_id")),
+					"%s produced a record outside its trace: %v", tc.method, r)
+			}
+		})
+	}
+}
+
+func isSubscribeTrace(rec *diagtest.Capture, trace string) bool {
+	for _, r := range rec.Find("span.start") {
+		if r.String("trace_id") == trace && (r.String("op") == "crush.subscribe" || r.String("op") == "crush.reconnect") {
+			return true
+		}
+	}
+	return false
+}
+
+// tappedPair joins an agent-side connection to an editor through the taps, and
+// returns the tap, the diagnostics it recorded, and the connection.
+func tappedPair(t *testing.T, ed *editor) (*bridge.ACPTap, *diagtest.Capture, *acp.AgentSideConnection, context.Context) {
+	t.Helper()
+	ctx, rec := diagtest.NewUnchecked(t)
+	tap := bridge.NewACPTap(ctx)
+	toAgentR, toAgentW := io.Pipe()
+	toEditorR, toEditorW := io.Pipe()
+	conn := acp.NewAgentSideConnection(&bridge.Agent{}, tap.Writer(toEditorW), tap.Reader(toAgentR))
+	acp.NewClientSideConnection(ed, toAgentW, toEditorR)
+	t.Cleanup(func() { _ = toAgentW.Close(); _ = toEditorW.Close() })
+	return tap, rec, conn, ctx
+}
+
+func TestStampedNotificationReachesTheEditorUnchangedAndIsRecordedOnItsSpan(t *testing.T) {
+	ed := &editor{}
+	_, rec, conn, ctx := tappedPair(t, ed)
+	sctx, span := diag.Start(ctx, diag.OpACPIn)
+
+	err := bridge.Editor(conn).SessionUpdate(sctx, acp.SessionNotification{
+		SessionId: "s1", Update: acp.UpdateAgentMessageText("hi"),
+	})
+	span.End()
+	require.NoError(t, err)
+
+	require.Eventually(t, func() bool { return len(ed.snapshot()) == 1 }, 3*time.Second, 5*time.Millisecond)
+	ed.mu.Lock()
+	meta := ed.metas[0]
+	ed.mu.Unlock()
+	assert.NotContains(t, meta, "traceparent", "the editor receives the message unchanged")
+	out := wireOn(rec, span.Context().SpanID, "out")
+	require.Len(t, out, 1, "recorded once, on the span that sent it")
+	payload, ok := out[0]["payload"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "session/update", payload["method"])
+	assert.NotContains(t, payload["params"], "_meta", "the recorded line is the stripped one")
+	assert.Empty(t, out[0]["unattributed"])
+}
+
+func TestUnstampedOutboundLineIsARecordedOneRecordTraceNotDropped(t *testing.T) {
+	ed := &editor{}
+	_, rec, conn, ctx := tappedPair(t, ed)
+
+	err := bridge.Editor(conn).SessionUpdate(ctx, acp.SessionNotification{
+		SessionId: "s1", Update: acp.UpdateAgentMessageText("hi"),
+	})
+	require.NoError(t, err)
+
+	var out []diagtest.Record
+	for _, w := range rec.Find("wire") {
+		if w.String("direction") == "out" {
+			out = append(out, w)
+		}
+	}
+	require.Len(t, out, 1)
+	assert.Equal(t, true, out[0]["one_record_trace"])
+	assert.NotEmpty(t, out[0].String("unattributed"))
+}
+
+func TestOutboundRequestIsAChildSpanThatEndsWithTheEditorsResponse(t *testing.T) {
+	ed := &editor{onPermisson: func(r acp.RequestPermissionRequest) acp.RequestPermissionResponse {
+		return acp.RequestPermissionResponse{Outcome: acp.NewRequestPermissionOutcomeSelected(r.Options[0].OptionId)}
+	}}
+	_, rec, conn, ctx := tappedPair(t, ed)
+	sctx, span := diag.Start(ctx, diag.OpACPIn)
+
+	_, err := bridge.Editor(conn).RequestPermission(sctx, acp.RequestPermissionRequest{
+		SessionId: "s1",
+		ToolCall:  acp.ToolCallUpdate{ToolCallId: "c1"},
+		Options:   []acp.PermissionOption{{OptionId: "allow", Name: "Allow", Kind: acp.PermissionOptionKindAllowOnce}},
+	})
+	span.End()
+	require.NoError(t, err)
+
+	ed.mu.Lock()
+	assert.NotContains(t, ed.permMetas[0], "traceparent")
+	ed.mu.Unlock()
+	start, end := spanOf(t, rec, "acp.out", "session/request_permission")
+	assert.Equal(t, span.Context().TraceID, start.String("trace_id"))
+	assert.Equal(t, span.Context().SpanID, start.String("parent_span_id"))
+	assert.NotNil(t, start["rpc.id"], "the SDK-assigned id")
+	assert.Equal(t, "ok", end.String("status"))
+	assert.Len(t, wireOn(rec, span.Context().SpanID, "out"), 1, "the request is on the span that sent it")
+	assert.Len(t, wireOn(rec, start.String("span_id"), "in"), 1, "the response is on the request's own span")
+	assert.Empty(t, rec.WireDuplicates())
+}
+
+func TestWithdrawnOutboundRequestRecordsTheCancelOnItsSpan(t *testing.T) {
+	release := make(chan struct{})
+	ed := &editor{onPermisson: func(r acp.RequestPermissionRequest) acp.RequestPermissionResponse {
+		<-release
+		return acp.RequestPermissionResponse{Outcome: acp.NewRequestPermissionOutcomeCancelled()}
+	}}
+	tap, rec, conn, ctx := tappedPair(t, ed)
+	sctx, span := diag.Start(ctx, diag.OpACPIn)
+	cctx, cancel := context.WithCancel(sctx)
+	done := make(chan error, 1)
+	go func() {
+		_, err := bridge.Editor(conn).RequestPermission(cctx, acp.RequestPermissionRequest{
+			SessionId: "s1", ToolCall: acp.ToolCallUpdate{ToolCallId: "c1"},
+			Options: []acp.PermissionOption{{OptionId: "a", Name: "A", Kind: acp.PermissionOptionKindAllowOnce}},
+		})
+		done <- err
+	}()
+	require.Eventually(t, func() bool { return len(rec.Find("span.start")) == 2 }, 3*time.Second, 5*time.Millisecond)
+
+	cancel()
+	require.Error(t, <-done)
+
+	require.Eventually(t, func() bool {
+		for _, w := range rec.Find("wire") {
+			if p, ok := w["payload"].(map[string]any); ok && p["method"] == "$/cancel_request" {
+				return w.String("span_id") != span.Context().SpanID
+			}
+		}
+		return false
+	}, 3*time.Second, 5*time.Millisecond, "the cancel is on the request's span, not the sender's")
+
+	// The bridge withdrew the request, so its span ends abandoned at once, by
+	// the tap's own account, before the editor does anything else.
+	_, end := spanOf(t, rec, "acp.out", "session/request_permission")
+	assert.Equal(t, "abandoned", end.String("status"))
+	assert.Equal(t, "withdrawn by the bridge", end.String("reason"))
+
+	// A decision that still arrives is recorded on the span, and cannot change
+	// how it ended.
+	close(release)
+	require.Eventually(t, func() bool {
+		return len(wireOn(rec, end.String("span_id"), "in")) == 1
+	}, 3*time.Second, 5*time.Millisecond, "the late response is recorded on the span")
+	tap.Shutdown("test over")
+	assert.Equal(t, 1, countEnds(rec, "acp.out"), "the withdrawn span ended once")
+	var finalStatus string
+	for _, e := range rec.Find("span.end") {
+		if e.String("span_id") == end.String("span_id") {
+			finalStatus = e.String("status")
+		}
+	}
+	assert.Equal(t, "abandoned", finalStatus)
+	span.End()
+}
+
+func countEnds(rec *diagtest.Capture, op string) int {
+	n := 0
+	for _, e := range rec.Find("span.end") {
+		if e.String("op") == op {
+			n++
+		}
+	}
+	return n
+}
+
+// rawEditorLines runs the agent connection through the taps into a pipe the
+// test reads directly, so it sees the bytes the editor would receive.
+func rawEditorLines(t *testing.T) (*diagtest.Capture, *acp.AgentSideConnection, context.Context, <-chan string) {
+	t.Helper()
+	ctx, rec := diagtest.NewUnchecked(t)
+	tap := bridge.NewACPTap(ctx)
+	toAgentR, toAgentW := io.Pipe()
+	toEditorR, toEditorW := io.Pipe()
+	conn := acp.NewAgentSideConnection(&bridge.Agent{}, tap.Writer(toEditorW), tap.Reader(toAgentR))
+	lines := make(chan string, 16)
+	go func() {
+		sc := bufio.NewScanner(toEditorR)
+		sc.Buffer(make([]byte, 0, 1<<20), 16<<20)
+		for sc.Scan() {
+			lines <- sc.Text()
+		}
+		close(lines)
+	}()
+	t.Cleanup(func() { _ = toAgentW.Close(); _ = toEditorW.Close() })
+	return rec, conn, ctx, lines
+}
+
+func TestRequestsToTheEditorReachItWithoutTheStampOnTheWire(t *testing.T) {
+	_, conn, ctx, lines := rawEditorLines(t)
+	sctx, span := diag.Start(ctx, diag.OpACPIn)
+	defer span.End()
+	rctx, cancel := context.WithCancel(sctx)
+	defer cancel()
+
+	go func() {
+		_, _ = bridge.Editor(conn).RequestPermission(rctx, acp.RequestPermissionRequest{
+			SessionId: "s1", ToolCall: acp.ToolCallUpdate{ToolCallId: "c1"},
+			Options: []acp.PermissionOption{{OptionId: "a", Name: "A", Kind: acp.PermissionOptionKindAllowOnce}},
+		})
+	}()
+	elicitErr := make(chan error, 1)
+	go func() {
+		name := "q0"
+		session := &acp.ElicitationSessionScope{SessionId: "s1"}
+		_, err := bridge.Editor(conn).CreateElicitation(rctx, acp.CreateElicitationRequest{Form: &acp.CreateElicitationForm{
+			Mode: "form", Message: "m", Session: session,
+			RequestedSchema: acp.ElicitationSchema{Type: "object", Properties: map[string]acp.ElicitationPropertySchema{
+				"q0": {String: &acp.ElicitationPropertySchemaString{Type: "string", Title: &name}},
+			}},
+		}})
+		elicitErr <- err
+	}()
+
+	seen := map[string]string{}
+	for len(seen) < 2 {
+		select {
+		case line := <-lines:
+			var m struct {
+				Method string `json:"method"`
+			}
+			require.NoError(t, json.Unmarshal([]byte(line), &m))
+			seen[m.Method] = line
+		case <-time.After(3 * time.Second):
+			var err error
+			select {
+			case err = <-elicitErr:
+			default:
+			}
+			require.FailNow(t, "the editor did not receive both requests", "got %v; elicitation error: %v", seen, err)
+		}
+	}
+	for method, line := range seen {
+		assert.NotContains(t, line, "traceparent", method)
+		assert.NotContains(t, line, "_meta", method+": the emptied _meta is removed")
+	}
+	assert.Contains(t, seen, "session/request_permission")
+	assert.Contains(t, seen, "elicitation/create")
+}
+
+func TestStampThatCannotBeStrippedIsLeftAloneAndWarnedAbout(t *testing.T) {
+	ctx, rec := diagtest.NewUnchecked(t)
+	tap := bridge.NewACPTap(ctx)
+	var out strings.Builder
+	line := `{"jsonrpc":"2.0","method":"session/update","params":{"_meta":{"traceparent":5},"sessionId":"s"}}` + "\n"
+
+	_, err := io.WriteString(tap.Writer(&out), line)
+	require.NoError(t, err)
+
+	assert.Equal(t, line, out.String(), "a line that cannot be stripped is sent as it is")
+	var warn diagtest.Record
+	for _, r := range rec.Records() {
+		if r.Msg() == "outbound traceparent not stripped" {
+			warn = r
+		}
+	}
+	require.NotNil(t, warn, "the failure is visible, not silent")
+	assert.Equal(t, "WARN", warn.String("level"))
+	assert.Equal(t, "session/update", warn.String("rpc.method"))
+}
+
+func TestTapSeesWhatTheSDKSeesForOddButAcceptedLines(t *testing.T) {
+	t.Run("repeated names", func(t *testing.T) {
+		r := startRaw(t, newFakeCrush("sess-1", nil))
+
+		r.send(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":0},"params":{"protocolVersion":1}}`)
+		r.next()
+
+		_, end := spanOf(t, r.rec, "acp.in", "initialize")
+		assert.Equal(t, "ok", end.String("status"))
+	})
+	t.Run("invalid UTF-8", func(t *testing.T) {
+		r := startRaw(t, newFakeCrush("sess-1", nil))
+
+		r.send("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":1,\"clientInfo\":{\"name\":\"bad \xff\"}}}")
+		r.next()
+
+		start, end := spanOf(t, r.rec, "acp.in", "initialize")
+		assert.Equal(t, "ok", end.String("status"))
+		assert.Len(t, wireOn(r.rec, start.String("span_id"), "in"), 1, "the line is recorded, not dropped as malformed")
+	})
+}

@@ -25,12 +25,13 @@ func (o Op) String() string {
 // The operation kinds. The roots, which each start a trace, come first.
 var (
 	OpStartup     = Op{"bridge.start"}
-	OpACPRequest  = Op{"acp.request"}
+	OpACPIn       = Op{"acp.in"}
 	OpForeignTurn = Op{"crush.foreign_turn"}
 	OpSubscribe   = Op{"crush.subscribe"}
 	OpReconnect   = Op{"crush.reconnect"}
 	OpCleanup     = Op{"cleanup"}
 
+	OpACPOut      = Op{"acp.out"}
 	OpToolCall    = Op{"tool_call"}
 	OpPermission  = Op{"permission"}
 	OpElicitation = Op{"elicitation"}
@@ -43,7 +44,7 @@ var (
 // else is a child of the span in the context.
 var roots = map[Op]bool{
 	OpStartup:     true,
-	OpACPRequest:  true,
+	OpACPIn:       true,
 	OpForeignTurn: true,
 	OpSubscribe:   true,
 	OpReconnect:   true,
@@ -83,6 +84,9 @@ func loggerFrom(ctx context.Context) *slog.Logger {
 }
 
 var discard = slog.New(slog.DiscardHandler)
+
+// LoggerFrom returns the logger WithLogger put in ctx, or one that discards.
+func LoggerFrom(ctx context.Context) *slog.Logger { return loggerFrom(ctx) }
 
 // SpanFrom returns the span in ctx, if any.
 func SpanFrom(ctx context.Context) (SpanContext, bool) {
@@ -212,4 +216,15 @@ func (s *Span) finish(status string, attrs []slog.Attr) {
 		level = slog.LevelWarn
 	}
 	loggerFrom(s.ctx).LogAttrs(s.ctx, level, "span.end", all...)
+}
+
+// Adopt returns ctx carrying the logger of from and the span a traceparent
+// names, so a handler that was started from a stamped message continues that
+// span. An absent or invalid traceparent leaves the span out.
+func Adopt(ctx, from context.Context, traceparent string) context.Context {
+	ctx = WithLogger(ctx, loggerFrom(from))
+	if p, ok := ParseTraceparent(traceparent); ok {
+		ctx = ContextWith(ctx, p.SpanContext())
+	}
+	return ctx
 }

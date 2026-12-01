@@ -377,6 +377,8 @@ type editor struct {
 	mu          sync.Mutex
 	updates     []acp.SessionUpdate
 	sessions    []acp.SessionId // the session of each entry in updates
+	metas       []acp.Meta      // the _meta of each entry in updates, as the editor received it
+	permMetas   []acp.Meta      // the _meta of each permission request
 	onPermisson func(acp.RequestPermissionRequest) acp.RequestPermissionResponse
 	elicited    atomic.Int32 // elicitation requests received
 	// onElicit answers elicitation requests; without it the editor refuses
@@ -390,10 +392,14 @@ func (e *editor) SessionUpdate(_ context.Context, n acp.SessionNotification) err
 	defer e.mu.Unlock()
 	e.updates = append(e.updates, n.Update)
 	e.sessions = append(e.sessions, n.SessionId)
+	e.metas = append(e.metas, n.Meta)
 	return nil
 }
 
 func (e *editor) RequestPermission(_ context.Context, r acp.RequestPermissionRequest) (acp.RequestPermissionResponse, error) {
+	e.mu.Lock()
+	e.permMetas = append(e.permMetas, r.Meta)
+	e.mu.Unlock()
 	if e.onPermisson == nil {
 		return acp.RequestPermissionResponse{}, errors.New("unexpected permission request")
 	}
@@ -500,8 +506,15 @@ func (l *lineRewriter) Write(p []byte) (int, error) {
 // when it is set.
 func serveRewritten(t *testing.T, open bridge.Opener, ed *editor, rewrite func([]byte) []byte, opts ...bridge.Option) *served {
 	t.Helper()
+	return serveIn(t, t.Context(), open, ed, rewrite, opts...)
+}
 
-	ctx, cancel := context.WithCancel(t.Context())
+// serveIn is serveRewritten with the serve context's parent chosen by the test,
+// such as one that carries a diagnostic logger.
+func serveIn(t *testing.T, base context.Context, open bridge.Opener, ed *editor, rewrite func([]byte) []byte, opts ...bridge.Option) *served {
+	t.Helper()
+
+	ctx, cancel := context.WithCancel(base)
 	toAgentR, toAgentW := io.Pipe()
 	toEditorR, toEditorW := io.Pipe()
 

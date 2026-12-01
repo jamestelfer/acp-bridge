@@ -61,7 +61,7 @@ func TestIDsAreW3CFormat(t *testing.T) {
 	ctx, rec := diagtest.New(t)
 	seen := map[string]bool{}
 	for range 50 {
-		_, span := diag.Start(ctx, diag.OpACPRequest)
+		_, span := diag.Start(ctx, diag.OpACPIn)
 		sc := span.Context()
 		assert.Regexp(t, `^[0-9a-f]{32}$`, sc.TraceID)
 		assert.Regexp(t, `^[0-9a-f]{16}$`, sc.SpanID)
@@ -76,7 +76,7 @@ func TestIDsAreW3CFormat(t *testing.T) {
 func TestRootSpanRecords(t *testing.T) {
 	ctx, rec := diagtest.New(t)
 
-	_, span := diag.Start(ctx, diag.OpACPRequest, diag.Attrs(slog.String("acp_session_id", "sess-1"), slog.String("method", "session/new")))
+	_, span := diag.Start(ctx, diag.OpACPIn, diag.Attrs(slog.String("acp_session_id", "sess-1"), slog.String("method", "session/new")))
 	span.End(slog.String("crush_session_id", "crush-9"))
 
 	snaps.MatchJSON(t, stable(t, rec.Records()))
@@ -88,7 +88,7 @@ func TestRootSpanRecords(t *testing.T) {
 func TestChildSpanIsPartOfTheParentsTrace(t *testing.T) {
 	ctx, rec := diagtest.New(t)
 
-	rctx, root := diag.Start(ctx, diag.OpACPRequest)
+	rctx, root := diag.Start(ctx, diag.OpACPIn)
 	_, tool := diag.Start(rctx, diag.OpToolCall, diag.Attrs(slog.String("tool_call_id", "call-1")))
 	tool.End()
 	root.End()
@@ -102,10 +102,10 @@ func TestChildSpanIsPartOfTheParentsTrace(t *testing.T) {
 }
 
 func TestEveryRootKindStartsATraceEvenWithAParentInContext(t *testing.T) {
-	for _, op := range []diag.Op{diag.OpStartup, diag.OpACPRequest, diag.OpForeignTurn, diag.OpSubscribe, diag.OpReconnect, diag.OpCleanup} {
+	for _, op := range []diag.Op{diag.OpStartup, diag.OpACPIn, diag.OpForeignTurn, diag.OpSubscribe, diag.OpReconnect, diag.OpCleanup} {
 		t.Run(op.String(), func(t *testing.T) {
 			ctx, _ := diagtest.New(t)
-			pctx, parent := diag.Start(ctx, diag.OpACPRequest)
+			pctx, parent := diag.Start(ctx, diag.OpACPIn)
 			_, span := diag.Start(pctx, op)
 
 			assert.NotEqual(t, parent.Context().TraceID, span.Context().TraceID)
@@ -129,7 +129,7 @@ func TestChildKindWithoutAParentBecomesAnUnparentedRoot(t *testing.T) {
 
 func TestFailedAndAbandonedSpans(t *testing.T) {
 	ctx, rec := diagtest.New(t)
-	rctx, root := diag.Start(ctx, diag.OpACPRequest)
+	rctx, root := diag.Start(ctx, diag.OpACPIn)
 
 	_, failed := diag.Start(rctx, diag.OpCrushHTTP)
 	failed.Fail(errors.New("connection refused"), slog.Int("http.status", 0))
@@ -142,7 +142,7 @@ func TestFailedAndAbandonedSpans(t *testing.T) {
 
 func TestSpanClosesOnce(t *testing.T) {
 	ctx, rec := diagtest.New(t)
-	_, span := diag.Start(ctx, diag.OpACPRequest)
+	_, span := diag.Start(ctx, diag.OpACPIn)
 	span.End()
 	span.Fail(errors.New("late"))
 	span.Abandon("later")
@@ -153,7 +153,7 @@ func TestSpanClosesOnce(t *testing.T) {
 
 func TestSpanContextHeldOnAStructParentsLaterWork(t *testing.T) {
 	ctx, rec := diagtest.New(t)
-	rctx, root := diag.Start(ctx, diag.OpACPRequest)
+	rctx, root := diag.Start(ctx, diag.OpACPIn)
 	held := root.Context()
 	root.End()
 	_ = rctx
@@ -173,7 +173,7 @@ func TestSpanContextHeldOnAStructParentsLaterWork(t *testing.T) {
 
 func TestSpanLinksToAnotherTrace(t *testing.T) {
 	ctx, rec := diagtest.New(t)
-	_, a := diag.Start(ctx, diag.OpACPRequest)
+	_, a := diag.Start(ctx, diag.OpACPIn)
 	_, stream := diag.Start(ctx, diag.OpSubscribe, diag.Links(a.Context()))
 	stream.End()
 	a.End()
@@ -220,7 +220,7 @@ func TestParseTraceparent(t *testing.T) {
 
 func TestTraceparentRoundTrips(t *testing.T) {
 	ctx, _ := diagtest.New(t)
-	_, span := diag.Start(ctx, diag.OpACPRequest)
+	_, span := diag.Start(ctx, diag.OpACPIn)
 	defer span.End()
 
 	got, ok := diag.ParseTraceparent(span.Context().Traceparent())
@@ -233,7 +233,7 @@ func TestRootWithARemoteParentContinuesTheEditorsTrace(t *testing.T) {
 	ctx, rec := diagtest.New(t)
 	remote := diag.RemoteParent{TraceID: "4bf92f3577b34da6a3ce929d0e0e4736", SpanID: "00f067aa0ba902b7"}
 
-	rctx, root := diag.Start(ctx, diag.OpACPRequest, diag.WithRemoteParent(remote))
+	rctx, root := diag.Start(ctx, diag.OpACPIn, diag.WithRemoteParent(remote))
 	_, child := diag.Start(rctx, diag.OpToolCall)
 	child.End()
 	root.End()
@@ -251,7 +251,7 @@ func TestRootWithARemoteParentContinuesTheEditorsTrace(t *testing.T) {
 func TestRemoteParentIsIgnoredForAChildKind(t *testing.T) {
 	ctx, rec := diagtest.New(t)
 	remote := diag.RemoteParent{TraceID: "4bf92f3577b34da6a3ce929d0e0e4736", SpanID: "00f067aa0ba902b7"}
-	rctx, root := diag.Start(ctx, diag.OpACPRequest)
+	rctx, root := diag.Start(ctx, diag.OpACPIn)
 
 	_, child := diag.Start(rctx, diag.OpToolCall, diag.WithRemoteParent(remote))
 	child.End()
@@ -286,7 +286,7 @@ func TestRecordWithNoSpanIsItsOwnTrace(t *testing.T) {
 
 func TestOrdinaryRecordsCarryTheSpansContextAndAreNotFiltered(t *testing.T) {
 	ctx, rec := diagtest.New(t)
-	rctx, root := diag.Start(ctx, diag.OpACPRequest)
+	rctx, root := diag.Start(ctx, diag.OpACPIn)
 
 	loggerOf(ctx, rec).InfoContext(rctx, "opening workspace", "env", "ANTHROPIC_API_KEY=sk-live-123")
 	root.End()
@@ -300,7 +300,7 @@ func TestOrdinaryRecordsCarryTheSpansContextAndAreNotFiltered(t *testing.T) {
 
 func TestWireRecords(t *testing.T) {
 	ctx, rec := diagtest.New(t)
-	rctx, root := diag.Start(ctx, diag.OpACPRequest)
+	rctx, root := diag.Start(ctx, diag.OpACPIn)
 
 	diag.Wire(rctx, diag.WireRecord{Protocol: diag.ProtocolACP, Direction: diag.In, Payload: []byte(`{"jsonrpc":"2.0","id":1,"method":"initialize"}`)})
 	diag.Wire(rctx, diag.WireRecord{Protocol: diag.ProtocolCrushSSE, Direction: diag.In, Payload: []byte("data: not json"), Unattributed: "event for an untracked session"})
@@ -320,7 +320,7 @@ func TestWireRecords(t *testing.T) {
 func TestWireIsDebugOnly(t *testing.T) {
 	var buf lockedBuffer
 	ctx := diag.WithLogger(t.Context(), diag.NewLogger(&buf, slog.LevelInfo))
-	rctx, root := diag.Start(ctx, diag.OpACPRequest)
+	rctx, root := diag.Start(ctx, diag.OpACPIn)
 
 	diag.Wire(rctx, diag.WireRecord{Protocol: diag.ProtocolACP, Direction: diag.Out, Payload: []byte(`{}`)})
 	root.End()
@@ -330,7 +330,7 @@ func TestWireIsDebugOnly(t *testing.T) {
 
 func TestSpansWithNoLoggerInContextAreSilent(t *testing.T) {
 	assert.NotPanics(t, func() {
-		ctx, span := diag.Start(context.Background(), diag.OpACPRequest)
+		ctx, span := diag.Start(context.Background(), diag.OpACPIn)
 		diag.Wire(ctx, diag.WireRecord{Payload: []byte(`{}`)})
 		span.End()
 	})
@@ -338,14 +338,14 @@ func TestSpansWithNoLoggerInContextAreSilent(t *testing.T) {
 
 func TestCaptureReportsWhatTheHarnessForbids(t *testing.T) {
 	ctx, rec := diagtest.NewUnchecked(t)
-	_, never := diag.Start(ctx, diag.OpACPRequest)
+	_, never := diag.Start(ctx, diag.OpACPIn)
 	_ = never
 	_, unparented := diag.Start(ctx, diag.OpToolCall)
 	unparented.End()
 
 	problems := rec.Problems()
 
-	assert.Contains(t, problems, "span started and never ended: acp.request")
+	assert.Contains(t, problems, "span started and never ended: acp.in")
 	assert.Contains(t, problems, "unparented span: tool_call")
 }
 
@@ -359,7 +359,7 @@ func TestCaptureReportsARecordWithoutTraceContext(t *testing.T) {
 
 func TestCaptureSeesAPayloadRecordedTwiceAcrossSpansOfATrace(t *testing.T) {
 	ctx, rec := diagtest.New(t)
-	rctx, root := diag.Start(ctx, diag.OpACPRequest)
+	rctx, root := diag.Start(ctx, diag.OpACPIn)
 	cctx, call := diag.Start(rctx, diag.OpCrushHTTP)
 	line := diag.WireRecord{Protocol: diag.ProtocolCrushHTTP, Direction: diag.Out, Payload: []byte(`{"a":1}`)}
 
@@ -374,7 +374,7 @@ func TestCaptureSeesAPayloadRecordedTwiceAcrossSpansOfATrace(t *testing.T) {
 
 func TestEmptyPayloadsAreNotDuplicates(t *testing.T) {
 	ctx, rec := diagtest.New(t)
-	rctx, root := diag.Start(ctx, diag.OpACPRequest)
+	rctx, root := diag.Start(ctx, diag.OpACPIn)
 
 	diag.Wire(rctx, diag.WireRecord{Protocol: diag.ProtocolCrushHTTP, Direction: diag.Out})
 	diag.Wire(rctx, diag.WireRecord{Protocol: diag.ProtocolCrushHTTP, Direction: diag.Out})
@@ -385,7 +385,7 @@ func TestEmptyPayloadsAreNotDuplicates(t *testing.T) {
 
 func TestWireRecordsCarryTheirExtraAttrs(t *testing.T) {
 	ctx, rec := diagtest.New(t)
-	rctx, root := diag.Start(ctx, diag.OpACPRequest)
+	rctx, root := diag.Start(ctx, diag.OpACPIn)
 
 	diag.Wire(rctx, diag.WireRecord{
 		Protocol: diag.ProtocolCrushHTTP, Direction: diag.In, Payload: []byte(`{}`),
@@ -400,17 +400,17 @@ func TestWireRecordsCarryTheirExtraAttrs(t *testing.T) {
 
 func TestOpenChildrenAtParentEndAreListed(t *testing.T) {
 	ctx, rec := diagtest.NewUnchecked(t)
-	rctx, root := diag.Start(ctx, diag.OpACPRequest)
+	rctx, root := diag.Start(ctx, diag.OpACPIn)
 	_, child := diag.Start(rctx, diag.OpToolCall)
 
 	root.End()
-	assert.Equal(t, []string{"tool_call still open when acp.request ended"}, rec.OpenChildrenAtParentEnd())
+	assert.Equal(t, []string{"tool_call still open when acp.in ended"}, rec.OpenChildrenAtParentEnd())
 	child.End()
 }
 
 func TestCaptureSeesAPayloadRecordedTwice(t *testing.T) {
 	ctx, rec := diagtest.New(t)
-	rctx, root := diag.Start(ctx, diag.OpACPRequest)
+	rctx, root := diag.Start(ctx, diag.OpACPIn)
 	line := diag.WireRecord{Protocol: diag.ProtocolACP, Direction: diag.In, Payload: []byte(`{"id":1}`)}
 
 	diag.Wire(rctx, line)
@@ -426,7 +426,7 @@ func TestCaptureSeesAPayloadRecordedTwice(t *testing.T) {
 
 func TestFailWithNoErrorRecordsAnUnknownError(t *testing.T) {
 	ctx, rec := diagtest.New(t)
-	_, span := diag.Start(ctx, diag.OpACPRequest)
+	_, span := diag.Start(ctx, diag.OpACPIn)
 
 	assert.NotPanics(t, func() { span.Fail(nil) })
 
@@ -437,7 +437,7 @@ func TestFailWithNoErrorRecordsAnUnknownError(t *testing.T) {
 
 func TestOnlyFailedAndAbandonedSpansEndAtWarn(t *testing.T) {
 	ctx, rec := diagtest.New(t)
-	rctx, root := diag.Start(ctx, diag.OpACPRequest)
+	rctx, root := diag.Start(ctx, diag.OpACPIn)
 	_, ok := diag.Start(rctx, diag.OpCrushHTTP)
 	ok.End()
 	_, failed := diag.Start(rctx, diag.OpCrushHTTP)
@@ -460,7 +460,7 @@ func TestOnlyFailedAndAbandonedSpansEndAtWarn(t *testing.T) {
 func TestAWarnLevelFileStillShowsFailures(t *testing.T) {
 	var buf lockedBuffer
 	ctx := diag.WithLogger(t.Context(), diag.NewLogger(&buf, slog.LevelWarn))
-	rctx, root := diag.Start(ctx, diag.OpACPRequest)
+	rctx, root := diag.Start(ctx, diag.OpACPIn)
 	_, failed := diag.Start(rctx, diag.OpCrushHTTP)
 	failed.Fail(errors.New("boom"))
 	root.End()
@@ -471,7 +471,7 @@ func TestAWarnLevelFileStillShowsFailures(t *testing.T) {
 
 func TestEmptyWirePayloadIsRecordedAsAnEmptyString(t *testing.T) {
 	ctx, rec := diagtest.New(t)
-	rctx, root := diag.Start(ctx, diag.OpACPRequest)
+	rctx, root := diag.Start(ctx, diag.OpACPIn)
 
 	diag.Wire(rctx, diag.WireRecord{Protocol: diag.ProtocolCrushHTTP, Direction: diag.Out})
 	root.End()
@@ -485,7 +485,7 @@ func TestEmptyWirePayloadIsRecordedAsAnEmptyString(t *testing.T) {
 func TestAnOneRecordTracesSpanIDMatchesNoSpanStart(t *testing.T) {
 	ctx, rec := diagtest.New(t)
 	loggerOf(ctx, rec).InfoContext(ctx, "orphan")
-	_, root := diag.Start(ctx, diag.OpACPRequest)
+	_, root := diag.Start(ctx, diag.OpACPIn)
 	root.End()
 
 	orphan := rec.Find("orphan")[0]
@@ -496,7 +496,7 @@ func TestAnOneRecordTracesSpanIDMatchesNoSpanStart(t *testing.T) {
 
 func TestTraceFieldsStayTopLevelUnderGroupsAndAttrs(t *testing.T) {
 	ctx, rec := diagtest.New(t)
-	rctx, root := diag.Start(ctx, diag.OpACPRequest)
+	rctx, root := diag.Start(ctx, diag.OpACPIn)
 	l := loggerOf(ctx, rec).With("component", "bridge").WithGroup("req").With("id", 7)
 
 	l.InfoContext(rctx, "inside a group", "method", "session/new")
@@ -527,7 +527,7 @@ func TestOneRecordTraceFieldsStayTopLevelUnderAGroup(t *testing.T) {
 func TestZeroOpIsFlaggedAsAnUnknownOp(t *testing.T) {
 	ctx, rec := diagtest.NewUnchecked(t)
 
-	rctx, root := diag.Start(ctx, diag.OpACPRequest)
+	rctx, root := diag.Start(ctx, diag.OpACPIn)
 	_, span := diag.Start(rctx, diag.Op{})
 	span.End()
 	root.End()

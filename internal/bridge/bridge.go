@@ -19,6 +19,7 @@ import (
 
 	"github.com/jamestelfer/crush-acp-bridge/internal/buildinfo"
 	"github.com/jamestelfer/crush-acp-bridge/internal/crush"
+	"github.com/jamestelfer/crush-acp-bridge/internal/diag"
 	"github.com/jamestelfer/crush-acp-bridge/internal/translate"
 )
 
@@ -87,10 +88,12 @@ func Serve(ctx context.Context, open Opener, in io.Reader, out io.Writer, opts .
 	// The library starts reading in, and dispatching requests to a, before
 	// NewAgentSideConnection returns. The gate holds its reads until the
 	// connection is wired, so no handler sees a half-built connection.
+	a.tap = newACPTap(ctx, a.turnLinks)
 	gate := make(chan struct{})
-	conn := acp.NewAgentSideConnection(a, out, gatedReader{r: in, open: gate})
+	conn := acp.NewAgentSideConnection(a, a.tap.writer(out), gatedReader{r: a.tap.reader(in), open: gate})
 	conn.SetLogger(a.log) // the SDK's records go to the diagnostic file
 	a.conn = conn
+	a.editor = editorConn{conn: conn}
 	close(gate)
 
 	// Library and bridge goroutines may still log after Serve returns: the
@@ -100,6 +103,7 @@ func Serve(ctx context.Context, open Opener, in io.Reader, out io.Writer, opts .
 	case <-conn.Done():
 	case <-ctx.Done():
 	}
+	a.tap.shutdown("connection closed")
 	// ctx may already be cancelled by a signal; clean-up still gets a bounded
 	// chance to reach Crush.
 	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupWait)
@@ -128,6 +132,8 @@ type Agent struct {
 
 	open     Opener
 	conn     *acp.AgentSideConnection
+	editor   editorConn // conn, with the sender's trace context stamped on what it sends
+	tap      *acpTap
 	serveCtx context.Context
 	log      *slog.Logger
 	build    buildinfo.Info // reported in Initialize
@@ -177,6 +183,9 @@ type session struct {
 	// created and never prompted if Crush still holds no messages for it.
 	created  bool
 	prompted atomic.Bool
+	// turnSpan is the span of the prompt request being served, so a
+	// session/cancel can link to the turn it cancels.
+	turnSpan atomic.Pointer[diag.SpanContext]
 	// active is set while a Prompt call waits for its turn. Turns started by
 	// other clients (the Crush TUI) also end in this session; their ends must
 	// not complete a later prompt.
@@ -246,12 +255,15 @@ func (s *session) setSent(text string) {
 var _ acp.Agent = (*Agent)(nil)
 
 // Initialize negotiates capabilities.
-func (a *Agent) Initialize(_ context.Context, req acp.InitializeRequest) (acp.InitializeResponse, error) {
-	if e := req.ClientCapabilities.Elicitation; e != nil && e.Form != nil {
+func (a *Agent) Initialize(ctx context.Context, req acp.InitializeRequest) (acp.InitializeResponse, error) {
+	ctx = a.adopt(ctx, req.Meta)
+	form := req.ClientCapabilities.Elicitation != nil && req.ClientCapabilities.Elicitation.Form != nil
+	if form {
 		a.setQuestionHandler(&elicitationQuestionHandler{
-			conn: a.conn, log: a.log, fallback: chatFallbackQuestionHandler{},
+			conn: a.editor, log: a.log, fallback: chatFallbackQuestionHandler{},
 		})
 	}
+	a.recordNegotiation(ctx, req, form)
 	return acp.InitializeResponse{
 		ProtocolVersion: acp.ProtocolVersionNumber,
 		AgentInfo:       &acp.Implementation{Name: "crush-acp-bridge", Version: a.build.Version},
@@ -268,6 +280,7 @@ func (a *Agent) Initialize(_ context.Context, req acp.InitializeRequest) (acp.In
 
 // NewSession creates a Crush session and starts following its events.
 func (a *Agent) NewSession(ctx context.Context, req acp.NewSessionRequest) (acp.NewSessionResponse, error) {
+	ctx = a.adopt(ctx, req.Meta)
 	a.mu.Lock()
 	if a.closing {
 		a.mu.Unlock()
@@ -304,6 +317,7 @@ func (a *Agent) NewSession(ctx context.Context, req acp.NewSessionRequest) (acp.
 		return acp.NewSessionResponse{}, errClosing
 	}
 	a.log.Info("session created", "session_id", id, "cwd", req.Cwd)
+	a.tap.addEndAttrs(ctx, slog.String("session_id", id))
 	return acp.NewSessionResponse{
 		SessionId:     acp.SessionId(id),
 		ConfigOptions: a.sessionConfig(ctx, backend, id),
@@ -327,6 +341,7 @@ func (a *Agent) attach(ctx context.Context, backend Backend, id, cwd string) (*a
 
 // Prompt runs one turn and returns when Crush reports it finished.
 func (a *Agent) Prompt(ctx context.Context, req acp.PromptRequest) (acp.PromptResponse, error) {
+	ctx = a.adopt(ctx, req.Meta)
 	p, err := crushPrompt(req.Prompt)
 	if err != nil {
 		return acp.PromptResponse{}, a.refuseContent(req.SessionId, err)
@@ -346,6 +361,7 @@ func (a *Agent) Prompt(ctx context.Context, req acp.PromptRequest) (acp.PromptRe
 	if s, err = a.startPrompt(req.SessionId); err != nil {
 		return acp.PromptResponse{}, err
 	}
+	defer trackTurn(ctx, s)()
 	// sent is set before active, so a catch-up that sees the turn active
 	// also sees which prompt it waits for. Crush stores the prompt text
 	// without its attachments.
@@ -403,6 +419,8 @@ const cancelGrace = 2 * time.Second
 // Cancel stops the running turn. The turn ends when Crush reports the
 // cancelled finish, which makes Prompt return StopReasonCancelled.
 func (a *Agent) Cancel(ctx context.Context, n acp.CancelNotification) error {
+	ctx = a.adopt(ctx, n.Meta)
+	defer a.tap.endNotification(ctx)
 	s, err := a.lookup(n.SessionId)
 	if err != nil {
 		return err
@@ -485,7 +503,7 @@ func (a *Agent) workspace(ctx context.Context, cwd string) (Backend, error) {
 // waiters. On failure it removes the entry so a later call opens it afresh.
 func (a *Agent) openWorkspace(ctx context.Context, cwd string, w *workspace) {
 	defer close(w.ready)
-	b, events, err := a.connect(ctx, cwd)
+	b, events, err := a.connect(ctx, cwd, diag.OpSubscribe)
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if err != nil {
@@ -501,7 +519,7 @@ func (a *Agent) openWorkspace(ctx context.Context, cwd string, w *workspace) {
 // connect opens cwd, restores the mode the bridge set there, and subscribes
 // to its events, which last until the bridge stops. A server that restarted
 // is back on coder, so the editor's mode would otherwise be wrong.
-func (a *Agent) connect(ctx context.Context, cwd string) (Backend, <-chan []byte, error) {
+func (a *Agent) connect(ctx context.Context, cwd string, op diag.Op) (Backend, <-chan []byte, error) {
 	b, err := a.open(ctx, cwd)
 	if err != nil {
 		return nil, nil, fmt.Errorf("open %s: %w", cwd, err)
@@ -514,11 +532,29 @@ func (a *Agent) connect(ctx context.Context, cwd string) (Backend, <-chan []byte
 			return nil, nil, fmt.Errorf("restore mode %s in %s: %w", mode, cwd, err)
 		}
 	}
-	events, err := b.Events(a.serveCtx)
+	events, err := a.subscribe(ctx, b, op)
 	if err != nil {
 		return nil, nil, err
 	}
 	return b, events, nil
+}
+
+// subscribe opens the event stream as its own trace, linked to the operation
+// that asked for it when there is one. The stream is a child span that lasts as
+// long as the stream; the trace ends once the stream is open.
+func (a *Agent) subscribe(ctx context.Context, b Backend, op diag.Op) (<-chan []byte, error) {
+	var opts []diag.StartOption
+	if sc, ok := diag.SpanFrom(ctx); ok {
+		opts = append(opts, diag.Links(sc))
+	}
+	sctx, span := diag.Start(a.serveCtx, op, opts...)
+	events, err := b.Events(sctx)
+	if err != nil {
+		span.Fail(err)
+		return nil, err
+	}
+	span.End()
+	return events, nil
 }
 
 // follow translates Crush events and forwards them in order to the editor.
@@ -604,7 +640,7 @@ func (a *Agent) resubscribe(cwd string, w *workspace) <-chan []byte {
 		a.log.Warn("crush unreachable after the event stream closed", "cwd", cwd, "error", err)
 		return nil
 	}
-	events, err := b.Events(a.serveCtx)
+	events, err := a.subscribe(a.serveCtx, b, diag.OpSubscribe)
 	if err != nil {
 		a.log.Warn("crush event stream not resumed", "cwd", cwd, "error", err)
 		return nil
@@ -753,7 +789,7 @@ func (a *Agent) reconnect(cwd string) <-chan []byte {
 		}
 		delay = min(2*delay, reconnectMax)
 
-		b, events, err := a.connect(a.serveCtx, cwd)
+		b, events, err := a.connect(a.serveCtx, cwd, diag.OpReconnect)
 		if err != nil {
 			a.log.Warn("crush reconnect failed", "cwd", cwd, "attempt", attempt, "error", err)
 			continue
@@ -786,7 +822,7 @@ func (a *Agent) reportSessions(ctx context.Context, b Backend, cwd string) {
 // send delivers a session update to the editor. A failure is logged and does
 // not stop the event loop: later updates may still get through.
 func (a *Agent) send(sid acp.SessionId, update acp.SessionUpdate) {
-	if err := a.conn.SessionUpdate(a.serveCtx, acp.SessionNotification{SessionId: sid, Update: update}); err != nil {
+	if err := a.editor.SessionUpdate(a.serveCtx, acp.SessionNotification{SessionId: sid, Update: update}); err != nil {
 		a.log.Warn("session update not delivered", "session_id", string(sid), "error", err)
 	}
 }
@@ -916,7 +952,7 @@ func (a *Agent) askPermission(backend Backend, u translate.Update, diffs []acp.T
 	if content == nil {
 		content = []acp.ToolCallContent{acp.ToolContent(acp.TextBlock(permissionSummary(u.RawParams, title)))}
 	}
-	resp, err := a.conn.RequestPermission(a.serveCtx, acp.RequestPermissionRequest{
+	resp, err := a.editor.RequestPermission(a.serveCtx, acp.RequestPermissionRequest{
 		SessionId: acp.SessionId(u.SessionID),
 		ToolCall: acp.ToolCallUpdate{
 			ToolCallId: acp.ToolCallId(u.ToolCallID),

@@ -42,6 +42,7 @@ func (a *Agent) modeLocked(cwd string) acp.SessionModeId {
 // SetSessionMode switches Crush's main agent. Crush keeps one agent per
 // directory, so every session there changes mode, and the others are told.
 func (a *Agent) SetSessionMode(ctx context.Context, req acp.SetSessionModeRequest) (acp.SetSessionModeResponse, error) {
+	ctx = a.adopt(ctx, req.Meta)
 	if req.ModeId != modeCoder && req.ModeId != modePlan {
 		return acp.SetSessionModeResponse{}, acp.NewInvalidParams(map[string]string{
 			"error": fmt.Sprintf("crush has no %q mode", req.ModeId),
