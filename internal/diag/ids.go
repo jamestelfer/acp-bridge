@@ -36,15 +36,7 @@ func newTraceID() string { return newID(traceIDBytes) }
 func newSpanID() string { return newID(spanIDBytes) }
 
 func isHexID(s string, n int) bool {
-	if len(s) != n*2 || strings.Trim(s, "0") == "" {
-		return false
-	}
-	for _, c := range s {
-		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
-			return false
-		}
-	}
-	return true
+	return isLowerHex(s, n) && strings.Trim(s, "0") != ""
 }
 
 // RemoteParent is a span in another process, named by a W3C traceparent.
@@ -54,20 +46,34 @@ type RemoteParent struct {
 }
 
 // ParseTraceparent reads a W3C traceparent header value
-// (version-traceid-spanid-flags). It reports false for anything that is not a
-// valid version 00 value with non-zero IDs.
+// (version-traceid-spanid-flags). Version 00 must have exactly four fields. A
+// later version is accepted when its first four fields parse, as W3C requires
+// of a reader that does not know the version; ff is never valid. IDs must be
+// non-zero lower-case hex.
 func ParseTraceparent(s string) (RemoteParent, bool) {
 	parts := strings.Split(s, "-")
-	if len(parts) != 4 || parts[0] != "00" || len(parts[3]) != 2 {
+	if len(parts) < 4 || !isLowerHex(parts[0], 1) || parts[0] == "ff" {
 		return RemoteParent{}, false
 	}
-	if !isHexID(parts[1], traceIDBytes) || !isHexID(parts[2], spanIDBytes) {
+	if parts[0] == "00" && len(parts) != 4 {
 		return RemoteParent{}, false
 	}
-	if _, err := hex.DecodeString(parts[3]); err != nil || parts[3] != strings.ToLower(parts[3]) {
+	if !isHexID(parts[1], traceIDBytes) || !isHexID(parts[2], spanIDBytes) || !isLowerHex(parts[3], 1) {
 		return RemoteParent{}, false
 	}
 	return RemoteParent{TraceID: parts[1], SpanID: parts[2]}, true
+}
+
+func isLowerHex(s string, n int) bool {
+	if len(s) != n*2 {
+		return false
+	}
+	for _, c := range s {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
 }
 
 // Traceparent formats a sampled W3C traceparent for the span.

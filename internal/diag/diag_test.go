@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"strings"
 	"testing"
 
 	"github.com/gkampitakis/go-snaps/snaps"
@@ -102,7 +103,7 @@ func TestChildSpanIsPartOfTheParentsTrace(t *testing.T) {
 
 func TestEveryRootKindStartsATraceEvenWithAParentInContext(t *testing.T) {
 	for _, op := range []diag.Op{diag.OpStartup, diag.OpACPRequest, diag.OpForeignTurn, diag.OpSubscribe, diag.OpReconnect, diag.OpCleanup} {
-		t.Run(string(op), func(t *testing.T) {
+		t.Run(op.String(), func(t *testing.T) {
 			ctx, _ := diagtest.New(t)
 			pctx, parent := diag.Start(ctx, diag.OpACPRequest)
 			_, span := diag.Start(pctx, op)
@@ -185,22 +186,28 @@ func TestSpanLinksToAnotherTrace(t *testing.T) {
 
 func TestParseTraceparent(t *testing.T) {
 	const trace, span = "4bf92f3577b34da6a3ce929d0e0e4736", "00f067aa0ba902b7"
+	want := diag.RemoteParent{TraceID: trace, SpanID: span}
 	tests := map[string]struct {
 		in   string
 		want diag.RemoteParent
 		ok   bool
 	}{
-		"valid":          {"00-" + trace + "-" + span + "-01", diag.RemoteParent{TraceID: trace, SpanID: span}, true},
-		"not sampled":    {"00-" + trace + "-" + span + "-00", diag.RemoteParent{TraceID: trace, SpanID: span}, true},
-		"empty":          {"", diag.RemoteParent{}, false},
-		"wrong version":  {"01-" + trace + "-" + span + "-01", diag.RemoteParent{}, false},
-		"short trace id": {"00-abc-" + span + "-01", diag.RemoteParent{}, false},
-		"zero trace id":  {"00-00000000000000000000000000000000-" + span + "-01", diag.RemoteParent{}, false},
-		"zero span id":   {"00-" + trace + "-0000000000000000-01", diag.RemoteParent{}, false},
-		"upper case":     {"00-" + "4BF92F3577B34DA6A3CE929D0E0E4736" + "-" + span + "-01", diag.RemoteParent{}, false},
-		"non hex flags":  {"00-" + trace + "-" + span + "-zz", diag.RemoteParent{}, false},
-		"missing flags":  {"00-" + trace + "-" + span, diag.RemoteParent{}, false},
-		"extra field":    {"00-" + trace + "-" + span + "-01-x", diag.RemoteParent{}, false},
+		"valid":                       {"00-" + trace + "-" + span + "-01", want, true},
+		"not sampled":                 {"00-" + trace + "-" + span + "-00", want, true},
+		"later version":               {"01-" + trace + "-" + span + "-01", want, true},
+		"later version with more":     {"cc-" + trace + "-" + span + "-01-extra-fields", want, true},
+		"version ff":                  {"ff-" + trace + "-" + span + "-01", diag.RemoteParent{}, false},
+		"version 00 with extra":       {"00-" + trace + "-" + span + "-01-x", diag.RemoteParent{}, false},
+		"version not hex":             {"0g-" + trace + "-" + span + "-01", diag.RemoteParent{}, false},
+		"version upper case":          {"0A-" + trace + "-" + span + "-01", diag.RemoteParent{}, false},
+		"empty":                       {"", diag.RemoteParent{}, false},
+		"short trace id":              {"00-abc-" + span + "-01", diag.RemoteParent{}, false},
+		"zero trace id":               {"00-00000000000000000000000000000000-" + span + "-01", diag.RemoteParent{}, false},
+		"zero span id":                {"00-" + trace + "-0000000000000000-01", diag.RemoteParent{}, false},
+		"upper case trace":            {"00-4BF92F3577B34DA6A3CE929D0E0E4736-" + span + "-01", diag.RemoteParent{}, false},
+		"non hex flags":               {"00-" + trace + "-" + span + "-zz", diag.RemoteParent{}, false},
+		"missing flags":               {"00-" + trace + "-" + span, diag.RemoteParent{}, false},
+		"later version, bad trace id": {"01-abc-" + span + "-01", diag.RemoteParent{}, false},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -364,4 +371,74 @@ func TestCaptureSeesAPayloadRecordedTwice(t *testing.T) {
 
 	require.Len(t, rec.WireDuplicates(), 1)
 	assert.Contains(t, rec.WireDuplicates()[0], `{"id":1}`)
+}
+
+func TestFailWithNoErrorRecordsAnUnknownError(t *testing.T) {
+	ctx, rec := diagtest.New(t)
+	_, span := diag.Start(ctx, diag.OpACPRequest)
+
+	assert.NotPanics(t, func() { span.Fail(nil) })
+
+	end := rec.Find("span.end")[0]
+	assert.Equal(t, "error", end.String("status"))
+	assert.Equal(t, "unknown error", end.String("error"))
+}
+
+func TestOnlyFailedAndAbandonedSpansEndAtWarn(t *testing.T) {
+	ctx, rec := diagtest.New(t)
+	rctx, root := diag.Start(ctx, diag.OpACPRequest)
+	_, ok := diag.Start(rctx, diag.OpCrushCall)
+	ok.End()
+	_, failed := diag.Start(rctx, diag.OpCrushCall)
+	failed.Fail(errors.New("boom"))
+	_, abandoned := diag.Start(rctx, diag.OpToolCall)
+	abandoned.Abandon("turn ended")
+	root.End()
+
+	ends := rec.Find("span.end")
+	levels := make([]string, 0, len(ends))
+	for _, r := range ends {
+		levels = append(levels, r.String("status")+":"+r.String("level"))
+	}
+	assert.Equal(t, []string{"ok:INFO", "error:WARN", "abandoned:WARN", "ok:INFO"}, levels)
+	for _, r := range rec.Find("span.start") {
+		assert.Equal(t, "INFO", r.String("level"))
+	}
+}
+
+func TestAWarnLevelFileStillShowsFailures(t *testing.T) {
+	var buf lockedBuffer
+	ctx := diag.WithLogger(t.Context(), diag.NewLogger(&buf, slog.LevelWarn))
+	rctx, root := diag.Start(ctx, diag.OpACPRequest)
+	_, failed := diag.Start(rctx, diag.OpCrushCall)
+	failed.Fail(errors.New("boom"))
+	root.End()
+
+	assert.Equal(t, 1, strings.Count(buf.String(), "\n"), "only the failed span's end")
+	assert.Contains(t, buf.String(), `"status":"error"`)
+}
+
+func TestEmptyWirePayloadIsRecordedAsAnEmptyString(t *testing.T) {
+	ctx, rec := diagtest.New(t)
+	rctx, root := diag.Start(ctx, diag.OpACPRequest)
+
+	diag.Wire(rctx, diag.WireRecord{Protocol: diag.ProtocolCrushHTTP, Direction: diag.Out})
+	root.End()
+
+	w := rec.Find("wire")[0]
+	assert.Empty(t, w["payload"])
+	assert.IsType(t, "", w["payload"])
+	assert.InDelta(t, 0, w["bytes"], 0)
+}
+
+func TestAnOneRecordTracesSpanIDMatchesNoSpanStart(t *testing.T) {
+	ctx, rec := diagtest.New(t)
+	loggerOf(ctx, rec).InfoContext(ctx, "orphan")
+	_, root := diag.Start(ctx, diag.OpACPRequest)
+	root.End()
+
+	orphan := rec.Find("orphan")[0]
+	for _, s := range rec.Find("span.start") {
+		assert.NotEqual(t, orphan.String("span_id"), s.String("span_id"))
+	}
 }
