@@ -213,6 +213,7 @@ func TestRunReportsUnreachableCrushServer(t *testing.T) {
 	end := findRecord(recs, "span.end")
 	require.NotNil(t, end)
 	assert.Equal(t, "error", end["status"], "the start-up trace ends as a failure")
+	assert.Equal(t, end["trace_id"], failed["trace_id"], "the fatal error is part of the start-up trace")
 }
 
 func TestRunHelpFlagPrintsUsageAndSucceeds(t *testing.T) {
@@ -345,6 +346,8 @@ func TestRunStartUpTraceCarriesConfigurationAndVersions(t *testing.T) {
 	assert.Equal(t, srv.URL, flags["crush-url"])
 	assert.Equal(t, "/forced", flags["cwd"])
 	assert.Equal(t, "info", flags["log-level"])
+	assert.NotContains(t, flags, "help")
+	assert.NotContains(t, flags, "version")
 	assert.Equal(t, dir, flags["log-dir"])
 	assert.Equal(t, "ok", end["status"])
 	assert.Equal(t, srv.URL, end["crush.url"])

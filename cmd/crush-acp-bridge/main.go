@@ -132,9 +132,6 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 				build:    b,
 				flags:    flagAttrs(cmd),
 			}, stdin, stdout)
-			if err != nil {
-				logger.ErrorContext(ctx, "command failed", slog.Any("error", err))
-			}
 			return err
 		},
 		// A usage error is the operator's mistake, not a runtime failure, and
@@ -196,6 +193,15 @@ func serve(ctx context.Context, log *slog.Logger, opts serveOptions, stdin io.Re
 	))
 	serving := false
 	defer func() {
+		if err != nil {
+			// A failure before serving belongs to the start-up trace; a later
+			// one has no enclosing operation and is its own record.
+			failCtx := serveCtx
+			if !serving {
+				failCtx = ctx
+			}
+			log.ErrorContext(failCtx, "command failed", slog.Any("error", err))
+		}
 		if serving {
 			return
 		}
@@ -289,6 +295,9 @@ func flagAttrs(cmd *cli.Command) slog.Attr {
 	attrs := make([]any, 0, len(cmd.Flags))
 	for _, f := range cmd.Flags {
 		name := f.Names()[0]
+		if name == "help" || name == "version" {
+			continue
+		}
 		attrs = append(attrs, slog.Any(name, cmd.Value(name)))
 	}
 	return slog.Group("flags", attrs...)
