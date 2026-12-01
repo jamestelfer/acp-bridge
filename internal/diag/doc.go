@@ -125,7 +125,9 @@
 // The span tree under a turn: tool_call (tool_call_id, tool_name; ends with
 // outcome "completed" or "failed"), and under it permission (permission_id,
 // tool_name; ends with action allow, allow_session or deny) and question
-// (batch_id, questions). Each outbound ACP request they cause is an acp.out
+// (batch_id, questions; ends with outcome "answered" or "cancelled", and
+// resolved, Crush's reply saying whether this call resolved the batch; false
+// means another client got there first). Each outbound ACP request they cause is an acp.out
 // child of theirs, and the Crush calls they make are crush.http children. A
 // tool_call, permission or question still open when its turn ends, the stream
 // is lost, or its tool call finishes first, ends abandoned with the reason.

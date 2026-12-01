@@ -378,6 +378,8 @@ func TestQuestionAnsweredBeforeCrushsNotificationEndsOkNotAbandoned(t *testing.T
 	}
 	require.NotNil(t, end)
 	assert.Equal(t, "ok", end.String("status"), "it was answered; the notification came after")
+	assert.Equal(t, "answered", end.String("outcome"))
+	assert.Equal(t, true, end["resolved"], "Crush's reply: this answer resolved the batch")
 }
 
 func TestQuestionWithdrawnBeforeItWasAnsweredEndsAbandoned(t *testing.T) {
@@ -423,4 +425,57 @@ func finishEvent(t *testing.T, tr trace) []byte {
 	}
 	require.FailNow(t, "no end_turn finish in the trace")
 	return nil
+}
+
+// settleWith runs the question handler of a one-batch turn and returns the end
+// record of the question span.
+func settleWith(t *testing.T, notResolved bool, h bridge.QuestionHandler) diagtest.Record {
+	t.Helper()
+	tr := loadTrace(t, "question-batch.sse").firstTurn(t, "end_turn")
+	before, after := splitAtBatch(t, tr)
+	backend := newFakeCrush(tr.sessionID(t), before)
+	backend.onAnswer, backend.onCancelQ, backend.notResolved = after, after, notResolved
+	conn, rec := diagServe(t, backend, &editor{}, bridge.WithQuestionHandler(h))
+	sid := start(t, conn)
+
+	prompt(t, conn, sid, questionPrompt)
+
+	assert.Empty(t, settled(t, rec))
+	for _, s := range rec.Find("span.start") {
+		if s.String("op") == "question" {
+			for _, e := range rec.Find("span.end") {
+				if e.String("span_id") == s.String("span_id") {
+					return e
+				}
+			}
+		}
+	}
+	require.FailNow(t, "no question span ended")
+	return nil
+}
+
+type postHandler struct{ cancel bool }
+
+func (h postHandler) Handle(ctx context.Context, backend bridge.Backend, u translate.Update) error {
+	if h.cancel {
+		_, err := backend.CancelQuestions(ctx, u.BatchID)
+		return err
+	}
+	_, err := backend.AnswerQuestions(ctx, u.BatchID, nil)
+	return err
+}
+
+func TestQuestionSpanEndsWithWhatWasPostedAndWhatCrushSaid(t *testing.T) {
+	t.Run("cancelled", func(t *testing.T) {
+		end := settleWith(t, false, postHandler{cancel: true})
+		assert.Equal(t, "ok", end.String("status"))
+		assert.Equal(t, "cancelled", end.String("outcome"))
+		assert.Equal(t, true, end["resolved"])
+	})
+	t.Run("answered, but another client had resolved it", func(t *testing.T) {
+		end := settleWith(t, true, postHandler{})
+		assert.Equal(t, "ok", end.String("status"))
+		assert.Equal(t, "answered", end.String("outcome"))
+		assert.Equal(t, false, end["resolved"])
+	})
 }

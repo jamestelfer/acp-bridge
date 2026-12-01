@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"sync/atomic"
 
 	"github.com/coder/acp-go-sdk"
@@ -71,7 +72,7 @@ func (a *Agent) askQuestions(s *session, u *translate.Update) {
 			a.dropBatch(u.BatchID, run)
 			a.endAsk(s, key, err, "")
 		case settle.posted.Load():
-			a.endAsk(s, key, nil, "")
+			a.endAsk(s, key, nil, "", settle.end()...)
 		default:
 			a.endAsk(s, key, nil, "the batch was withdrawn before it was answered")
 		}
@@ -82,17 +83,43 @@ func (a *Agent) askQuestions(s *session, u *translate.Update) {
 // an answer or a cancel.
 type settleRecorder struct {
 	Backend
-	posted atomic.Bool
+	posted   atomic.Bool
+	mu       sync.Mutex
+	outcome  string // "answered" or "cancelled"
+	resolved bool   // Crush's reply: this call resolved the batch
 }
 
 func (r *settleRecorder) AnswerQuestions(ctx context.Context, batchID string, answers []crush.QuestionAnswer) (bool, error) {
-	r.posted.Store(true)
-	return r.Backend.AnswerQuestions(ctx, batchID, answers)
+	resolved, err := r.Backend.AnswerQuestions(ctx, batchID, answers)
+	r.note("answered", resolved, err)
+	return resolved, err
 }
 
 func (r *settleRecorder) CancelQuestions(ctx context.Context, batchID string) (bool, error) {
+	resolved, err := r.Backend.CancelQuestions(ctx, batchID)
+	r.note("cancelled", resolved, err)
+	return resolved, err
+}
+
+// note records a call that was made, and Crush's reply when it gave one.
+func (r *settleRecorder) note(outcome string, resolved bool, err error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	r.posted.Store(true)
-	return r.Backend.CancelQuestions(ctx, batchID)
+	r.outcome = outcome
+	if err == nil {
+		r.resolved = resolved
+	}
+}
+
+// end is the attributes the question span's end record carries.
+func (r *settleRecorder) end() []slog.Attr {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.outcome == "" {
+		return nil
+	}
+	return []slog.Attr{slog.String("outcome", r.outcome), slog.Bool("resolved", r.resolved)}
 }
 
 func (a *Agent) questionHandler() questionHandler {

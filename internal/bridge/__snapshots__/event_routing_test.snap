@@ -152,6 +152,8 @@
     "children": [
      {
       "batch_id": "ccacbfd4-687f-4a4b-a1fa-f1f46d38bac2",
+      "end.outcome": "answered",
+      "end.resolved": true,
       "end.status": "ok",
       "op": "question",
       "questions": 3
