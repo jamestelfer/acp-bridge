@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync/atomic"
 
 	"github.com/coder/acp-go-sdk"
 
@@ -58,19 +59,40 @@ func (a *Agent) askQuestions(s *session, u *translate.Update) {
 	ctx, run := a.beginBatch(askCtx, u)
 	// A handler may wait minutes on the editor; do not stall the event loop.
 	go func(u translate.Update, backend Backend) {
-		err := a.questionHandler().Handle(ctx, backend, u)
+		// Crush's notification that the batch is resolved cancels ctx as soon
+		// as the answer lands, which can be before Handle returns, so the
+		// outcome is what the handler did, not what ctx says afterwards.
+		settle := &settleRecorder{Backend: backend}
+		err := a.questionHandler().Handle(ctx, settle, u)
 		switch {
-		case ctx.Err() != nil:
-			a.endAsk(s, key, nil, "the batch was withdrawn")
 		case err != nil:
 			a.log.Warn("question outcome not delivered",
 				"error", err, "batch_id", u.BatchID, "session_id", u.SessionID)
 			a.dropBatch(u.BatchID, run)
 			a.endAsk(s, key, err, "")
-		default:
+		case settle.posted.Load():
 			a.endAsk(s, key, nil, "")
+		default:
+			a.endAsk(s, key, nil, "the batch was withdrawn before it was answered")
 		}
 	}(*u, a.backend(s.cwd))
+}
+
+// settleRecorder notes that a handler sent Crush its outcome for the batch,
+// an answer or a cancel.
+type settleRecorder struct {
+	Backend
+	posted atomic.Bool
+}
+
+func (r *settleRecorder) AnswerQuestions(ctx context.Context, batchID string, answers []crush.QuestionAnswer) (bool, error) {
+	r.posted.Store(true)
+	return r.Backend.AnswerQuestions(ctx, batchID, answers)
+}
+
+func (r *settleRecorder) CancelQuestions(ctx context.Context, batchID string) (bool, error) {
+	r.posted.Store(true)
+	return r.Backend.CancelQuestions(ctx, batchID)
 }
 
 func (a *Agent) questionHandler() questionHandler {
