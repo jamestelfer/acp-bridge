@@ -31,6 +31,10 @@ linters:
     - revive        # Flexible linting framework
     - depguard      # Enforce project dependency boundaries
 
+    # Logging and diagnostics invariants (docs/diagnostics-requirements.md F1)
+    - sloglint      # Structured, context-carrying slog calls
+    - forbidigo     # Output and wrapper boundaries
+
     # Additional useful checks
     - gocritic      # Comprehensive diagnostics
     - gosec         # Security issues (some noise, but valuable)
@@ -48,6 +52,40 @@ linters:
           deny:
             - pkg: encoding/json$
               desc: Use encoding/json/v2; JSON v1 is categorically forbidden.
+        no-stdlib-log:
+          list-mode: lax
+          files:
+            - $all
+          deny:
+            - pkg: log$
+              desc: Log with log/slog through the logger from internal/diag; the standard log package writes to stderr (E5, E6).
+
+    sloglint:
+      no-global: all            # use the logger the code was given, never slog.Default
+      context: all              # always the *Context methods, so the handler can stamp trace context
+      static-msg: true          # the message is a constant; variable data goes in attributes
+      args-on-sep-lines: false
+      forbidden-keys:           # the handler stamps these; a caller must not
+        - trace_id
+        - span_id
+        - parent_span_id
+        - time
+        - level
+        - msg
+
+    forbidigo:
+      analyze-types: true
+      forbid:
+        - pattern: ^os\.(Stdout|Stderr)$
+          msg: stdout carries ACP and stderr is limited to E6's cases; only cmd/crush-acp-bridge/main.go touches either. Take an io.Writer.
+        - pattern: ^(print|println)$
+          msg: write to the injected writer or log through the diag logger; stdout carries ACP.
+        - pattern: ^fmt\.(Print|Println|Printf)$
+          msg: fmt.Print* writes to stdout, which carries ACP. Write to an injected io.Writer or log through the diag logger.
+        - pattern: ^slog\.New(Text|JSON)Handler$
+          msg: diagnostic output is built in internal/diag only (diag.Open, diag.NewLogger), so every record carries trace context.
+        - pattern: AgentSideConnection.*(SessionUpdate|RequestPermission|CreateElicitation)
+          msg: send to the editor through the editorConn wrapper in internal/bridge/editor.go, which stamps the sender's trace context.
 
     staticcheck:
       checks: ["all", "-ST1000"]  # Disable package comment requirement
@@ -102,6 +140,39 @@ linters:
           - gosec
           - gocritic
           - bodyclose  # mock http.Response bodies are closed by the code under test
+
+      # Output and wrapper boundaries (F1). Each exemption waives only the rule
+      # its path owns (the text filter), so a path cannot break the others.
+      - path: ^cmd/crush-acp-bridge/main\.go$
+        linters:
+          - forbidigo
+        text: 'os\.Std(out|err)'
+        # run is where stdout, stderr and the process meet.
+      - path: ^internal/fakecrush/
+        linters:
+          - forbidigo
+        text: 'os\.Stderr'
+        # The test double Crush server reports to the test process on stderr.
+      - path: _test\.go
+        linters:
+          - forbidigo
+        text: 'os\.Std(out|err)|`(print|println)`|fmt\.Print'
+        # Tests may print (E6 exempts test code); they follow the other rules.
+      - path: ^internal/diag/
+        linters:
+          - forbidigo
+        text: 'slog\.New(Text|JSON)Handler'
+        # diag builds the one diagnostic handler.
+      - path: ^internal/bridge/editor\.go$
+        linters:
+          - forbidigo
+        text: 'editorConn wrapper'
+        # editorConn is the wrapper that sends to the editor.
+      - path: ^internal/diag/
+        linters:
+          - sloglint
+        text: "key is forbidden"
+        # diag stamps trace_id, span_id and parent_span_id itself.
 
       # Allow dynamic errors in certain contexts
       - text: "G204"  # Subprocess with variable (command injection)

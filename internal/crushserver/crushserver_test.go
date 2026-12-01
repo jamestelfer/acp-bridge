@@ -17,6 +17,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/jamestelfer/crush-acp-bridge/internal/crushserver"
+	"github.com/jamestelfer/crush-acp-bridge/internal/diag"
+	"github.com/jamestelfer/crush-acp-bridge/internal/diag/diagtest"
 	"github.com/jamestelfer/crush-acp-bridge/internal/fakecrush"
 )
 
@@ -59,6 +61,35 @@ func TestStartReturnsAHealthyServerAndStopEndsIt(t *testing.T) {
 	require.NoError(t, srv.Stop())
 	assert.Eventually(t, func() bool { return !healthy(srv.URL()) }, 3*time.Second, 20*time.Millisecond,
 		"server must be gone after Stop")
+}
+
+func TestManagedServerRecordsAfterStartAreNotPartOfTheOperationThatStartedIt(t *testing.T) {
+	ctx, rec := diagtest.NewUnchecked(t)
+	sctx, span := diag.Start(ctx, diag.OpStartup)
+	opts := fakeOptions("serve")
+	opts.Logger = diag.LoggerFrom(ctx)
+
+	srv, err := crushserver.Start(sctx, opts)
+	require.NoError(t, err)
+	span.End() // start-up is over; the server keeps running
+	require.NoError(t, srv.Stop())
+
+	var started, exited diagtest.Record
+	require.Eventually(t, func() bool {
+		started, exited = nil, nil
+		for _, r := range rec.Records() {
+			switch r.Msg() {
+			case "crush server started":
+				started = r
+			case "crush server exited":
+				exited = r
+			}
+		}
+		return exited != nil
+	}, 3*time.Second, 10*time.Millisecond)
+	assert.Equal(t, span.Context().SpanID, started.String("span_id"), "starting the server is part of start-up")
+	assert.Equal(t, true, exited["one_record_trace"], "its exit is a trace of its own")
+	assert.NotEqual(t, span.Context().TraceID, exited.String("trace_id"))
 }
 
 func TestServerIsKeptAliveBeyondCrushsDefaultIdleTimeout(t *testing.T) {
@@ -167,7 +198,7 @@ func (b *syncBuffer) String() string {
 func TestChildOutputIsLogged(t *testing.T) {
 	logs := &syncBuffer{}
 	opts := fakeOptions("serve")
-	opts.Logger = slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	opts.Logger = diag.NewLogger(logs, slog.LevelDebug)
 
 	srv, err := crushserver.Start(t.Context(), opts)
 	require.NoError(t, err)

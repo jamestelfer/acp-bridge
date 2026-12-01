@@ -538,3 +538,21 @@ func TestZeroOpIsFlaggedAsAnUnknownOp(t *testing.T) {
 	assert.Contains(t, rec.Problems(), "span with an unknown op")
 	assert.Equal(t, "unknown", rec.Find("span.end")[0].String("op"))
 }
+
+func TestWithoutSpanLeavesTheLoggerAndDropsTheSpan(t *testing.T) {
+	ctx, rec := diagtest.New(t)
+	sctx, span := diag.Start(ctx, diag.OpACPIn)
+
+	detached := diag.WithoutSpan(sctx)
+	_, inSpan := diag.SpanFrom(sctx)
+	_, afterDetach := diag.SpanFrom(detached)
+	loggerOf(ctx, rec).InfoContext(detached, "child process output")
+	span.End()
+
+	assert.True(t, inSpan)
+	assert.False(t, afterDetach, "no current span")
+	r := rec.Find("child process output")[0]
+	assert.Equal(t, true, r["one_record_trace"], "what is logged with it is a trace of its own")
+	assert.NotEqual(t, span.Context().TraceID, r.String("trace_id"))
+	assert.NotEqual(t, span.Context().SpanID, r.String("span_id"))
+}

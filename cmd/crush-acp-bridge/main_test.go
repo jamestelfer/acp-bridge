@@ -20,6 +20,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/jamestelfer/crush-acp-bridge/internal/diag"
 	"github.com/jamestelfer/crush-acp-bridge/internal/fakecrush"
 )
 
@@ -652,7 +653,7 @@ func TestManagedServerOutlivesASignalUntilEmptySessionsAreDeleted(t *testing.T) 
 	t.Setenv(fakecrush.EnvMode, "serve") // inherited by the child
 	t.Setenv("CRUSH_CACHE_DIR", t.TempDir())
 	var stderr syncBuffer
-	log := slog.New(slog.NewTextHandler(&stderr, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	log := diag.NewLogger(&stderr, slog.LevelDebug)
 	ctx, signal := context.WithCancel(t.Context())
 	stdinR, stdinW := io.Pipe()
 	t.Cleanup(func() { _ = stdinW.Close() }) // the editor stays connected until the test ends
