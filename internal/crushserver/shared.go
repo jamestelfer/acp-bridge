@@ -103,7 +103,7 @@ func EnsureShared(ctx context.Context, opts SharedOptions) error {
 	}
 	client := crush.New(SharedURL(socket))
 	if ping(ctx, client) {
-		log.Debug("shared crush server found", "socket", socket)
+		log.DebugContext(ctx, "shared crush server found", "socket", socket)
 		return nil
 	}
 
@@ -120,7 +120,7 @@ func EnsureShared(ctx context.Context, opts SharedOptions) error {
 	if err != nil {
 		return err
 	}
-	log.Info("shared crush server started", "binary", binary, "socket", socket, "pid", pid, "log", logFile)
+	log.InfoContext(ctx, "shared crush server started", "binary", binary, "socket", socket, "pid", pid, "log", logFile)
 
 	timeout := cmp.Or(opts.StartTimeout, defaultStartTimeout)
 	// The started server may exit when another bridge's server binds the

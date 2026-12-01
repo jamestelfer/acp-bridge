@@ -67,7 +67,7 @@ func (a *Agent) askQuestions(s *session, u *translate.Update) {
 		err := a.questionHandler().Handle(ctx, settle, u)
 		switch {
 		case err != nil:
-			a.log.Warn("question outcome not delivered",
+			a.log.WarnContext(ctx, "question outcome not delivered",
 				"error", err, "batch_id", u.BatchID, "session_id", u.SessionID)
 			a.dropBatch(u.BatchID, run)
 			a.endAsk(s, key, err, "", settle.end()...)
@@ -233,7 +233,7 @@ type elicitationQuestionHandler struct {
 
 func (h *elicitationQuestionHandler) Handle(ctx context.Context, backend Backend, u translate.Update) error {
 	if asksForCredentials(u.Questions) {
-		h.log.Info("question batch asks for a credential; asking in chat", "batch_id", u.BatchID, "session_id", u.SessionID)
+		h.log.InfoContext(ctx, "question batch asks for a credential; asking in chat", "batch_id", u.BatchID, "session_id", u.SessionID)
 		return h.fallback.Handle(ctx, backend, u)
 	}
 	resp, err := h.conn.CreateElicitation(ctx, acp.CreateElicitationRequest{Form: elicitationForm(u)})
@@ -242,7 +242,7 @@ func (h *elicitationQuestionHandler) Handle(ctx context.Context, backend Backend
 		// The batch is gone; the SDK has told the editor to drop the form.
 		return nil //nolint:nilerr // err is the cancellation itself
 	case err != nil:
-		h.log.Warn("elicitation failed; asking in chat", "error", err, "batch_id", u.BatchID, "session_id", u.SessionID)
+		h.log.WarnContext(ctx, "elicitation failed; asking in chat", "error", err, "batch_id", u.BatchID, "session_id", u.SessionID)
 		return h.fallback.Handle(ctx, backend, u)
 	}
 
