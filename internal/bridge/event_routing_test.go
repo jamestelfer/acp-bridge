@@ -479,3 +479,40 @@ func TestQuestionSpanEndsWithWhatWasPostedAndWhatCrushSaid(t *testing.T) {
 		assert.Equal(t, false, end["resolved"])
 	})
 }
+
+type postIgnoringError struct{}
+
+// Handle posts the answer and ignores a failed call, as the chat fallback does
+// when Crush's notification has already cancelled the batch.
+func (postIgnoringError) Handle(ctx context.Context, backend bridge.Backend, u translate.Update) error {
+	_, _ = backend.AnswerQuestions(ctx, u.BatchID, nil)
+	return nil
+}
+
+func TestQuestionAnswerWhoseReplyWasNotReadSaysSoInsteadOfClaimingAnotherClientWon(t *testing.T) {
+	tr := loadTrace(t, "question-batch.sse").firstTurn(t, "end_turn")
+	before, after := splitAtBatch(t, tr)
+	backend := newFakeCrush(tr.sessionID(t), before)
+	backend.onAnswer = after
+	backend.answerErr = context.Canceled
+	conn, rec := diagServe(t, backend, &editor{}, bridge.WithQuestionHandler(postIgnoringError{}))
+	sid := start(t, conn)
+
+	prompt(t, conn, sid, questionPrompt)
+
+	assert.Empty(t, settled(t, rec))
+	var end diagtest.Record
+	for _, s := range rec.Find("span.start") {
+		if s.String("op") == "question" {
+			for _, e := range rec.Find("span.end") {
+				if e.String("span_id") == s.String("span_id") {
+					end = e
+				}
+			}
+		}
+	}
+	require.NotNil(t, end)
+	assert.Equal(t, "answered", end.String("outcome"))
+	assert.Equal(t, "lost", end.String("reply"))
+	assert.NotContains(t, end, "resolved", "nothing is claimed about a reply that was not read")
+}
