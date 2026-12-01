@@ -252,21 +252,25 @@ func finishExternal(span *diag.Span, open openSpans, endedBy string, abandon boo
 
 // startTool starts the span of a tool call under the session's turn.
 func (a *Agent) startTool(s *session, u *translate.Update) {
+	a.startToolSpan(s, u.ToolCallID, u.ToolName)
+}
+
+func (a *Agent) startToolSpan(s *session, toolCallID, toolName string) {
 	s.trace.mu.Lock()
-	if _, ok := s.trace.tools[u.ToolCallID]; ok {
+	if _, ok := s.trace.tools[toolCallID]; ok {
 		s.trace.mu.Unlock()
 		return
 	}
 	s.trace.mu.Unlock()
 	parent, _ := a.ctxFor(s, "", "")
 	ctx, span := diag.Start(parent, diag.OpToolCall, diag.Attrs(
-		slog.String("tool_call_id", u.ToolCallID), slog.String("tool_name", u.ToolName)))
+		slog.String("tool_call_id", toolCallID), slog.String("tool_name", toolName)))
 	s.trace.mu.Lock()
 	defer s.trace.mu.Unlock()
 	if s.trace.tools == nil {
 		s.trace.tools = map[string]openSpan{}
 	}
-	s.trace.tools[u.ToolCallID] = openSpan{ctx: ctx, span: span}
+	s.trace.tools[toolCallID] = openSpan{ctx: ctx, span: span}
 }
 
 // endTool ends a tool call's span with its outcome.

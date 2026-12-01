@@ -2,6 +2,7 @@
 package bridge
 
 import (
+	"cmp"
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
@@ -199,6 +200,11 @@ type session struct {
 	// dropped. Other clients' user messages are forwarded.
 	sentMu sync.Mutex
 	sent   string
+
+	// announced holds the ACP tool call IDs this bridge has sent a tool_call
+	// notification for in this session, keyed by the ID as sent to the editor.
+	announcedMu sync.Mutex
+	announced   map[acp.ToolCallId]bool
 }
 
 // turnEnd is how a turn finished: a stop reason from Crush, or an error when
@@ -253,6 +259,29 @@ func (s *session) setSent(text string) {
 	s.sentMu.Lock()
 	defer s.sentMu.Unlock()
 	s.sent = text
+}
+
+// announce records id as announced in s and reports whether this was the first
+// announcement.
+func (s *session) announce(id acp.ToolCallId) bool {
+	s.announcedMu.Lock()
+	defer s.announcedMu.Unlock()
+	if s.announced[id] {
+		return false
+	}
+	if s.announced == nil {
+		s.announced = map[acp.ToolCallId]bool{}
+	}
+	s.announced[id] = true
+	return true
+}
+
+// resetAnnounced forgets previously announced tool calls before a session/load
+// replay re-announces stored history.
+func (s *session) resetAnnounced() {
+	s.announcedMu.Lock()
+	defer s.announcedMu.Unlock()
+	clear(s.announced)
 }
 
 var _ acp.Agent = (*Agent)(nil)
@@ -923,14 +952,10 @@ func (a *Agent) forward(u *translate.Update) {
 	case translate.ThoughtChunk:
 		a.send(turn, sid, acp.UpdateAgentThoughtText(u.Text))
 	case translate.ToolCallStarted:
-		a.startTool(s, u)
-		tool, _ := a.ctxFor(s, "", u.ToolCallID)
-		a.send(tool, sid, acp.StartToolCall(
-			acp.ToolCallId(u.ToolCallID), u.ToolName,
-			acp.WithStartKind(toolKind(u.ToolName)),
-			acp.WithStartStatus(acp.ToolCallStatusInProgress),
-		))
+		a.startToolCall(s, sid, u)
 	case translate.ToolCallInput:
+		id := acp.ToolCallId(u.ToolCallID)
+		a.ensureToolCall(s, sid, id, u.ToolName, acp.ToolCallStatusInProgress)
 		title, locs := describeTool(u.ToolName, u.RawInput)
 		opts := []acp.ToolCallUpdateOpt{
 			acp.WithUpdateTitle(title),
@@ -941,9 +966,11 @@ func (a *Agent) forward(u *translate.Update) {
 			opts = append(opts, acp.WithUpdateContent(d))
 		}
 		tool, _ := a.ctxFor(s, "", u.ToolCallID)
-		a.send(tool, sid, acp.UpdateToolCall(acp.ToolCallId(u.ToolCallID), opts...))
+		a.send(tool, sid, acp.UpdateToolCall(id, opts...))
 	case translate.ToolCallFinished:
 		a.cancelBatches(func(_ string, b batchRun) bool { return b.toolCallID == u.ToolCallID })
+		id := acp.ToolCallId(u.ToolCallID)
+		a.ensureToolCall(s, sid, id, u.ToolName, acp.ToolCallStatusInProgress)
 		status := acp.ToolCallStatusCompleted
 		content := []acp.ToolCallContent{acp.ToolContent(acp.TextBlock(u.Output))}
 		if u.IsError {
@@ -955,7 +982,7 @@ func (a *Agent) forward(u *translate.Update) {
 		}
 		tool, _ := a.ctxFor(s, "", u.ToolCallID)
 		a.send(tool, sid, acp.UpdateToolCall(
-			acp.ToolCallId(u.ToolCallID),
+			id,
 			acp.WithUpdateStatus(status),
 			acp.WithUpdateContent(content),
 		))
@@ -980,18 +1007,60 @@ func turnEndOf(u *translate.Update) turnEnd {
 	return turnEnd{reason: acp.StopReason(u.StopReason)}
 }
 
+// startToolCall announces a tool call when Crush's start event arrives first,
+// or updates it to in_progress if an early question or permission already
+// announced the same ID.
+func (a *Agent) startToolCall(s *session, sid acp.SessionId, u *translate.Update) {
+	id := acp.ToolCallId(u.ToolCallID)
+	name := cmp.Or(u.ToolName, "tool")
+	a.startTool(s, u)
+	tool, _ := a.ctxFor(s, "", u.ToolCallID)
+	if s.announce(id) {
+		a.send(tool, sid, acp.StartToolCall(
+			id, name,
+			acp.WithStartKind(toolKind(name)),
+			acp.WithStartStatus(acp.ToolCallStatusInProgress),
+		))
+		return
+	}
+	a.send(tool, sid, acp.UpdateToolCall(
+		id,
+		acp.WithUpdateKind(toolKind(name)),
+		acp.WithUpdateStatus(acp.ToolCallStatusInProgress),
+	))
+}
+
+// ensureToolCall announces id to the editor with a tool_call notification when
+// s has not announced it yet, opening its diagnostic span first.
+func (a *Agent) ensureToolCall(s *session, sid acp.SessionId, id acp.ToolCallId, toolName string, status acp.ToolCallStatus) {
+	if id == "" || !s.announce(id) {
+		return
+	}
+	name := cmp.Or(toolName, "tool")
+	a.startToolSpan(s, string(id), name)
+	tool, _ := a.ctxFor(s, "", string(id))
+	a.send(tool, sid, acp.StartToolCall(
+		id, name,
+		acp.WithStartKind(toolKind(name)),
+		acp.WithStartStatus(status),
+	))
+}
+
 // requestPermission starts asking the editor about a Crush permission
 // request, unless it already is.
 func (a *Agent) requestPermission(s *session, u *translate.Update) {
 	if !a.startAsking(u.PermissionID) {
 		return // re-delivered after a resubscribe while the editor answers it
 	}
+	sid := acp.SessionId(u.SessionID)
+	id := acp.ToolCallId(u.ToolCallID)
+	a.ensureToolCall(s, sid, id, u.ToolName, acp.ToolCallStatusPending)
 	diffs := permissionDiffs(u.ToolName, s.cwd, u.RawParams)
 	if diffs != nil {
 		// Paseo shows the tool call as it already holds it, not the copy in
 		// the request, so the diff goes to the tool call first.
 		tool, _ := a.ctxFor(s, "", u.ToolCallID)
-		a.send(tool, acp.SessionId(u.SessionID), acp.UpdateToolCall(acp.ToolCallId(u.ToolCallID), acp.WithUpdateContent(diffs)))
+		a.send(tool, sid, acp.UpdateToolCall(id, acp.WithUpdateContent(diffs)))
 	}
 	ctx, settling := a.startAsk(s, diag.OpPermission, askKey(u.PermissionID, u.ToolCallID), u.ToolCallID,
 		slog.String("permission_id", u.PermissionID), slog.String("tool_name", u.ToolName))

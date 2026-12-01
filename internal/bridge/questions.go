@@ -1,6 +1,7 @@
 package bridge
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"log/slog"
@@ -45,11 +46,14 @@ func (a *Agent) askQuestions(s *session, u *translate.Update) {
 	if !a.startAsking(u.BatchID) {
 		return // re-delivered after a resubscribe while the handler works on it
 	}
+	sid := acp.SessionId(u.SessionID)
+	id := acp.ToolCallId(u.ToolCallID)
+	a.ensureToolCall(s, sid, id, cmp.Or(u.ToolName, "question"), acp.ToolCallStatusPending)
 	// Paseo shows a request from the tool call it already holds, so the
 	// questions go to the tool call first.
 	tool, _ := a.ctxFor(s, "", u.ToolCallID)
-	a.send(tool, acp.SessionId(u.SessionID), acp.UpdateToolCall(
-		acp.ToolCallId(u.ToolCallID),
+	a.send(tool, sid, acp.UpdateToolCall(
+		id,
 		acp.WithUpdateTitle(batchTitle(u.Questions)),
 		acp.WithUpdateContent([]acp.ToolCallContent{acp.ToolContent(acp.TextBlock(batchText(u.Questions)))}),
 	))

@@ -47,6 +47,9 @@ func (a *Agent) replay(ctx context.Context, cwd, sid string, messages []jsontext
 	w.trMu.Lock()
 	defer w.trMu.Unlock()
 
+	if s := a.session(sid); s != nil {
+		s.resetAnnounced()
+	}
 	// A fresh translator emits everything, even messages this bridge has
 	// already shown in another load or a live run.
 	full := translate.New()
