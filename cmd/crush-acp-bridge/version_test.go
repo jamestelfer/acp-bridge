@@ -89,3 +89,43 @@ func TestFallbackBuildWithoutAModuleVersionIsUnreleased(t *testing.T) {
 	assert.Equal(t, buildinfo.Info{Version: "(devel)"}, fallbackBuild(&debug.BuildInfo{}, true))
 	assert.Equal(t, buildinfo.Info{Version: "(devel)"}, fallbackBuild(nil, false))
 }
+
+func TestSkillURLPointsAtTheRefOfTheBuild(t *testing.T) {
+	const base = "https://github.com/jamestelfer/crush-acp-bridge/blob/"
+	const path = "/.agents/skills/diagnose-crush-acp-bridge/SKILL.md"
+	tests := map[string]struct {
+		build buildinfo.Info
+		want  string
+	}{
+		"release":    {buildinfo.Info{Version: "0.4.2", Release: true}, base + "v0.4.2" + path},
+		"unreleased": {buildinfo.Info{Version: "0.5.0+dev.3a54b2e"}, base + "main" + path},
+		"go build":   {buildinfo.Info{Version: "(devel)"}, base + "main" + path},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			assert.Equal(t, tc.want, skillURL(tc.build))
+		})
+	}
+}
+
+func TestHelpLinksTheSkillAtTheBuildsRef(t *testing.T) {
+	t.Run("unreleased", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+
+		code := run([]string{"crush-acp-bridge", "--help"}, strings.NewReader(""), &stdout, &stderr)
+
+		require.Equal(t, exitOK, code)
+		assert.Contains(t, stdout.String(), "/blob/main/.agents/skills/diagnose-crush-acp-bridge/SKILL.md")
+	})
+	t.Run("release", func(t *testing.T) {
+		oldVersion, oldRelease := version, release
+		version, release = "1.2.3", "true"
+		t.Cleanup(func() { version, release = oldVersion, oldRelease })
+		var stdout, stderr bytes.Buffer
+
+		code := run([]string{"crush-acp-bridge", "--help"}, strings.NewReader(""), &stdout, &stderr)
+
+		require.Equal(t, exitOK, code)
+		assert.Contains(t, stdout.String(), "/blob/v1.2.3/.agents/skills/diagnose-crush-acp-bridge/SKILL.md")
+	})
+}
