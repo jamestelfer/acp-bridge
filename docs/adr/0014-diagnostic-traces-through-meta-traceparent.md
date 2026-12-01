@@ -1,6 +1,6 @@
 # 14. Record diagnostics as traces, carried through `_meta.traceparent`
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Date**: 2026-12-01
 
 ## Context

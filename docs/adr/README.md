@@ -17,7 +17,7 @@ Each record states one decision, its context and its consequences. Records are n
 | [0011](0011-questions-as-permission-requests.md) | Ask Crush's questions as permission requests | Superseded by [0013](0013-questions-via-elicitation-or-chat-fallback.md) |
 | [0012](0012-no-editor-fs-terminal-delegation.md) | Do not delegate file system or terminal access to the editor | Accepted |
 | [0013](0013-questions-via-elicitation-or-chat-fallback.md) | Ask Crush's questions via form elicitation, with a chat fallback | Accepted |
-| [0014](0014-diagnostic-traces-through-meta-traceparent.md) | Record diagnostics as traces, carried through `_meta.traceparent` | Proposed |
+| [0014](0014-diagnostic-traces-through-meta-traceparent.md) | Record diagnostics as traces, carried through `_meta.traceparent` | Accepted |
 
 Template:
 
