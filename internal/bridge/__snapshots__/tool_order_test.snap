@@ -1,0 +1,358 @@
+
+[TestPermissionBeforeToolCallStartAnnouncesFirst/bash_without_diff - 1]
+[
+ {
+  "content": {
+   "text": "**Executing Shell Command**\n\nI've initiated the process to execute the `echo hello > out.txt` command. The operation is underway.\n\n",
+   "type": "text"
+  },
+  "sessionUpdate": "agent_thought_chunk"
+ },
+ {
+  "kind": "execute",
+  "sessionUpdate": "tool_call",
+  "status": "pending",
+  "title": "bash",
+  "toolCallId": "call_878649355015837418"
+ },
+ {
+  "kind": "execute",
+  "sessionUpdate": "tool_call_update",
+  "status": "in_progress",
+  "toolCallId": "call_878649355015837418"
+ },
+ {
+  "rawInput": {
+   "command": "echo hello > out.txt",
+   "description": "Write hello to out.txt"
+  },
+  "sessionUpdate": "tool_call_update",
+  "title": "Write hello to out.txt",
+  "toolCallId": "call_878649355015837418"
+ },
+ {
+  "content": [
+   {
+    "content": {
+     "text": "no output",
+     "type": "text"
+    },
+    "type": "content"
+   }
+  ],
+  "sessionUpdate": "tool_call_update",
+  "status": "completed",
+  "toolCallId": "call_878649355015837418"
+ },
+ {
+  "content": {
+   "text": "done",
+   "type": "text"
+  },
+  "sessionUpdate": "agent_message_chunk"
+ }
+]
+---
+
+[TestPermissionBeforeToolCallStartAnnouncesFirst/edit_with_diff - 1]
+[
+ {
+  "content": {
+   "text": "Use the edit tool to change the line 'beta' to 'BETA' in greek.txt. Then use the multiedit tool, in one call, to change 'gamma' to 'GAMMA' and 'delta' to 'DELTA' in the same file. Then say done.",
+   "type": "text"
+  },
+  "sessionUpdate": "user_message_chunk"
+ },
+ {
+  "kind": "read",
+  "sessionUpdate": "tool_call",
+  "status": "in_progress",
+  "title": "view",
+  "toolCallId": "call_10862877482962058607"
+ },
+ {
+  "locations": [
+   {
+    "path": "/tmp/crushlive/diffproj/greek.txt"
+   }
+  ],
+  "rawInput": {
+   "file_path": "/tmp/crushlive/diffproj/greek.txt"
+  },
+  "sessionUpdate": "tool_call_update",
+  "title": "View /tmp/crushlive/diffproj/greek.txt",
+  "toolCallId": "call_10862877482962058607"
+ },
+ {
+  "content": [
+   {
+    "content": {
+     "text": "<file>\n     1|alpha\n     2|beta\n     3|gamma\n     4|delta\n     5|\n</file>\n",
+     "type": "text"
+    },
+    "type": "content"
+   }
+  ],
+  "sessionUpdate": "tool_call_update",
+  "status": "completed",
+  "toolCallId": "call_10862877482962058607"
+ },
+ {
+  "kind": "edit",
+  "sessionUpdate": "tool_call",
+  "status": "pending",
+  "title": "edit",
+  "toolCallId": "call_16713861530277631741"
+ },
+ {
+  "content": [
+   {
+    "newText": "alpha\nBETA\ngamma\ndelta\n",
+    "oldText": "alpha\nbeta\ngamma\ndelta\n",
+    "path": "/tmp/crushlive/diffproj/greek.txt",
+    "type": "diff"
+   }
+  ],
+  "sessionUpdate": "tool_call_update",
+  "toolCallId": "call_16713861530277631741"
+ },
+ {
+  "kind": "edit",
+  "sessionUpdate": "tool_call_update",
+  "status": "in_progress",
+  "toolCallId": "call_16713861530277631741"
+ },
+ {
+  "content": [
+   {
+    "newText": "alpha\nBETA\ngamma",
+    "oldText": "alpha\nbeta\ngamma",
+    "path": "/tmp/crushlive/diffproj/greek.txt",
+    "type": "diff"
+   }
+  ],
+  "locations": [
+   {
+    "path": "/tmp/crushlive/diffproj/greek.txt"
+   }
+  ],
+  "rawInput": {
+   "file_path": "/tmp/crushlive/diffproj/greek.txt",
+   "new_string": "alpha\nBETA\ngamma",
+   "old_string": "alpha\nbeta\ngamma"
+  },
+  "sessionUpdate": "tool_call_update",
+  "title": "Edit /tmp/crushlive/diffproj/greek.txt",
+  "toolCallId": "call_16713861530277631741"
+ },
+ {
+  "content": [
+   {
+    "newText": "alpha\nBETA\ngamma\ndelta\n",
+    "oldText": "alpha\nbeta\ngamma\ndelta\n",
+    "path": "/tmp/crushlive/diffproj/greek.txt",
+    "type": "diff"
+   }
+  ],
+  "sessionUpdate": "tool_call_update",
+  "status": "completed",
+  "toolCallId": "call_16713861530277631741"
+ },
+ {
+  "content": {
+   "text": "**Applying Capitalization Changes**\n\nI've executed a multiedit operation to convert 'gamma' to 'GAMMA' and 'delta' to 'DELTA' within the specified file. I'm now verifying that the surrounding context accurately reflects these capitalization updates. The current file state shows 'gamma' in the relevant section.\n\n",
+   "type": "text"
+  },
+  "sessionUpdate": "agent_thought_chunk"
+ },
+ {
+  "kind": "edit",
+  "sessionUpdate": "tool_call",
+  "status": "in_progress",
+  "title": "multiedit",
+  "toolCallId": "call_5185534490520432532"
+ },
+ {
+  "content": [
+   {
+    "newText": "BETA\nGAMMA\ndelta",
+    "oldText": "BETA\ngamma\ndelta",
+    "path": "/tmp/crushlive/diffproj/greek.txt",
+    "type": "diff"
+   },
+   {
+    "newText": "BETA\nGAMMA\nDELTA",
+    "oldText": "BETA\nGAMMA\ndelta",
+    "path": "/tmp/crushlive/diffproj/greek.txt",
+    "type": "diff"
+   }
+  ],
+  "locations": [
+   {
+    "path": "/tmp/crushlive/diffproj/greek.txt"
+   }
+  ],
+  "rawInput": {
+   "edits": [
+    {
+     "new_string": "BETA\nGAMMA\ndelta",
+     "old_string": "BETA\ngamma\ndelta"
+    },
+    {
+     "new_string": "BETA\nGAMMA\nDELTA",
+     "old_string": "BETA\nGAMMA\ndelta"
+    }
+   ],
+   "file_path": "/tmp/crushlive/diffproj/greek.txt"
+  },
+  "sessionUpdate": "tool_call_update",
+  "title": "Multiedit /tmp/crushlive/diffproj/greek.txt",
+  "toolCallId": "call_5185534490520432532"
+ },
+ {
+  "content": [
+   {
+    "newText": "alpha\nBETA\nGAMMA\nDELTA\n",
+    "oldText": "alpha\nBETA\ngamma\ndelta\n",
+    "path": "/tmp/crushlive/diffproj/greek.txt",
+    "type": "diff"
+   }
+  ],
+  "sessionUpdate": "tool_call_update",
+  "toolCallId": "call_5185534490520432532"
+ },
+ {
+  "content": [
+   {
+    "newText": "alpha\nBETA\nGAMMA\nDELTA\n",
+    "oldText": "alpha\nBETA\ngamma\ndelta\n",
+    "path": "/tmp/crushlive/diffproj/greek.txt",
+    "type": "diff"
+   }
+  ],
+  "sessionUpdate": "tool_call_update",
+  "status": "completed",
+  "toolCallId": "call_5185534490520432532"
+ },
+ {
+  "content": {
+   "text": "Done.",
+   "type": "text"
+  },
+  "sessionUpdate": "agent_message_chunk"
+ }
+]
+---
+
+[TestQuestionBatchBeforeToolCallStartAnnouncesFirst - 1]
+[
+ {
+  "content": {
+   "text": "**Answering User Request**\n\nI am focusing on fulfilling your specific request to utilize the `question` tool. My current processing involves formulating the precise set of three questions, starting with a single-choice option for language, as you've outlined.\n\n",
+   "type": "text"
+  },
+  "sessionUpdate": "agent_thought_chunk"
+ },
+ {
+  "content": {
+   "text": "**Developing Greeting Logic**\n\nI'm refining the structure for the `question` tool call. My focus is on assembling the `questions` array, specifically defining the parameters for the `single_choice` language selection and the `yes_no` punctuation query. I'm also considering the prompt for the free-text name input.\n\n",
+   "type": "text"
+  },
+  "sessionUpdate": "agent_thought_chunk"
+ },
+ {
+  "kind": "other",
+  "sessionUpdate": "tool_call",
+  "status": "pending",
+  "title": "question",
+  "toolCallId": "call_5373993239042528834"
+ },
+ {
+  "content": [
+   {
+    "content": {
+     "text": "**Should the greeting be in English or French?**\n\nSelect the language you want to use for the greeting.\n\n- English\n- French\n\n**Should we end it with an exclamation mark?**\n\nAdds an enthusiastic exclamation mark at the end of the greeting.\n\n**Whose name should be greeted?**\n\nProvide the name of the person to be greeted.",
+     "type": "text"
+    },
+    "type": "content"
+   }
+  ],
+  "sessionUpdate": "tool_call_update",
+  "title": "3 questions",
+  "toolCallId": "call_5373993239042528834"
+ },
+ {
+  "kind": "other",
+  "sessionUpdate": "tool_call_update",
+  "status": "in_progress",
+  "toolCallId": "call_5373993239042528834"
+ },
+ {
+  "rawInput": {
+   "confirm_description": "We'll generate the appropriate greeting based on these preferences.",
+   "confirm_title": "Ready to greet?",
+   "questions": [
+    {
+     "choices": [
+      {
+       "id": "en",
+       "label": "English"
+      },
+      {
+       "id": "fr",
+       "label": "French"
+      }
+     ],
+     "description": "Select the language you want to use for the greeting.",
+     "label": "Language",
+     "question": "Should the greeting be in English or French?",
+     "type": "single_choice"
+    },
+    {
+     "description": "Adds an enthusiastic exclamation mark at the end of the greeting.",
+     "label": "Exclamation",
+     "question": "Should we end it with an exclamation mark?",
+     "type": "yes_no"
+    },
+    {
+     "description": "Provide the name of the person to be greeted.",
+     "label": "Name",
+     "question": "Whose name should be greeted?",
+     "type": "free_text"
+    }
+   ]
+  },
+  "sessionUpdate": "tool_call_update",
+  "title": "Question",
+  "toolCallId": "call_5373993239042528834"
+ },
+ {
+  "content": [
+   {
+    "content": {
+     "text": "Q1: Should the greeting be in English or French?\nUser selected: [\"en\"]\n\nQ2: Should we end it with an exclamation mark?\nUser answered: yes\n\nQ3: Whose name should be greeted?\nUser provided: Recorded answer",
+     "type": "text"
+    },
+    "type": "content"
+   }
+  ],
+  "sessionUpdate": "tool_call_update",
+  "status": "completed",
+  "toolCallId": "call_5373993239042528834"
+ },
+ {
+  "content": {
+   "text": "You selected English for the greeting, opted to include an exclamation mark,",
+   "type": "text"
+  },
+  "sessionUpdate": "agent_message_chunk"
+ },
+ {
+  "content": {
+   "text": " and specified \"Recorded answer\" as the name to greet.",
+   "type": "text"
+  },
+  "sessionUpdate": "agent_message_chunk"
+ }
+]
+---
