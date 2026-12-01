@@ -530,3 +530,98 @@ func TestWithdrawnOutboundRequestRecordsTheCancelOnItsSpan(t *testing.T) {
 	assert.Equal(t, "abandoned", end.String("status"), "the editor never answered")
 	span.End()
 }
+
+// rawEditorLines runs the agent connection through the taps into a pipe the
+// test reads directly, so it sees the bytes the editor would receive.
+func rawEditorLines(t *testing.T) (*diagtest.Capture, *acp.AgentSideConnection, context.Context, <-chan string) {
+	t.Helper()
+	ctx, rec := diagtest.NewUnchecked(t)
+	tap := bridge.NewACPTap(ctx)
+	toAgentR, toAgentW := io.Pipe()
+	toEditorR, toEditorW := io.Pipe()
+	conn := acp.NewAgentSideConnection(&bridge.Agent{}, tap.Writer(toEditorW), tap.Reader(toAgentR))
+	lines := make(chan string, 16)
+	go func() {
+		sc := bufio.NewScanner(toEditorR)
+		sc.Buffer(make([]byte, 0, 1<<20), 16<<20)
+		for sc.Scan() {
+			lines <- sc.Text()
+		}
+		close(lines)
+	}()
+	t.Cleanup(func() { _ = toAgentW.Close(); _ = toEditorW.Close() })
+	return rec, conn, ctx, lines
+}
+
+func TestRequestsToTheEditorReachItWithoutTheStampOnTheWire(t *testing.T) {
+	_, conn, ctx, lines := rawEditorLines(t)
+	sctx, span := diag.Start(ctx, diag.OpACPIn)
+	defer span.End()
+	rctx, cancel := context.WithCancel(sctx)
+	defer cancel()
+
+	go func() {
+		_, _ = bridge.Editor(conn).RequestPermission(rctx, acp.RequestPermissionRequest{
+			SessionId: "s1", ToolCall: acp.ToolCallUpdate{ToolCallId: "c1"},
+			Options: []acp.PermissionOption{{OptionId: "a", Name: "A", Kind: acp.PermissionOptionKindAllowOnce}},
+		})
+	}()
+	elicitErr := make(chan error, 1)
+	go func() {
+		name := "q0"
+		session := &acp.ElicitationSessionScope{SessionId: "s1"}
+		_, err := bridge.Editor(conn).CreateElicitation(rctx, acp.CreateElicitationRequest{Form: &acp.CreateElicitationForm{
+			Mode: "form", Message: "m", Session: session,
+			RequestedSchema: acp.ElicitationSchema{Type: "object", Properties: map[string]acp.ElicitationPropertySchema{
+				"q0": {String: &acp.ElicitationPropertySchemaString{Type: "string", Title: &name}},
+			}},
+		}})
+		elicitErr <- err
+	}()
+
+	seen := map[string]string{}
+	for len(seen) < 2 {
+		select {
+		case line := <-lines:
+			var m struct {
+				Method string `json:"method"`
+			}
+			require.NoError(t, json.Unmarshal([]byte(line), &m))
+			seen[m.Method] = line
+		case <-time.After(3 * time.Second):
+			var err error
+			select {
+			case err = <-elicitErr:
+			default:
+			}
+			require.FailNow(t, "the editor did not receive both requests", "got %v; elicitation error: %v", seen, err)
+		}
+	}
+	for method, line := range seen {
+		assert.NotContains(t, line, "traceparent", method)
+		assert.NotContains(t, line, "_meta", method+": the emptied _meta is removed")
+	}
+	assert.Contains(t, seen, "session/request_permission")
+	assert.Contains(t, seen, "elicitation/create")
+}
+
+func TestStampThatCannotBeStrippedIsLeftAloneAndWarnedAbout(t *testing.T) {
+	ctx, rec := diagtest.NewUnchecked(t)
+	tap := bridge.NewACPTap(ctx)
+	var out strings.Builder
+	line := `{"jsonrpc":"2.0","method":"session/update","params":{"_meta":{"traceparent":5},"sessionId":"s"}}` + "\n"
+
+	_, err := io.WriteString(tap.Writer(&out), line)
+	require.NoError(t, err)
+
+	assert.Equal(t, line, out.String(), "a line that cannot be stripped is sent as it is")
+	var warn diagtest.Record
+	for _, r := range rec.Records() {
+		if r.Msg() == "outbound traceparent not stripped" {
+			warn = r
+		}
+	}
+	require.NotNil(t, warn, "the failure is visible, not silent")
+	assert.Equal(t, "WARN", warn.String("level"))
+	assert.Equal(t, "session/update", warn.String("rpc.method"))
+}
