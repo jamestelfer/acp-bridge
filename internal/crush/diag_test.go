@@ -5,6 +5,7 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -307,4 +308,109 @@ func (b *lockedBuffer) String() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return strings.Clone(b.buf.String())
+}
+
+// truncated answers with status and a body shorter than its Content-Length,
+// then drops the connection.
+func truncated(status int) http.HandlerFunc {
+	return func(w http.ResponseWriter, _ *http.Request) {
+		conn, buf, err := w.(http.Hijacker).Hijack()
+		if err != nil {
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		_, _ = buf.WriteString("HTTP/1.1 " + strconv.Itoa(status) + " X\r\nContent-Length: 100\r\nContent-Type: application/json\r\n\r\n{\"x\":1,2}")
+		_ = buf.Flush()
+	}
+}
+
+func TestStatusDecidesTheErrorEvenWhenTheBodyIsCutShort(t *testing.T) {
+	tests := map[string]struct {
+		status int
+		want   error
+	}{
+		"conflict":  {http.StatusConflict, crush.ErrBusy},
+		"not found": {http.StatusNotFound, crush.ErrNotFound},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			ctx, rec := diagtest.New(t)
+			rctx, root := diag.Start(ctx, diag.OpACPRequest)
+			srv := newFakeServer(t, map[string]http.HandlerFunc{"POST /v1/workspaces": truncated(tc.status)})
+
+			_, err := crush.New(srv.URL).OpenWorkspace(rctx, "/work/proj")
+			root.End()
+
+			require.ErrorIs(t, err, tc.want)
+			in := wireOf(rec, "crush_http", "in")
+			require.Len(t, in, 1, "what was read is recorded")
+			assert.InDelta(t, tc.status, in[0]["http.status"], 0)
+		})
+	}
+}
+
+func TestTruncatedSuccessBodyNamesTheCall(t *testing.T) {
+	srv := newFakeServer(t, map[string]http.HandlerFunc{"POST /v1/workspaces": truncated(http.StatusOK)})
+
+	_, err := crush.New(srv.URL).OpenWorkspace(t.Context(), "/work/proj")
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "POST /workspaces")
+}
+
+func TestEventStreamEndsWithItsReason(t *testing.T) {
+	t.Run("server closed it", func(t *testing.T) {
+		ctx, rec := diagtest.New(t)
+		rctx, root := diag.Start(ctx, diag.OpSubscribe)
+		ws, _ := openFakeWithContext(t, rctx, map[string]http.HandlerFunc{
+			"GET /v1/workspaces/ws-1/events": func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = w.Write([]byte("data: {}\n\n"))
+			},
+		})
+		events, err := ws.Events(rctx)
+		require.NoError(t, err)
+		for range events { //nolint:revive // drain until the server closes it
+		}
+		root.End()
+
+		assert.Equal(t, "eof", streamEnd(t, rec))
+	})
+	t.Run("bridge stopped it", func(t *testing.T) {
+		ctx, rec := diagtest.New(t)
+		cctx, cancel := context.WithCancel(ctx)
+		rctx, root := diag.Start(cctx, diag.OpSubscribe)
+		ws, _ := openFakeWithContext(t, rctx, map[string]http.HandlerFunc{
+			"GET /v1/workspaces/ws-1/events": func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				w.(http.Flusher).Flush()
+				<-r.Context().Done()
+			},
+		})
+		events, err := ws.Events(rctx)
+		require.NoError(t, err)
+
+		cancel()
+		for range events { //nolint:revive // drain until the stream stops
+		}
+		root.End()
+
+		assert.Equal(t, "cancelled", streamEnd(t, rec))
+	})
+}
+
+// streamEnd waits for the crush.stream span to end and returns its stream_end.
+func streamEnd(t *testing.T, rec *diagtest.Capture) string {
+	t.Helper()
+	var reason string
+	require.Eventually(t, func() bool {
+		for _, e := range rec.Find("span.end") {
+			if e.String("op") == "crush.stream" {
+				reason = e.String("stream_end")
+				return true
+			}
+		}
+		return false
+	}, 2*time.Second, 5*time.Millisecond)
+	return reason
 }

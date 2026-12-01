@@ -172,11 +172,9 @@ func (c *Client) do(ctx context.Context, method, path string, in, out any) (err 
 		Protocol: diag.ProtocolCrushHTTP, Direction: diag.In, Payload: data,
 		Attrs: append(httpAttrs(method, path, resp.Header), status...),
 	})
-	if readErr != nil {
-		return readErr
-	}
 	resp.Body = io.NopCloser(bytes.NewReader(data))
 
+	// The status decides the error even when the body was cut short.
 	switch resp.StatusCode {
 	case http.StatusConflict:
 		return fmt.Errorf("%s %s: %w", method, path, ErrBusy)
@@ -185,6 +183,9 @@ func (c *Client) do(ctx context.Context, method, path string, in, out any) (err 
 	}
 	if resp.StatusCode/100 != 2 {
 		return responseError(method, path, resp)
+	}
+	if readErr != nil {
+		return fmt.Errorf("%s %s: %w", method, path, readErr)
 	}
 	if out == nil {
 		return nil
@@ -384,7 +385,13 @@ func streamEvents(ctx context.Context, span *diag.Span, status slog.Attr, body i
 		span.Fail(err, status)
 		return
 	}
-	span.End(status)
+	// A stream that ends while the bridge still wants it was closed by the
+	// server; one that ends because the bridge stopped is not a fault.
+	reason := "eof"
+	if ctx.Err() != nil {
+		reason = "cancelled"
+	}
+	span.End(status, slog.String("stream_end", reason))
 }
 
 // pump forwards the data field of each SSE event to out, then closes both body

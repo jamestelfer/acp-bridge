@@ -107,7 +107,10 @@
 //	                    and http.path, ends with http.status when a response came
 //	crush.stream        child: one open event stream, under the operation that
 //	                    opened it (crush.subscribe or crush.reconnect, so the
-//	                    stream's life and its events are in that trace)
+//	                    stream's life and its events are in that trace). It ends
+//	                    with stream_end "eof" when the server closed the stream
+//	                    while the bridge still wanted it, or "cancelled" when
+//	                    the bridge stopped it; a read error fails the span.
 //
 // A SpanContext held on a struct is restored with ContextWith onto a context
 // that already carries the logger (WithLogger); a context without one records
