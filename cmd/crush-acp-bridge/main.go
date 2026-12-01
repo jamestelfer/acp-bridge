@@ -114,7 +114,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			if cmd.IsSet("crush-socket") && !cmd.Bool("shared") {
 				return cli.Exit("--crush-socket and CRUSH_ACP_CRUSH_SOCKET apply only to --shared", exitUsage)
 			}
-			logger, closeLog, err := diag.Open(cmd.String("log-dir"), cmd.String("log-level"))
+			logger, closeLog, err := openDiagnostics(cmd.String("log-dir"), cmd.String("log-level"))
 			if err != nil {
 				fmt.Fprintf(stderr, "crush-acp-bridge: diagnostics disabled: %v\n", err) //nolint:errcheck // nothing useful to do if stderr is gone
 			}
@@ -301,6 +301,16 @@ func flagAttrs(cmd *cli.Command) slog.Attr {
 		attrs = append(attrs, slog.Any(name, cmd.Value(name)))
 	}
 	return slog.Group("flags", attrs...)
+}
+
+// openDiagnostics opens the diagnostic file, naming the real problem when
+// there is no directory to put it in.
+func openDiagnostics(dir, level string) (*slog.Logger, io.Closer, error) {
+	if _, on, err := diag.ParseLevel(level); err == nil && on && dir == "" {
+		logger, closer, _ := diag.Open("", diag.LevelOff)
+		return logger, closer, errors.New("no user cache directory; set --log-dir")
+	}
+	return diag.Open(dir, level)
 }
 
 // defaultLogDir is where the diagnostic file goes unless --log-dir says

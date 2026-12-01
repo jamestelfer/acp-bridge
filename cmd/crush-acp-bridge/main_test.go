@@ -403,6 +403,20 @@ func TestRunWithAnUnwritableDirectoryWarnsOnceAndKeepsRunning(t *testing.T) {
 	assert.Contains(t, stderr, "diagnostics disabled")
 }
 
+func TestRunWithNoUserCacheDirectoryTellsTheUserToSetLogDir(t *testing.T) {
+	for _, env := range []string{"HOME", "XDG_CACHE_HOME", "LocalAppData"} {
+		t.Setenv(env, "")
+	}
+	t.Setenv("CRUSH_ACP_LOG_LEVEL", "info")
+	srv := newFakeCrush(t)
+
+	code, stderr := runEditor(t, srv, "/editor/project")
+
+	require.Equal(t, exitOK, code)
+	assert.Equal(t, "crush-acp-bridge: diagnostics disabled: no user cache directory; set --log-dir\n", stderr)
+	assert.Equal(t, []string{"/editor/project"}, srv.openedDirs(), "the bridge still ran")
+}
+
 func TestRunLogLevelFiltersRecords(t *testing.T) {
 	srv := newFakeCrush(t)
 	dir := t.TempDir()
