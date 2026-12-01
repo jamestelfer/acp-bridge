@@ -13,8 +13,14 @@ import (
 // start a trace.
 type Op struct{ name string }
 
-// String is the op field recorded on a span's start and end.
-func (o Op) String() string { return o.name }
+// String is the op field recorded on a span's start and end. The zero Op,
+// which no call site should pass, is "unknown".
+func (o Op) String() string {
+	if o.name == "" {
+		return "unknown"
+	}
+	return o.name
+}
 
 // The operation kinds. The roots, which each start a trace, come first.
 var (
@@ -25,12 +31,12 @@ var (
 	OpReconnect   = Op{"crush.reconnect"}
 	OpCleanup     = Op{"cleanup"}
 
-	OpToolCall       = Op{"tool_call"}
-	OpPermission     = Op{"permission"}
-	OpElicitation    = Op{"elicitation"}
-	OpQuestion       = Op{"question"}
-	OpCrushCall      = Op{"crush.call"}
-	OpCrushEventLoop = Op{"crush.event_stream"}
+	OpToolCall         = Op{"tool_call"}
+	OpPermission       = Op{"permission"}
+	OpElicitation      = Op{"elicitation"}
+	OpQuestion         = Op{"question"}
+	OpCrushCall        = Op{"crush.call"}
+	OpCrushEventStream = Op{"crush.event_stream"}
 )
 
 // roots is the policy table: the operations that start a trace. Everything
@@ -147,6 +153,9 @@ func Start(ctx context.Context, op Op, opts ...StartOption) (context.Context, *S
 	default:
 		sc.TraceID = newTraceID()
 		attrs = append(attrs, slog.Bool("unparented", true))
+	}
+	if op == (Op{}) {
+		attrs = append(attrs, slog.Bool("unknown_op", true))
 	}
 	if len(cfg.links) > 0 {
 		attrs = append(attrs, linksAttr(cfg.links))

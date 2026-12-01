@@ -39,6 +39,7 @@ func (c *Capture) Write(p []byte) (int, error) {
 // the test ends it fails if the records show:
 //   - a record without trace context;
 //   - a span that was started without a parent where one was required;
+//   - a span started with the zero Op;
 //   - a span that was started and never ended.
 //
 // A record logged with no span, which becomes a one-record trace, is allowed.
@@ -105,6 +106,9 @@ func (c *Capture) Problems() []string {
 		case "span.start":
 			if r["unparented"] == true {
 				problems = append(problems, "unparented span: "+r.String("op"))
+			}
+			if r["unknown_op"] == true {
+				problems = append(problems, "span with an unknown op")
 			}
 			open[span] = r.String("op")
 		case "span.end":

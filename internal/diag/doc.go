@@ -29,6 +29,8 @@
 //	                that span is not in the file
 //	unparented      true when an operation that should have a parent had none;
 //	                it is a defect, and tests fail on it
+//	unknown_op      true when the span was started with the zero Op, recorded
+//	                as op "unknown"; it is a defect, and tests fail on it
 //	links           [{"trace_id","span_id"}] spans in other traces this work serves
 //
 // "span.end" closes a span. It carries op, duration_ms, status and any
@@ -74,7 +76,8 @@
 //	acp.request         root: one inbound ACP request; a prompt turn is the
 //	                    session/prompt request
 //	crush.foreign_turn  root: a turn Crush runs for another client
-//	crush.subscribe     root: an event-stream subscription
+//	crush.subscribe     root: an event-stream subscription, the trace in which
+//	                    it is set up and its first stream opened
 //	crush.reconnect     root: a reconnect
 //	cleanup             root: clean-up
 //	tool_call           child: a tool call within a turn
@@ -82,7 +85,13 @@
 //	elicitation         child: an elicitation exchange
 //	question            child: a question batch
 //	crush.call          child: one call to Crush
-//	crush.event_stream  child: an event stream under the operation that opened it
+//	crush.event_stream  child: one open event stream, under the operation that
+//	                    opened it (crush.subscribe or crush.reconnect, so the
+//	                    stream's life and its events are in that trace)
+//
+// A SpanContext held on a struct is restored with ContextWith onto a context
+// that already carries the logger (WithLogger); a context without one records
+// nothing.
 //
 // Hold the span of the current turn, and of a directory's event stream, on a
 // long-lived struct; never a span for a whole session. The ACP session ID goes

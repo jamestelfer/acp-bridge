@@ -75,7 +75,7 @@ func NewLogger(w io.Writer, level slog.Level) *slog.Logger {
 			return a
 		},
 	})
-	return slog.New(handler{inner: inner})
+	return slog.New(handler{root: inner})
 }
 
 type nopCloser struct{}
