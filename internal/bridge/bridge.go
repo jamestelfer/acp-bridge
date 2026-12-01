@@ -82,6 +82,7 @@ func Serve(ctx context.Context, open Opener, in io.Reader, out io.Writer, opts .
 		serveCtx:   ctx,
 		log:        slog.New(slog.DiscardHandler),
 		build:      buildinfo.Info{Version: "(devel)"},
+		replyWait:  replyWait,
 	}
 	for _, opt := range opts {
 		opt(a)
@@ -99,11 +100,12 @@ func Serve(ctx context.Context, open Opener, in io.Reader, out io.Writer, opts .
 	// Library and bridge goroutines may still log after Serve returns: the
 	// library logs the disconnect after Done closes, and event loops log as
 	// they stop. The log destination must tolerate concurrent writes.
+	disconnected := false
 	select {
 	case <-conn.Done():
+		disconnected = true
 	case <-ctx.Done():
 	}
-	a.tap.shutdown("connection closed")
 	a.abandonAllTurns("the bridge is stopping")
 	// ctx may already be cancelled by a signal; clean-up still gets a bounded
 	// chance to reach Crush.
@@ -112,11 +114,33 @@ func Serve(ctx context.Context, open Opener, in io.Reader, out io.Writer, opts .
 	cleanup, span := diag.Start(cleanup, diag.OpCleanup)
 	a.deleteEmpty(cleanup)
 	span.End()
+	if disconnected {
+		a.awaitReplies(ctx)
+	}
+	a.tap.shutdown("connection closed")
 	return ctx.Err()
 }
 
-// cleanupWait bounds how long Serve spends deleting empty sessions.
-const cleanupWait = 5 * time.Second
+// awaitReplies gives the handlers of requests already read a bounded chance to
+// write their responses. The SDK closes Done as soon as stdin ends, while those
+// handlers still run; an editor that sends its requests and closes stdin, as a
+// pipe does, still reads stdout and expects an answer to each. The SDK has
+// cancelled the handlers' contexts, so they finish promptly.
+func (a *Agent) awaitReplies(ctx context.Context) {
+	wait, cancel := context.WithTimeout(context.WithoutCancel(ctx), a.replyWait)
+	defer cancel()
+	if n := a.tap.awaitReplies(wait); n > 0 {
+		a.log.WarnContext(ctx, "requests left unanswered at disconnect", "count", n, "waited", a.replyWait)
+	}
+}
+
+const (
+	// cleanupWait bounds how long Serve spends deleting empty sessions.
+	cleanupWait = 5 * time.Second
+	// replyWait bounds how long Serve waits, after the editor closes stdin,
+	// for the requests it already sent to be answered.
+	replyWait = 5 * time.Second
+)
 
 // gatedReader holds every Read until open closes.
 type gatedReader struct {
@@ -139,6 +163,8 @@ type Agent struct {
 	serveCtx context.Context
 	log      *slog.Logger
 	build    buildinfo.Info // reported in Initialize
+	// replyWait bounds how long Serve waits for answers after a disconnect.
+	replyWait time.Duration
 
 	mu         sync.Mutex
 	workspaces map[string]*workspace        // by directory
@@ -427,15 +453,22 @@ func (a *Agent) Prompt(ctx context.Context, req acp.PromptRequest) (acp.PromptRe
 		}
 		return acp.PromptResponse{StopReason: end.reason}, nil
 	case <-ctx.Done():
-		// The SDK cancels the prompt context on session/cancel. ACP expects a
-		// normal response with the cancelled stop reason, sent after the
-		// updates Crush still has in flight.
-		select {
-		case <-s.turn:
-		case <-time.After(cancelGrace):
-			a.log.WarnContext(ctx, "crush did not confirm the cancelled turn")
-		}
+		a.awaitCancelledTurn(ctx, s)
 		return acp.PromptResponse{StopReason: acp.StopReasonCancelled}, nil
+	}
+}
+
+// awaitCancelledTurn waits, after the SDK cancelled a prompt's context, for
+// Crush to end the turn. The SDK cancels it on session/cancel: ACP expects a
+// normal response with the cancelled stop reason, sent after the updates Crush
+// still has in flight. It also cancels it when the editor disconnects; the
+// bridge then asks Crush for nothing, so there is no cancelled turn to wait for.
+func (a *Agent) awaitCancelledTurn(ctx context.Context, s *session) {
+	select {
+	case <-s.turn:
+	case <-a.editor.conn.Done():
+	case <-time.After(cancelGrace):
+		a.log.WarnContext(ctx, "crush did not confirm the cancelled turn")
 	}
 }
 

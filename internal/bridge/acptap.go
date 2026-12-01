@@ -31,6 +31,12 @@ type acpTap struct {
 	in     map[string]*acpCall // inbound requests awaiting a response, by JSON-RPC id
 	out    map[string]*acpCall // outbound requests awaiting a response, by JSON-RPC id
 	bySpan map[string]*acpCall // inbound calls by span ID, so a handler can add to one
+	// writing counts the responses to inbound requests that have left in but
+	// are still being written to the editor.
+	writing int
+	// replied is closed, and replaced, each time a response to an inbound
+	// request has been written.
+	replied chan struct{}
 }
 
 // acpCall is one open request, or a notification awaiting its handler.
@@ -48,6 +54,25 @@ func newACPTap(ctx context.Context, linkFor func(method, sessionID string) []dia
 	return &acpTap{
 		ctx: ctx, linkFor: linkFor,
 		in: map[string]*acpCall{}, out: map[string]*acpCall{}, bySpan: map[string]*acpCall{},
+		replied: make(chan struct{}),
+	}
+}
+
+// awaitReplies waits until every inbound request has had its response written,
+// or ctx ends. It returns the number of requests still unanswered.
+func (t *acpTap) awaitReplies(ctx context.Context) int {
+	for {
+		t.mu.Lock()
+		pending, replied := len(t.in)+t.writing, t.replied
+		t.mu.Unlock()
+		if pending == 0 {
+			return 0
+		}
+		select {
+		case <-replied:
+		case <-ctx.Done():
+			return pending
+		}
 	}
 }
 
@@ -182,16 +207,17 @@ func (t *acpTap) inboundCancel(body []byte) {
 }
 
 // outbound handles one line the SDK wrote and returns the line to send the
-// editor, with the bridge's stamp removed.
-func (t *acpTap) outbound(line []byte) []byte {
+// editor, with the bridge's stamp removed. answers reports that the line is the
+// response to an inbound request in flight: the caller calls written once it
+// has been written.
+func (t *acpTap) outbound(line []byte) (out []byte, answers bool) {
 	var m rpcMessage
 	if err := json.Unmarshal(trimLine(line), &m, decodeOptions); err != nil || (m.Method == "" && len(m.ID) == 0) {
 		t.wire(t.ctx, diag.Out, trimLine(line), "malformed outbound line")
-		return line
+		return line, false
 	}
 	if m.isResponse() {
-		t.outboundResponse(m, trimLine(line))
-		return line
+		return line, t.outboundResponse(m, trimLine(line))
 	}
 
 	stripped, traceparent := stripTraceparent(line)
@@ -202,7 +228,7 @@ func (t *acpTap) outbound(line []byte) []byte {
 	}
 	if m.Method == "$/cancel_request" {
 		t.outboundCancel(body)
-		return stripped
+		return stripped, false
 	}
 	ctx := t.ctx
 	unattributed := "outbound message carries no trace context"
@@ -218,23 +244,37 @@ func (t *acpTap) outbound(line []byte) []byte {
 		t.out[idKey(m.ID)] = &acpCall{ctx: octx, span: span}
 		t.mu.Unlock()
 	}
-	return stripped
+	return stripped, false
 }
 
-func (t *acpTap) outboundResponse(m rpcMessage, body []byte) {
+// written records that a response outbound reported as answering a request
+// has been written to the editor, or failed to be.
+func (t *acpTap) written() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.writing--
+	close(t.replied)
+	t.replied = make(chan struct{})
+}
+
+// outboundResponse records a response the bridge sends and reports whether it
+// answers an inbound request in flight.
+func (t *acpTap) outboundResponse(m rpcMessage, body []byte) bool {
 	t.mu.Lock()
 	call := t.in[idKey(m.ID)]
 	delete(t.in, idKey(m.ID))
 	if call != nil {
 		delete(t.bySpan, call.span.Context().SpanID)
+		t.writing++
 	}
 	t.mu.Unlock()
 	if call == nil {
 		t.wire(t.ctx, diag.Out, body, "response to a request that is not in flight")
-		return
+		return false
 	}
 	t.wire(call.ctx, diag.Out, body, "")
 	finish(call, m)
+	return true
 }
 
 // outboundCancel records the SDK's $/cancel_request on the request it withdraws.
@@ -368,7 +408,12 @@ func (w *tapWriter) Write(p []byte) (int, error) {
 		}
 		line := bytes.Clone(w.buf[:i+1])
 		w.buf = w.buf[i+1:]
-		if _, err := w.w.Write(w.t.outbound(line)); err != nil {
+		out, answers := w.t.outbound(line)
+		_, err := w.w.Write(out)
+		if answers {
+			w.t.written()
+		}
+		if err != nil {
 			return 0, fmt.Errorf("write to editor: %w", err)
 		}
 	}

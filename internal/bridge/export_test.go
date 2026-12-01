@@ -3,6 +3,7 @@ package bridge
 import (
 	"context"
 	"io"
+	"time"
 
 	"github.com/coder/acp-go-sdk"
 
@@ -21,6 +22,11 @@ type ChatFallbackQuestionHandler = chatFallbackQuestionHandler
 // WithQuestionHandler replaces the question strategy.
 func WithQuestionHandler(h QuestionHandler) Option {
 	return func(a *Agent) { a.questions = h }
+}
+
+// WithReplyWait bounds how long Serve waits for answers after a disconnect.
+func WithReplyWait(d time.Duration) Option {
+	return func(a *Agent) { a.replyWait = d }
 }
 
 // ACPTap is the ACP line tap, exported for tests.
