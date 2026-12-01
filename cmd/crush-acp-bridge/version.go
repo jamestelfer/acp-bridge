@@ -29,6 +29,19 @@ func build() buildinfo.Info {
 	return fallbackBuild(debug.ReadBuildInfo())
 }
 
+// skillPath is where the diagnosis skill lives in the repository.
+const skillPath = ".agents/skills/diagnose-crush-acp-bridge/SKILL.md"
+
+// skillURL links to the diagnosis skill as it was at this build: a release at
+// its own tag, anything else on main, where the skill for unreleased code is.
+func skillURL(b buildinfo.Info) string {
+	ref := "main"
+	if b.Release {
+		ref = "v" + b.Version
+	}
+	return "https://github.com/jamestelfer/crush-acp-bridge/blob/" + ref + "/" + skillPath
+}
+
 // versionText is the `--version` output: the version, then the commit and
 // build date when they were injected. It is never empty, because urfave/cli
 // only wires the built-in --version flag when Command.Version is set.
