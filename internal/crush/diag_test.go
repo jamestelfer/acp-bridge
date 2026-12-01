@@ -414,3 +414,24 @@ func streamEnd(t *testing.T, rec *diagtest.Capture) string {
 	}, 2*time.Second, 5*time.Millisecond)
 	return reason
 }
+
+func TestCallThatWantsNoResultSucceedsWhenTheBodyIsCutShort(t *testing.T) {
+	ctx, rec := diagtest.New(t)
+	rctx, root := diag.Start(ctx, diag.OpACPRequest)
+	ws, _ := openFakeWithContext(t, rctx, map[string]http.HandlerFunc{
+		"POST /v1/workspaces/ws-1/current-session": truncated(http.StatusOK),
+	})
+
+	err := ws.SetCurrentSession(rctx, "sess-1")
+	root.End()
+
+	require.NoError(t, err, "the call never needed the body, as before")
+	var call diagtest.Record
+	for _, e := range httpSpans(rec, "span.end") {
+		if e.String("read_error") != "" {
+			call = e
+		}
+	}
+	require.NotNil(t, call, "the span shows what happened")
+	assert.Equal(t, "ok", call.String("status"))
+}
