@@ -130,8 +130,8 @@ func TestLevelFiltersWhatTheFileHolds(t *testing.T) {
 	logger, closer, err := open(dir, "warn", fixedNow)
 	require.NoError(t, err)
 
-	logger.Info("dropped")
-	logger.Warn("kept")
+	logger.InfoContext(t.Context(), "dropped")
+	logger.WarnContext(t.Context(), "kept")
 	require.NoError(t, closer.Close())
 
 	data, err := os.ReadFile(filepath.Join(dir, fileName(fixedNow(), os.Getpid())))

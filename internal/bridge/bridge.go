@@ -309,7 +309,7 @@ func (a *Agent) NewSession(ctx context.Context, req acp.NewSessionRequest) (acp.
 		dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupWait)
 		defer cancel()
 		if derr := backend.DeleteSession(dctx, id); derr != nil {
-			a.log.Warn("empty session not deleted", "session_id", id, "cwd", req.Cwd, "error", derr)
+			a.log.WarnContext(ctx, "empty session not deleted", "session_id", id, "cwd", req.Cwd, "error", derr)
 		}
 		return acp.NewSessionResponse{}, err
 	}
@@ -321,7 +321,7 @@ func (a *Agent) NewSession(ctx context.Context, req acp.NewSessionRequest) (acp.
 		// Clean-up waits for this call, then deletes the session.
 		return acp.NewSessionResponse{}, errClosing
 	}
-	a.log.Info("session created", "session_id", id, "cwd", req.Cwd)
+	a.log.InfoContext(ctx, "session created", "session_id", id, "cwd", req.Cwd)
 	a.tap.addEndAttrs(ctx, slog.String("session_id", id))
 	return acp.NewSessionResponse{
 		SessionId:     acp.SessionId(id),
@@ -349,7 +349,7 @@ func (a *Agent) Prompt(ctx context.Context, req acp.PromptRequest) (acp.PromptRe
 	ctx = a.adopt(ctx, req.Meta)
 	p, err := crushPrompt(req.Prompt)
 	if err != nil {
-		return acp.PromptResponse{}, a.refuseContent(req.SessionId, err)
+		return acp.PromptResponse{}, a.refuseContent(ctx, req.SessionId, err)
 	}
 	// Nothing reaches Crush until startPrompt, so a prompt that fails before
 	// it leaves an empty session eligible for clean-up.
@@ -361,7 +361,7 @@ func (a *Agent) Prompt(ctx context.Context, req acp.PromptRequest) (acp.PromptRe
 		return acp.PromptResponse{}, err
 	}
 	if err := a.checkVision(ctx, a.backend(s.cwd), p); err != nil {
-		return acp.PromptResponse{}, a.refuseContent(req.SessionId, err)
+		return acp.PromptResponse{}, a.refuseContent(ctx, req.SessionId, err)
 	}
 	if s, err = a.startPrompt(req.SessionId); err != nil {
 		return acp.PromptResponse{}, err
@@ -379,27 +379,27 @@ func (a *Agent) Prompt(ctx context.Context, req acp.PromptRequest) (acp.PromptRe
 	default:
 	}
 	began := time.Now()
-	a.log.Info("prompt started", "session_id", string(req.SessionId))
+	a.log.InfoContext(ctx, "prompt started", "session_id", string(req.SessionId))
 	backend := a.backend(s.cwd)
 	if cause := backend.Prompt(ctx, string(req.SessionId), p); cause != nil {
 		err := cause
 		if errors.Is(cause, crush.ErrNoProvider) {
 			err = a.noProviderError(ctx, backend)
 		}
-		a.log.Error("prompt rejected by crush", "session_id", string(req.SessionId), "error", err, "cause", cause)
+		a.log.ErrorContext(ctx, "prompt rejected by crush", "session_id", string(req.SessionId), "error", err, "cause", cause)
 		return acp.PromptResponse{}, err
 	}
 
 	select {
 	case end := <-s.turn:
 		if end.err != nil {
-			a.log.Error("prompt failed", "session_id", string(req.SessionId), "error", end.err, "duration", time.Since(began))
+			a.log.ErrorContext(ctx, "prompt failed", "session_id", string(req.SessionId), "error", end.err, "duration", time.Since(began))
 			if reqErr, ok := errors.AsType[*acp.RequestError](end.err); ok {
 				return acp.PromptResponse{}, reqErr
 			}
 			return acp.PromptResponse{}, internalError(end.err.Error())
 		}
-		a.log.Info("prompt finished",
+		a.log.InfoContext(ctx, "prompt finished",
 			"session_id", string(req.SessionId), "stop_reason", string(end.reason), "duration", time.Since(began))
 		return acp.PromptResponse{StopReason: end.reason}, nil
 	case <-ctx.Done():
@@ -409,9 +409,9 @@ func (a *Agent) Prompt(ctx context.Context, req acp.PromptRequest) (acp.PromptRe
 		select {
 		case <-s.turn:
 		case <-time.After(cancelGrace):
-			a.log.Warn("crush did not confirm the cancelled turn", "session_id", string(req.SessionId))
+			a.log.WarnContext(ctx, "crush did not confirm the cancelled turn", "session_id", string(req.SessionId))
 		}
-		a.log.Info("prompt finished",
+		a.log.InfoContext(ctx, "prompt finished",
 			"session_id", string(req.SessionId), "stop_reason", string(acp.StopReasonCancelled), "duration", time.Since(began))
 		return acp.PromptResponse{StopReason: acp.StopReasonCancelled}, nil
 	}
@@ -430,7 +430,7 @@ func (a *Agent) Cancel(ctx context.Context, n acp.CancelNotification) error {
 	if err != nil {
 		return err
 	}
-	a.log.Info("cancel requested", "session_id", string(n.SessionId))
+	a.log.InfoContext(ctx, "cancel requested", "session_id", string(n.SessionId))
 	a.cancelBatches(func(_ string, b batchRun) bool { return b.sessionID == string(n.SessionId) })
 	return a.backend(s.cwd).Cancel(ctx, string(n.SessionId))
 }
@@ -518,7 +518,7 @@ func (a *Agent) openWorkspace(ctx context.Context, cwd string, w *workspace) {
 	}
 	w.be = b
 	w.stream.Store(&stream)
-	a.log.Info("workspace opened", "cwd", cwd, "crush.version", crushVersionOf(b))
+	a.log.InfoContext(ctx, "workspace opened", "cwd", cwd, "crush.version", crushVersionOf(b))
 	go a.follow(events, cwd, w)
 }
 
@@ -605,13 +605,13 @@ func (a *Agent) follow(events <-chan []byte, cwd string, w *workspace) {
 			w.trMu.Lock()
 			keys, keysErr := translate.KeysOf(data)
 			updates, err := w.tr.Feed(data)
-			if err != nil {
-				a.log.Warn("crush event not translated", "error", err)
-			}
 			// Recorded once, on the span it belongs to, before any update from
 			// it is forwarded. Translation comes first only so an event that
 			// starts another client's turn is recorded inside that turn.
 			ctx, unattributed, attrs := a.routeEvent(w, keys, keysErr, updates)
+			if err != nil {
+				a.log.WarnContext(ctx, "crush event not translated", "error", err)
+			}
 			diag.Wire(ctx, diag.WireRecord{
 				Protocol: diag.ProtocolCrushSSE, Direction: diag.In, Payload: data, Unattributed: unattributed, Attrs: attrs,
 			})
@@ -625,10 +625,10 @@ func (a *Agent) follow(events <-chan []byte, cwd string, w *workspace) {
 			a.endExternalTurn(s, "stream ended", true)
 		}
 		if a.serveCtx.Err() != nil {
-			a.log.Debug("crush event stream ended at shutdown", "cwd", cwd)
+			a.log.DebugContext(a.streamCtx(w), "crush event stream ended at shutdown", "cwd", cwd)
 			return
 		}
-		a.log.Warn("crush event stream closed", "cwd", cwd)
+		a.log.WarnContext(a.streamCtx(w), "crush event stream closed", "cwd", cwd)
 
 		// Prompts sent from here on wait until the stream is back, whether by
 		// resubscribing or by reconnecting, rather than reach a server that
@@ -688,13 +688,13 @@ func (a *Agent) resubscribe(cwd string, w *workspace) <-chan []byte {
 	ctx, cancel := context.WithTimeout(sctx, resubscribeWait)
 	defer cancel()
 	if err := b.Ping(ctx); err != nil {
-		a.log.Warn("crush unreachable after the event stream closed", "cwd", cwd, "error", err)
+		a.log.WarnContext(sctx, "crush unreachable after the event stream closed", "cwd", cwd, "error", err)
 		span.Fail(err)
 		return nil
 	}
 	events, err := b.Events(sctx)
 	if err != nil {
-		a.log.Warn("crush event stream not resumed", "cwd", cwd, "error", err)
+		a.log.WarnContext(sctx, "crush event stream not resumed", "cwd", cwd, "error", err)
 		span.Fail(err)
 		return nil
 	}
@@ -703,7 +703,7 @@ func (a *Agent) resubscribe(cwd string, w *workspace) <-chan []byte {
 	a.linkTurnsToStream(cwd, stream)
 	a.reportSessions(ctx, b, cwd)
 	a.catchUp(ctx, b, cwd, w)
-	a.log.Info("crush event stream resumed", "cwd", cwd)
+	a.log.InfoContext(sctx, "crush event stream resumed", "cwd", cwd)
 	span.End()
 	return events
 }
@@ -728,7 +728,7 @@ func (a *Agent) catchUp(ctx context.Context, b Backend, cwd string, w *workspace
 		}
 		messages, err := b.Messages(ctx, id)
 		if err != nil {
-			a.log.Warn("turn not caught up after the event stream closed", "session_id", id, "error", err)
+			a.log.WarnContext(ctx, "turn not caught up after the event stream closed", "session_id", id, "error", err)
 			continue
 		}
 		turn := currentTurn(messages)
@@ -741,7 +741,7 @@ func (a *Agent) catchUp(ctx context.Context, b Backend, cwd string, w *workspace
 		for _, raw := range turn {
 			updates, err := w.tr.FeedMessage(raw)
 			if err != nil {
-				a.log.Warn("stored message not translated", "session_id", id, "error", err)
+				a.log.WarnContext(ctx, "stored message not translated", "session_id", id, "error", err)
 				continue
 			}
 			for i := range updates {
@@ -867,7 +867,7 @@ func (a *Agent) reconnect(cwd string, w *workspace) <-chan []byte {
 
 		b, events, stream, err := a.connect(rctx, cwd, false)
 		if err != nil {
-			a.log.Warn("crush reconnect failed", "cwd", cwd, "attempt", attempt, "error", err)
+			a.log.WarnContext(rctx, "crush reconnect failed", "cwd", cwd, "attempt", attempt, "error", err)
 			continue
 		}
 
@@ -880,7 +880,7 @@ func (a *Agent) reconnect(cwd string, w *workspace) <-chan []byte {
 		}
 		a.mu.Unlock()
 		a.reportSessions(rctx, b, cwd)
-		a.log.Info("crush reconnected", "cwd", cwd, "attempt", attempt)
+		a.log.InfoContext(rctx, "crush reconnected", "cwd", cwd, "attempt", attempt)
 		span.End(slog.Int("attempts", attempt))
 		return events
 	}
@@ -892,7 +892,7 @@ func (a *Agent) reconnect(cwd string, w *workspace) <-chan []byte {
 func (a *Agent) reportSessions(ctx context.Context, b Backend, cwd string) {
 	for id := range a.sessionsIn(cwd) {
 		if err := b.SetCurrentSession(ctx, id); err != nil {
-			a.log.Warn("session not reported after reconnect", "session_id", id, "error", err)
+			a.log.WarnContext(ctx, "session not reported after reconnect", "session_id", id, "error", err)
 		}
 	}
 }
@@ -902,7 +902,7 @@ func (a *Agent) reportSessions(ctx context.Context, b Backend, cwd string) {
 // does not stop the event loop: later updates may still get through.
 func (a *Agent) send(ctx context.Context, sid acp.SessionId, update acp.SessionUpdate) {
 	if err := a.editor.SessionUpdate(ctx, acp.SessionNotification{SessionId: sid, Update: update}); err != nil {
-		a.log.Warn("session update not delivered", "session_id", string(sid), "error", err)
+		a.log.WarnContext(ctx, "session update not delivered", "session_id", string(sid), "error", err)
 	}
 }
 
@@ -1068,14 +1068,14 @@ func (a *Agent) askPermission(ctx context.Context, settling *atomic.Bool, s *ses
 		}
 	}
 	if err != nil {
-		a.log.Warn("permission request failed", "error", err, "tool", u.ToolName, "session_id", u.SessionID)
+		a.log.WarnContext(ctx, "permission request failed", "error", err, "tool", u.ToolName, "session_id", u.SessionID)
 	}
-	a.log.Info("permission decided",
+	a.log.InfoContext(ctx, "permission decided",
 		"action", string(action), "tool", u.ToolName, "session_id", u.SessionID)
 	settling.Store(true) // from here this goroutine ends the permission span
 	grantErr := backend.Grant(ctx, u.RawPermission, action)
 	if grantErr != nil {
-		a.log.Warn("permission grant failed",
+		a.log.WarnContext(ctx, "permission grant failed",
 			"error", grantErr, "action", string(action), "tool", u.ToolName, "session_id", u.SessionID)
 	}
 	a.doneAsking(u.PermissionID)

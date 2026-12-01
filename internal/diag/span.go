@@ -85,6 +85,13 @@ func loggerFrom(ctx context.Context) *slog.Logger {
 
 var discard = slog.New(slog.DiscardHandler)
 
+// WithoutSpan returns ctx without a current span, so what is logged with it is
+// a trace of one record. It is for work that outlives the operation that began
+// it, such as a child process's output.
+func WithoutSpan(ctx context.Context) context.Context {
+	return context.WithValue(ctx, spanKey, nil)
+}
+
 // LoggerFrom returns the logger WithLogger put in ctx, or one that discards.
 func LoggerFrom(ctx context.Context) *slog.Logger { return loggerFrom(ctx) }
 

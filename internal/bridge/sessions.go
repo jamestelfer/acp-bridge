@@ -31,8 +31,8 @@ func (a *Agent) LoadSession(ctx context.Context, req acp.LoadSessionRequest) (ac
 		return acp.LoadSessionResponse{}, err
 	}
 
-	a.replay(req.Cwd, sid, messages)
-	a.log.Info("session loaded", "session_id", sid, "cwd", req.Cwd, "messages", len(messages))
+	a.replay(ctx, req.Cwd, sid, messages)
+	a.log.InfoContext(ctx, "session loaded", "session_id", sid, "cwd", req.Cwd, "messages", len(messages))
 	return acp.LoadSessionResponse{ConfigOptions: reopened.config, Modes: reopened.modes}, nil
 }
 
@@ -40,7 +40,7 @@ func (a *Agent) LoadSession(ctx context.Context, req acp.LoadSessionRequest) (ac
 // directory's live translator also records them, so when a turn still in
 // progress sends a later snapshot of a replayed message, the editor receives
 // only the new part. The live stream waits while the replay runs.
-func (a *Agent) replay(cwd, sid string, messages []jsontext.Value) {
+func (a *Agent) replay(ctx context.Context, cwd, sid string, messages []jsontext.Value) {
 	a.mu.Lock()
 	w := a.workspaces[cwd]
 	a.mu.Unlock()
@@ -53,7 +53,7 @@ func (a *Agent) replay(cwd, sid string, messages []jsontext.Value) {
 	for _, raw := range messages {
 		updates, err := full.FeedMessage(raw)
 		if err != nil {
-			a.log.Warn("stored message not translated", "session_id", sid, "error", err)
+			a.log.WarnContext(ctx, "stored message not translated", "session_id", sid, "error", err)
 			continue
 		}
 		_, _ = w.tr.FeedMessage(raw) // the editor has this content now
@@ -70,7 +70,7 @@ func (a *Agent) ResumeSession(ctx context.Context, req acp.ResumeSessionRequest)
 	if err != nil {
 		return acp.ResumeSessionResponse{}, err
 	}
-	a.log.Info("session resumed", "session_id", string(req.SessionId), "cwd", req.Cwd)
+	a.log.InfoContext(ctx, "session resumed", "session_id", string(req.SessionId), "cwd", req.Cwd)
 	return acp.ResumeSessionResponse{ConfigOptions: reopened.config, Modes: reopened.modes}, nil
 }
 

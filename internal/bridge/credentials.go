@@ -128,7 +128,7 @@ func unusableProvider(models crush.Models) (provider string, unusable bool) {
 func (a *Agent) noProviderError(ctx context.Context, backend Backend) error {
 	models, err := backend.Models(ctx)
 	if err != nil {
-		a.log.Warn("crush models not listed", "error", err)
+		a.log.WarnContext(ctx, "crush models not listed", "error", err)
 	}
 	provider, unusable := unusableProvider(models)
 	switch {
@@ -178,18 +178,18 @@ func aboutCredentials(s string) bool {
 
 // warnUnusableModel logs, at session/new, a directory whose current model
 // Crush cannot run, before a prompt fails on it.
-func (a *Agent) warnUnusableModel(sessionID string, models crush.Models) {
+func (a *Agent) warnUnusableModel(ctx context.Context, sessionID string, models crush.Models) {
 	provider, unusable := unusableProvider(models)
 	if !unusable {
 		return
 	}
 	if provider == "" {
-		a.log.Warn("crush has no usable model", "session_id", sessionID,
+		a.log.WarnContext(ctx, "crush has no usable model", "session_id", sessionID,
 			"hint", "no provider has credentials; set a provider's API key in the Crush server's environment")
 		return
 	}
 	name, fix := describe(provider)
-	a.log.Warn("crush has no usable model", "session_id", sessionID, "provider", provider,
+	a.log.WarnContext(ctx, "crush has no usable model", "session_id", sessionID, "provider", provider,
 		"model", models.Current.Model, "variables", credentials[provider].vars,
 		"hint", name+" has no credentials. "+fix)
 }

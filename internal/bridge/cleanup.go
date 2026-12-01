@@ -43,7 +43,7 @@ func (a *Agent) deleteEmpty(ctx context.Context) {
 		}
 		stored, err := backend.Sessions(ctx)
 		if err != nil {
-			a.log.Warn("empty sessions not deleted", "cwd", cwd, "error", err)
+			a.log.WarnContext(ctx, "empty sessions not deleted", "cwd", cwd, "error", err)
 			continue
 		}
 		for _, id := range ids {
@@ -52,10 +52,10 @@ func (a *Agent) deleteEmpty(ctx context.Context) {
 				continue
 			}
 			if err := backend.DeleteSession(ctx, id); err != nil {
-				a.log.Warn("empty session not deleted", "session_id", id, "cwd", cwd, "error", err)
+				a.log.WarnContext(ctx, "empty session not deleted", "session_id", id, "cwd", cwd, "error", err)
 				continue
 			}
-			a.log.Info("empty session deleted", "session_id", id, "cwd", cwd)
+			a.log.InfoContext(ctx, "empty session deleted", "session_id", id, "cwd", cwd)
 		}
 	}
 }

@@ -30,6 +30,7 @@ import (
 	"time"
 
 	"github.com/jamestelfer/crush-acp-bridge/internal/crush"
+	"github.com/jamestelfer/crush-acp-bridge/internal/diag"
 )
 
 // Options configures Start.
@@ -121,20 +122,21 @@ func Start(ctx context.Context, opts Options) (*Server, error) {
 	// Never let the child inherit this process's stdout: it carries ACP.
 	outR, outW := io.Pipe()
 	cmd.Stdout, cmd.Stderr = outW, outW
-	go s.consume(outR)
+	detached := diag.WithoutSpan(ctx) // the child outlives the operation that started it
+	go s.consume(detached, outR)
 
 	if err := cmd.Start(); err != nil {
 		cancel()
 		_ = outW.Close()
 		return nil, fmt.Errorf("start %s: %w", binary, err)
 	}
-	log.Info("crush server started", "binary", binary, "url", s.url, "pid", cmd.Process.Pid)
+	log.InfoContext(ctx, "crush server started", "binary", binary, "url", s.url, "pid", cmd.Process.Pid)
 	go func() {
 		err := cmd.Wait()
 		_ = outW.Close()
-		log.Info("crush server exited", "error", err)
+		log.InfoContext(detached, "crush server exited", "error", err)
 		if tidyDir != "" {
-			removeServerCache(log, tidyDir)
+			removeServerCache(detached, log, tidyDir)
 		}
 		close(s.done)
 	}()
@@ -190,11 +192,11 @@ func ping(ctx context.Context, c *crush.Client) bool {
 }
 
 // consume logs the child's output and keeps the last lines for errors.
-func (s *Server) consume(r io.Reader) {
+func (s *Server) consume(ctx context.Context, r io.Reader) {
 	sc := bufio.NewScanner(r)
 	for sc.Scan() {
 		line := sc.Text()
-		s.log.Debug("crush server output", "line", line)
+		s.log.DebugContext(ctx, "crush server output", "line", line)
 		s.tailMu.Lock()
 		s.tail = append(s.tail, line)
 		if len(s.tail) > outputTailLines {
@@ -299,25 +301,25 @@ const removeRetry = time.Second
 // removeServerCache removes a stopped server's logs and then its cache
 // directory. Anything else in the directory is not known to be disposable, so
 // it and the directory are kept.
-func removeServerCache(log *slog.Logger, dir string) {
+func removeServerCache(ctx context.Context, log *slog.Logger, dir string) {
 	for _, pattern := range serverLogs {
 		matches, _ := filepath.Glob(filepath.Join(dir, pattern)) // only a malformed pattern errors
 		for _, f := range matches {
 			if err := removeWithRetry(f); err != nil && !errors.Is(err, os.ErrNotExist) {
-				log.Warn("could not remove crush server log", "path", f, "error", err)
+				log.WarnContext(ctx, "could not remove crush server log", "path", f, "error", err)
 			}
 		}
 	}
 	if rest, err := os.ReadDir(dir); err == nil && len(rest) > 0 {
-		log.Warn("kept crush server cache directory", "path", dir, "reason", "holds files other than logs")
+		log.WarnContext(ctx, "kept crush server cache directory", "path", dir, "reason", "holds files other than logs")
 		return
 	}
 	switch err := removeWithRetry(dir); {
 	case err == nil:
-		log.Debug("removed crush server cache directory", "path", dir)
+		log.DebugContext(ctx, "removed crush server cache directory", "path", dir)
 	case errors.Is(err, os.ErrNotExist):
 	default:
-		log.Warn("kept crush server cache directory", "path", dir, "error", err)
+		log.WarnContext(ctx, "kept crush server cache directory", "path", dir, "error", err)
 	}
 }
 

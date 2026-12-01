@@ -54,7 +54,7 @@ func (a *Agent) SetSessionMode(ctx context.Context, req acp.SetSessionModeReques
 	}
 
 	if err := a.backend(s.cwd).SetMainAgent(ctx, string(req.ModeId)); err != nil {
-		a.log.Warn("mode change failed", "session_id", string(req.SessionId), "mode", string(req.ModeId), "error", err)
+		a.log.WarnContext(ctx, "mode change failed", "session_id", string(req.SessionId), "mode", string(req.ModeId), "error", err)
 		if errors.Is(err, crush.ErrBusy) {
 			return acp.SetSessionModeResponse{}, internalError("crush is busy; change mode when the turn ends")
 		}
@@ -64,7 +64,7 @@ func (a *Agent) SetSessionMode(ctx context.Context, req acp.SetSessionModeReques
 	a.mu.Lock()
 	a.modes[s.cwd] = req.ModeId
 	a.mu.Unlock()
-	a.log.Info("mode changed", "session_id", string(req.SessionId), "mode", string(req.ModeId), "cwd", s.cwd)
+	a.log.InfoContext(ctx, "mode changed", "session_id", string(req.SessionId), "mode", string(req.ModeId), "cwd", s.cwd)
 
 	for id := range a.sessionsIn(s.cwd) {
 		if id == string(req.SessionId) {

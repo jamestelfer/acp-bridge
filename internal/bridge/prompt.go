@@ -29,8 +29,8 @@ var errContent = errors.New("unsupported prompt content")
 
 // refuseContent logs prompt content the bridge will not send and returns the
 // error that tells the editor why.
-func (a *Agent) refuseContent(id acp.SessionId, err error) error {
-	a.log.Warn("prompt content refused", "session_id", string(id), "error", err.Error())
+func (a *Agent) refuseContent(ctx context.Context, id acp.SessionId, err error) error {
+	a.log.WarnContext(ctx, "prompt content refused", "session_id", string(id), "error", err.Error())
 	return acp.NewInvalidParams(map[string]string{"error": err.Error()})
 }
 
@@ -160,7 +160,7 @@ func (a *Agent) checkVision(ctx context.Context, backend Backend, p crush.Prompt
 	}
 	models, err := backend.Models(ctx)
 	if err != nil {
-		a.log.Warn("model capabilities unknown; sending the image", "error", err)
+		a.log.WarnContext(ctx, "model capabilities unknown; sending the image", "error", err)
 		return nil
 	}
 	i := slices.IndexFunc(models.Available, func(m crush.Model) bool {

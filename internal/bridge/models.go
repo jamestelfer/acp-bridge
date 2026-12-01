@@ -71,10 +71,10 @@ func configOptions(models crush.Models) []acp.SessionConfigOption {
 func (a *Agent) sessionConfig(ctx context.Context, backend Backend, sessionID string) []acp.SessionConfigOption {
 	models, err := backend.Models(ctx)
 	if err != nil {
-		a.log.Warn("crush models not listed", "session_id", sessionID, "error", err)
+		a.log.WarnContext(ctx, "crush models not listed", "session_id", sessionID, "error", err)
 		return nil
 	}
-	a.warnUnusableModel(sessionID, models)
+	a.warnUnusableModel(ctx, sessionID, models)
 	return configOptions(models)
 }
 
@@ -109,10 +109,10 @@ func (a *Agent) SetSessionConfigOption(ctx context.Context, req acp.SetSessionCo
 	}
 
 	if err := be.SetModel(ctx, ref); err != nil {
-		a.log.Error("model change failed", "session_id", string(set.SessionId), "model", string(set.Value), "error", err)
+		a.log.ErrorContext(ctx, "model change failed", "session_id", string(set.SessionId), "model", string(set.Value), "error", err)
 		return acp.SetSessionConfigOptionResponse{}, err
 	}
-	a.log.Info("model changed", "session_id", string(set.SessionId), "model", string(set.Value))
+	a.log.InfoContext(ctx, "model changed", "session_id", string(set.SessionId), "model", string(set.Value))
 
 	models, err = be.Models(ctx)
 	if err != nil {

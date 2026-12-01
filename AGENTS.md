@@ -98,6 +98,7 @@ Cite PRs, issues, ADRs, tests or file paths, never commit hashes. Branches are s
 ## Key conventions
 
 - Every setting is a CLI flag backed by an environment variable through urfave/cli v3 `Sources`; the flag takes precedence. Diagnostics settings keep the `--log-*` names.
+- Logging and diagnostics: log with `log/slog` through the logger from `internal/diag`, always the `*Context` methods and a constant message. Lint rejects the standard `log` package, `os.Stdout`/`os.Stderr` and `fmt.Print*` outside `cmd/crush-acp-bridge/main.go`, and direct SDK sends to the editor. `REVIEW.md` holds the rules lint cannot check.
 - `http.Server` always gets an explicit `ReadHeaderTimeout` and `IdleTimeout`.
 
 ## Releases
