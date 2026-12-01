@@ -32,11 +32,17 @@
 //	links           [{"trace_id","span_id"}] spans in other traces this work serves
 //
 // "span.end" closes a span. It carries op, duration_ms, status and any
-// identifiers only learned during the span.
+// identifiers only learned during the span. duration_ms is a float, in
+// milliseconds.
 //
 //	status  "ok", "error" or "abandoned"
 //	error   the error text, when status is "error"
 //	reason  why the span was abandoned, when status is "abandoned"
+//
+// A span.start and a span.end are INFO, except that a span.end with status
+// "error" or "abandoned" is WARN. A file opened at warn or error level
+// therefore holds no span starts and no successful ends, but still shows every
+// failure.
 //
 // A span that was started and never ended has no "span.end" record; that is a
 // defect, and tests fail on it.
@@ -45,20 +51,38 @@
 //
 //	protocol      "acp", "crush_http" or "crush_sse"
 //	direction     "in" or "out", from the bridge's side
-//	bytes         the payload's length
-//	payload       the payload: embedded as JSON when it is valid JSON, else a string
+//	bytes         the payload's length in bytes
+//	payload       the payload: embedded as JSON when it is valid JSON, else a
+//	              string; an empty payload is recorded as ""
 //	unattributed  why the record is on this span although it does not belong to it
 //
 // Any other record is an ordinary log call, stamped with the trace and span of
 // the context it was logged with. A record logged with no span in its context
 // (an ACP SDK log line, Crush server output) is its own trace of one record,
-// marked one_record_trace: true.
+// marked one_record_trace: true. Its span_id matches no span.start.
 //
 // # Traces and spans
 //
 // A trace is one request-like unit of work. Only this package decides where a
 // trace starts: callers name an Op, and an unexported table says whether that
-// operation is a root or a child of the span in the context.
+// operation is a root or a child of the span in the context. Only this package
+// can make an Op.
+//
+// The op values, roots first:
+//
+//	bridge.start        root: start-up, with the configuration and versions
+//	acp.request         root: one inbound ACP request; a prompt turn is the
+//	                    session/prompt request
+//	crush.foreign_turn  root: a turn Crush runs for another client
+//	crush.subscribe     root: an event-stream subscription
+//	crush.reconnect     root: a reconnect
+//	cleanup             root: clean-up
+//	tool_call           child: a tool call within a turn
+//	permission          child: a permission exchange
+//	elicitation         child: an elicitation exchange
+//	question            child: a question batch
+//	crush.call          child: one call to Crush
+//	crush.event_stream  child: an event stream under the operation that opened it
 //
 // Hold the span of the current turn, and of a directory's event stream, on a
 // long-lived struct; never a span for a whole session. The ACP session ID goes

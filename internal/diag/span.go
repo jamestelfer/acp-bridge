@@ -7,24 +7,30 @@ import (
 	"time"
 )
 
-// Op names a kind of operation. Call sites pass an Op; only this package
-// decides whether it starts a trace.
-type Op string
+// Op names a kind of operation. Call sites pass one of the values below;
+// only this package can make an Op, so no caller can invent a kind, such as one
+// scoped to a whole session. The unexported policy table decides which kinds
+// start a trace.
+type Op struct{ name string }
 
-// The operation kinds. Roots start a trace; the others are children.
-const (
-	OpStartup        Op = "startup"
-	OpACPRequest     Op = "acp.request"
-	OpForeignTurn    Op = "crush.foreign_turn"
-	OpSubscribe      Op = "crush.subscribe"
-	OpReconnect      Op = "crush.reconnect"
-	OpCleanup        Op = "cleanup"
-	OpToolCall       Op = "tool_call"
-	OpPermission     Op = "permission"
-	OpElicitation    Op = "elicitation"
-	OpQuestion       Op = "question"
-	OpCrushCall      Op = "crush.call"
-	OpCrushEventLoop Op = "crush.event_stream"
+// String is the op field recorded on a span's start and end.
+func (o Op) String() string { return o.name }
+
+// The operation kinds. The roots, which each start a trace, come first.
+var (
+	OpStartup     = Op{"bridge.start"}
+	OpACPRequest  = Op{"acp.request"}
+	OpForeignTurn = Op{"crush.foreign_turn"}
+	OpSubscribe   = Op{"crush.subscribe"}
+	OpReconnect   = Op{"crush.reconnect"}
+	OpCleanup     = Op{"cleanup"}
+
+	OpToolCall       = Op{"tool_call"}
+	OpPermission     = Op{"permission"}
+	OpElicitation    = Op{"elicitation"}
+	OpQuestion       = Op{"question"}
+	OpCrushCall      = Op{"crush.call"}
+	OpCrushEventLoop = Op{"crush.event_stream"}
 )
 
 // roots is the policy table: the operations that start a trace. Everything
@@ -128,7 +134,7 @@ func Start(ctx context.Context, op Op, opts ...StartOption) (context.Context, *S
 
 	parent, hasParent := SpanFrom(ctx)
 	sc := SpanContext{SpanID: newSpanID()}
-	attrs := []slog.Attr{slog.String("op", string(op))}
+	attrs := []slog.Attr{slog.String("op", op.String())}
 	switch {
 	case roots[op] && cfg.remote != nil:
 		sc.TraceID = cfg.remote.TraceID
@@ -168,7 +174,11 @@ func (s *Span) End(attrs ...slog.Attr) { s.finish("ok", attrs) }
 
 // Fail closes the span with err.
 func (s *Span) Fail(err error, attrs ...slog.Attr) {
-	s.finish("error", append([]slog.Attr{slog.String("error", err.Error())}, attrs...))
+	msg := "unknown error"
+	if err != nil {
+		msg = err.Error()
+	}
+	s.finish("error", append([]slog.Attr{slog.String("error", msg)}, attrs...))
 }
 
 // Abandon closes a span whose outcome will never arrive, such as a tool call
@@ -183,10 +193,14 @@ func (s *Span) finish(status string, attrs []slog.Attr) {
 	}
 	all := make([]slog.Attr, 0, len(attrs)+3)
 	all = append(all,
-		slog.String("op", string(s.op)),
+		slog.String("op", s.op.String()),
 		slog.Float64("duration_ms", float64(time.Since(s.start))/float64(time.Millisecond)),
 		slog.String("status", status),
 	)
 	all = append(all, attrs...)
-	loggerFrom(s.ctx).LogAttrs(s.ctx, slog.LevelInfo, "span.end", all...)
+	level := slog.LevelInfo
+	if status != "ok" {
+		level = slog.LevelWarn
+	}
+	loggerFrom(s.ctx).LogAttrs(s.ctx, level, "span.end", all...)
 }

@@ -81,7 +81,7 @@
   "duration_ms": "<duration>",
   "error": "connection refused",
   "http.status": 0,
-  "level": "INFO",
+  "level": "WARN",
   "msg": "span.end",
   "op": "crush.call",
   "span_id": "span-3",
@@ -98,7 +98,7 @@
  },
  {
   "duration_ms": "<duration>",
-  "level": "INFO",
+  "level": "WARN",
   "msg": "span.end",
   "op": "tool_call",
   "reason": "turn ended first",
