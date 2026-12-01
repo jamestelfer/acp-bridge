@@ -528,16 +528,38 @@ func TestWithdrawnOutboundRequestRecordsTheCancelOnItsSpan(t *testing.T) {
 		return false
 	}, 3*time.Second, 5*time.Millisecond, "the cancel is on the request's span, not the sender's")
 
-	// The request was withdrawn and the editor's handler has not returned a
-	// decision. The span ends one of two ways, depending on which the tap sees
-	// first: the editor's SDK answering the cancelled request with an error, or
-	// the shutdown below. It never ends ok. The handler is released only after,
-	// so a late decision cannot be the one that ends it.
-	tap.Shutdown("test over")
+	// The bridge withdrew the request, so its span ends abandoned at once, by
+	// the tap's own account, before the editor does anything else.
 	_, end := spanOf(t, rec, "acp.out", "session/request_permission")
-	assert.Contains(t, []string{"abandoned", "error"}, end.String("status"), "a withdrawn request is never ok")
+	assert.Equal(t, "abandoned", end.String("status"))
+	assert.Equal(t, "withdrawn by the bridge", end.String("reason"))
+
+	// A decision that still arrives is recorded on the span, and cannot change
+	// how it ended.
 	close(release)
+	require.Eventually(t, func() bool {
+		return len(wireOn(rec, end.String("span_id"), "in")) == 1
+	}, 3*time.Second, 5*time.Millisecond, "the late response is recorded on the span")
+	tap.Shutdown("test over")
+	assert.Equal(t, 1, countEnds(rec, "acp.out"), "the withdrawn span ended once")
+	var finalStatus string
+	for _, e := range rec.Find("span.end") {
+		if e.String("span_id") == end.String("span_id") {
+			finalStatus = e.String("status")
+		}
+	}
+	assert.Equal(t, "abandoned", finalStatus)
 	span.End()
+}
+
+func countEnds(rec *diagtest.Capture, op string) int {
+	n := 0
+	for _, e := range rec.Find("span.end") {
+		if e.String("op") == op {
+			n++
+		}
+	}
+	return n
 }
 
 // rawEditorLines runs the agent connection through the taps into a pipe the
