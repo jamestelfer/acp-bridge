@@ -78,17 +78,18 @@ func paramsOf(line []byte) rpcParams {
 		Params jsontext.Value `json:"params"`
 	}
 	var p rpcParams
-	if json.Unmarshal(line, &env) == nil && len(env.Params) > 0 {
-		_ = json.Unmarshal(env.Params, &p) // best effort: a malformed params has no attributes
+	if json.Unmarshal(line, &env, decodeOptions) == nil && len(env.Params) > 0 {
+		_ = json.Unmarshal(env.Params, &p, decodeOptions) // best effort: a malformed params has no attributes
 	}
 	return p
 }
 
 // wire records one ACP line on the span ctx carries, or on a trace of its own
-// when it carries none.
+// when it carries none. diag.Wire formats the payload before it returns and
+// keeps no reference, so the line buffer may be reused.
 func (t *acpTap) wire(ctx context.Context, dir diag.Direction, payload []byte, unattributed string) {
 	diag.Wire(ctx, diag.WireRecord{
-		Protocol: diag.ProtocolACP, Direction: dir, Payload: bytes.Clone(payload), Unattributed: unattributed,
+		Protocol: diag.ProtocolACP, Direction: dir, Payload: payload, Unattributed: unattributed,
 	})
 }
 
@@ -97,7 +98,7 @@ func (t *acpTap) wire(ctx context.Context, dir diag.Direction, payload []byte, u
 func (t *acpTap) inbound(line []byte) []byte {
 	body := trimLine(line)
 	var m rpcMessage
-	if err := json.Unmarshal(body, &m); err != nil || (m.Method == "" && len(m.ID) == 0) {
+	if err := json.Unmarshal(body, &m, decodeOptions); err != nil || (m.Method == "" && len(m.ID) == 0) {
 		reason := "not a JSON-RPC message"
 		if err != nil {
 			reason = "malformed JSON: " + err.Error()
@@ -177,7 +178,7 @@ func (t *acpTap) inboundCancel(body []byte) {
 // editor, with the bridge's stamp removed.
 func (t *acpTap) outbound(line []byte) []byte {
 	var m rpcMessage
-	if err := json.Unmarshal(trimLine(line), &m); err != nil || (m.Method == "" && len(m.ID) == 0) {
+	if err := json.Unmarshal(trimLine(line), &m, decodeOptions); err != nil || (m.Method == "" && len(m.ID) == 0) {
 		t.wire(t.ctx, diag.Out, trimLine(line), "malformed outbound line")
 		return line
 	}

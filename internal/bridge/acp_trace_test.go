@@ -329,6 +329,10 @@ func TestEveryAgentMethodProducesOnlyItsOwnTrace(t *testing.T) {
 		method string
 		do     func(ctx context.Context) error
 	}{
+		{"initialize", func(ctx context.Context) error {
+			_, err := conn.Initialize(ctx, acp.InitializeRequest{ProtocolVersion: acp.ProtocolVersionNumber})
+			return err
+		}},
 		{"session/new", func(ctx context.Context) error {
 			_, err := conn.NewSession(ctx, acp.NewSessionRequest{Cwd: "/other", McpServers: []acp.McpServer{}})
 			return err
@@ -624,4 +628,26 @@ func TestStampThatCannotBeStrippedIsLeftAloneAndWarnedAbout(t *testing.T) {
 	require.NotNil(t, warn, "the failure is visible, not silent")
 	assert.Equal(t, "WARN", warn.String("level"))
 	assert.Equal(t, "session/update", warn.String("rpc.method"))
+}
+
+func TestTapSeesWhatTheSDKSeesForOddButAcceptedLines(t *testing.T) {
+	t.Run("repeated names", func(t *testing.T) {
+		r := startRaw(t, newFakeCrush("sess-1", nil))
+
+		r.send(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":0},"params":{"protocolVersion":1}}`)
+		r.next()
+
+		_, end := spanOf(t, r.rec, "acp.in", "initialize")
+		assert.Equal(t, "ok", end.String("status"))
+	})
+	t.Run("invalid UTF-8", func(t *testing.T) {
+		r := startRaw(t, newFakeCrush("sess-1", nil))
+
+		r.send("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":1,\"clientInfo\":{\"name\":\"bad \xff\"}}}")
+		r.next()
+
+		start, end := spanOf(t, r.rec, "acp.in", "initialize")
+		assert.Equal(t, "ok", end.String("status"))
+		assert.Len(t, wireOn(r.rec, start.String("span_id"), "in"), 1, "the line is recorded, not dropped as malformed")
+	})
 }

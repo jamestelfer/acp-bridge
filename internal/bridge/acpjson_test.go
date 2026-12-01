@@ -105,6 +105,31 @@ func TestStripTraceparent(t *testing.T) {
 	}
 }
 
+func TestTapsReadWhatTheSDKReads(t *testing.T) {
+	t.Run("a repeated name: the last one wins, as in the SDK", func(t *testing.T) {
+		line := `{"method":"x","params":{"a":1},"params":{"b":2}}`
+
+		got, ok := stampTraceparent([]byte(line), tp)
+
+		assert.True(t, ok)
+		stamped := `{"method":"x","params":{"a":1},"params":{"_meta":{"traceparent":"` + tp + `"},"b":2}}`
+		assert.Equal(t, stamped, string(got))
+		stripped, gotTP := stripTraceparent(got)
+		assert.Equal(t, tp, gotTP)
+		assert.Equal(t, line, string(stripped))
+	})
+	t.Run("an invalid UTF-8 byte in a string", func(t *testing.T) {
+		line := "{\"method\":\"x\",\"params\":{\"text\":\"bad \xff byte\"}}"
+
+		got, ok := stampTraceparent([]byte(line), tp)
+
+		assert.True(t, ok)
+		stripped, gotTP := stripTraceparent(got)
+		assert.Equal(t, tp, gotTP)
+		assert.Equal(t, line, string(stripped), "the bytes are left alone")
+	})
+}
+
 func TestStampThenStripRestoresEveryLineWithoutAStamp(t *testing.T) {
 	lines := []string{
 		`{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/p","mcpServers":[]}}`,
