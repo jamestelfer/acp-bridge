@@ -114,3 +114,20 @@ func TestAskBeingSettledIsNotAbandonedByTheTurnEnding(t *testing.T) {
 		assert.Equal(t, "abandoned", ends[0].String("status"))
 	})
 }
+
+func TestShutdownAbandonsAnAskThatIsBeingSettledToo(t *testing.T) {
+	a, s, rec := newTurn(t)
+	a.sessions = map[string]*session{"sess": s}
+	_, settling := a.startAsk(s, diag.OpPermission, "perm-1", "call-1")
+	settling.Store(true) // its handler is mid-call when the bridge stops
+
+	a.abandonAllTurns("the bridge is stopping")
+
+	ends := endsOf(rec, "permission")
+	require.Len(t, ends, 1)
+	assert.Equal(t, "abandoned", ends[0].String("status"))
+	assert.Equal(t, "the bridge is stopping", ends[0].String("reason"))
+
+	a.endAsk(s, "perm-1", nil, "") // the handler gets there later: nothing more is recorded
+	assert.Len(t, endsOf(rec, "permission"), 1)
+}
