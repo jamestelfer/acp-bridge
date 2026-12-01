@@ -442,3 +442,48 @@ func TestAnOneRecordTracesSpanIDMatchesNoSpanStart(t *testing.T) {
 		assert.NotEqual(t, orphan.String("span_id"), s.String("span_id"))
 	}
 }
+
+func TestTraceFieldsStayTopLevelUnderGroupsAndAttrs(t *testing.T) {
+	ctx, rec := diagtest.New(t)
+	rctx, root := diag.Start(ctx, diag.OpACPRequest)
+	l := loggerOf(ctx, rec).With("component", "bridge").WithGroup("req").With("id", 7)
+
+	l.InfoContext(rctx, "inside a group", "method", "session/new")
+	root.End()
+
+	r := rec.Find("inside a group")[0]
+	assert.Equal(t, root.Context().TraceID, r.String("trace_id"))
+	assert.Equal(t, root.Context().SpanID, r.String("span_id"))
+	assert.Equal(t, "bridge", r.String("component"))
+	group, ok := r["req"].(map[string]any)
+	require.True(t, ok, "the group holds the call's own fields: %v", r)
+	assert.Equal(t, map[string]any{"id": float64(7), "method": "session/new"}, group)
+	assert.NotContains(t, group, "trace_id")
+	assert.NotContains(t, group, "span_id")
+}
+
+func TestOneRecordTraceFieldsStayTopLevelUnderAGroup(t *testing.T) {
+	ctx, rec := diagtest.New(t)
+
+	loggerOf(ctx, rec).WithGroup("sdk").InfoContext(ctx, "orphan in a group", "k", "v")
+
+	r := rec.Find("orphan in a group")[0]
+	assert.Len(t, r.String("trace_id"), 32)
+	assert.Equal(t, true, r["one_record_trace"])
+	assert.Equal(t, map[string]any{"k": "v"}, r["sdk"])
+}
+
+func TestZeroOpIsFlaggedAsAnUnknownOp(t *testing.T) {
+	ctx, rec := diagtest.NewUnchecked(t)
+
+	rctx, root := diag.Start(ctx, diag.OpACPRequest)
+	_, span := diag.Start(rctx, diag.Op{})
+	span.End()
+	root.End()
+
+	start := rec.Find("span.start")[1]
+	assert.Equal(t, "unknown", start.String("op"))
+	assert.Equal(t, true, start["unknown_op"])
+	assert.Contains(t, rec.Problems(), "span with an unknown op")
+	assert.Equal(t, "unknown", rec.Find("span.end")[0].String("op"))
+}
