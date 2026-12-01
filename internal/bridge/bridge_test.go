@@ -1011,6 +1011,20 @@ func (c *logCapture) find(t *testing.T, msg string) map[string]any {
 	return nil
 }
 
+// records returns every record captured so far.
+func (c *logCapture) records(t *testing.T) []map[string]any {
+	t.Helper()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var out []map[string]any
+	for line := range bytes.Lines(c.buf.Bytes()) {
+		var rec map[string]any
+		require.NoError(t, json.Unmarshal(line, &rec))
+		out = append(out, rec)
+	}
+	return out
+}
+
 func (c *logCapture) await(t *testing.T, msg string) map[string]any {
 	t.Helper()
 	var rec map[string]any
@@ -1074,13 +1088,34 @@ func TestSessionAndPromptLifecycleAreLogged(t *testing.T) {
 	require.Equal(t, "/work/proj", created["cwd"])
 
 	begun := logs.await(t, "prompt started")
-	require.Equal(t, string(sid), begun["session_id"])
+	require.NotContains(t, begun, "session_id", "the acp.in span start carries the session")
 
-	done := logs.await(t, "prompt finished")
-	require.Equal(t, "INFO", done["level"])
-	require.Equal(t, string(sid), done["session_id"])
-	require.Equal(t, "end_turn", done["stop_reason"])
-	require.Contains(t, done, "duration")
+	// The outcome and duration are on the prompt span's end record; see
+	// TestPromptEndRecordCarriesTheModelThatRanTheTurn.
+	for _, rec := range logs.records(t) {
+		require.NotEqual(t, "prompt finished", rec["msg"])
+		if rec["msg"] != "span.end" {
+			require.NotContains(t, rec, "duration", "record %v", rec["msg"])
+			require.NotContains(t, rec, "duration_ms", "record %v", rec["msg"])
+		}
+	}
+}
+
+func TestPromptRecordsDoNotRepeatTheSessionID(t *testing.T) {
+	tr := loadTrace(t, "long-text-cancel.sse")
+	backend := newFakeCrush(tr.sessionID(t), tr.firstTurn(t, "end_turn"))
+	logs := &logCapture{}
+	conn := connect(t, backend, &editor{}, bridge.WithLogger(logs.logger()))
+	sid := start(t, conn)
+
+	prompt(t, conn, sid, tcpPrompt)
+
+	logs.await(t, "prompt started")
+	for _, rec := range logs.records(t) {
+		if msg, _ := rec["msg"].(string); strings.HasPrefix(msg, "prompt ") {
+			require.NotContains(t, rec, "session_id", "record %q", msg)
+		}
+	}
 }
 
 func TestPermissionDecisionIsLogged(t *testing.T) {

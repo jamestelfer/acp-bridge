@@ -405,29 +405,26 @@ func (a *Agent) Prompt(ctx context.Context, req acp.PromptRequest) (acp.PromptRe
 	case <-s.turn:
 	default:
 	}
-	began := time.Now()
-	a.log.InfoContext(ctx, "prompt started", "session_id", string(req.SessionId))
+	a.log.InfoContext(ctx, "prompt started")
 	backend := a.backend(s.cwd)
 	if cause := backend.Prompt(ctx, string(req.SessionId), p); cause != nil {
 		err := cause
 		if errors.Is(cause, crush.ErrNoProvider) {
 			err = a.noProviderError(ctx, backend)
 		}
-		a.log.ErrorContext(ctx, "prompt rejected by crush", "session_id", string(req.SessionId), "error", err, "cause", cause)
+		a.log.ErrorContext(ctx, "prompt rejected by crush", "error", err, "cause", cause)
 		return acp.PromptResponse{}, err
 	}
 
 	select {
 	case end := <-s.turn:
 		if end.err != nil {
-			a.log.ErrorContext(ctx, "prompt failed", "session_id", string(req.SessionId), "error", end.err, "duration", time.Since(began))
+			a.log.ErrorContext(ctx, "prompt failed", "error", end.err)
 			if reqErr, ok := errors.AsType[*acp.RequestError](end.err); ok {
 				return acp.PromptResponse{}, reqErr
 			}
 			return acp.PromptResponse{}, internalError(end.err.Error())
 		}
-		a.log.InfoContext(ctx, "prompt finished",
-			"session_id", string(req.SessionId), "stop_reason", string(end.reason), "duration", time.Since(began))
 		return acp.PromptResponse{StopReason: end.reason}, nil
 	case <-ctx.Done():
 		// The SDK cancels the prompt context on session/cancel. ACP expects a
@@ -436,10 +433,8 @@ func (a *Agent) Prompt(ctx context.Context, req acp.PromptRequest) (acp.PromptRe
 		select {
 		case <-s.turn:
 		case <-time.After(cancelGrace):
-			a.log.WarnContext(ctx, "crush did not confirm the cancelled turn", "session_id", string(req.SessionId))
+			a.log.WarnContext(ctx, "crush did not confirm the cancelled turn")
 		}
-		a.log.InfoContext(ctx, "prompt finished",
-			"session_id", string(req.SessionId), "stop_reason", string(acp.StopReasonCancelled), "duration", time.Since(began))
 		return acp.PromptResponse{StopReason: acp.StopReasonCancelled}, nil
 	}
 }
