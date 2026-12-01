@@ -1,0 +1,250 @@
+
+[TestChildKindWithoutAParentBecomesAnUnparentedRoot - 1]
+[
+ {
+  "level": "INFO",
+  "msg": "span.start",
+  "op": "tool_call",
+  "span_id": "span-2",
+  "trace_id": "trace-1",
+  "unparented": true
+ },
+ {
+  "duration_ms": "<duration>",
+  "level": "INFO",
+  "msg": "span.end",
+  "op": "tool_call",
+  "span_id": "span-2",
+  "status": "ok",
+  "trace_id": "trace-1"
+ }
+]
+---
+
+[TestChildSpanIsPartOfTheParentsTrace - 1]
+[
+ {
+  "level": "INFO",
+  "msg": "span.start",
+  "op": "acp.request",
+  "span_id": "span-2",
+  "trace_id": "trace-1"
+ },
+ {
+  "level": "INFO",
+  "msg": "span.start",
+  "op": "tool_call",
+  "parent_span_id": "span-2",
+  "span_id": "span-3",
+  "tool_call_id": "call-1",
+  "trace_id": "trace-1"
+ },
+ {
+  "duration_ms": "<duration>",
+  "level": "INFO",
+  "msg": "span.end",
+  "op": "tool_call",
+  "span_id": "span-3",
+  "status": "ok",
+  "trace_id": "trace-1"
+ },
+ {
+  "duration_ms": "<duration>",
+  "level": "INFO",
+  "msg": "span.end",
+  "op": "acp.request",
+  "span_id": "span-2",
+  "status": "ok",
+  "trace_id": "trace-1"
+ }
+]
+---
+
+[TestFailedAndAbandonedSpans - 1]
+[
+ {
+  "level": "INFO",
+  "msg": "span.start",
+  "op": "acp.request",
+  "span_id": "span-2",
+  "trace_id": "trace-1"
+ },
+ {
+  "level": "INFO",
+  "msg": "span.start",
+  "op": "crush.call",
+  "parent_span_id": "span-2",
+  "span_id": "span-3",
+  "trace_id": "trace-1"
+ },
+ {
+  "duration_ms": "<duration>",
+  "error": "connection refused",
+  "http.status": 0,
+  "level": "WARN",
+  "msg": "span.end",
+  "op": "crush.call",
+  "span_id": "span-3",
+  "status": "error",
+  "trace_id": "trace-1"
+ },
+ {
+  "level": "INFO",
+  "msg": "span.start",
+  "op": "tool_call",
+  "parent_span_id": "span-2",
+  "span_id": "span-4",
+  "trace_id": "trace-1"
+ },
+ {
+  "duration_ms": "<duration>",
+  "level": "WARN",
+  "msg": "span.end",
+  "op": "tool_call",
+  "reason": "turn ended first",
+  "span_id": "span-4",
+  "status": "abandoned",
+  "trace_id": "trace-1"
+ },
+ {
+  "duration_ms": "<duration>",
+  "level": "INFO",
+  "msg": "span.end",
+  "op": "acp.request",
+  "span_id": "span-2",
+  "status": "ok",
+  "trace_id": "trace-1"
+ }
+]
+---
+
+[TestRecordWithNoSpanIsItsOwnTrace - 1]
+[
+ {
+  "component": "acp-go-sdk",
+  "level": "INFO",
+  "msg": "acp sdk says hello",
+  "one_record_trace": true,
+  "span_id": "span-2",
+  "trace_id": "trace-1"
+ },
+ {
+  "level": "INFO",
+  "line": "listening",
+  "msg": "crush server output",
+  "one_record_trace": true,
+  "span_id": "span-4",
+  "trace_id": "trace-3"
+ }
+]
+---
+
+[TestRootSpanRecords - 1]
+[
+ {
+  "acp_session_id": "sess-1",
+  "level": "INFO",
+  "method": "session/new",
+  "msg": "span.start",
+  "op": "acp.request",
+  "span_id": "span-2",
+  "trace_id": "trace-1"
+ },
+ {
+  "crush_session_id": "crush-9",
+  "duration_ms": "<duration>",
+  "level": "INFO",
+  "msg": "span.end",
+  "op": "acp.request",
+  "span_id": "span-2",
+  "status": "ok",
+  "trace_id": "trace-1"
+ }
+]
+---
+
+[TestRootWithARemoteParentContinuesTheEditorsTrace - 1]
+[
+ {
+  "level": "INFO",
+  "msg": "span.start",
+  "op": "acp.request",
+  "parent_span_id": "00f067aa0ba902b7",
+  "remote_parent": true,
+  "span_id": "span-2",
+  "trace_id": "trace-1"
+ },
+ {
+  "level": "INFO",
+  "msg": "span.start",
+  "op": "tool_call",
+  "parent_span_id": "span-2",
+  "span_id": "span-3",
+  "trace_id": "trace-1"
+ },
+ {
+  "duration_ms": "<duration>",
+  "level": "INFO",
+  "msg": "span.end",
+  "op": "tool_call",
+  "span_id": "span-3",
+  "status": "ok",
+  "trace_id": "trace-1"
+ },
+ {
+  "duration_ms": "<duration>",
+  "level": "INFO",
+  "msg": "span.end",
+  "op": "acp.request",
+  "span_id": "span-2",
+  "status": "ok",
+  "trace_id": "trace-1"
+ }
+]
+---
+
+[TestWireRecords - 1]
+[
+ {
+  "level": "INFO",
+  "msg": "span.start",
+  "op": "acp.request",
+  "span_id": "span-2",
+  "trace_id": "trace-1"
+ },
+ {
+  "bytes": 46,
+  "direction": "in",
+  "level": "DEBUG",
+  "msg": "wire",
+  "payload": {
+   "id": 1,
+   "jsonrpc": "2.0",
+   "method": "initialize"
+  },
+  "protocol": "acp",
+  "span_id": "span-2",
+  "trace_id": "trace-1"
+ },
+ {
+  "bytes": 14,
+  "direction": "in",
+  "level": "DEBUG",
+  "msg": "wire",
+  "payload": "data: not json",
+  "protocol": "crush_sse",
+  "span_id": "span-2",
+  "trace_id": "trace-1",
+  "unattributed": "event for an untracked session"
+ },
+ {
+  "duration_ms": "<duration>",
+  "level": "INFO",
+  "msg": "span.end",
+  "op": "acp.request",
+  "span_id": "span-2",
+  "status": "ok",
+  "trace_id": "trace-1"
+ }
+]
+---

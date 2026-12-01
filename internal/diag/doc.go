@@ -1,0 +1,111 @@
+// Package diag records what the bridge does as structured log lines grouped
+// into traces, so a local agent can reconstruct an interaction from the file.
+//
+// # File
+//
+// Open creates one new file per process in a directory: UTC start time and
+// PID in the name, such as crush-acp-bridge-20261201T025552Z-4242.jsonl. Each
+// line is one JSON object.
+//
+// # Fields on every record
+//
+//	time      RFC 3339, UTC
+//	level     DEBUG, INFO, WARN or ERROR
+//	msg       the record kind, below, or the message of an ordinary log call
+//	trace_id  32 lower-case hex characters
+//	span_id   16 lower-case hex characters
+//
+// IDs are random and are never an ACP session, Crush session, tool-call or
+// JSON-RPC request ID; those are ordinary fields on the record that names them.
+//
+// Keys are flat strings. A dot joins a group to a name only where several keys
+// share the group (rpc.method, rpc.id, rpc.error_code; http.method, http.path,
+// http.status; crush.version, crush.url, crush.mode; client.info,
+// client.capabilities), and underscores join the words of one name. A key with
+// no group is one segment (session_id, tool_name, duration_ms). The dot is part
+// of the key, not a path into an object.
+//
+// # Record kinds
+//
+// "span.start" opens a span. It carries op (the operation kind), and the
+// span's domain identifiers, once, as extra fields. Later records of the span
+// carry only trace_id and span_id.
+//
+//	parent_span_id  the parent's span ID, when there is one
+//	remote_parent   true when parent_span_id came from an incoming traceparent;
+//	                that span is not in the file
+//	unparented      true when an operation that should have a parent had none;
+//	                it is a defect, and tests fail on it
+//	unknown_op      true when the span was started with the zero Op, recorded
+//	                as op "unknown"; it is a defect, and tests fail on it
+//	links           [{"trace_id","span_id"}] spans in other traces this work serves
+//
+// "span.end" closes a span. It carries op, duration_ms, status and any
+// identifiers only learned during the span. duration_ms is a float, in
+// milliseconds.
+//
+//	status  "ok", "error" or "abandoned"
+//	error   the error text, when status is "error"
+//	reason  why the span was abandoned, when status is "abandoned"
+//
+// A span.start and a span.end are INFO, except that a span.end with status
+// "error" or "abandoned" is WARN. A file opened at warn or error level
+// therefore holds no span starts and no successful ends, but still shows every
+// failure.
+//
+// A span that was started and never ended has no "span.end" record; that is a
+// defect, and tests fail on it.
+//
+// "wire" is a payload exchanged with the editor or with Crush, at DEBUG only.
+//
+//	protocol      "acp", "crush_http" or "crush_sse"
+//	direction     "in" or "out", from the bridge's side
+//	bytes         the payload's length in bytes
+//	payload       the payload: embedded as JSON when it is valid JSON, else a
+//	              string; an empty payload is recorded as ""
+//	unattributed  why the record is on this span although it does not belong to it
+//
+// Any other record is an ordinary log call, stamped with the trace and span of
+// the context it was logged with. A record logged with no span in its context
+// (an ACP SDK log line, Crush server output) is its own trace of one record,
+// marked one_record_trace: true. Its span_id matches no span.start.
+//
+// # Traces and spans
+//
+// A trace is one request-like unit of work. Only this package decides where a
+// trace starts: callers name an Op, and an unexported table says whether that
+// operation is a root or a child of the span in the context. Only this package
+// can make an Op.
+//
+// The op values, roots first:
+//
+//	bridge.start        root: start-up, with the configuration and versions
+//	acp.request         root: one inbound ACP request; a prompt turn is the
+//	                    session/prompt request
+//	crush.foreign_turn  root: a turn Crush runs for another client
+//	crush.subscribe     root: an event-stream subscription, the trace in which
+//	                    it is set up and its first stream opened
+//	crush.reconnect     root: a reconnect
+//	cleanup             root: clean-up
+//	tool_call           child: a tool call within a turn
+//	permission          child: a permission exchange
+//	elicitation         child: an elicitation exchange
+//	question            child: a question batch
+//	crush.call          child: one call to Crush
+//	crush.event_stream  child: one open event stream, under the operation that
+//	                    opened it (crush.subscribe or crush.reconnect, so the
+//	                    stream's life and its events are in that trace)
+//
+// A SpanContext held on a struct is restored with ContextWith onto a context
+// that already carries the logger (WithLogger); a context without one records
+// nothing.
+//
+// Hold the span of the current turn, and of a directory's event stream, on a
+// long-lived struct; never a span for a whole session. The ACP session ID goes
+// on the start record of each trace's root span only, and a later record
+// carries just the trace context.
+//
+// # Content
+//
+// Records are not filtered or redacted. Treat the file as private.
+package diag
