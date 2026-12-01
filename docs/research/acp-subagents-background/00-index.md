@@ -13,6 +13,7 @@ Status: research notes for a decision; nothing here is decided. Accessed 2026-11
 | [05-verification-log.md](05-verification-log.md) | Independent re-checks (V1–V15) of the claims below |
 | [06-v2-go-sdks-and-clients.md](06-v2-go-sdks-and-clients.md) | Which Go SDKs implement ACP v2; which clients speak v2 |
 | [07-recorded-traces.md](07-recorded-traces.md) | Recorded Crush traces and a bridge run that confirm the dropped child permission, report-driven turns, and the background-shell shape |
+| [08-turn-policy-spike.md](08-turn-policy-spike.md) | Spike #113: traces, Paseo and acpx wire logs and a hold prototype answering the turn-policy questions; recommendation and the Proposed [ADR 15](../../adr/0015-hold-prompt-until-dispatched-subagents-report.md) |
 
 Each document marks claims **Confirmed** / **Inferred** / **Unverified** and ends with its own contradictions and references. A claim below cites the document and, where re-checked, the verification row.
 
@@ -118,9 +119,9 @@ Separate the wire from the Go API:
 
 Each is carried from the source documents; the references are there.
 
-- Turn collision: what the bridge should do when a report-driven Crush run overlaps a user's ACP prompt on one parent session. Needs a recorded trace (03).
+- Turn collision: what the bridge should do when a report-driven Crush run overlaps a user's ACP prompt on one parent session. Recorded in 08 (Q6): Crush queues or folds the prompt, and `run_id` separates the turns.
 - Whether Crush offers any HTTP endpoint for background-shell state (03, Unverified).
 - Whether background-shell lookups filter by `owner` across sessions in a shared server (V8, partly confirmed).
-- Paseo out-of-turn rendering and Zed unknown-variant handling are inferred from code, not observed (04).
+- Zed unknown-variant handling is inferred from code, not observed (04). Paseo's out-of-turn rendering was observed in 08 (Q8).
 - Zulip and GitHub Discussions were not searched for objections (01).
-- `docs/paseo.md` records Paseo 0.17.3; 0.17.5 is installed and 0.18.1 released (04).
+- `docs/paseo.md` now records Paseo 0.18.2, used in 08.

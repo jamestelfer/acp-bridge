@@ -124,6 +124,17 @@ The recipe writes `testdata/<name>.sse`. The action is `allow`, `allow_session` 
 
 A turn ends at the trace session's own finish, not a subagent's. A dispatched subagent works after the parent's turn has ended, and its report starts another parent turn. To record that, set `RECORD_SETTLE=1`: recording then continues until every session descended from the trace session is idle and no event has arrived for `RECORD_QUIET` seconds (default 10).
 
+More settings, added for the turn-policy spike (`docs/research/acp-subagents-background/08-turn-policy-spike.md`), drive and time subagent scenarios. The script's header has the full syntax.
+
+| Setting | Effect |
+|---|---|
+| `RECORD_TIMES=1` | Also write `<out>.times`: one row per `data:` line with the seconds since start, the line number, the event type, the session and a summary, plus rows for polls and actions |
+| `RECORD_POLL=SECS` | Poll `is_busy` and the queued prompt count of every session in the tree, and the workspace's `is_busy`, every `SECS` seconds; changes go to `<out>.times`. Settling also waits for every polled `is_busy` to be false |
+| `RECORD_CHILD_ACTION` | The answer to permission requests from subagent sessions; `none` leaves them unanswered |
+| `RECORD_ON` | Actions fired once by an event, such as `report+0.3=prompt:Say hi` (send a prompt 0.3 s after a subagent report reaches the trace session) or `child_tool+4=cancel_child` |
+| `RECORD_RUN_ID=1` | Send every prompt with a fresh `run_id` |
+| `RECORD_INIT` | Call `POST …/agent/init` as `interactive` or `headless` after opening the workspace; Crush after v0.104.0 builds no agent until a client does |
+
 `CRUSH_ACP_URL` also takes a `unix://` URL:
 
 ```sh

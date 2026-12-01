@@ -1,0 +1,5 @@
+{"t": 1796166871.443, "msg": {"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{"fs":{"readTextFile":true,"writeTextFile":true},"terminal":true},"clientInfo":{"name":"acpx","version":"0.22.0"}}}}
+{"t": 1796166871.503, "msg": {"jsonrpc":"2.0","id":1,"method":"session/new","params":{"cwd":"/tmp/crushtrace/s113-acpx-hold-cancel","mcpServers":[]}}}
+{"t": 1796166871.637, "msg": {"jsonrpc":"2.0","id":2,"method":"session/prompt","params":{"sessionId":"da745a53-2379-4920-9934-8d94dca6dcba","prompt":[{"type":"text","text":"Use the agent_dispatch tool with access write to start one subagent whose task is to run the bash command 'sleep 60' and then create the file notes.txt containing the single word hi. Do not wait for it: end your turn immediately after dispatching, saying only 'dispatched'. When its report arrives, reply 'child reported'."}]}}}
+{"t": 1796166887.607, "msg": {"jsonrpc":"2.0","id":1,"result":{"outcome":{"outcome":"selected","optionId":"allow_once"}}}}
+{"t": 1796166895.430, "msg": {"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"da745a53-2379-4920-9934-8d94dca6dcba"}}}

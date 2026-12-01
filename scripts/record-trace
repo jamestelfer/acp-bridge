@@ -23,7 +23,43 @@ RECORD_SETTLE=1 set, recording continues after the last turn until every
 session descended from the trace session is idle and no event has arrived
 for RECORD_QUIET seconds (default 10), so subagent reports and the turns
 they wake are captured.
+
+Instrumentation for the turn-policy spike (issue #113), all optional:
+
+RECORD_TIMES=1      also write OUT.times: one tab-separated row per data
+                    line (seconds since start, 1-based data line number,
+                    event type, payload type, session ID, summary), plus
+                    rows for polls and triggered actions.
+RECORD_POLL=SECS    every SECS seconds, read is_busy from
+                    GET .../agent/sessions/{sid} and the queued prompt count
+                    for every session in the tree, and the workspace-wide
+                    GET .../agent is_busy; write a "poll" row to OUT.times
+                    whenever a value changes. Settling then also waits for
+                    every polled is_busy to be false.
+RECORD_RUN_ID=1     send every prompt, scripted or triggered, with a fresh
+                    run_id (Crush's AgentMessage.RunID), and note it in
+                    OUT.times.
+RECORD_INIT=MODE    call POST .../agent/init after opening the workspace, with
+                    interactive true (MODE "interactive") or false (MODE
+                    "headless"). Crush after v0.104.0 builds no agent until a
+                    client asks; the first client to ask decides.
+RECORD_CHILD_ACTION the answer to permission requests from sessions other
+                    than the trace session (default ACTION). The action
+                    "none" leaves a request unanswered.
+RECORD_ON           triggers, separated by ";", each TRIGGER[+DELAY]=ACTION.
+                    Each fires once. TRIGGER is one of:
+                      child_start   a session with a parent in the tree appears
+                      child_tool    a child's first tool call
+                      child_finish  a child's first run_complete
+                      report        a sub_agent_report user message on the root
+                      root_finish   the root's first finish that ends a turn
+                    DELAY is seconds to wait after the trigger. ACTION is one of:
+                      prompt:TEXT     send TEXT to the trace session
+                      cancel_root     POST .../agent/sessions/{root}/cancel
+                      cancel_child    the same for the most recent child
+                      cancel_children the same for every child seen
 """
+
 
 import http.client
 import json
@@ -62,6 +98,14 @@ def connection(base):
     raise SystemExit(f"unsupported base URL {base!r}: use http:// or unix://")
 
 
+def prompt_body(sid, text):
+    """The body of POST /agent, with a run_id when RECORD_RUN_ID=1."""
+    body = {"session_id": sid, "prompt": text}
+    if os.environ.get("RECORD_RUN_ID") == "1":
+        body["run_id"] = str(uuid.uuid4())
+    return body
+
+
 def call(base, method, path, body=None):
     c = connection(base)
     payload = json.dumps(body) if body is not None else None
@@ -73,6 +117,62 @@ def call(base, method, path, body=None):
     return json.loads(data) if data.strip() else None
 
 
+T0 = time.monotonic()
+
+
+class Times:
+    """The OUT.times side file, or nothing when RECORD_TIMES is unset."""
+
+    def __init__(self, path):
+        self.lock = threading.Lock()
+        self.f = open(path, "w", encoding="utf-8") if path else None
+
+    def row(self, *cols):
+        if not self.f:
+            return
+        with self.lock:
+            self.f.write("\t".join([f"{time.monotonic() - T0:9.3f}"] + [str(c) for c in cols]) + "\n")
+            self.f.flush()
+
+
+def summary(ev):
+    """A short description of an event for OUT.times."""
+    p = ev.get("payload", {}).get("payload") or {}
+    t = ev["type"]
+    if t == "message":
+        parts = []
+        for part in p.get("parts") or []:
+            d = part.get("data") or {}
+            if part["type"] == "finish":
+                parts.append("finish:" + str(d.get("reason")))
+            elif part["type"] == "tool_call":
+                parts.append("tool_call:" + str(d.get("name")))
+            elif part["type"] == "tool_result":
+                parts.append("tool_result:" + str(d.get("name")))
+            elif part["type"] == "sub_agent_report":
+                parts.append("sub_agent_report:" + str(d.get("label")))
+            else:
+                parts.append(part["type"])
+        return f"{p.get('role')} {' '.join(parts)}"
+    if t == "session":
+        return f"parent={p.get('parent_session_id') or '-'} busy={p.get('is_busy')} title={p.get('title')!r}"
+    if t == "agent_event":
+        return str(p.get("type"))
+    if t == "run_complete":
+        return (f"run_id={p.get('run_id') or '-'} cancelled={p.get('cancelled', False)} "
+                f"error={p.get('error') or '-'} {(p.get('text') or '')[:50]!r}")
+    if t in ("permission_request", "permission_notification"):
+        return f"{p.get('tool_name', '')} granted={p.get('granted', '')} denied={p.get('denied', '')}"
+    return ""
+
+
+def session_of(ev):
+    p = ev.get("payload", {}).get("payload") or {}
+    if ev["type"] == "session":
+        return p.get("id", "")
+    return p.get("session_id", "")
+
+
 class Tree:
     """The trace session and its descendants, as the event stream reports them."""
 
@@ -82,6 +182,11 @@ class Tree:
         self.parent = {}
         self.busy = {}
         self.last_event = time.monotonic()
+        self.polled_busy = {}
+
+    def children(self):
+        with self.lock:
+            return [s for s in self.parent if s != self.root and self.in_tree(s)]
 
     def note_session(self, s):
         with self.lock:
@@ -99,12 +204,95 @@ class Tree:
 
     def any_busy(self):
         with self.lock:
-            return any(b for s, b in self.busy.items() if self.in_tree(s))
+            return (any(b for s, b in self.busy.items() if self.in_tree(s))
+                    or any(self.polled_busy.values()))
 
 
-def listen(base, ws, client, action, out, tree, turn_done, done, failure):
+class Triggers:
+    """RECORD_ON: actions fired once when the stream shows a trigger."""
+
+    def __init__(self, spec, base, ws, tree, times):
+        self.base, self.ws, self.tree, self.times = base, ws, tree, times
+        self.pending = []
+        for item in filter(None, (x.strip() for x in spec.split(";"))):
+            trig, action = item.split("=", 1)
+            delay = 0.0
+            if "+" in trig:
+                trig, d = trig.split("+", 1)
+                delay = float(d)
+            self.pending.append((trig, delay, action))
+        self.last_child = ""
+
+    def fire(self, trig, sid=""):
+        if sid and sid != self.tree.root:
+            self.last_child = sid
+        for item in list(self.pending):
+            if item[0] != trig:
+                continue
+            self.pending.remove(item)
+            threading.Thread(target=self.run, args=item, daemon=True).start()
+
+    def run(self, trig, delay, action):
+        time.sleep(delay)
+        self.times.row("-", "action", trig, "", action)
+        print("action", trig, action, file=sys.stderr)
+        try:
+            if action.startswith("prompt:"):
+                body = prompt_body(self.tree.root, action[len("prompt:"):])
+                self.times.row("-", "prompt", "", self.tree.root, f"run_id={body.get('run_id', '-')} {body['prompt'][:50]}")
+                call(self.base, "POST", f"/workspaces/{self.ws}/agent", body)
+            elif action == "cancel_root":
+                self.cancel(self.tree.root)
+            elif action == "cancel_child":
+                self.cancel(self.last_child)
+            elif action == "cancel_children":
+                for c in self.tree.children():
+                    self.cancel(c)
+            else:
+                raise SystemExit(f"unknown action {action!r}")
+            self.times.row("-", "action_done", trig, "", action)
+        except BaseException as e:  # noqa: BLE001 - recorded and printed
+            self.times.row("-", "action_failed", trig, "", f"{action}: {e}")
+            print("action failed", action, e, file=sys.stderr)
+
+    def cancel(self, sid):
+        call(self.base, "POST", f"/workspaces/{self.ws}/agent/sessions/{quote(sid)}/cancel")
+
+
+def quote(sid):
+    return urllib.parse.quote(sid, safe="")
+
+
+def poll(base, ws, tree, times, every, done):
+    """RECORD_POLL: record is_busy and queued prompts as they change."""
+    last = {}
+    while not done.is_set():
+        sids = [tree.root] + tree.children() if tree.root else []
+        state = {}
+        for sid in sids:
+            try:
+                a = call(base, "GET", f"/workspaces/{ws}/agent/sessions/{quote(sid)}")
+                state[("busy", sid)] = bool(a.get("is_busy"))
+                q = call(base, "GET", f"/workspaces/{ws}/agent/sessions/{quote(sid)}/prompts/queued")
+                state[("queued", sid)] = q
+            except BaseException as e:  # noqa: BLE001 - recorded
+                state[("error", sid)] = str(e)[:80]
+        try:
+            state[("ws_busy", "")] = bool(call(base, "GET", f"/workspaces/{ws}/agent").get("is_busy"))
+        except BaseException as e:  # noqa: BLE001 - recorded
+            state[("ws_busy", "")] = str(e)[:80]
+        with tree.lock:
+            tree.polled_busy = {k[1]: v for k, v in state.items() if k[0] == "busy"}
+        for k, v in state.items():
+            if last.get(k) != v:
+                times.row("-", "poll", k[0], k[1], v)
+        last = state
+        time.sleep(every)
+
+
+def listen(base, ws, client, action, out, tree, turn_done, done, failure, times, triggers):
     try:
-        follow(base, ws, client, action, out, tree, turn_done, done)
+        follow(base, ws, client, action, out, tree, turn_done, done, times, triggers)
         if not done.is_set():
             failure.append("the event stream closed before the last turn ended")
     except BaseException as e:  # noqa: BLE001 - reported by the main thread
@@ -112,7 +300,10 @@ def listen(base, ws, client, action, out, tree, turn_done, done, failure):
     turn_done.set()
 
 
-def follow(base, ws, client, action, out, tree, turn_done, done):
+def follow(base, ws, client, action, out, tree, turn_done, done, times, triggers):
+    child_action = os.environ.get("RECORD_CHILD_ACTION", action)
+    n = 0
+    seen = set()
     c = connection(base)
     c.request("GET", f"/v1/workspaces/{ws}/events?client_id={client}",
               headers={"Accept": "text/event-stream"})
@@ -128,14 +319,25 @@ def follow(base, ws, client, action, out, tree, turn_done, done):
         if not line.startswith(b"data:"):
             continue
         tree.last_event = time.monotonic()
+        n += 1
         ev = json.loads(line[5:])
+        sid = session_of(ev)
+        times.row(n, ev["type"], ev.get("payload", {}).get("type", ""), sid, summary(ev))
+        child = bool(sid) and sid != tree.root
         if ev["type"] == "session":
             tree.note_session(ev["payload"]["payload"])
+            if child and tree.in_tree(sid) and sid not in seen:
+                seen.add(sid)
+                triggers.fire("child_start", sid)
+        elif ev["type"] == "run_complete" and child and tree.in_tree(sid):
+            triggers.fire("child_finish", sid)
         elif ev["type"] == "permission_request":
             p = ev["payload"]["payload"]
-            print("permission", p["tool_name"], file=sys.stderr)
-            call(base, "POST", f"/workspaces/{ws}/permissions/grant",
-                 {"action": action, "permission": p})
+            act = child_action if child else action
+            print("permission", p["tool_name"], act, file=sys.stderr)
+            if act != "none":
+                call(base, "POST", f"/workspaces/{ws}/permissions/grant",
+                     {"action": act, "permission": p})
         elif ev["type"] == "question_batch_request":
             q = ev["payload"]["payload"]
             print("questions", len(q["questions"]), file=sys.stderr)
@@ -149,6 +351,12 @@ def follow(base, ws, client, action, out, tree, turn_done, done):
                         and m.get("session_id") == tree.root
                         and part["data"].get("reason") in TURN_END_REASONS):
                     turn_done.set()
+                    triggers.fire("root_finish")
+                if part["type"] == "tool_call" and child and tree.in_tree(sid):
+                    triggers.fire("child_tool", sid)
+                if (part["type"] == "sub_agent_report" and m["role"] == "user"
+                        and m.get("session_id") == tree.root):
+                    triggers.fire("report")
 
 
 def answer(question):
@@ -181,24 +389,38 @@ def main(argv):
         raise SystemExit(__doc__)
     base, cwd, out_path, action = argv[:4]
     prompts = argv[4:]
-    if action not in ("allow", "allow_session", "deny"):
-        raise SystemExit(f"unknown action {action!r}")
+    for a in (action, os.environ.get("RECORD_CHILD_ACTION", action)):
+        if a not in ("allow", "allow_session", "deny", "none"):
+            raise SystemExit(f"unknown action {a!r}")
 
     client = str(uuid.uuid4())  # Crush requires a version 4 UUID
     env = [f"{k}={v}" for k, v in os.environ.items()]
     ws = call(base, "POST", "/workspaces", {"path": cwd, "client_id": client, "env": env})["id"]
 
+    init = os.environ.get("RECORD_INIT")
+    if init:
+        if init not in ("interactive", "headless"):
+            raise SystemExit(f"unknown RECORD_INIT {init!r}")
+        call(base, "POST", f"/workspaces/{ws}/agent/init", {"interactive": init == "interactive"})
+
     tree = Tree()
+    times = Times(out_path + ".times" if os.environ.get("RECORD_TIMES") == "1" else None)
+    triggers = Triggers(os.environ.get("RECORD_ON", ""), base, ws, tree, times)
     turn_done, done, failure = threading.Event(), threading.Event(), []
     with open(out_path, "w", encoding="utf-8") as out:
         t = threading.Thread(target=listen, daemon=True,
-                             args=(base, ws, client, action, out, tree, turn_done, done, failure))
+                             args=(base, ws, client, action, out, tree, turn_done, done, failure,
+                                   times, triggers))
         t.start()
         # Subscribe before creating the session, as the bridge does, so the
         # trace opens with the session's "created" event.
         time.sleep(1)
         sid = call(base, "POST", f"/workspaces/{ws}/sessions", {"title": "trace"})["id"]
         tree.root = sid
+        times.row("-", "root", "", sid, "")
+        if os.environ.get("RECORD_POLL"):
+            threading.Thread(target=poll, daemon=True,
+                             args=(base, ws, tree, times, float(os.environ["RECORD_POLL"]), done)).start()
         # Permission requests reach only the client viewing the session.
         call(base, "POST", f"/workspaces/{ws}/current-session?client_id={client}",
              {"session_id": sid})
@@ -208,7 +430,9 @@ def main(argv):
             # failure that the clear above wiped is still caught here.
             if failure:
                 raise SystemExit(failure[0])
-            call(base, "POST", f"/workspaces/{ws}/agent", {"session_id": sid, "prompt": p})
+            body = prompt_body(sid, p)
+            times.row("-", "prompt", "", sid, f"run_id={body.get('run_id', '-')} {p[:50]}")
+            call(base, "POST", f"/workspaces/{ws}/agent", body)
             if not turn_done.wait(TIMEOUT):
                 raise SystemExit("timed out waiting for the turn to end")
             if failure:

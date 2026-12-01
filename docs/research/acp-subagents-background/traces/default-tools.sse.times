@@ -1,0 +1,23 @@
+    0.081	1	update_available	updated		
+    0.980	2	mcp_event	updated		
+    1.056	-	root		d2f59395-229b-4e92-a86c-15789bdab8a6	
+    1.057	3	session	created	d2f59395-229b-4e92-a86c-15789bdab8a6	parent=- busy=False title='trace'
+    1.057	-	prompt		d2f59395-229b-4e92-a86c-15789bdab8a6	run_id=- Reply with exactly the comma-separated list of the
+    1.057	4	client_session	updated	d2f59395-229b-4e92-a86c-15789bdab8a6	
+    1.067	5	message	created	d2f59395-229b-4e92-a86c-15789bdab8a6	user text finish:stop
+    1.068	6	message	created	d2f59395-229b-4e92-a86c-15789bdab8a6	assistant 
+    2.854	7	session	updated	d2f59395-229b-4e92-a86c-15789bdab8a6	parent=- busy=False title='Request for List of Available Tools'
+    4.748	8	message	updated	d2f59395-229b-4e92-a86c-15789bdab8a6	assistant reasoning
+    8.335	9	message	updated	d2f59395-229b-4e92-a86c-15789bdab8a6	assistant reasoning
+    9.333	10	message	updated	d2f59395-229b-4e92-a86c-15789bdab8a6	assistant reasoning
+    9.367	11	message	updated	d2f59395-229b-4e92-a86c-15789bdab8a6	assistant reasoning text
+    9.541	12	message	updated	d2f59395-229b-4e92-a86c-15789bdab8a6	assistant reasoning text
+    9.719	13	message	updated	d2f59395-229b-4e92-a86c-15789bdab8a6	assistant reasoning text
+    9.902	14	message	updated	d2f59395-229b-4e92-a86c-15789bdab8a6	assistant reasoning text
+   10.085	15	message	updated	d2f59395-229b-4e92-a86c-15789bdab8a6	assistant reasoning text
+   10.262	16	message	updated	d2f59395-229b-4e92-a86c-15789bdab8a6	assistant reasoning text
+   10.327	17	message	updated	d2f59395-229b-4e92-a86c-15789bdab8a6	assistant reasoning text
+   10.390	18	session	updated	d2f59395-229b-4e92-a86c-15789bdab8a6	parent=- busy=False title='Request for List of Available Tools'
+   10.390	19	run_complete	updated	d2f59395-229b-4e92-a86c-15789bdab8a6	run_id=- cancelled=False error=- 'agent_dispatch, agent_send, agent_status, agent_st'
+   10.390	20	message	updated	d2f59395-229b-4e92-a86c-15789bdab8a6	assistant reasoning text finish:end_turn
+   10.390	21	agent_event	created	d2f59395-229b-4e92-a86c-15789bdab8a6	agent_finished
