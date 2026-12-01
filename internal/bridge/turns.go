@@ -182,18 +182,48 @@ func (a *Agent) startExternalTurn(s *session, id string, w *workspace) {
 // a prompt, ends abandoned.
 func (a *Agent) endExternalTurn(s *session, endedBy string, abandon bool) {
 	s.trace.mu.Lock()
-	span := s.trace.external
-	sc := s.trace.turn
-	s.trace.external = nil
-	if span != nil {
-		s.trace.markEnded(sc, diag.OpCrushTurn.String())
-		s.trace.turn = nil
-	}
+	span, open := s.trace.takeExternal()
 	s.trace.mu.Unlock()
+	finishExternal(span, open, endedBy, abandon)
+}
+
+// takeExternal removes the external turn and the spans open under it, with t.mu
+// held. It returns nil when there is no external turn.
+func (t *sessionTrace) takeExternal() (*diag.Span, openSpans) {
+	span := t.external
+	if span == nil {
+		return nil, openSpans{}
+	}
+	t.markEnded(t.turn, diag.OpCrushTurn.String())
+	t.turn, t.external = nil, nil
+	return span, t.takeOpen()
+}
+
+// openSpans are the tool call, permission and question spans of a turn.
+type openSpans struct{ tools, asks map[string]openSpan }
+
+// takeOpen removes the session's open spans, with t.mu held.
+func (t *sessionTrace) takeOpen() openSpans {
+	open := openSpans{tools: t.tools, asks: t.asks}
+	t.tools, t.asks = nil, nil
+	return open
+}
+
+func (o openSpans) abandon(reason string) {
+	for _, s := range o.asks {
+		s.span.Abandon(reason)
+	}
+	for _, s := range o.tools {
+		s.span.Abandon(reason)
+	}
+}
+
+// finishExternal ends an external turn taken with takeExternal, outside t.mu.
+func finishExternal(span *diag.Span, open openSpans, endedBy string, abandon bool) {
 	if span == nil {
 		return
 	}
-	a.abandonOpen(s, endedBy)
+	open.abandon(endedBy)
 	if abandon {
 		span.Abandon(endedBy)
 		return
@@ -289,15 +319,9 @@ func (a *Agent) endAsk(s *session, id string, err error, abandoned string, attrs
 // s as abandoned: its turn or stream ended before it did.
 func (a *Agent) abandonOpen(s *session, reason string) {
 	s.trace.mu.Lock()
-	tools, asks := s.trace.tools, s.trace.asks
-	s.trace.tools, s.trace.asks = nil, nil
+	open := s.trace.takeOpen()
 	s.trace.mu.Unlock()
-	for _, o := range asks {
-		o.span.Abandon(reason)
-	}
-	for _, o := range tools {
-		o.span.Abandon(reason)
-	}
+	open.abandon(reason)
 }
 
 // endTurn ends the session's turn at TurnEnded: an external crush.turn ends
