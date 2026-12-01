@@ -141,27 +141,32 @@ linters:
           - gocritic
           - bodyclose  # mock http.Response bodies are closed by the code under test
 
-      # Output and wrapper boundaries (F1). Each exemption names the one place
-      # that owns the thing the rule keeps everyone else away from.
+      # Output and wrapper boundaries (F1). Each exemption waives only the rule
+      # its path owns (the text filter), so a path cannot break the others.
       - path: ^cmd/crush-acp-bridge/main\.go$
         linters:
           - forbidigo
+        text: 'os\.Std(out|err)'
         # run is where stdout, stderr and the process meet.
       - path: ^internal/fakecrush/
         linters:
           - forbidigo
-        # The test double Crush server and its helpers report to the test process.
+        text: 'os\.Stderr'
+        # The test double Crush server reports to the test process on stderr.
       - path: _test\.go
         linters:
           - forbidigo
-        # Tests may print and may build their own handlers (E6 exempts test code).
+        text: 'os\.Std(out|err)|`(print|println)`|fmt\.Print'
+        # Tests may print (E6 exempts test code); they follow the other rules.
       - path: ^internal/diag/
         linters:
           - forbidigo
+        text: 'slog\.New(Text|JSON)Handler'
         # diag builds the one diagnostic handler.
       - path: ^internal/bridge/editor\.go$
         linters:
           - forbidigo
+        text: 'editorConn wrapper'
         # editorConn is the wrapper that sends to the editor.
       - path: ^internal/diag/
         linters:

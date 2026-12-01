@@ -23,6 +23,7 @@ import (
 
 	"github.com/jamestelfer/crush-acp-bridge/internal/bridge"
 	"github.com/jamestelfer/crush-acp-bridge/internal/crush"
+	"github.com/jamestelfer/crush-acp-bridge/internal/diag"
 )
 
 // trace is a recorded Crush SSE stream.
@@ -992,7 +993,7 @@ func (c *logCapture) Write(p []byte) (int, error) {
 }
 
 func (c *logCapture) logger() *slog.Logger {
-	return slog.New(slog.NewJSONHandler(c, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	return diag.NewLogger(c, slog.LevelDebug)
 }
 
 // find returns the first record with the given message, or nil.

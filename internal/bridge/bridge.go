@@ -92,7 +92,6 @@ func Serve(ctx context.Context, open Opener, in io.Reader, out io.Writer, opts .
 	gate := make(chan struct{})
 	conn := acp.NewAgentSideConnection(a, a.tap.writer(out), gatedReader{r: a.tap.reader(in), open: gate})
 	conn.SetLogger(a.log) // the SDK's records go to the diagnostic file
-	a.conn = conn
 	a.editor = editorConn{conn: conn}
 	close(gate)
 
@@ -134,7 +133,6 @@ type Agent struct {
 	unsupported
 
 	open     Opener
-	conn     *acp.AgentSideConnection
 	editor   editorConn // conn, with the sender's trace context stamped on what it sends
 	tap      *acpTap
 	serveCtx context.Context
