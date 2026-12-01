@@ -137,15 +137,34 @@ func TestToolCallStillOpenWhenTheTurnEndsIsAbandoned(t *testing.T) {
 			withoutResult = append(withoutResult, data)
 		}
 	}
-	backend := newFakeCrush(tr.sessionID(t), withoutResult)
-	release := make(chan struct{})
+	var before, after trace
+	for i, data := range withoutResult {
+		if eventType(t, data) == "permission_request" {
+			before, after = withoutResult[:i+1], withoutResult[i+1:]
+			break
+		}
+	}
+	require.NotEmpty(t, before)
+	backend := newFakeCrush(tr.sessionID(t), before)
+	asked, release := make(chan struct{}), make(chan struct{})
 	conn, rec := diagServe(t, backend, &editor{onPermisson: func(r acp.RequestPermissionRequest) acp.RequestPermissionResponse {
+		close(asked)
 		<-release // the editor has not answered when the turn ends
 		return allow(r)
 	}})
 	sid := start(t, conn)
 
-	prompt(t, conn, sid, bashPrompt)
+	done := promptAsync(t, conn, sid, bashPrompt)
+	// The turn must not end before the request has reached the editor: the
+	// permission goroutine runs on its own, so the request is only certain to be
+	// out once the editor has it.
+	select {
+	case <-asked:
+	case <-time.After(3 * time.Second):
+		require.FailNow(t, "the editor was never asked")
+	}
+	backend.push(after)
+	require.NoError(t, awaitPrompt(t, done).err)
 	close(release)
 
 	assert.Empty(t, settled(t, rec))
