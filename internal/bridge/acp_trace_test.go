@@ -30,12 +30,17 @@ type rawBridge struct {
 
 func startRaw(t *testing.T, backend *fakeCrush, opts ...bridge.Option) *rawBridge {
 	t.Helper()
+	return startRawWith(t, func(context.Context, string) (bridge.Backend, error) { return backend.open(), nil }, opts...)
+}
+
+// startRawWith is startRaw for any opener.
+func startRawWith(t *testing.T, open bridge.Opener, opts ...bridge.Option) *rawBridge {
+	t.Helper()
 	base, rec := diagtest.NewUnchecked(t)
 	ctx, cancel := context.WithCancel(base)
 	inR, inW := io.Pipe()
 	outR, outW := io.Pipe()
 	r := &rawBridge{t: t, in: inW, lines: make(chan string, 1024), rec: rec, done: make(chan struct{})}
-	open := func(context.Context, string) (bridge.Backend, error) { return backend.open(), nil }
 	go func() {
 		defer close(r.done)
 		_ = bridge.Serve(ctx, open, inR, outW, opts...)
@@ -206,7 +211,9 @@ func TestMalformedLineIsAOneRecordTrace(t *testing.T) {
 	assert.NotEqual(t, '}', bad.String("payload")[len(bad.String("payload"))-1], "and still malformed")
 }
 
-func TestEOFAbandonsRequestsStillInFlight(t *testing.T) {
+// A prompt in flight when the editor closes stdin is answered as cancelled
+// straight away: the bridge asked Crush for no cancellation to wait for.
+func TestEOFAnswersThePromptStillInFlight(t *testing.T) {
 	backend := newFakeCrush("sess-1", nil) // a prompt that Crush never finishes
 	r := startRaw(t, backend)
 	r.send(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}`)
@@ -220,12 +227,44 @@ func TestEOFAbandonsRequestsStillInFlight(t *testing.T) {
 		return len(backend.prompts) == 1
 	}, 3*time.Second, 5*time.Millisecond)
 
+	began := time.Now()
 	require.NoError(t, r.in.Close())
 	<-r.done
 
+	assert.Less(t, time.Since(began), time.Second, "no wait for a cancellation Crush was never asked for")
+	var reply string
+	for line := range r.lines {
+		if strings.Contains(line, `"id":3`) {
+			reply = line
+		}
+	}
+	assert.JSONEq(t, `{"jsonrpc":"2.0","id":3,"result":{"stopReason":"cancelled"}}`, reply)
 	_, end := spanOf(t, r.rec, "acp.in", "session/prompt")
+	assert.Equal(t, "ok", end.String("status"))
+}
+
+// A request whose handler is still running when the bridge stops waiting for
+// answers ends abandoned.
+func TestEOFAbandonsRequestsLeftUnanswered(t *testing.T) {
+	backend := newGatedCrush(newFakeCrush("sess-1", nil)) // session/new hangs in Crush
+	t.Cleanup(func() { close(backend.settable) })
+	logs := &logCapture{}
+	r := startRawWith(t, func(context.Context, string) (bridge.Backend, error) { return backend, nil },
+		bridge.WithReplyWait(50*time.Millisecond), bridge.WithLogger(logs.logger()))
+	r.send(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}`)
+	r.next()
+	r.send(`{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/p","mcpServers":[]}}`)
+	receive(t, backend.setting, "session/new never reached Crush")
+
+	require.NoError(t, r.in.Close())
+	<-r.done
+
+	_, end := spanOf(t, r.rec, "acp.in", "session/new")
 	assert.Equal(t, "abandoned", end.String("status"))
 	assert.Equal(t, "connection closed", end.String("reason"))
+	warn := logs.await(t, "requests left unanswered at disconnect")
+	assert.Equal(t, "WARN", warn["level"])
+	assert.EqualValues(t, 1, warn["count"])
 }
 
 func TestCancelRequestIsRecordedOnTheRequestItNames(t *testing.T) {

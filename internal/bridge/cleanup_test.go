@@ -1,8 +1,11 @@
 package bridge_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -156,6 +159,39 @@ func TestSessionCrushCreatedForAFailedNewSessionIsDeleted(t *testing.T) {
 
 	require.Error(t, err)
 	assert.Equal(t, []string{"sess-1"}, backend.deletedSessions())
+}
+
+// slowWriter is an editor's stdout that takes a while to accept each write,
+// as a pipe does when the scheduler is busy.
+type slowWriter struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (w *slowWriter) Write(p []byte) (int, error) {
+	time.Sleep(50 * time.Millisecond)
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.buf.Write(p)
+}
+
+func (w *slowWriter) String() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.buf.String()
+}
+
+// An editor may send its requests and close stdin straight away, as a pipe
+// does. Serve still answers every request it read before it returns.
+func TestRequestsReadBeforeTheEditorDisconnectsAreAnswered(t *testing.T) {
+	in := strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}` + "\n")
+	out := &slowWriter{}
+	open := func(context.Context, string) (bridge.Backend, error) { return newFakeCrush("sess-1", nil), nil }
+
+	err := bridge.Serve(t.Context(), open, in, out)
+
+	require.NoError(t, err)
+	assert.Contains(t, out.String(), `"id":1,"result":`)
 }
 
 // gatedCrush holds Sessions or SetCurrentSession until the test releases
