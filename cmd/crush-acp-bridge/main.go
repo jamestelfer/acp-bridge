@@ -84,10 +84,13 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 				Sources: cli.EnvVars("CRUSH_ACP_LOG_LEVEL"),
 			},
 			&cli.StringFlag{
-				Name:    "log-dir",
-				Usage:   "directory for this run's diagnostic file",
-				Value:   defaultLogDir(),
-				Sources: cli.EnvVars("CRUSH_ACP_LOG_DIR"),
+				Name:  "log-dir",
+				Usage: "directory for this run's diagnostic file",
+				Value: defaultLogDir(),
+				// Shown as it is: the usual rendering quotes a string default, which
+				// doubles the backslashes of a Windows path.
+				DefaultText: defaultLogDir(),
+				Sources:     cli.EnvVars("CRUSH_ACP_LOG_DIR"),
 			},
 			&cli.StringFlag{
 				Name:  "cwd",
@@ -175,7 +178,7 @@ type serveOptions struct {
 	crushBin string
 	listen   string
 	build    buildinfo.Info // advertised to the editor
-	flags    slog.Attr      // the flags in effect, for the start-up record
+	flags    []slog.Attr    // the flags in effect, for the start-up record
 }
 
 // serve relays ACP traffic until the editor disconnects. Crush is opened in
@@ -185,12 +188,11 @@ func serve(ctx context.Context, log *slog.Logger, opts serveOptions, stdin io.Re
 	// The start-up trace ends when the bridge begins serving ACP. Crush
 	// start-up calls will hang under it once they are spans.
 	serveCtx := ctx
-	ctx, start := diag.Start(ctx, diag.OpStartup, diag.Attrs(
-		opts.flags,
+	ctx, start := diag.Start(ctx, diag.OpStartup, diag.Attrs(append(opts.flags,
 		slog.String("crush.mode", crushMode(opts)),
 		slog.String("version", opts.build.Version),
 		slog.Bool("release", opts.build.Release),
-	))
+	)...))
 	serving := false
 	defer func() {
 		if err != nil {
@@ -290,17 +292,17 @@ func crushMode(opts serveOptions) string {
 }
 
 // flagAttrs records every flag in effect, whether given, from the environment
-// or defaulted.
-func flagAttrs(cmd *cli.Command) slog.Attr {
-	attrs := make([]any, 0, len(cmd.Flags))
+// or defaulted, as flat flags.<name> keys with hyphens turned to underscores.
+func flagAttrs(cmd *cli.Command) []slog.Attr {
+	attrs := make([]slog.Attr, 0, len(cmd.Flags))
 	for _, f := range cmd.Flags {
 		name := f.Names()[0]
 		if name == "help" || name == "version" {
 			continue
 		}
-		attrs = append(attrs, slog.Any(name, cmd.Value(name)))
+		attrs = append(attrs, slog.Any("flags."+strings.ReplaceAll(name, "-", "_"), cmd.Value(name)))
 	}
-	return slog.Group("flags", attrs...)
+	return attrs
 }
 
 // openDiagnostics opens the diagnostic file, naming the real problem when
