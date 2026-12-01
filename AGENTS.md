@@ -82,7 +82,7 @@ spawn `os.Args[0]` as the `crush` executable, so tests need no external binary a
 
 ## Cross-platform rules
 
-Linux, macOS and Windows on `amd64` and `arm64` are equal targets, all tested in CI: use `path/filepath` for paths, keep filenames legal on Windows, build-tag anything POSIX-only, and keep `CGO_ENABLED=0`.
+Linux, macOS and Windows on `amd64` and `arm64` are equal release targets. CI tests Linux and Windows; macOS is only cross-compiled, so keep its build-tagged code (`internal/crush/peer_bsd.go`) minimal. Use `path/filepath` for paths, keep filenames legal on Windows, build-tag anything POSIX-only, and keep `CGO_ENABLED=0`.
 
 ## Project layout
 

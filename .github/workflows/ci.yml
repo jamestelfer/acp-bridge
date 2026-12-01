@@ -10,16 +10,19 @@ permissions:
 
 jobs:
   test:
-    # crush-acp-bridge targets linux, darwin and windows equally — a change that only
-    # passes on one OS is not done. The matrix is the proof, so it is not
-    # allowed to fail fast: a Windows-only failure must still be visible
-    # alongside a green Linux run.
+    # Linux and Windows run on every change: Windows has its own transport
+    # (named pipes), process creation and path handling, and a change that
+    # passes only on Linux is not done. The matrix is not allowed to fail fast,
+    # so a Windows-only failure is still visible alongside a green Linux run.
+    # macOS is not in the matrix. Its only own code is the LOCAL_PEERCRED read
+    # in internal/crush/peer_bsd.go; everything else is shared with Linux.
+    # Hosted macOS runners are scarce and often never pick a job up.
     name: Test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
