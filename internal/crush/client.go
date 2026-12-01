@@ -84,13 +84,18 @@ func isLocal(baseURL string) bool {
 
 // Workspace is a project registered with the server by this client.
 type Workspace struct {
-	c        *Client
-	id       string
-	clientID string
+	c            *Client
+	id           string
+	clientID     string
+	crushVersion string
 }
 
 // ID returns the server's workspace ID.
 func (w *Workspace) ID() string { return w.id }
+
+// CrushVersion is the version Crush reported when the workspace was opened,
+// or "" when its response did not carry one.
+func (w *Workspace) CrushVersion() string { return w.crushVersion }
 
 // OpenWorkspace registers the project at path and returns a handle to it.
 func (c *Client) OpenWorkspace(ctx context.Context, path string) (*Workspace, error) {
@@ -100,7 +105,8 @@ func (c *Client) OpenWorkspace(ctx context.Context, path string) (*Workspace, er
 	}
 
 	var out struct {
-		ID string `json:"id"`
+		ID      string `json:"id"`
+		Version string `json:"version"`
 	}
 	// Crush clients send their environment: the server resolves provider
 	// credentials from it, and may have been started by another client. It
@@ -116,7 +122,7 @@ func (c *Client) OpenWorkspace(ctx context.Context, path string) (*Workspace, er
 	if err := c.do(ctx, http.MethodPost, "/workspaces", body, &out); err != nil {
 		return nil, fmt.Errorf("open workspace: %w", err)
 	}
-	return &Workspace{c: c, id: out.ID, clientID: clientID}, nil
+	return &Workspace{c: c, id: out.ID, clientID: clientID, crushVersion: out.Version}, nil
 }
 
 // do sends a JSON request and decodes a JSON response into out when non-nil.
