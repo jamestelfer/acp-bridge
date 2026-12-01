@@ -121,10 +121,11 @@ func (c *Capture) Problems() []string {
 	return problems
 }
 
-// WireDuplicates lists wire payloads recorded more than once on the same span
-// with the same protocol and direction. Each payload is recorded once, so a
-// test that drives one exchange through several recording points calls this
-// to catch a double record.
+// WireDuplicates lists non-empty wire payloads recorded more than once in the
+// same trace, on any span, with the same protocol, direction, HTTP method and
+// path. Each payload is recorded once, so a test that drives one exchange
+// through several recording points, such as a parent and its child span, calls
+// this to catch a double record.
 func (c *Capture) WireDuplicates() []string {
 	seen := map[string]int{}
 	var dups []string
@@ -136,11 +137,42 @@ func (c *Capture) WireDuplicates() []string {
 		if err != nil {
 			continue
 		}
-		key := r.String("span_id") + " " + r.String("protocol") + " " + r.String("direction") + " " + string(payload)
+		if p, ok := r["payload"].(string); ok && p == "" {
+			continue
+		}
+		key := r.String("trace_id") + " " + r.String("protocol") + " " + r.String("direction") + " " +
+			r.String("http.method") + " " + r.String("http.path") + " " + string(payload)
 		seen[key]++
 		if seen[key] == 2 {
 			dups = append(dups, key)
 		}
 	}
 	return dups
+}
+
+// OpenChildrenAtParentEnd lists spans still open when their parent ended. A
+// child may legitimately outlive a parent that only set it up, so this is not
+// part of Problems; a test of work that must finish inside its parent calls it.
+func (c *Capture) OpenChildrenAtParentEnd() []string {
+	parent := map[string]string{}
+	op := map[string]string{}
+	open := map[string]bool{}
+	var found []string
+	for _, r := range c.Records() {
+		span := r.String("span_id")
+		switch r.Msg() {
+		case "span.start":
+			parent[span] = r.String("parent_span_id")
+			op[span] = r.String("op")
+			open[span] = true
+		case "span.end":
+			delete(open, span)
+			for child := range open {
+				if parent[child] == span {
+					found = append(found, op[child]+" still open when "+op[span]+" ended")
+				}
+			}
+		}
+	}
+	return found
 }

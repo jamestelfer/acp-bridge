@@ -65,6 +65,17 @@
 //	              string; an empty payload is recorded as ""
 //	unattributed  why the record is on this span although it does not belong to it
 //
+// A crush.http span's end record also carries read_error when a successful
+// response's body could not be read in full and the caller wanted no result.
+//
+// A crush_http wire record is one request (direction "out") or one response
+// (direction "in") of a crush.http span, and also carries http.method,
+// http.path and headers, an object of header name to a list of values. A
+// response record also has http.status. Request headers are those the bridge
+// sets, not the ones Go's HTTP transport adds. An event stream (crush.stream)
+// records its request and response headers as crush_sse records with an empty
+// payload; individual events are recorded separately.
+//
 // Any other record is an ordinary log call, stamped with the trace and span of
 // the context it was logged with. A record logged with no span in its context
 // (an ACP SDK log line, Crush server output) is its own trace of one record,
@@ -95,10 +106,14 @@
 //	permission          child: a permission exchange
 //	elicitation         child: an elicitation exchange
 //	question            child: a question batch
-//	crush.call          child: one call to Crush
-//	crush.event_stream  child: one open event stream, under the operation that
+//	crush.http          child: one HTTP call to Crush; starts with http.method
+//	                    and http.path, ends with http.status when a response came
+//	crush.stream        child: one open event stream, under the operation that
 //	                    opened it (crush.subscribe or crush.reconnect, so the
-//	                    stream's life and its events are in that trace)
+//	                    stream's life and its events are in that trace). It ends
+//	                    with stream_end "eof" when the server closed the stream
+//	                    while the bridge still wanted it, or "cancelled" when
+//	                    the bridge stopped it; a read error fails the span.
 //
 // A SpanContext held on a struct is restored with ContextWith onto a context
 // that already carries the logger (WithLogger); a context without one records

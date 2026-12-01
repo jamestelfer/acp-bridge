@@ -31,12 +31,12 @@ var (
 	OpReconnect   = Op{"crush.reconnect"}
 	OpCleanup     = Op{"cleanup"}
 
-	OpToolCall         = Op{"tool_call"}
-	OpPermission       = Op{"permission"}
-	OpElicitation      = Op{"elicitation"}
-	OpQuestion         = Op{"question"}
-	OpCrushCall        = Op{"crush.call"}
-	OpCrushEventStream = Op{"crush.event_stream"}
+	OpToolCall    = Op{"tool_call"}
+	OpPermission  = Op{"permission"}
+	OpElicitation = Op{"elicitation"}
+	OpQuestion    = Op{"question"}
+	OpCrushHTTP   = Op{"crush.http"}
+	OpCrushStream = Op{"crush.stream"}
 )
 
 // roots is the policy table: the operations that start a trace. Everything

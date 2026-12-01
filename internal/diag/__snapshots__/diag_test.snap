@@ -72,7 +72,7 @@
  {
   "level": "INFO",
   "msg": "span.start",
-  "op": "crush.call",
+  "op": "crush.http",
   "parent_span_id": "span-2",
   "span_id": "span-3",
   "trace_id": "trace-1"
@@ -83,7 +83,7 @@
   "http.status": 0,
   "level": "WARN",
   "msg": "span.end",
-  "op": "crush.call",
+  "op": "crush.http",
   "span_id": "span-3",
   "status": "error",
   "trace_id": "trace-1"

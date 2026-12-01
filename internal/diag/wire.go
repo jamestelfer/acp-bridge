@@ -30,6 +30,8 @@ type WireRecord struct {
 	Protocol  Protocol
 	Direction Direction
 	Payload   []byte
+	// Attrs are extra fields of the record, such as an HTTP method and path.
+	Attrs []slog.Attr
 	// Unattributed says why the payload is on this span although it does not
 	// belong to it: malformed input, an event for an untracked session.
 	Unattributed string
@@ -47,6 +49,7 @@ func Wire(ctx context.Context, w WireRecord) {
 		slog.Int("bytes", len(w.Payload)),
 		payloadAttr(w.Payload),
 	}
+	attrs = append(attrs, w.Attrs...)
 	if w.Unattributed != "" {
 		attrs = append(attrs, slog.String("unattributed", w.Unattributed))
 	}
