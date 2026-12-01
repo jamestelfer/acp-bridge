@@ -51,13 +51,23 @@ func stampedMeta(ctx context.Context, meta acp.Meta) acp.Meta {
 
 // trackTurn records the span of the prompt request on its session until the
 // returned function runs, so a session/cancel can link to the turn.
-func trackTurn(ctx context.Context, s *session) func() {
+func (a *Agent) trackTurn(ctx context.Context, s *session) func() {
 	sc, ok := diag.SpanFrom(ctx)
 	if !ok {
 		return func() {}
 	}
-	s.turnSpan.Store(&sc)
-	return func() { s.turnSpan.Store(nil) }
+	a.endExternalTurn(s, "a prompt started", false)
+	s.trace.mu.Lock()
+	s.trace.turn = &sc
+	s.trace.mu.Unlock()
+	return func() {
+		s.trace.mu.Lock()
+		if s.trace.turn == &sc {
+			s.trace.last, s.trace.turn = &sc, nil
+		}
+		s.trace.mu.Unlock()
+		a.abandonOpen(s, "turn ended")
+	}
 }
 
 // adopt continues the span the reader tap stamped into a request's _meta, so
@@ -86,14 +96,26 @@ func (a *Agent) recordNegotiation(ctx context.Context, req acp.InitializeRequest
 	a.tap.addEndAttrs(ctx, attrs...)
 }
 
-// turnLinks links a session/cancel to the turn it cancels.
+// turnLinks is what a new request links to: a session/cancel to the turn it
+// cancels, and a session/prompt to the directory's current event stream.
 func (a *Agent) turnLinks(method, sessionID string) []diag.SpanContext {
-	if method != "session/cancel" {
+	s := a.session(sessionID)
+	if s == nil {
 		return nil
 	}
-	if s := a.session(sessionID); s != nil {
-		if sc := s.turnSpan.Load(); sc != nil {
-			return []diag.SpanContext{*sc}
+	switch method {
+	case "session/cancel":
+		if sc, ok := s.trace.turnContext(); ok {
+			return []diag.SpanContext{sc}
+		}
+	case "session/prompt":
+		a.mu.Lock()
+		w := a.workspaces[s.cwd]
+		a.mu.Unlock()
+		if w != nil {
+			if sc := w.stream.Load(); sc != nil {
+				return []diag.SpanContext{*sc}
+			}
 		}
 	}
 	return nil

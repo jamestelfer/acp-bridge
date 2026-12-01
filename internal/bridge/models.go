@@ -123,7 +123,7 @@ func (a *Agent) SetSessionConfigOption(ctx context.Context, req acp.SetSessionCo
 		if id == string(set.SessionId) {
 			continue
 		}
-		a.send(acp.SessionId(id), acp.SessionUpdate{ConfigOptionUpdate: &acp.SessionConfigOptionUpdate{
+		a.send(ctx, acp.SessionId(id), acp.SessionUpdate{ConfigOptionUpdate: &acp.SessionConfigOptionUpdate{
 			ConfigOptions: opts, SessionUpdate: "config_option_update",
 		}})
 	}

@@ -7,6 +7,8 @@ import (
 	"context"
 	"encoding/json/v2"
 	"log/slog"
+	"maps"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -175,4 +177,169 @@ func (c *Capture) OpenChildrenAtParentEnd() []string {
 		}
 	}
 	return found
+}
+
+// Tree renders the captured spans as a nested JSON document for snapshots: each
+// span with its operation, domain identifiers, outcome, links, the wire records
+// on it and its children, and each record that belongs to no span. Trace and
+// span IDs are left out, so the tree is the same on every run.
+func (c *Capture) Tree() []byte {
+	b := &treeBuilder{nodes: map[string]*treeNode{}, ops: map[string]string{}}
+	for _, r := range c.Records() {
+		b.add(r)
+	}
+	var roots []*treeNode
+	for _, n := range b.order {
+		if p := b.nodes[n.parent]; p != nil && n.parent != "" {
+			p.children = append(p.children, n)
+		} else {
+			roots = append(roots, n)
+		}
+	}
+	spans := make([]any, len(roots))
+	for i, n := range roots {
+		spans[i] = n.render()
+	}
+	out, _ := json.Marshal(append(spans, b.orphans...), json.Deterministic(true))
+	return out
+}
+
+type treeNode struct {
+	fields   map[string]any
+	wire     []string
+	linked   []string
+	children []*treeNode
+	parent   string
+}
+
+type treeBuilder struct {
+	nodes   map[string]*treeNode
+	ops     map[string]string
+	order   []*treeNode
+	orphans []any
+}
+
+var (
+	skipStart = map[string]bool{"time": true, "level": true, "msg": true, "trace_id": true, "span_id": true,
+		"parent_span_id": true, "links": true}
+	skipEnd = map[string]bool{"time": true, "level": true, "msg": true, "trace_id": true, "span_id": true,
+		"duration_ms": true, "op": true}
+)
+
+func (b *treeBuilder) add(r Record) {
+	id := r.String("span_id")
+	switch r.Msg() {
+	case "span.start":
+		n := &treeNode{fields: map[string]any{}, parent: r.String("parent_span_id")}
+		for k, v := range r {
+			if !skipStart[k] {
+				n.fields[k] = v
+			}
+		}
+		b.nodes[id], b.ops[id] = n, r.String("op")
+		n.linked = append(n.linked, linkOps(r["links"], b.ops)...)
+		b.order = append(b.order, n)
+	case "span.link":
+		if n := b.nodes[id]; n != nil {
+			n.linked = append(n.linked, linkOps(r["links"], b.ops)...)
+		}
+	case "span.end":
+		if n := b.nodes[id]; n != nil {
+			for k, v := range r {
+				if !skipEnd[k] {
+					n.fields["end."+k] = v
+				}
+			}
+		}
+	case "wire":
+		if n := b.nodes[id]; n != nil {
+			n.wire = append(n.wire, wireSummary(r))
+		} else {
+			b.orphans = append(b.orphans, map[string]any{"record": "wire " + wireSummary(r)})
+		}
+	default:
+		if r["one_record_trace"] == true {
+			b.orphans = append(b.orphans, map[string]any{"record": r.Msg()})
+		}
+	}
+}
+
+func (n *treeNode) render() map[string]any {
+	out := maps.Clone(n.fields)
+	if len(n.wire) > 0 {
+		out["wire"] = runLength(n.wire)
+	}
+	if len(n.linked) > 0 {
+		out["links"] = n.linked
+	}
+	if len(n.children) > 0 {
+		kids := make([]any, len(n.children))
+		for i, ch := range n.children {
+			kids[i] = ch.render()
+		}
+		out["children"] = kids
+	}
+	return out
+}
+
+func linkOps(raw any, ops map[string]string) []string {
+	list, ok := raw.([]any)
+	if !ok {
+		return nil
+	}
+	var out []string
+	for _, l := range list {
+		if m, ok := l.(map[string]any); ok {
+			id, _ := m["span_id"].(string)
+			if op := ops[id]; op != "" {
+				out = append(out, op)
+			} else {
+				out = append(out, "?")
+			}
+		}
+	}
+	return out
+}
+
+func wireSummary(r Record) string {
+	s := r.String("protocol") + " " + r.String("direction")
+	if p, ok := r["payload"].(map[string]any); ok {
+		switch {
+		case p["method"] != nil:
+			s += " " + p["method"].(string)
+		case p["error"] != nil:
+			s += " error response"
+		case p["result"] != nil:
+			s += " response"
+		case p["type"] != nil:
+			s += " " + p["type"].(string)
+			if inner, ok := p["payload"].(map[string]any); ok {
+				if t, ok := inner["type"].(string); ok {
+					s += "." + t
+				}
+			}
+		}
+	}
+	if u := r.String("unattributed"); u != "" {
+		s += " (unattributed: " + u + ")"
+	}
+	return s
+}
+
+// runLength folds consecutive equal entries into "entry x N".
+func runLength(items []string) []string {
+	var out []string
+	for i := 0; i < len(items); {
+		j := i
+		for j < len(items) && items[j] == items[i] {
+			j++
+		}
+		if n := j - i; n > 1 {
+			out = append(out, items[i]+" x"+strconv.Itoa(n))
+		} else {
+			out = append(out, items[i])
+		}
+		i = j
+	}
+	return out
 }

@@ -24,12 +24,12 @@ func (o Op) String() string {
 
 // The operation kinds. The roots, which each start a trace, come first.
 var (
-	OpStartup     = Op{"bridge.start"}
-	OpACPIn       = Op{"acp.in"}
-	OpForeignTurn = Op{"crush.foreign_turn"}
-	OpSubscribe   = Op{"crush.subscribe"}
-	OpReconnect   = Op{"crush.reconnect"}
-	OpCleanup     = Op{"cleanup"}
+	OpStartup   = Op{"bridge.start"}
+	OpACPIn     = Op{"acp.in"}
+	OpCrushTurn = Op{"crush.turn"}
+	OpSubscribe = Op{"crush.subscribe"}
+	OpReconnect = Op{"crush.reconnect"}
+	OpCleanup   = Op{"cleanup"}
 
 	OpACPOut      = Op{"acp.out"}
 	OpToolCall    = Op{"tool_call"}
@@ -43,12 +43,12 @@ var (
 // roots is the policy table: the operations that start a trace. Everything
 // else is a child of the span in the context.
 var roots = map[Op]bool{
-	OpStartup:     true,
-	OpACPIn:       true,
-	OpForeignTurn: true,
-	OpSubscribe:   true,
-	OpReconnect:   true,
-	OpCleanup:     true,
+	OpStartup:   true,
+	OpACPIn:     true,
+	OpCrushTurn: true,
+	OpSubscribe: true,
+	OpReconnect: true,
+	OpCleanup:   true,
 }
 
 // SpanContext identifies a span. It may be held on a long-lived struct and
@@ -227,4 +227,13 @@ func Adopt(ctx, from context.Context, traceparent string) context.Context {
 		ctx = ContextWith(ctx, p.SpanContext())
 	}
 	return ctx
+}
+
+// Link records that the span in ctx is related to spans in other traces, after
+// it started. It writes a "span.link" record naming them.
+func Link(ctx context.Context, links ...SpanContext) {
+	if _, ok := SpanFrom(ctx); !ok || len(links) == 0 {
+		return
+	}
+	loggerFrom(ctx).LogAttrs(ctx, slog.LevelInfo, "span.link", linksAttr(links))
 }
