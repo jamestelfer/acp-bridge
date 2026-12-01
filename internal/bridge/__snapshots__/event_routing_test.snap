@@ -9,8 +9,8 @@
   "end.elicitation_form": false,
   "end.protocol_version": 1,
   "end.status": "ok",
-  "rpc.id": 1,
   "op": "acp.in",
+  "rpc.id": 1,
   "rpc.method": "initialize",
   "wire": [
    "acp in initialize",
@@ -20,8 +20,8 @@
  {
   "end.session_id": "8ab86d06-37c1-4cda-9223-f7ec4b294ff4",
   "end.status": "ok",
-  "rpc.id": 2,
   "op": "acp.in",
+  "rpc.id": 2,
   "rpc.method": "session/new",
   "wire": [
    "acp in session/new",
@@ -43,8 +43,8 @@
       "children": [
        {
         "end.status": "ok",
-        "rpc.id": 1,
         "op": "acp.out",
+        "rpc.id": 1,
         "rpc.method": "session/request_permission",
         "wire": [
          "acp in response"
@@ -80,11 +80,11 @@
   "end.provider": "vertexai",
   "end.status": "ok",
   "end.stop_reason": "end_turn",
-  "rpc.id": 3,
   "links": [
    "crush.subscribe"
   ],
   "op": "acp.in",
+  "rpc.id": 3,
   "rpc.method": "session/prompt",
   "session_id": "8ab86d06-37c1-4cda-9223-f7ec4b294ff4",
   "wire": [
@@ -120,8 +120,8 @@
   "end.elicitation_form": false,
   "end.protocol_version": 1,
   "end.status": "ok",
-  "rpc.id": 1,
   "op": "acp.in",
+  "rpc.id": 1,
   "rpc.method": "initialize",
   "wire": [
    "acp in initialize",
@@ -131,8 +131,8 @@
  {
   "end.session_id": "a8cd137c-4786-4409-b86d-c64711797633",
   "end.status": "ok",
-  "rpc.id": 2,
   "op": "acp.in",
+  "rpc.id": 2,
   "rpc.method": "session/new",
   "wire": [
    "acp in session/new",
@@ -179,11 +179,11 @@
   "end.provider": "vertexai",
   "end.status": "ok",
   "end.stop_reason": "end_turn",
-  "rpc.id": 3,
   "links": [
    "crush.subscribe"
   ],
   "op": "acp.in",
+  "rpc.id": 3,
   "rpc.method": "session/prompt",
   "session_id": "a8cd137c-4786-4409-b86d-c64711797633",
   "wire": [
@@ -224,8 +224,8 @@
   "end.elicitation_form": false,
   "end.protocol_version": 1,
   "end.status": "ok",
-  "rpc.id": 1,
   "op": "acp.in",
+  "rpc.id": 1,
   "rpc.method": "initialize",
   "wire": [
    "acp in initialize",
@@ -235,8 +235,8 @@
  {
   "end.session_id": "8ab86d06-37c1-4cda-9223-f7ec4b294ff4",
   "end.status": "ok",
-  "rpc.id": 2,
   "op": "acp.in",
+  "rpc.id": 2,
   "rpc.method": "session/new",
   "wire": [
    "acp in session/new",
@@ -258,8 +258,8 @@
       "children": [
        {
         "end.status": "ok",
-        "rpc.id": 1,
         "op": "acp.out",
+        "rpc.id": 1,
         "rpc.method": "session/request_permission",
         "wire": [
          "acp in response"
@@ -294,11 +294,11 @@
   "end.provider": "vertexai",
   "end.status": "ok",
   "end.stop_reason": "end_turn",
-  "rpc.id": 3,
   "links": [
    "crush.subscribe"
   ],
   "op": "acp.in",
+  "rpc.id": 3,
   "rpc.method": "session/prompt",
   "session_id": "8ab86d06-37c1-4cda-9223-f7ec4b294ff4",
   "wire": [
@@ -333,8 +333,8 @@
   "end.elicitation_form": false,
   "end.protocol_version": 1,
   "end.status": "ok",
-  "rpc.id": 1,
   "op": "acp.in",
+  "rpc.id": 1,
   "rpc.method": "initialize",
   "wire": [
    "acp in initialize",
@@ -344,8 +344,8 @@
  {
   "end.session_id": "8ab86d06-37c1-4cda-9223-f7ec4b294ff4",
   "end.status": "ok",
-  "rpc.id": 2,
   "op": "acp.in",
+  "rpc.id": 2,
   "rpc.method": "session/new",
   "wire": [
    "acp in session/new",
@@ -371,8 +371,8 @@
       "children": [
        {
         "end.status": "ok",
-        "rpc.id": 1,
         "op": "acp.out",
+        "rpc.id": 1,
         "rpc.method": "session/request_permission",
         "wire": [
          "acp in response"

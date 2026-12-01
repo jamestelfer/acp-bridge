@@ -202,18 +202,21 @@ func (t *sessionTrace) takeExternal() (*diag.Span, openSpans) {
 	}
 	t.markEnded(t.turn, diag.OpCrushTurn.String())
 	t.turn, t.external = nil, nil
-	return span, t.takeOpen()
+	return span, t.takeOpen(false)
 }
 
 // openSpans are the tool call, permission and question spans of a turn.
 type openSpans struct{ tools, asks map[string]openSpan }
 
 // takeOpen removes the session's open spans, with t.mu held.
-func (t *sessionTrace) takeOpen() openSpans {
+//
+// With force it takes the asks being settled as well, for a shutdown, when
+// nothing will settle them before the file closes.
+func (t *sessionTrace) takeOpen(force bool) openSpans {
 	open := openSpans{tools: t.tools}
 	t.tools = nil
 	for id, ask := range t.asks {
-		if ask.settling.Load() {
+		if !force && ask.settling.Load() {
 			continue
 		}
 		if open.asks == nil {
@@ -336,7 +339,17 @@ func (a *Agent) endAsk(s *session, id string, err error, abandoned string, attrs
 // s as abandoned: its turn or stream ended before it did.
 func (a *Agent) abandonOpen(s *session, reason string) {
 	s.trace.mu.Lock()
-	open := s.trace.takeOpen()
+	open := s.trace.takeOpen(false)
+	s.trace.mu.Unlock()
+	open.abandon(reason)
+}
+
+// abandonAll is abandonOpen for a shutdown: it takes the asks that are being
+// settled too, because the process is stopping and their handlers may not get
+// to end them.
+func (a *Agent) abandonAll(s *session, reason string) {
+	s.trace.mu.Lock()
+	open := s.trace.takeOpen(true)
 	s.trace.mu.Unlock()
 	open.abandon(reason)
 }
@@ -381,6 +394,6 @@ func (a *Agent) abandonAllTurns(reason string) {
 	a.mu.Unlock()
 	for _, s := range sessions {
 		a.endExternalTurn(s, reason, true)
-		a.abandonOpen(s, reason)
+		a.abandonAll(s, reason)
 	}
 }
