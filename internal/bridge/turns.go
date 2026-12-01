@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jamestelfer/crush-acp-bridge/internal/diag"
@@ -31,6 +32,11 @@ type openSpan struct {
 	ctx  context.Context
 	span *diag.Span
 	tool string // for an ask: the tool call it is under
+	// settling is set, for an ask, once its handler has begun sending Crush the
+	// outcome. From then on the handler ends the span itself: a turn or tool
+	// call that ends meanwhile, because Crush moved on as soon as the outcome
+	// landed, must not abandon an exchange that is being settled.
+	settling *atomic.Bool
 }
 
 // markEnded records the turn that just ended, with t.mu held.
@@ -204,8 +210,18 @@ type openSpans struct{ tools, asks map[string]openSpan }
 
 // takeOpen removes the session's open spans, with t.mu held.
 func (t *sessionTrace) takeOpen() openSpans {
-	open := openSpans{tools: t.tools, asks: t.asks}
-	t.tools, t.asks = nil, nil
+	open := openSpans{tools: t.tools}
+	t.tools = nil
+	for id, ask := range t.asks {
+		if ask.settling.Load() {
+			continue
+		}
+		if open.asks == nil {
+			open.asks = map[string]openSpan{}
+		}
+		open.asks[id] = ask
+		delete(t.asks, id)
+	}
 	return open
 }
 
@@ -257,7 +273,7 @@ func (a *Agent) endTool(s *session, u *translate.Update) {
 	delete(s.trace.tools, u.ToolCallID)
 	var orphaned []openSpan
 	for id, ask := range s.trace.asks {
-		if ask.tool == u.ToolCallID {
+		if ask.tool == u.ToolCallID && !ask.settling.Load() {
 			orphaned = append(orphaned, ask)
 			delete(s.trace.asks, id)
 		}
@@ -286,7 +302,7 @@ const errToolFailed = constError("the tool call failed")
 
 // startAsk starts the span of a permission request or question batch under its
 // tool call, or the turn, and returns the context to work in.
-func (a *Agent) startAsk(s *session, op diag.Op, id, toolCallID string, attrs ...slog.Attr) context.Context {
+func (a *Agent) startAsk(s *session, op diag.Op, id, toolCallID string, attrs ...slog.Attr) (context.Context, *atomic.Bool) {
 	parent, _ := a.ctxFor(s, "", toolCallID)
 	ctx, span := diag.Start(parent, op, diag.Attrs(attrs...))
 	s.trace.mu.Lock()
@@ -294,8 +310,9 @@ func (a *Agent) startAsk(s *session, op diag.Op, id, toolCallID string, attrs ..
 	if s.trace.asks == nil {
 		s.trace.asks = map[string]openSpan{}
 	}
-	s.trace.asks[id] = openSpan{ctx: ctx, span: span, tool: toolCallID}
-	return ctx
+	settling := new(atomic.Bool)
+	s.trace.asks[id] = openSpan{ctx: ctx, span: span, tool: toolCallID, settling: settling}
+	return ctx, settling
 }
 
 // endAsk ends the span of a permission request or question batch.
