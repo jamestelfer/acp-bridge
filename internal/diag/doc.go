@@ -40,6 +40,17 @@
 //	                as op "unknown"; it is a defect, and tests fail on it
 //	links           [{"trace_id","span_id"}] spans in other traces this work serves
 //
+// "span.link" adds links to a span after it started, with a links field as on
+// span.start. A prompt turn links to the directory's event stream when it
+// starts and, through span.link, to a later stream that delivers its events
+// after a resubscribe.
+//
+// For example, a prompt turn that a later stream now delivers:
+//
+//	{"time":"2026-12-01T03:05:09Z","level":"INFO","msg":"span.link",
+//	 "links":[{"trace_id":"4bf92f3577b34da6a3ce929d0e0e4736","span_id":"00f067aa0ba902b7"}],
+//	 "trace_id":"b5da23da0b3ee5334081cf4bd7ec8e93","span_id":"0db80577ed6b57e2"}
+//
 // "span.end" closes a span. It carries op, duration_ms, status and any
 // identifiers only learned during the span. duration_ms is a float, in
 // milliseconds.
@@ -96,6 +107,41 @@
 // (remote_parent); the bridge adds its own to messages only between its taps
 // and strips it before the editor sees them.
 //
+// Crush events (protocol crush_sse, direction "in", payload the event as sent)
+// are recorded once each, as they arrive, on the most specific span they belong
+// to: the permission or question batch, else the tool call, else the turn (the
+// prompt's acp.in span, or a crush.turn for another client's turn), else the
+// turn that ended last, which events trailing a turn belong to; such a record
+// carries after_turn_end: true and ms_since_turn_end, so it is not read as part
+// of the turn, and session or client_session bookkeeping that trails a turn is
+// unattributed with a reason naming that turn ("... follows the acp.in turn that
+// ended 1200ms earlier"). An event that
+// belongs to no span is on the crush.stream span (the subscription's span for a
+// backend that opens no stream span) with an unattributed reason: "event for an
+// untracked session", "unparseable event: ...", "event names no session",
+// "session metadata outside a turn" (a session or client_session event with no
+// turn under way) or "no turn in progress for the session".
+//
+// The span tree under a turn: tool_call (tool_call_id, tool_name; ends with
+// outcome "completed" or "failed"), and under it permission (permission_id,
+// tool_name; ends with action allow, allow_session or deny) and question
+// (batch_id, questions; ends with outcome "answered" or "cancelled", and
+// either resolved, Crush's reply saying whether this call resolved the batch
+// (false: another client got there first), or reply "lost" when no reply was
+// read, so whether it resolved the batch is unknown). Each outbound ACP request they cause is an acp.out
+// child of theirs, and the Crush calls they make are crush.http children. A
+// tool_call, permission or question still open when its turn ends, the stream
+// is lost, or its tool call finishes first, ends abandoned with the reason.
+// The end record of a prompt's acp.in span and of a crush.turn carries provider,
+// model and stop_reason.
+//
+// A crush.turn starts at the first event that shows another client's turn under
+// way, with session_id, and ends at the turn's finish, when a prompt starts, or
+// when the stream ends. A prompt's acp.in span links to the event stream when it
+// starts, and gets a span.link to a later stream that delivers its events after
+// a resubscribe. A crush.subscribe or crush.reconnect links to the stream it
+// replaces, or to the request that opened the workspace.
+//
 // crush.subscribe and crush.reconnect are the roots under which an event stream
 // is opened; they link to the acp.in span of the request that opened the
 // workspace, when there was one.
@@ -125,7 +171,9 @@
 //	                    when the message names one; a continued editor trace
 //	                    shows as remote_parent. Ends with the response: status
 //	                    ok, or error with rpc.error_code and the error message
-//	crush.foreign_turn  root: a turn Crush runs for another client
+//	crush.turn          root: a turn Crush runs for another client, from its
+//	                    first event to its end; starts with session_id and links
+//	                    to the stream that delivered it
 //	crush.subscribe     root: an event-stream subscription, the trace in which
 //	                    it is set up and its first stream opened
 //	crush.reconnect     root: a reconnect

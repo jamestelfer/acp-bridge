@@ -101,6 +101,7 @@ type fakeCrush struct {
 	cancelErr   error      // returned by CancelQuestions when set
 	onAnswer    trace      // events Crush emits once a question batch is answered
 	onCancelQ   trace      // events Crush emits once a question batch is cancelled
+	notResolved bool       // Crush replies that the answer did not resolve the batch (another client did)
 	models      crush.Models
 	modelsErr   error
 	setModels   []crush.ModelRef
@@ -359,7 +360,7 @@ func (f *fakeCrush) AnswerQuestions(_ context.Context, batchID string, answers [
 	}
 	err := f.answerErr
 	f.answerErr = nil
-	return err == nil, err
+	return err == nil && !f.notResolved, err
 }
 
 func (f *fakeCrush) CancelQuestions(_ context.Context, batchID string) (bool, error) {

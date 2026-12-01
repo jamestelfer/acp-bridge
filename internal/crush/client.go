@@ -17,6 +17,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync/atomic"
 
 	"github.com/jamestelfer/crush-acp-bridge/internal/diag"
 )
@@ -91,6 +92,16 @@ type Workspace struct {
 	id           string
 	clientID     string
 	crushVersion string
+	stream       atomic.Pointer[diag.SpanContext]
+}
+
+// StreamSpan is the span of the most recent event stream Events opened, or
+// the zero SpanContext when there has been none.
+func (w *Workspace) StreamSpan() diag.SpanContext {
+	if sc := w.stream.Load(); sc != nil {
+		return *sc
+	}
+	return diag.SpanContext{}
 }
 
 // ID returns the server's workspace ID.
@@ -355,6 +366,8 @@ func (w *Workspace) Events(ctx context.Context) (<-chan []byte, error) {
 	// response headers are recorded here; the events are not.
 	ctx, span := diag.Start(ctx, diag.OpCrushStream, diag.Attrs(
 		slog.String("http.method", http.MethodGet), slog.String("http.path", w.path("/events"))))
+	sc := span.Context()
+	w.stream.Store(&sc)
 	diag.Wire(ctx, diag.WireRecord{
 		Protocol: diag.ProtocolCrushSSE, Direction: diag.Out,
 		Attrs: httpAttrs(http.MethodGet, w.path("/events"), req.Header),

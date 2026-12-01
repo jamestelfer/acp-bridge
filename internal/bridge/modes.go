@@ -70,7 +70,7 @@ func (a *Agent) SetSessionMode(ctx context.Context, req acp.SetSessionModeReques
 		if id == string(req.SessionId) {
 			continue
 		}
-		a.send(acp.SessionId(id), acp.SessionUpdate{CurrentModeUpdate: &acp.SessionCurrentModeUpdate{
+		a.send(ctx, acp.SessionId(id), acp.SessionUpdate{CurrentModeUpdate: &acp.SessionCurrentModeUpdate{
 			CurrentModeId: req.ModeId, SessionUpdate: "current_mode_update",
 		}})
 	}

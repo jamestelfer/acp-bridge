@@ -99,10 +99,11 @@ func spanOf(t *testing.T, rec *diagtest.Capture, op, method string) (start, end 
 	return start, end
 }
 
+// wireOn returns the ACP wire records of a span in one direction.
 func wireOn(rec *diagtest.Capture, spanID, direction string) []diagtest.Record {
 	var out []diagtest.Record
 	for _, r := range rec.Find("wire") {
-		if r.String("span_id") == spanID && r.String("direction") == direction {
+		if r.String("span_id") == spanID && r.String("direction") == direction && r.String("protocol") == "acp" {
 			out = append(out, r)
 		}
 	}
@@ -289,12 +290,23 @@ func TestEveryACPLineOfATurnIsRecordedOnceOnItsSpan(t *testing.T) {
 	resp := prompt(t, s.conn, sid, tcpPrompt)
 	require.Equal(t, acp.StopReasonEndTurn, resp.StopReason)
 
-	for _, method := range []string{"initialize", "session/new", "session/prompt"} {
+	for _, method := range []string{"initialize", "session/new"} {
 		start, end := spanOf(t, rec, "acp.in", method)
 		assert.Equal(t, "ok", end.String("status"), method)
 		assert.Len(t, wireOn(rec, start.String("span_id"), "in"), 1, method)
 		assert.Len(t, wireOn(rec, start.String("span_id"), "out"), 1, method)
 	}
+	// The prompt's span holds its request, the updates sent for it, and one response.
+	promptStart, promptEnd := spanOf(t, rec, "acp.in", "session/prompt")
+	assert.Equal(t, "ok", promptEnd.String("status"))
+	assert.Len(t, wireOn(rec, promptStart.String("span_id"), "in"), 1)
+	responses := 0
+	for _, w := range wireOn(rec, promptStart.String("span_id"), "out") {
+		if p, ok := w["payload"].(map[string]any); ok && p["result"] != nil {
+			responses++
+		}
+	}
+	assert.Equal(t, 1, responses)
 	updates := 0
 	for _, w := range rec.Find("wire") {
 		if m, ok := w["payload"].(map[string]any); ok && m["method"] == "session/update" && w.String("direction") == "out" {
@@ -308,14 +320,6 @@ func TestEveryACPLineOfATurnIsRecordedOnceOnItsSpan(t *testing.T) {
 		require.NoError(t, err)
 		assert.NotContains(t, string(line), "traceparent", "no stamp is in a recorded outbound line")
 	}
-}
-
-// TestPromptPathUpdatesAreAttributedToTheTurn is turned on by the slice that
-// routes Crush events onto the turn's span (#88): until then session/update,
-// permission and question messages go out on the serve context, so they are
-// recorded as one-record traces rather than on the prompt's span.
-func TestPromptPathUpdatesAreAttributedToTheTurn(t *testing.T) {
-	t.Skip("session/update and permission requests are not yet sent under the turn's span (#88)")
 }
 
 func TestEveryAgentMethodProducesOnlyItsOwnTrace(t *testing.T) {

@@ -5,10 +5,13 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
+	"sync/atomic"
 
 	"github.com/coder/acp-go-sdk"
 
 	"github.com/jamestelfer/crush-acp-bridge/internal/crush"
+	"github.com/jamestelfer/crush-acp-bridge/internal/diag"
 	"github.com/jamestelfer/crush-acp-bridge/internal/translate"
 )
 
@@ -44,21 +47,88 @@ func (a *Agent) askQuestions(s *session, u *translate.Update) {
 	}
 	// Paseo shows a request from the tool call it already holds, so the
 	// questions go to the tool call first.
-	a.send(acp.SessionId(u.SessionID), acp.UpdateToolCall(
+	tool, _ := a.ctxFor(s, "", u.ToolCallID)
+	a.send(tool, acp.SessionId(u.SessionID), acp.UpdateToolCall(
 		acp.ToolCallId(u.ToolCallID),
 		acp.WithUpdateTitle(batchTitle(u.Questions)),
 		acp.WithUpdateContent([]acp.ToolCallContent{acp.ToolContent(acp.TextBlock(batchText(u.Questions)))}),
 	))
 
-	ctx, run := a.beginBatch(u)
+	key := askKey(u.BatchID, u.ToolCallID)
+	askCtx, settling := a.startAsk(s, diag.OpQuestion, key, u.ToolCallID,
+		slog.String("batch_id", u.BatchID), slog.Int("questions", len(u.Questions)))
+	ctx, run := a.beginBatch(askCtx, u)
 	// A handler may wait minutes on the editor; do not stall the event loop.
 	go func(u translate.Update, backend Backend) {
-		if err := a.questionHandler().Handle(ctx, backend, u); err != nil {
+		// Crush's notification that the batch is resolved cancels ctx as soon
+		// as the answer lands, which can be before Handle returns, so the
+		// outcome is what the handler did, not what ctx says afterwards.
+		settle := &settleRecorder{Backend: backend, settling: settling}
+		err := a.questionHandler().Handle(ctx, settle, u)
+		switch {
+		case err != nil:
 			a.log.Warn("question outcome not delivered",
 				"error", err, "batch_id", u.BatchID, "session_id", u.SessionID)
 			a.dropBatch(u.BatchID, run)
+			a.endAsk(s, key, err, "", settle.end()...)
+		case settle.posted.Load():
+			a.endAsk(s, key, nil, "", settle.end()...)
+		default:
+			a.endAsk(s, key, nil, "the batch was withdrawn before it was answered")
 		}
 	}(*u, a.backend(s.cwd))
+}
+
+// settleRecorder notes that a handler sent Crush its outcome for the batch,
+// an answer or a cancel.
+type settleRecorder struct {
+	Backend
+	settling *atomic.Bool // the ask's flag, set as the outcome starts to be sent
+	posted   atomic.Bool
+	mu       sync.Mutex
+	outcome  string // "answered" or "cancelled"
+	replied  bool   // Crush's reply to the call arrived
+	resolved bool   // in that reply: this call resolved the batch
+}
+
+func (r *settleRecorder) AnswerQuestions(ctx context.Context, batchID string, answers []crush.QuestionAnswer) (bool, error) {
+	r.settling.Store(true)
+	resolved, err := r.Backend.AnswerQuestions(ctx, batchID, answers)
+	r.note("answered", resolved, err)
+	return resolved, err
+}
+
+func (r *settleRecorder) CancelQuestions(ctx context.Context, batchID string) (bool, error) {
+	r.settling.Store(true)
+	resolved, err := r.Backend.CancelQuestions(ctx, batchID)
+	r.note("cancelled", resolved, err)
+	return resolved, err
+}
+
+// note records a call that was made, and Crush's reply when it gave one.
+func (r *settleRecorder) note(outcome string, resolved bool, err error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.posted.Store(true)
+	r.outcome = outcome
+	r.replied = err == nil
+	r.resolved = err == nil && resolved
+}
+
+// end is the attributes the question span's end record carries.
+func (r *settleRecorder) end() []slog.Attr {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.outcome == "" {
+		return nil
+	}
+	if !r.replied {
+		// No reply was read: the call failed, often because Crush's notification
+		// that the batch is resolved cancelled the context first. Whether this
+		// call resolved the batch is unknown.
+		return []slog.Attr{slog.String("outcome", r.outcome), slog.String("reply", "lost")}
+	}
+	return []slog.Attr{slog.String("outcome", r.outcome), slog.Bool("resolved", r.resolved)}
 }
 
 func (a *Agent) questionHandler() questionHandler {
@@ -77,8 +147,8 @@ func (a *Agent) setQuestionHandler(h questionHandler) {
 // after it is answered, until Crush resolves it, its tool call finishes or the
 // session is cancelled, so a re-delivery in between is ignored. Registering
 // happens on the event loop, so a later event for the batch always finds it.
-func (a *Agent) beginBatch(u *translate.Update) (context.Context, uint64) {
-	ctx, cancel := context.WithCancel(a.serveCtx)
+func (a *Agent) beginBatch(base context.Context, u *translate.Update) (context.Context, uint64) {
+	ctx, cancel := context.WithCancel(base)
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.batchRuns++
