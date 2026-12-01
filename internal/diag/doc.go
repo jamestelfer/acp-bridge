@@ -18,6 +18,13 @@
 // IDs are random and are never an ACP session, Crush session, tool-call or
 // JSON-RPC request ID; those are ordinary fields on the record that names them.
 //
+// Keys are flat strings. A dot joins a group to a name only where several keys
+// share the group (rpc.method, rpc.id, rpc.error_code; http.method, http.path,
+// http.status; crush.version, crush.url, crush.mode; client.info,
+// client.capabilities), and underscores join the words of one name. A key with
+// no group is one segment (session_id, tool_name, duration_ms). The dot is part
+// of the key, not a path into an object.
+//
 // # Record kinds
 //
 // "span.start" opens a span. It carries op (the operation kind), and the
