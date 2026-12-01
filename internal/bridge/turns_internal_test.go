@@ -9,6 +9,7 @@ import (
 
 	"github.com/jamestelfer/crush-acp-bridge/internal/diag"
 	"github.com/jamestelfer/crush-acp-bridge/internal/diag/diagtest"
+	"github.com/jamestelfer/crush-acp-bridge/internal/translate"
 )
 
 func TestPromptStartingEndsAnExternalTurnInOneStep(t *testing.T) {
@@ -57,4 +58,59 @@ func TestExternalTurnNeverSurvivesUnderAPromptsTurn(t *testing.T) {
 		}
 		prompt.End()
 	}
+}
+
+// newTurn gives a session a turn with a tool call, so spans under it have a parent.
+func newTurn(t *testing.T) (*Agent, *session, *diagtest.Capture) {
+	t.Helper()
+	ctx, rec := diagtest.New(t)
+	a := &Agent{serveCtx: ctx}
+	s := &session{}
+	_, turn := diag.Start(ctx, diag.OpACPIn)
+	t.Cleanup(func() { turn.End() })
+	sc := turn.Context()
+	s.trace.turn = &sc
+	a.startTool(s, &translate.Update{ToolCallID: "call-1", ToolName: "bash"})
+	return a, s, rec
+}
+
+func endsOf(rec *diagtest.Capture, op string) []diagtest.Record {
+	var out []diagtest.Record
+	for _, e := range rec.Find("span.end") {
+		if e.String("op") == op {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+func TestAskBeingSettledIsNotAbandonedByTheTurnEnding(t *testing.T) {
+	for name, endTurn := range map[string]func(*Agent, *session){
+		"the turn ends":      func(a *Agent, s *session) { a.abandonOpen(s, "turn ended") },
+		"the tool call ends": func(a *Agent, s *session) { a.endTool(s, &translate.Update{ToolCallID: "call-1"}) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			a, s, rec := newTurn(t)
+			_, settling := a.startAsk(s, diag.OpPermission, "perm-1", "call-1")
+			settling.Store(true) // the handler has started sending Crush its decision
+
+			endTurn(a, s)
+			assert.Empty(t, endsOf(rec, "permission"), "the handler ends it, not the turn")
+			a.endAsk(s, "perm-1", nil, "")
+
+			ends := endsOf(rec, "permission")
+			require.Len(t, ends, 1)
+			assert.Equal(t, "ok", ends[0].String("status"))
+		})
+	}
+	t.Run("an ask not yet being settled is abandoned as before", func(t *testing.T) {
+		a, s, rec := newTurn(t)
+		a.startAsk(s, diag.OpPermission, "perm-1", "call-1")
+
+		a.abandonOpen(s, "turn ended")
+
+		ends := endsOf(rec, "permission")
+		require.Len(t, ends, 1)
+		assert.Equal(t, "abandoned", ends[0].String("status"))
+	})
 }

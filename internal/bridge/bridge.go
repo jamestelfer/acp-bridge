@@ -995,10 +995,10 @@ func (a *Agent) requestPermission(s *session, u *translate.Update) {
 		tool, _ := a.ctxFor(s, "", u.ToolCallID)
 		a.send(tool, acp.SessionId(u.SessionID), acp.UpdateToolCall(acp.ToolCallId(u.ToolCallID), acp.WithUpdateContent(diffs)))
 	}
-	ctx := a.startAsk(s, diag.OpPermission, askKey(u.PermissionID, u.ToolCallID), u.ToolCallID,
+	ctx, settling := a.startAsk(s, diag.OpPermission, askKey(u.PermissionID, u.ToolCallID), u.ToolCallID,
 		slog.String("permission_id", u.PermissionID), slog.String("tool_name", u.ToolName))
 	// The editor may take minutes to answer; do not stall the event loop.
-	go a.askPermission(ctx, s, a.backend(s.cwd), *u, diffs)
+	go a.askPermission(ctx, settling, s, a.backend(s.cwd), *u, diffs)
 }
 
 // startAsking records that the editor is being asked permission id. It
@@ -1026,7 +1026,7 @@ func (a *Agent) doneAsking(id string) {
 // askPermission relays a Crush permission request to the editor and sends the
 // decision back. Anything other than an explicit allow denies the request.
 // diffs, when set, shows the change an edit tool will make.
-func (a *Agent) askPermission(ctx context.Context, s *session, backend Backend, u translate.Update, diffs []acp.ToolCallContent) {
+func (a *Agent) askPermission(ctx context.Context, settling *atomic.Bool, s *session, backend Backend, u translate.Update, diffs []acp.ToolCallContent) {
 	const (
 		allowOnce   acp.PermissionOptionId = "allow_once"
 		allowAlways acp.PermissionOptionId = "allow_always"
@@ -1072,6 +1072,7 @@ func (a *Agent) askPermission(ctx context.Context, s *session, backend Backend, 
 	}
 	a.log.Info("permission decided",
 		"action", string(action), "tool", u.ToolName, "session_id", u.SessionID)
+	settling.Store(true) // from here this goroutine ends the permission span
 	grantErr := backend.Grant(ctx, u.RawPermission, action)
 	if grantErr != nil {
 		a.log.Warn("permission grant failed",

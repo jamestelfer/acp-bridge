@@ -55,7 +55,7 @@ func (a *Agent) askQuestions(s *session, u *translate.Update) {
 	))
 
 	key := askKey(u.BatchID, u.ToolCallID)
-	askCtx := a.startAsk(s, diag.OpQuestion, key, u.ToolCallID,
+	askCtx, settling := a.startAsk(s, diag.OpQuestion, key, u.ToolCallID,
 		slog.String("batch_id", u.BatchID), slog.Int("questions", len(u.Questions)))
 	ctx, run := a.beginBatch(askCtx, u)
 	// A handler may wait minutes on the editor; do not stall the event loop.
@@ -63,7 +63,7 @@ func (a *Agent) askQuestions(s *session, u *translate.Update) {
 		// Crush's notification that the batch is resolved cancels ctx as soon
 		// as the answer lands, which can be before Handle returns, so the
 		// outcome is what the handler did, not what ctx says afterwards.
-		settle := &settleRecorder{Backend: backend}
+		settle := &settleRecorder{Backend: backend, settling: settling}
 		err := a.questionHandler().Handle(ctx, settle, u)
 		switch {
 		case err != nil:
@@ -83,6 +83,7 @@ func (a *Agent) askQuestions(s *session, u *translate.Update) {
 // an answer or a cancel.
 type settleRecorder struct {
 	Backend
+	settling *atomic.Bool // the ask's flag, set as the outcome starts to be sent
 	posted   atomic.Bool
 	mu       sync.Mutex
 	outcome  string // "answered" or "cancelled"
@@ -91,12 +92,14 @@ type settleRecorder struct {
 }
 
 func (r *settleRecorder) AnswerQuestions(ctx context.Context, batchID string, answers []crush.QuestionAnswer) (bool, error) {
+	r.settling.Store(true)
 	resolved, err := r.Backend.AnswerQuestions(ctx, batchID, answers)
 	r.note("answered", resolved, err)
 	return resolved, err
 }
 
 func (r *settleRecorder) CancelQuestions(ctx context.Context, batchID string) (bool, error) {
+	r.settling.Store(true)
 	resolved, err := r.Backend.CancelQuestions(ctx, batchID)
 	r.note("cancelled", resolved, err)
 	return resolved, err
