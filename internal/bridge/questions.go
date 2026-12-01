@@ -154,7 +154,9 @@ func (chatFallbackQuestionHandler) Handle(ctx context.Context, backend Backend, 
 // batch that asks for a credential, or that the editor cannot be asked, goes
 // to the fallback instead.
 type elicitationQuestionHandler struct {
-	conn     *acp.AgentSideConnection
+	conn interface {
+		CreateElicitation(context.Context, acp.CreateElicitationRequest) (acp.CreateElicitationResponse, error)
+	}
 	log      *slog.Logger
 	fallback questionHandler
 }

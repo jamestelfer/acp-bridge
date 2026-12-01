@@ -30,7 +30,7 @@ func TestOpenWritesOneFilePerProcessWithOwnerOnlyAccess(t *testing.T) {
 	logger, closer, err := open(dir, "info", fixedNow)
 	require.NoError(t, err)
 	ctx := WithLogger(t.Context(), logger)
-	_, span := Start(ctx, OpACPRequest)
+	_, span := Start(ctx, OpACPIn)
 	span.End()
 	require.NoError(t, closer.Close())
 
@@ -94,7 +94,7 @@ func TestUnopenableDirectoryReturnsAnErrorAndADiscardingLogger(t *testing.T) {
 	assert.False(t, logger.Enabled(t.Context(), slog.LevelError))
 	assert.NotPanics(t, func() {
 		ctx := WithLogger(context.Background(), logger)
-		_, span := Start(ctx, OpACPRequest)
+		_, span := Start(ctx, OpACPIn)
 		Wire(ctx, WireRecord{Payload: []byte(`{}`)})
 		span.End()
 	})
