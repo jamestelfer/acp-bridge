@@ -89,7 +89,7 @@ func Serve(ctx context.Context, open Opener, in io.Reader, out io.Writer, opts .
 	// connection is wired, so no handler sees a half-built connection.
 	gate := make(chan struct{})
 	conn := acp.NewAgentSideConnection(a, out, gatedReader{r: in, open: gate})
-	conn.SetLogger(a.log) // the SDK's own diagnostics follow --log-format
+	conn.SetLogger(a.log) // the SDK's records go to the diagnostic file
 	a.conn = conn
 	close(gate)
 
@@ -494,7 +494,7 @@ func (a *Agent) openWorkspace(ctx context.Context, cwd string, w *workspace) {
 		return
 	}
 	w.be = b
-	a.log.Info("workspace opened", "cwd", cwd)
+	a.log.Info("workspace opened", "cwd", cwd, "crush.version", crushVersionOf(b))
 	go a.follow(events, cwd, w)
 }
 
@@ -952,4 +952,13 @@ func (a *Agent) askPermission(backend Backend, u translate.Update, diffs []acp.T
 			"error", err, "action", string(action), "tool", u.ToolName, "session_id", u.SessionID)
 	}
 	a.doneAsking(u.PermissionID)
+}
+
+// crushVersionOf is the Crush version the backend learned from traffic the
+// bridge already exchanged, or "unknown". It adds no call.
+func crushVersionOf(b Backend) string {
+	if v, ok := b.(interface{ CrushVersion() string }); ok && v.CrushVersion() != "" {
+		return v.CrushVersion()
+	}
+	return "unknown"
 }

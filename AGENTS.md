@@ -97,7 +97,7 @@ Cite PRs, issues, ADRs, tests or file paths, never commit hashes. Branches are s
 
 ## Key conventions
 
-- Service configuration is environment variables, not flags.
+- Every setting is a CLI flag backed by an environment variable through urfave/cli v3 `Sources`; the flag takes precedence. Diagnostics settings keep the `--log-*` names.
 - `http.Server` always gets an explicit `ReadHeaderTimeout` and `IdleTimeout`.
 
 ## Releases

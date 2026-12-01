@@ -79,7 +79,11 @@
 //
 // The op values, roots first:
 //
-//	bridge.start        root: start-up, with the configuration and versions
+//	bridge.start        root: start-up. Its start record carries every flag in
+//	                    effect as flags.<name> (hyphens as underscores, e.g.
+//	                    flags.crush_url, flags.log_level), crush.mode, version
+//	                    and release; its end record carries crush.url and
+//	                    crush.version
 //	acp.request         root: one inbound ACP request; a prompt turn is the
 //	                    session/prompt request
 //	crush.foreign_turn  root: a turn Crush runs for another client
