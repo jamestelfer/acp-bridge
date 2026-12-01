@@ -26,7 +26,7 @@
  {
   "level": "INFO",
   "msg": "span.start",
-  "op": "acp.request",
+  "op": "acp.in",
   "span_id": "span-2",
   "trace_id": "trace-1"
  },
@@ -52,7 +52,7 @@
   "duration_ms": "<duration>",
   "level": "INFO",
   "msg": "span.end",
-  "op": "acp.request",
+  "op": "acp.in",
   "span_id": "span-2",
   "status": "ok",
   "trace_id": "trace-1"
@@ -65,7 +65,7 @@
  {
   "level": "INFO",
   "msg": "span.start",
-  "op": "acp.request",
+  "op": "acp.in",
   "span_id": "span-2",
   "trace_id": "trace-1"
  },
@@ -110,7 +110,7 @@
   "duration_ms": "<duration>",
   "level": "INFO",
   "msg": "span.end",
-  "op": "acp.request",
+  "op": "acp.in",
   "span_id": "span-2",
   "status": "ok",
   "trace_id": "trace-1"
@@ -146,7 +146,7 @@
   "level": "INFO",
   "method": "session/new",
   "msg": "span.start",
-  "op": "acp.request",
+  "op": "acp.in",
   "span_id": "span-2",
   "trace_id": "trace-1"
  },
@@ -155,7 +155,7 @@
   "duration_ms": "<duration>",
   "level": "INFO",
   "msg": "span.end",
-  "op": "acp.request",
+  "op": "acp.in",
   "span_id": "span-2",
   "status": "ok",
   "trace_id": "trace-1"
@@ -168,7 +168,7 @@
  {
   "level": "INFO",
   "msg": "span.start",
-  "op": "acp.request",
+  "op": "acp.in",
   "parent_span_id": "00f067aa0ba902b7",
   "remote_parent": true,
   "span_id": "span-2",
@@ -195,7 +195,7 @@
   "duration_ms": "<duration>",
   "level": "INFO",
   "msg": "span.end",
-  "op": "acp.request",
+  "op": "acp.in",
   "span_id": "span-2",
   "status": "ok",
   "trace_id": "trace-1"
@@ -208,7 +208,7 @@
  {
   "level": "INFO",
   "msg": "span.start",
-  "op": "acp.request",
+  "op": "acp.in",
   "span_id": "span-2",
   "trace_id": "trace-1"
  },
@@ -241,7 +241,7 @@
   "duration_ms": "<duration>",
   "level": "INFO",
   "msg": "span.end",
-  "op": "acp.request",
+  "op": "acp.in",
   "span_id": "span-2",
   "status": "ok",
   "trace_id": "trace-1"

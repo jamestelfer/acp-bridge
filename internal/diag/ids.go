@@ -76,6 +76,12 @@ func isLowerHex(s string, n int) bool {
 	return true
 }
 
+// SpanContext is the remote parent as a span identity, for restoring onto a
+// context.
+func (p RemoteParent) SpanContext() SpanContext {
+	return SpanContext(p)
+}
+
 // Traceparent formats a sampled W3C traceparent for the span.
 func (c SpanContext) Traceparent() string {
 	return "00-" + c.TraceID + "-" + c.SpanID + "-01"

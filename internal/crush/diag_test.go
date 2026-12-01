@@ -41,7 +41,7 @@ func wireOf(rec *diagtest.Capture, protocol, direction string) []diagtest.Record
 
 func TestEveryCrushCallIsASpanUnderItsCallers(t *testing.T) {
 	ctx, rec := diagtest.New(t)
-	rctx, root := diag.Start(ctx, diag.OpACPRequest)
+	rctx, root := diag.Start(ctx, diag.OpACPIn)
 	srv := newFakeServer(t, map[string]http.HandlerFunc{
 		"GET /v1/health": func(http.ResponseWriter, *http.Request) {},
 		"POST /v1/workspaces": func(w http.ResponseWriter, _ *http.Request) {
@@ -83,7 +83,7 @@ func TestEveryCrushCallIsASpanUnderItsCallers(t *testing.T) {
 
 func TestAtDebugBothMessagesAreRecordedOnceWithHeaders(t *testing.T) {
 	ctx, rec := diagtest.New(t)
-	rctx, root := diag.Start(ctx, diag.OpACPRequest)
+	rctx, root := diag.Start(ctx, diag.OpACPIn)
 	ws, _ := openFakeWithContext(t, rctx, map[string]http.HandlerFunc{
 		"POST /v1/workspaces/ws-1/sessions": func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("X-Served-By", "fake")
@@ -128,7 +128,7 @@ func TestAtDebugBothMessagesAreRecordedOnceWithHeaders(t *testing.T) {
 
 func TestErrorResponsesAreRecordedAndFailTheSpan(t *testing.T) {
 	ctx, rec := diagtest.New(t)
-	rctx, root := diag.Start(ctx, diag.OpACPRequest)
+	rctx, root := diag.Start(ctx, diag.OpACPIn)
 	ws, _ := openFakeWithContext(t, rctx, map[string]http.HandlerFunc{
 		"POST /v1/workspaces/ws-1/sessions": func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusBadRequest)
@@ -161,7 +161,7 @@ func TestErrorResponsesAreRecordedAndFailTheSpan(t *testing.T) {
 
 func TestTransportFailureFailsTheSpanWithNoStatus(t *testing.T) {
 	ctx, rec := diagtest.New(t)
-	rctx, root := diag.Start(ctx, diag.OpACPRequest)
+	rctx, root := diag.Start(ctx, diag.OpACPIn)
 
 	err := crush.New("http://127.0.0.1:1").Ping(rctx)
 	root.End()
@@ -178,7 +178,7 @@ func TestTransportFailureFailsTheSpanWithNoStatus(t *testing.T) {
 func TestAtInfoTheSpanAloneCarriesMethodPathStatusAndDuration(t *testing.T) {
 	var buf lockedBuffer
 	ctx := diag.WithLogger(t.Context(), diag.NewLogger(&buf, slog.LevelInfo))
-	rctx, root := diag.Start(ctx, diag.OpACPRequest)
+	rctx, root := diag.Start(ctx, diag.OpACPIn)
 	srv := newFakeServer(t, map[string]http.HandlerFunc{"GET /v1/health": func(http.ResponseWriter, *http.Request) {}})
 
 	require.NoError(t, crush.New(srv.URL).Ping(rctx))
@@ -195,7 +195,7 @@ func TestAtInfoTheSpanAloneCarriesMethodPathStatusAndDuration(t *testing.T) {
 func TestTheEnvironmentIsRecordedVerbatim(t *testing.T) {
 	t.Setenv("CRUSH_DIAG_TEST_SECRET", "hunter2")
 	ctx, rec := diagtest.New(t)
-	rctx, root := diag.Start(ctx, diag.OpACPRequest)
+	rctx, root := diag.Start(ctx, diag.OpACPIn)
 	srv := newFakeServer(t, map[string]http.HandlerFunc{
 		"POST /v1/workspaces": func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, map[string]any{"id": "ws-1"}) },
 	})
@@ -335,7 +335,7 @@ func TestStatusDecidesTheErrorEvenWhenTheBodyIsCutShort(t *testing.T) {
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
 			ctx, rec := diagtest.New(t)
-			rctx, root := diag.Start(ctx, diag.OpACPRequest)
+			rctx, root := diag.Start(ctx, diag.OpACPIn)
 			srv := newFakeServer(t, map[string]http.HandlerFunc{"POST /v1/workspaces": truncated(tc.status)})
 
 			_, err := crush.New(srv.URL).OpenWorkspace(rctx, "/work/proj")
@@ -417,7 +417,7 @@ func streamEnd(t *testing.T, rec *diagtest.Capture) string {
 
 func TestCallThatWantsNoResultSucceedsWhenTheBodyIsCutShort(t *testing.T) {
 	ctx, rec := diagtest.New(t)
-	rctx, root := diag.Start(ctx, diag.OpACPRequest)
+	rctx, root := diag.Start(ctx, diag.OpACPIn)
 	ws, _ := openFakeWithContext(t, rctx, map[string]http.HandlerFunc{
 		"POST /v1/workspaces/ws-1/current-session": truncated(http.StatusOK),
 	})

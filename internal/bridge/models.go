@@ -83,6 +83,11 @@ func (a *Agent) sessionConfig(ctx context.Context, backend Backend, sessionID st
 // are told.
 func (a *Agent) SetSessionConfigOption(ctx context.Context, req acp.SetSessionConfigOptionRequest) (acp.SetSessionConfigOptionResponse, error) {
 	set := req.ValueId
+	if set != nil {
+		ctx = a.adopt(ctx, set.Meta)
+	} else if req.Boolean != nil {
+		ctx = a.adopt(ctx, req.Boolean.Meta)
+	}
 	if set == nil || set.ConfigId != modelConfigID {
 		return acp.SetSessionConfigOptionResponse{}, acp.NewInvalidParams(map[string]string{"error": "only the model option can be set"})
 	}

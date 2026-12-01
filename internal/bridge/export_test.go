@@ -2,7 +2,11 @@ package bridge
 
 import (
 	"context"
+	"io"
 
+	"github.com/coder/acp-go-sdk"
+
+	"github.com/jamestelfer/crush-acp-bridge/internal/diag"
 	"github.com/jamestelfer/crush-acp-bridge/internal/translate"
 )
 
@@ -17,4 +21,24 @@ type ChatFallbackQuestionHandler = chatFallbackQuestionHandler
 // WithQuestionHandler replaces the question strategy.
 func WithQuestionHandler(h QuestionHandler) Option {
 	return func(a *Agent) { a.questions = h }
+}
+
+// ACPTap is the ACP line tap, exported for tests.
+type ACPTap = acpTap
+
+// NewACPTap makes a tap whose handlers adopt nothing.
+func NewACPTap(ctx context.Context) *ACPTap {
+	return newACPTap(ctx, func(string, string) []diag.SpanContext { return nil })
+}
+
+func (t *acpTap) Reader(r io.Reader) io.Reader { return t.reader(r) }
+func (t *acpTap) Writer(w io.Writer) io.Writer { return t.writer(w) }
+func (t *acpTap) Shutdown(reason string)       { t.shutdown(reason) }
+
+// Editor is how the bridge sends to the editor with a trace context stamped on.
+func Editor(conn *acp.AgentSideConnection) interface {
+	SessionUpdate(context.Context, acp.SessionNotification) error
+	RequestPermission(context.Context, acp.RequestPermissionRequest) (acp.RequestPermissionResponse, error)
+} {
+	return editorConn{conn: conn}
 }

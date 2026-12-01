@@ -19,6 +19,7 @@ var _ acp.AgentLoader = (*Agent)(nil)
 // LoadSession attaches to a stored Crush session and replays its messages to
 // the editor as session updates, before answering.
 func (a *Agent) LoadSession(ctx context.Context, req acp.LoadSessionRequest) (acp.LoadSessionResponse, error) {
+	ctx = a.adopt(ctx, req.Meta)
 	sid := string(req.SessionId)
 	var messages []jsontext.Value
 	reopened, err := a.reopen(ctx, req.Cwd, sid, func(backend Backend) error {
@@ -64,6 +65,7 @@ func (a *Agent) replay(cwd, sid string, messages []jsontext.Value) {
 
 // ResumeSession attaches to a stored Crush session without replaying it.
 func (a *Agent) ResumeSession(ctx context.Context, req acp.ResumeSessionRequest) (acp.ResumeSessionResponse, error) {
+	ctx = a.adopt(ctx, req.Meta)
 	reopened, err := a.reopen(ctx, req.Cwd, string(req.SessionId), nil)
 	if err != nil {
 		return acp.ResumeSessionResponse{}, err
@@ -122,6 +124,7 @@ func (a *Agent) stored(ctx context.Context, cwd, sid string) (Backend, error) {
 // rather than open a new one. Sub-agent sessions and sessions with no
 // messages are left out. Every session is returned on one page.
 func (a *Agent) ListSessions(ctx context.Context, req acp.ListSessionsRequest) (acp.ListSessionsResponse, error) {
+	ctx = a.adopt(ctx, req.Meta)
 	dirs := map[string]Backend{}
 	if req.Cwd != nil {
 		backend, err := a.workspace(ctx, *req.Cwd)
