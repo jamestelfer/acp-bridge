@@ -1,0 +1,42 @@
+# Changelog
+
+## 0.1.0 (2026-12-01)
+
+
+### Features
+
+* add internal/diag trace context, spans and diagnostic file writer ([#100](https://github.com/jamestelfer/crush-acp-bridge/issues/100)) ([8fcebc2](https://github.com/jamestelfer/crush-acp-bridge/commit/8fcebc21f7f79a185ab8294dc7e879b58a04cd9b))
+* add the diagnose-crush-acp-bridge skill and point CLI usage to it ([#106](https://github.com/jamestelfer/crush-acp-bridge/issues/106)) ([ddc4062](https://github.com/jamestelfer/crush-acp-bridge/commit/ddc40628f27a8bca0e728897d61ad080f4fc9e8f))
+* align release pipeline, installer, and documentation ([#37](https://github.com/jamestelfer/crush-acp-bridge/issues/37)) ([daf5ef8](https://github.com/jamestelfer/crush-acp-bridge/commit/daf5ef88150cf2244013f62b3cfd5af0354e27e6))
+* answer questions through a handler with a chat fallback ([#54](https://github.com/jamestelfer/crush-acp-bridge/issues/54)) ([7da36ce](https://github.com/jamestelfer/crush-acp-bridge/commit/7da36cef49e1db50aadae450801073b54dd854f0))
+* ask Crush's questions in the editor ([#30](https://github.com/jamestelfer/crush-acp-bridge/issues/30)) ([80b14f2](https://github.com/jamestelfer/crush-acp-bridge/commit/80b14f24365621d7f7cfcaa38c254224ae17f57b))
+* ask form-capable editors the whole question batch as one form ([#56](https://github.com/jamestelfer/crush-acp-bridge/issues/56)) ([7cafebc](https://github.com/jamestelfer/crush-acp-bridge/commit/7cafebc2e0fa62670179d4669e2e7a0ff6ccee7d))
+* attribute every ACP message to its span via _meta.traceparent ([#103](https://github.com/jamestelfer/crush-acp-bridge/issues/103)) ([46110f6](https://github.com/jamestelfer/crush-acp-bridge/commit/46110f649d45aaefeecbd211b741b1ff95d33fb7))
+* build elicitation forms, guard credentials and map responses ([#55](https://github.com/jamestelfer/crush-acp-bridge/issues/55)) ([4cd4267](https://github.com/jamestelfer/crush-acp-bridge/commit/4cd426727647746f678dba1e77bf19b0ee0838d2))
+* decode question confirm text and resolution, add answer notes ([#53](https://github.com/jamestelfer/crush-acp-bridge/issues/53)) ([b95416d](https://github.com/jamestelfer/crush-acp-bridge/commit/b95416d982ae38563653918809260ecb29ff013a))
+* enforce logging and diagnostics invariants with golangci-lint ([#105](https://github.com/jamestelfer/crush-acp-bridge/issues/105)) ([f5776a6](https://github.com/jamestelfer/crush-acp-bridge/commit/f5776a63a8259dc2b1d6777cc7e45bb7e7b7dcd6))
+* initial project from go-project ([a3dc082](https://github.com/jamestelfer/crush-acp-bridge/commit/a3dc0820cfbb55fe6eec6b415b04826e1d93ece5))
+* inject the build version from version.txt ([#80](https://github.com/jamestelfer/crush-acp-bridge/issues/80)) ([7603fd8](https://github.com/jamestelfer/crush-acp-bridge/commit/7603fd88defe72d324ff2963d5bfa22432662363))
+* keep a turn alive across an event-stream drop ([#28](https://github.com/jamestelfer/crush-acp-bridge/issues/28)) ([f431a5b](https://github.com/jamestelfer/crush-acp-bridge/commit/f431a5b4c1df95d396733eb1d4afc04527309fdf))
+* record Crush HTTP calls and event streams as diagnostic spans ([#102](https://github.com/jamestelfer/crush-acp-bridge/issues/102)) ([f882a72](https://github.com/jamestelfer/crush-acp-bridge/commit/f882a72ff2e96887ea697404da525bdf2b6dea6b))
+* report missing provider credentials clearly ([#32](https://github.com/jamestelfer/crush-acp-bridge/issues/32)) ([dfac9cd](https://github.com/jamestelfer/crush-acp-bridge/commit/dfac9cd0a5d464dd59b5e7ede19cf42c95a3f4d0))
+* route Crush events to turn, tool-call, permission and question spans ([#104](https://github.com/jamestelfer/crush-acp-bridge/issues/104)) ([d3757bd](https://github.com/jamestelfer/crush-acp-bridge/commit/d3757bd69c9fec80f2cb8fa583d5cc28d76f3556))
+* run Crush as an ACP agent through Crush's shared server ([#18](https://github.com/jamestelfer/crush-acp-bridge/issues/18)) ([1f608ff](https://github.com/jamestelfer/crush-acp-bridge/commit/1f608ffc5d825d0a971c0056bef66ad07e34daf0))
+* send image and embedded-resource prompts to Crush as attachments ([#29](https://github.com/jamestelfer/crush-acp-bridge/issues/29)) ([fa3abdb](https://github.com/jamestelfer/crush-acp-bridge/commit/fa3abdbe756351db741b87e9799ca9d22a148f4f))
+* write diagnostics to a per-process file and remove stderr logging ([#101](https://github.com/jamestelfer/crush-acp-bridge/issues/101)) ([6a48f53](https://github.com/jamestelfer/crush-acp-bridge/commit/6a48f531b4adbf1b93d071a3480cf4eee7417d93))
+
+
+### Bug Fixes
+
+* announce tool calls before sending updates or prompts ([#99](https://github.com/jamestelfer/crush-acp-bridge/issues/99)) ([657f8c7](https://github.com/jamestelfer/crush-acp-bridge/commit/657f8c7158c712217d19c0fc6c57433c65b09907))
+* delete the empty sessions editor probes leave in Crush ([#26](https://github.com/jamestelfer/crush-acp-bridge/issues/26)) ([f0dd1d0](https://github.com/jamestelfer/crush-acp-bridge/commit/f0dd1d05124d765e6603a42f8dafe3963276c625))
+* **deps:** update actions/setup-go action to v7.1.0 ([#1](https://github.com/jamestelfer/crush-acp-bridge/issues/1)) ([2e2ab1e](https://github.com/jamestelfer/crush-acp-bridge/commit/2e2ab1e71870a041c80476dfb2761349101b2dd8))
+* **deps:** update dependency goreleaser to v2.20.3 ([#35](https://github.com/jamestelfer/crush-acp-bridge/issues/35)) ([5eb6cd0](https://github.com/jamestelfer/crush-acp-bridge/commit/5eb6cd05246d7a2eabf9e92570b3ae4056a7a31b))
+* **deps:** update go dependencies ([#19](https://github.com/jamestelfer/crush-acp-bridge/issues/19)) ([ffcac9d](https://github.com/jamestelfer/crush-acp-bridge/commit/ffcac9d741370d93c2f20a1c81fe784c60a3a72e))
+* **deps:** update jdx/mise-action action to v5 ([#2](https://github.com/jamestelfer/crush-acp-bridge/issues/2)) ([23ac501](https://github.com/jamestelfer/crush-acp-bridge/commit/23ac5013097649bd64ff98f0c81df87feb5a91d7))
+* **deps:** update jdx/mise-action action to v5.3.0 ([#49](https://github.com/jamestelfer/crush-acp-bridge/issues/49)) ([579afb1](https://github.com/jamestelfer/crush-acp-bridge/commit/579afb1982f2ebf8ee848bc7b61854c332c84777))
+* **deps:** update module github.com/tidwall/gjson to v1.20.6 ([#48](https://github.com/jamestelfer/crush-acp-bridge/issues/48)) ([26dafbe](https://github.com/jamestelfer/crush-acp-bridge/commit/26dafbed36819ab53ed579416614c1ad3cef5be0))
+* **deps:** update module github.com/tidwall/pretty to v1.3.1 ([#59](https://github.com/jamestelfer/crush-acp-bridge/issues/59)) ([f361247](https://github.com/jamestelfer/crush-acp-bridge/commit/f361247cb7a163a6c449bc16ac3dd4e95692ff01))
+* **deps:** update node.js to v26 ([#22](https://github.com/jamestelfer/crush-acp-bridge/issues/22)) ([5210e51](https://github.com/jamestelfer/crush-acp-bridge/commit/5210e51b824ec7bd0e57fadc6a88fc05a5c5cb49))
+* refuse a Unix socket whose server runs as another user ([#21](https://github.com/jamestelfer/crush-acp-bridge/issues/21)) ([48a6a1c](https://github.com/jamestelfer/crush-acp-bridge/commit/48a6a1c9264fefef49f1f4277ab2e081fae2c2d1))
+* remove a --managed server's cache directory once it exits ([#24](https://github.com/jamestelfer/crush-acp-bridge/issues/24)) ([66ad4ee](https://github.com/jamestelfer/crush-acp-bridge/commit/66ad4ee60aee7279f4de00ad6dd5e874182c1d48))
