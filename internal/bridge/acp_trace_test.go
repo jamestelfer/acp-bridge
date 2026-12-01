@@ -528,10 +528,15 @@ func TestWithdrawnOutboundRequestRecordsTheCancelOnItsSpan(t *testing.T) {
 		return false
 	}, 3*time.Second, 5*time.Millisecond, "the cancel is on the request's span, not the sender's")
 
-	close(release)
+	// The request was withdrawn and the editor's handler has not returned a
+	// decision. The span ends one of two ways, depending on which the tap sees
+	// first: the editor's SDK answering the cancelled request with an error, or
+	// the shutdown below. It never ends ok. The handler is released only after,
+	// so a late decision cannot be the one that ends it.
 	tap.Shutdown("test over")
 	_, end := spanOf(t, rec, "acp.out", "session/request_permission")
-	assert.Equal(t, "abandoned", end.String("status"), "the editor never answered")
+	assert.Contains(t, []string{"abandoned", "error"}, end.String("status"), "a withdrawn request is never ok")
+	close(release)
 	span.End()
 }
 
