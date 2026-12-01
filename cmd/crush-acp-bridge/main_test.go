@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -30,12 +31,13 @@ type fakeCrush struct {
 	mu      sync.Mutex
 	opened  []string
 	deleted []string
+	paths   []string // every request path, in order
 }
 
 func newFakeCrush(t *testing.T) *fakeCrush {
 	t.Helper()
 	f := &fakeCrush{}
-	f.Server = httptest.NewServer(fakecrush.Handler(fakecrush.Hooks{
+	inner := fakecrush.Handler(fakecrush.Hooks{
 		OnOpen: func(path string) {
 			f.mu.Lock()
 			defer f.mu.Unlock()
@@ -46,9 +48,21 @@ func newFakeCrush(t *testing.T) *fakeCrush {
 			defer f.mu.Unlock()
 			f.deleted = append(f.deleted, sid)
 		},
+	})
+	f.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		f.paths = append(f.paths, r.Method+" "+r.URL.Path)
+		f.mu.Unlock()
+		inner.ServeHTTP(w, r)
 	}))
 	t.Cleanup(f.Close)
 	return f
+}
+
+func (f *fakeCrush) requestPaths() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.paths...)
 }
 
 func (f *fakeCrush) openedDirs() []string {
@@ -182,12 +196,23 @@ func TestRunCwdFlagOverridesTheEditorsDirectory(t *testing.T) {
 
 func TestRunReportsUnreachableCrushServer(t *testing.T) {
 	var stdout, stderr bytes.Buffer
+	dir := t.TempDir()
 
-	code := run([]string{"crush-acp-bridge", "--crush-url", "http://127.0.0.1:1"},
+	code := run([]string{"crush-acp-bridge", "--crush-url", "http://127.0.0.1:1", "--log-dir", dir, "--log-level", "info"},
 		strings.NewReader(""), &stdout, &stderr)
 
 	assert.Equal(t, exitFailure, code)
 	assert.Contains(t, stderr.String(), "is `crush server` running")
+	assert.Equal(t, 1, strings.Count(stderr.String(), "\n"), "one fatal line: %q", stderr.String())
+	assert.Empty(t, stdout.String())
+	recs := diagRecords(t, dir)
+	failed := findRecord(recs, "command failed")
+	require.NotNil(t, failed)
+	assert.Equal(t, "ERROR", failed["level"])
+	assert.Contains(t, failed["error"], "is `crush server` running", "the detail is in the file too")
+	end := findRecord(recs, "span.end")
+	require.NotNil(t, end)
+	assert.Equal(t, "error", end["status"], "the start-up trace ends as a failure")
 }
 
 func TestRunHelpFlagPrintsUsageAndSucceeds(t *testing.T) {
@@ -216,48 +241,225 @@ func TestRunRejectsUnknownFlagAsUsageError(t *testing.T) {
 	assert.Equal(t, exitUsage, code)
 }
 
-func TestRunLogsStructuredJSONToStderrOnly(t *testing.T) {
-	srv := newFakeCrush(t)
+// diagFiles lists the diagnostic files in dir.
+func diagFiles(t *testing.T, dir string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	require.NoError(t, err)
+	var files []string
+	for _, e := range entries {
+		files = append(files, filepath.Join(dir, e.Name()))
+	}
+	return files
+}
 
-	code, stderr := runEditor(t, srv, "/editor/project", "--log-format", "json", "--log-level", "debug")
-
-	require.Equal(t, exitOK, code)
-	var opened map[string]any
-	for line := range strings.Lines(stderr) {
+// diagRecords reads the records of the one diagnostic file in dir.
+func diagRecords(t *testing.T, dir string) []map[string]any {
+	t.Helper()
+	files := diagFiles(t, dir)
+	require.Len(t, files, 1)
+	data, err := os.ReadFile(files[0])
+	require.NoError(t, err)
+	var recs []map[string]any
+	for line := range strings.Lines(string(data)) {
 		var rec map[string]any
-		require.NoError(t, json.Unmarshal([]byte(line), &rec), "every stderr line is a JSON record: %q", line)
-		if rec["msg"] == "workspace opened" {
-			opened = rec
+		require.NoError(t, json.Unmarshal([]byte(line), &rec), "every line is a JSON record: %q", line)
+		recs = append(recs, rec)
+	}
+	return recs
+}
+
+func findRecord(recs []map[string]any, msg string) map[string]any {
+	for _, r := range recs {
+		if r["msg"] == msg {
+			return r
 		}
 	}
-	require.NotNil(t, opened, "stderr: %s", stderr)
+	return nil
+}
+
+// isolateCacheDir points os.UserCacheDir at a temporary directory on every
+// platform and turns diagnostics on, as a user's defaults would.
+func isolateCacheDir(t *testing.T) string {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, "xdg"))
+	t.Setenv("LocalAppData", filepath.Join(home, "local"))
+	t.Setenv("CRUSH_ACP_LOG_LEVEL", "info")
+	cache, err := os.UserCacheDir()
+	require.NoError(t, err)
+	return filepath.Join(cache, "crush-acp-bridge", "diagnostics")
+}
+
+func TestRunWritesDiagnosticsToTheFileAndNothingToStderr(t *testing.T) {
+	srv := newFakeCrush(t)
+	dir := t.TempDir()
+
+	code, stdout, stderr := runEditorOutput(t, srv, "/editor/project", "--log-dir", dir, "--log-level", "debug")
+
+	require.Equal(t, exitOK, code)
+	assert.Empty(t, stderr, "diagnostics never reach stderr")
+	for line := range strings.Lines(stdout) {
+		var msg struct {
+			JSONRPC string `json:"jsonrpc"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(line), &msg), "stdout carries only ACP: %q", line)
+		assert.Equal(t, "2.0", msg.JSONRPC)
+	}
+	recs := diagRecords(t, dir)
+	opened := findRecord(recs, "workspace opened")
+	require.NotNil(t, opened)
 	assert.Equal(t, "/editor/project", opened["cwd"])
 	assert.Equal(t, "INFO", opened["level"])
+	assert.Equal(t, "v9.9.9-fake", opened["crush.version"], "the version Crush reports when a workspace opens")
+	for _, r := range recs {
+		assert.NotEmpty(t, r["trace_id"])
+		assert.NotEmpty(t, r["span_id"])
+	}
+}
+
+func TestRunStartUpTraceCarriesConfigurationAndVersions(t *testing.T) {
+	srv := newFakeCrush(t)
+	dir := t.TempDir()
+
+	code, stderr := runEditor(t, srv, "/editor/project", "--log-dir", dir, "--log-level", "info", "--cwd", "/forced")
+
+	require.Equal(t, exitOK, code, "stderr: %s", stderr)
+	recs := diagRecords(t, dir)
+	start := findRecord(recs, "span.start")
+	end := findRecord(recs, "span.end")
+	require.NotNil(t, start)
+	require.NotNil(t, end)
+	assert.Equal(t, "bridge.start", start["op"])
+	assert.Equal(t, start["trace_id"], end["trace_id"])
+	assert.Equal(t, start["span_id"], end["span_id"])
+	assert.Equal(t, "external", start["crush.mode"])
+	assert.NotEmpty(t, start["version"])
+	assert.NotNil(t, start["release"])
+	flags, ok := start["flags"].(map[string]any)
+	require.True(t, ok, "flags in effect: %v", start)
+	assert.Equal(t, srv.URL, flags["crush-url"])
+	assert.Equal(t, "/forced", flags["cwd"])
+	assert.Equal(t, "info", flags["log-level"])
+	assert.Equal(t, dir, flags["log-dir"])
+	assert.Equal(t, "ok", end["status"])
+	assert.Equal(t, srv.URL, end["crush.url"])
+	assert.Equal(t, "unknown", end["crush.version"], "the health check carries no version")
+}
+
+func TestRunAddsNoCallToFindCrushsVersion(t *testing.T) {
+	srv := newFakeCrush(t)
+
+	code, stderr := runEditor(t, srv, "/editor/project", "--log-dir", t.TempDir(), "--log-level", "debug")
+
+	require.Equal(t, exitOK, code, "stderr: %s", stderr)
+	for _, p := range srv.requestPaths() {
+		assert.NotContains(t, strings.ToLower(p), "version", p)
+	}
+}
+
+func TestRunWithDefaultFlagsCreatesOneFileInTheDefaultDirectory(t *testing.T) {
+	dir := isolateCacheDir(t)
+	srv := newFakeCrush(t)
+
+	code, stderr := runEditor(t, srv, "/editor/project")
+
+	require.Equal(t, exitOK, code, "stderr: %s", stderr)
+	assert.Empty(t, stderr)
+	files := diagFiles(t, dir)
+	require.Len(t, files, 1)
+	assert.Regexp(t, `crush-acp-bridge-\d{8}T\d{6}Z-\d+\.jsonl$`, files[0])
+	assert.NotNil(t, findRecord(diagRecords(t, dir), "span.start"))
+}
+
+func TestRunLogLevelOffCreatesNoFile(t *testing.T) {
+	srv := newFakeCrush(t)
+	dir := filepath.Join(t.TempDir(), "diag")
+
+	code, stderr := runEditor(t, srv, "/editor/project", "--log-dir", dir, "--log-level", "off")
+
+	require.Equal(t, exitOK, code)
+	assert.Empty(t, stderr)
+	assert.Empty(t, diagFiles(t, dir))
+}
+
+func TestRunWithAnUnwritableDirectoryWarnsOnceAndKeepsRunning(t *testing.T) {
+	srv := newFakeCrush(t)
+	blocker := filepath.Join(t.TempDir(), "file")
+	require.NoError(t, os.WriteFile(blocker, nil, 0o600))
+
+	code, stderr := runEditor(t, srv, "/editor/project", "--log-dir", filepath.Join(blocker, "diag"), "--log-level", "info")
+
+	require.Equal(t, exitOK, code)
+	assert.Equal(t, []string{"/editor/project"}, srv.openedDirs(), "the bridge served the editor")
+	assert.Equal(t, 1, strings.Count(stderr, "\n"), "one warning: %q", stderr)
+	assert.Contains(t, stderr, "diagnostics disabled")
 }
 
 func TestRunLogLevelFiltersRecords(t *testing.T) {
 	srv := newFakeCrush(t)
+	dir := t.TempDir()
 
-	code, stderr := runEditor(t, srv, "/editor/project", "--log-level", "error")
+	code, stderr := runEditor(t, srv, "/editor/project", "--log-dir", dir, "--log-level", "error")
 
-	require.Equal(t, exitOK, code)
-	assert.NotContains(t, stderr, "workspace opened")
+	require.Equal(t, exitOK, code, "stderr: %s", stderr)
+	files := diagFiles(t, dir)
+	require.Len(t, files, 1)
+	data, err := os.ReadFile(files[0])
+	require.NoError(t, err)
+	assert.NotContains(t, string(data), "workspace opened")
 }
 
-func TestRunRejectsUnknownLogLevelAndFormat(t *testing.T) {
-	for _, flag := range [][]string{{"--log-level", "loud"}, {"--log-format", "xml"}} {
-		var stdout, stderr bytes.Buffer
+func TestRunRejectsUnknownLogLevelAsUsageError(t *testing.T) {
+	var stdout, stderr bytes.Buffer
 
-		code := run(append([]string{"crush-acp-bridge"}, flag...), strings.NewReader(""), &stdout, &stderr)
+	code := run([]string{"crush-acp-bridge", "--log-level", "loud"}, strings.NewReader(""), &stdout, &stderr)
 
-		assert.Equal(t, exitUsage, code, "%v", flag)
-		assert.Contains(t, stderr.String(), flag[0])
-	}
+	assert.Equal(t, exitUsage, code)
+	assert.Contains(t, stderr.String(), "--log-level")
+}
+
+func TestRunNoLongerKnowsLogFormat(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+
+	code := run([]string{"crush-acp-bridge", "--log-format", "json"}, strings.NewReader(""), &stdout, &stderr)
+
+	assert.Equal(t, exitUsage, code)
+}
+
+func TestLogFlagsReadTheEnvironment(t *testing.T) {
+	srv := newFakeCrush(t)
+	dir := t.TempDir()
+	t.Setenv("CRUSH_ACP_LOG_DIR", dir)
+	t.Setenv("CRUSH_ACP_LOG_LEVEL", "debug")
+
+	code, stderr := runEditor(t, srv, "/editor/project")
+
+	require.Equal(t, exitOK, code, "stderr: %s", stderr)
+	assert.Len(t, diagFiles(t, dir), 1)
+}
+
+func TestRunHelpShowsTheResolvedDefaultLogDirectory(t *testing.T) {
+	dir := isolateCacheDir(t)
+	var stdout, stderr bytes.Buffer
+
+	code := run([]string{"crush-acp-bridge", "--help"}, strings.NewReader(""), &stdout, &stderr)
+
+	require.Equal(t, exitOK, code)
+	assert.Contains(t, stdout.String(), dir)
+	assert.NotContains(t, stdout.String(), "log-format")
 }
 
 // TestMain lets the test binary stand in for the crush executable in managed mode.
 func TestMain(m *testing.M) {
 	fakecrush.MaybeRunAsServer()
+	// Tests that want a diagnostic file set their own level and directory;
+	// the rest must not write into the developer's cache directory.
+	_ = os.Setenv("CRUSH_ACP_LOG_LEVEL", "off")
 	os.Exit(m.Run())
 }
 
@@ -280,13 +482,14 @@ func TestManagedModeRunsAChildServerThatLivesAndDiesWithTheBridge(t *testing.T) 
 	t.Setenv(fakecrush.EnvMode, "serve") // inherited by the child
 	cache := t.TempDir()
 	t.Setenv("CRUSH_CACHE_DIR", cache) // where the child keeps its log
+	diagDir := t.TempDir()
 	stdinR, stdinW := io.Pipe()
 	stdoutR, stdoutW := io.Pipe()
 	var stderr syncBuffer
 	done := make(chan int, 1)
 	go func() {
 		done <- run([]string{
-			"crush-acp-bridge", "--managed", "--crush-bin", os.Args[0], "--log-format", "json", "--log-level", "debug",
+			"crush-acp-bridge", "--managed", "--crush-bin", os.Args[0], "--log-dir", diagDir, "--log-level", "debug",
 		}, stdinR, stdoutW, &stderr)
 		_ = stdoutW.Close()
 	}()
@@ -327,7 +530,7 @@ func TestManagedModeRunsAChildServerThatLivesAndDiesWithTheBridge(t *testing.T) 
 	}
 	assert.Equal(t, "sess-1", sessionID, "the session came from the child server")
 
-	serverURL := loggedServerURL(t, &stderr)
+	serverURL := loggedServerURL(t, diagDir)
 	require.True(t, healthyAt(serverURL), "the child server is up while the bridge runs")
 	running, err := os.ReadDir(cache)
 	require.NoError(t, err)
@@ -347,19 +550,16 @@ func TestManagedModeRunsAChildServerThatLivesAndDiesWithTheBridge(t *testing.T) 
 	assert.Empty(t, left, "the child server's cache directory goes with it")
 }
 
-// loggedServerURL returns the url attribute of the "crush server started" record.
-func loggedServerURL(t *testing.T, stderr *syncBuffer) string {
+// loggedServerURL returns the url attribute of the "crush server started"
+// record, which is a trace of its own because the child's output is not part of
+// any bridge operation.
+func loggedServerURL(t *testing.T, dir string) string {
 	t.Helper()
-	for line := range strings.Lines(stderr.String()) {
-		var rec map[string]any
-		if json.Unmarshal([]byte(line), &rec) == nil && rec["msg"] == "crush server started" {
-			url, ok := rec["url"].(string)
-			require.True(t, ok)
-			return url
-		}
-	}
-	require.FailNow(t, "no \"crush server started\" record", "stderr: %s", stderr.String())
-	return ""
+	rec := findRecord(diagRecords(t, dir), "crush server started")
+	require.NotNil(t, rec, "no \"crush server started\" record")
+	url, ok := rec["url"].(string)
+	require.True(t, ok)
+	return url
 }
 
 func TestManagedModeRejectsAnExplicitCrushURL(t *testing.T) {

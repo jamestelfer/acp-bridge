@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 
@@ -19,6 +20,7 @@ import (
 	"github.com/jamestelfer/crush-acp-bridge/internal/buildinfo"
 	"github.com/jamestelfer/crush-acp-bridge/internal/crush"
 	"github.com/jamestelfer/crush-acp-bridge/internal/crushserver"
+	"github.com/jamestelfer/crush-acp-bridge/internal/diag"
 )
 
 // Exit codes. Anything a supervisor might branch on lives here rather than
@@ -36,7 +38,6 @@ func main() {
 // run is the whole program, parameterised on its arguments and standard
 // streams so it can be exercised from tests without a process boundary.
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	log := slog.New(slog.NewTextHandler(stderr, nil))
 	b := build()
 
 	cmd := &cli.Command{
@@ -78,15 +79,15 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			},
 			&cli.StringFlag{
 				Name:    "log-level",
-				Usage:   "log level: debug, info, warn or error",
+				Usage:   "diagnostic file level: debug, info, warn, error or off (off writes no file)",
 				Value:   "info",
 				Sources: cli.EnvVars("CRUSH_ACP_LOG_LEVEL"),
 			},
 			&cli.StringFlag{
-				Name:    "log-format",
-				Usage:   "log format on stderr: text or json",
-				Value:   "text",
-				Sources: cli.EnvVars("CRUSH_ACP_LOG_FORMAT"),
+				Name:    "log-dir",
+				Usage:   "directory for this run's diagnostic file",
+				Value:   defaultLogDir(),
+				Sources: cli.EnvVars("CRUSH_ACP_LOG_DIR"),
 			},
 			&cli.StringFlag{
 				Name:  "cwd",
@@ -99,9 +100,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 					fmt.Sprintf("crush-acp-bridge takes no arguments, got %q", cmd.Args().Slice()),
 					exitUsage)
 			}
-			logger, err := newLogger(stderr, cmd.String("log-level"), cmd.String("log-format"))
-			if err != nil {
-				return cli.Exit(err.Error(), exitUsage)
+			if _, _, err := diag.ParseLevel(cmd.String("log-level")); err != nil {
+				return cli.Exit("--log-level: "+err.Error(), exitUsage)
 			}
 			// Only an explicit flag conflicts: CRUSH_ACP_URL may be set for
 			// unmanaged runs in the same shell.
@@ -114,7 +114,14 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			if cmd.IsSet("crush-socket") && !cmd.Bool("shared") {
 				return cli.Exit("--crush-socket and CRUSH_ACP_CRUSH_SOCKET apply only to --shared", exitUsage)
 			}
-			return serve(ctx, logger, serveOptions{
+			logger, closeLog, err := diag.Open(cmd.String("log-dir"), cmd.String("log-level"))
+			if err != nil {
+				fmt.Fprintf(stderr, "crush-acp-bridge: diagnostics disabled: %v\n", err) //nolint:errcheck // nothing useful to do if stderr is gone
+			}
+			defer func() { _ = closeLog.Close() }()
+			ctx = diag.WithLogger(ctx, logger)
+
+			err = serve(ctx, logger, serveOptions{
 				crushURL: cmd.String("crush-url"),
 				forceCwd: cmd.String("cwd"),
 				managed:  cmd.Bool("managed"),
@@ -123,7 +130,12 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 				crushBin: cmd.String("crush-bin"),
 				listen:   cmd.String("listen"),
 				build:    b,
+				flags:    flagAttrs(cmd),
 			}, stdin, stdout)
+			if err != nil {
+				logger.ErrorContext(ctx, "command failed", slog.Any("error", err))
+			}
+			return err
 		},
 		// A usage error is the operator's mistake, not a runtime failure, and
 		// gets its own exit code.
@@ -152,7 +164,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 		return exit.ExitCode()
 	}
-	log.Error("command failed", slog.Any("error", err))
+	fmt.Fprintf(stderr, "crush-acp-bridge: %v\n", err) //nolint:errcheck // nothing useful to do if stderr is gone
 	return exitFailure
 }
 
@@ -166,12 +178,34 @@ type serveOptions struct {
 	crushBin string
 	listen   string
 	build    buildinfo.Info // advertised to the editor
+	flags    slog.Attr      // the flags in effect, for the start-up record
 }
 
 // serve relays ACP traffic until the editor disconnects. Crush is opened in
 // the directory each ACP session names, or in forceCwd when set. stdout
-// carries ACP messages only; diagnostics go to stderr.
-func serve(ctx context.Context, log *slog.Logger, opts serveOptions, stdin io.Reader, stdout io.Writer) error {
+// carries ACP messages only; diagnostics go to the diagnostic file.
+func serve(ctx context.Context, log *slog.Logger, opts serveOptions, stdin io.Reader, stdout io.Writer) (err error) {
+	// The start-up trace ends when the bridge begins serving ACP. Crush
+	// start-up calls will hang under it once they are spans.
+	serveCtx := ctx
+	ctx, start := diag.Start(ctx, diag.OpStartup, diag.Attrs(
+		opts.flags,
+		slog.String("crush.mode", crushMode(opts)),
+		slog.String("version", opts.build.Version),
+		slog.Bool("release", opts.build.Release),
+	))
+	serving := false
+	defer func() {
+		if serving {
+			return
+		}
+		if err != nil {
+			start.Fail(err)
+		} else {
+			start.Abandon("exited before serving")
+		}
+	}()
+
 	crushURL := opts.crushURL
 	if opts.managed {
 		// A signal ends ctx, and bridge.Serve then deletes empty sessions
@@ -227,12 +261,48 @@ func serve(ctx context.Context, log *slog.Logger, opts serveOptions, stdin io.Re
 		}
 		return client.OpenWorkspace(ctx, cwd)
 	}
-	log.Info("serving ACP on stdio",
-		"version", opts.build.Version, "crush_url", crushURL, "managed", opts.managed, "shared", opts.shared, "force_cwd", opts.forceCwd)
-	if err := bridge.Serve(ctx, open, stdin, stdout, bridge.WithLogger(log), bridge.WithBuild(opts.build)); err != nil && !errors.Is(err, context.Canceled) {
+	// Crush reports its version only in responses the bridge gets for other
+	// reasons (opening a workspace), never to the health check, so it is
+	// unknown here; the "workspace opened" record carries it once known.
+	start.End(slog.String("crush.url", crushURL), slog.String("crush.version", "unknown"))
+	serving = true
+	if err := bridge.Serve(serveCtx, open, stdin, stdout, bridge.WithLogger(log), bridge.WithBuild(opts.build)); err != nil && !errors.Is(err, context.Canceled) {
 		return err
 	}
 	return nil
+}
+
+func crushMode(opts serveOptions) string {
+	switch {
+	case opts.managed:
+		return "managed"
+	case opts.shared:
+		return "shared"
+	default:
+		return "external"
+	}
+}
+
+// flagAttrs records every flag in effect, whether given, from the environment
+// or defaulted.
+func flagAttrs(cmd *cli.Command) slog.Attr {
+	attrs := make([]any, 0, len(cmd.Flags))
+	for _, f := range cmd.Flags {
+		name := f.Names()[0]
+		attrs = append(attrs, slog.Any(name, cmd.Value(name)))
+	}
+	return slog.Group("flags", attrs...)
+}
+
+// defaultLogDir is where the diagnostic file goes unless --log-dir says
+// otherwise. It is empty when the user has no cache directory, which makes the
+// file unopenable and so reported once.
+func defaultLogDir() string {
+	dir, err := os.UserCacheDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(dir, "crush-acp-bridge", "diagnostics")
 }
 
 // flagGiven reports whether args contains --name or --name=value.
@@ -243,22 +313,4 @@ func flagGiven(args []string, name string) bool {
 		}
 	}
 	return false
-}
-
-// newLogger builds the structured logger. Logs go to stderr because stdout
-// carries ACP messages.
-func newLogger(w io.Writer, level, format string) (*slog.Logger, error) {
-	var lvl slog.Level
-	if err := lvl.UnmarshalText([]byte(level)); err != nil {
-		return nil, fmt.Errorf("--log-level: %w", err)
-	}
-	opts := &slog.HandlerOptions{Level: lvl}
-	switch format {
-	case "text":
-		return slog.New(slog.NewTextHandler(w, opts)), nil
-	case "json":
-		return slog.New(slog.NewJSONHandler(w, opts)), nil
-	default:
-		return nil, fmt.Errorf("--log-format: unknown format %q (use text or json)", format)
-	}
 }

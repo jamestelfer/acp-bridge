@@ -258,11 +258,13 @@ that a provider rejects, for example for an invalid key, fails with Crush's acco
 | `--listen` | | `host:port` for the `--managed` server. Defaults to a free local port. |
 | `--crush-url` | `CRUSH_ACP_URL` | Base URL of the Crush server: `http://`, `unix://`, or `npipe://` on Windows. Defaults to `http://127.0.0.1:8484`. |
 | `--cwd` | | Open this directory in Crush for every session, ignoring the directory the editor sends. |
-| `--log-level` | `CRUSH_ACP_LOG_LEVEL` | `debug`, `info`, `warn` or `error`. Defaults to `info`. |
-| `--log-format` | `CRUSH_ACP_LOG_FORMAT` | `text` or `json`. Defaults to `text`. |
+| `--log-level` | `CRUSH_ACP_LOG_LEVEL` | Level of the diagnostic file: `debug`, `info`, `warn`, `error` or `off`. `off` writes no file. Defaults to `info`. |
+| `--log-dir` | `CRUSH_ACP_LOG_DIR` | Directory for this run's diagnostic file, one new file per run. Defaults to `crush-acp-bridge/diagnostics` in the user cache directory; `--help` shows the resolved path. |
 
-Logs are structured ([`log/slog`](https://pkg.go.dev/log/slog)) and go to stderr. Stdout carries ACP
-messages only. Records carry `session_id` and `cwd` where they apply.
+Diagnostics are structured records ([`log/slog`](https://pkg.go.dev/log/slog), JSON lines) written to
+a per-run file, never to stdout or stderr. Stdout carries ACP messages only. Stderr carries only usage
+errors, one warning if the diagnostic file cannot be created, and one line if the bridge exits on a
+fatal error. The file can hold your environment at `debug`, so treat it as private.
 
 Each ACP session opens Crush in the directory the editor sends in `session/new`. The bridge fails at
 startup with a clear message if the server is unreachable.

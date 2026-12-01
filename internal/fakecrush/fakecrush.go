@@ -56,7 +56,7 @@ func Handler(hooks Hooks) http.Handler {
 		if hooks.OnOpen != nil {
 			hooks.OnOpen(body.Path)
 		}
-		_, _ = w.Write([]byte(`{"id":"ws-1"}`))
+		_, _ = w.Write([]byte(`{"id":"ws-1","version":"v9.9.9-fake"}`))
 	})
 	mux.HandleFunc("GET /v1/workspaces/ws-1/events", func(w http.ResponseWriter, r *http.Request) {
 		var drop <-chan struct{}
