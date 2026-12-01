@@ -198,7 +198,7 @@ func (b *syncBuffer) String() string {
 func TestChildOutputIsLogged(t *testing.T) {
 	logs := &syncBuffer{}
 	opts := fakeOptions("serve")
-	opts.Logger = slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	opts.Logger = diag.NewLogger(logs, slog.LevelDebug)
 
 	srv, err := crushserver.Start(t.Context(), opts)
 	require.NoError(t, err)
