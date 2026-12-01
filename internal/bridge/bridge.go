@@ -611,9 +611,9 @@ func (a *Agent) follow(events <-chan []byte, cwd string, w *workspace) {
 			// Recorded once, on the span it belongs to, before any update from
 			// it is forwarded. Translation comes first only so an event that
 			// starts another client's turn is recorded inside that turn.
-			ctx, unattributed := a.routeEvent(w, keys, keysErr, updates)
+			ctx, unattributed, attrs := a.routeEvent(w, keys, keysErr, updates)
 			diag.Wire(ctx, diag.WireRecord{
-				Protocol: diag.ProtocolCrushSSE, Direction: diag.In, Payload: data, Unattributed: unattributed,
+				Protocol: diag.ProtocolCrushSSE, Direction: diag.In, Payload: data, Unattributed: unattributed, Attrs: attrs,
 			})
 			for i := range updates {
 				a.forward(&updates[i])

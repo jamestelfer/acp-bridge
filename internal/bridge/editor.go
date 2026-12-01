@@ -63,7 +63,8 @@ func (a *Agent) trackTurn(ctx context.Context, s *session) func() {
 	return func() {
 		s.trace.mu.Lock()
 		if s.trace.turn == &sc {
-			s.trace.last, s.trace.turn = &sc, nil
+			s.trace.markEnded(&sc, diag.OpACPIn.String())
+			s.trace.turn = nil
 		}
 		s.trace.mu.Unlock()
 		a.abandonOpen(s, "turn ended")
