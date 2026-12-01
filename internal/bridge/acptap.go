@@ -38,6 +38,10 @@ type acpCall struct {
 	ctx  context.Context
 	span *diag.Span
 	late []slog.Attr // attributes learned during the handler, for the end record
+	// withdrawn is set, with the tap's lock held, when the bridge cancelled the
+	// request. The span has ended abandoned; a response that still arrives is
+	// recorded but does not change that.
+	withdrawn bool
 }
 
 func newACPTap(ctx context.Context, linkFor func(method, sessionID string) []diag.SpanContext) *acpTap {
@@ -152,13 +156,16 @@ func (t *acpTap) inboundResponse(m rpcMessage, body []byte) {
 	t.mu.Lock()
 	call := t.out[idKey(m.ID)]
 	delete(t.out, idKey(m.ID))
+	withdrawn := call != nil && call.withdrawn
 	t.mu.Unlock()
 	if call == nil {
 		t.wire(t.ctx, diag.In, body, "response to a request the bridge did not send")
 		return
 	}
 	t.wire(call.ctx, diag.In, body, "")
-	finish(call, m)
+	if !withdrawn {
+		finish(call, m)
+	}
 }
 
 // inboundCancel records $/cancel_request on the request it names.
@@ -235,12 +242,18 @@ func (t *acpTap) outboundCancel(body []byte) {
 	p := paramsOf(body)
 	t.mu.Lock()
 	call := t.out[idKey(p.RequestID)]
+	if call != nil {
+		call.withdrawn = true
+	}
 	t.mu.Unlock()
 	if call == nil {
 		t.wire(t.ctx, diag.Out, body, "cancel of a request that is not in flight")
 		return
 	}
 	t.wire(call.ctx, diag.Out, body, "")
+	// The bridge gave up on the request: that is how its span ends, whatever
+	// the editor does next. Nothing the editor sends later can end it ok.
+	call.span.Abandon("withdrawn by the bridge")
 }
 
 // finish ends a call's span with the status its response carries.
