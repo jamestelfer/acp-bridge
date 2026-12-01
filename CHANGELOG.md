@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.1](https://github.com/jamestelfer/crush-acp-bridge/compare/v0.1.0...v0.1.1) (2026-12-01)
+
+
+### Bug Fixes
+
+* answer requests already read when the editor closes stdin ([#115](https://github.com/jamestelfer/crush-acp-bridge/issues/115)) ([ef79e58](https://github.com/jamestelfer/crush-acp-bridge/commit/ef79e58d2a6193430f895d33ab131c3446250d39))
+* make prompt records follow the diagnostic record rules ([#114](https://github.com/jamestelfer/crush-acp-bridge/issues/114)) ([890a150](https://github.com/jamestelfer/crush-acp-bridge/commit/890a150599ff262ff0801ce05141ec0e89512496))
+
 ## 0.1.0 (2026-12-01)
 
 
