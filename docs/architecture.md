@@ -78,7 +78,7 @@ When a stream ends while the bridge runs and the server still serves the workspa
 
 ## Diagnostics
 
-Each run writes one diagnostic file of JSON lines (`--log-dir`, `--log-level`; [ADR 14](adr/0014-diagnostic-traces-through-meta-traceparent.md)). The records form traces: one trace per request-like unit of work, never a session. `internal/diag` owns the model and the record format, which its package documentation describes; the skill at `.agents/skills/diagnose-crush-acp-bridge/SKILL.md` teaches an agent to read the file.
+The diagnostic file lets an engineer's agent work out how the bridge handled an interaction from the file alone. Each run writes one file of JSON lines (`--log-dir`, `--log-level`; [ADR 14](adr/0014-diagnostic-traces-through-meta-traceparent.md)). The records form traces: one trace per request-like unit of work, never a session. `internal/diag` owns the model and the record format, which its package documentation describes; the skill at `.agents/skills/diagnose-crush-acp-bridge/SKILL.md` teaches an agent to read the file.
 
 - **Where traces start.** An inbound ACP request or notification (`acp.in`), a turn another Crush client runs (`crush.turn`), each event-stream subscription and reconnect, clean-up, and start-up (`bridge.start`). A policy table in `internal/diag` is the only place that says so.
 - **How ACP lines are attributed.** Taps on stdin and stdout (`internal/bridge/acptap.go`) start the `acp.in` span, stamp its `traceparent` into `params._meta` for the handler to adopt, record each line once, and strip the stamp before the editor sees a line. An editor's own `traceparent` continues its trace.
