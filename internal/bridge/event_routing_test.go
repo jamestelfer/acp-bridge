@@ -287,3 +287,53 @@ func TestPromptEndRecordCarriesTheModelThatRanTheTurn(t *testing.T) {
 }
 
 type diagtestRecord = diagtest.Record
+
+func TestEventTrailingAFinishedTurnIsMarkedAsAfterItsEnd(t *testing.T) {
+	tr := loadTrace(t, "long-text-cancel.sse")
+	sessionID := tr.sessionID(t)
+	backend := newFakeCrush(sessionID, tr.firstTurn(t, "end_turn"))
+	conn, rec := diagServe(t, backend, &editor{})
+	sid := start(t, conn)
+	prompt(t, conn, sid, tcpPrompt)
+	promptSpan, _ := spanOf(t, rec, "acp.in", "session/prompt")
+
+	backend.push(trace{[]byte(`{"type":"agent_event","payload":{"type":"created","payload":{"session_id":"` + sessionID + `"}}}`)})
+
+	var late diagtest.Record
+	require.Eventually(t, func() bool {
+		for _, w := range rec.Find("wire") {
+			if w["after_turn_end"] == true {
+				late = w
+				return true
+			}
+		}
+		return false
+	}, 3*time.Second, 10*time.Millisecond)
+	assert.Equal(t, promptSpan.String("span_id"), late.String("span_id"), "it is on the turn it trails")
+	assert.GreaterOrEqual(t, late["ms_since_turn_end"], float64(0))
+	assert.Empty(t, late.String("unattributed"))
+}
+
+func TestSessionBookkeepingAfterATurnIsUnattributedAndNamesTheTurn(t *testing.T) {
+	tr := loadTrace(t, "long-text-cancel.sse")
+	sessionID := tr.sessionID(t)
+	backend := newFakeCrush(sessionID, tr.firstTurn(t, "end_turn"))
+	conn, rec := diagServe(t, backend, &editor{})
+	sid := start(t, conn)
+	prompt(t, conn, sid, tcpPrompt)
+
+	backend.push(trace{[]byte(`{"type":"session","payload":{"type":"updated","payload":{"id":"` + sessionID + `","title":"A new title"}}}`)})
+
+	var late diagtest.Record
+	require.Eventually(t, func() bool {
+		for _, w := range rec.Find("wire") {
+			if strings.Contains(w.String("unattributed"), "follows the acp.in turn that ended") {
+				late = w
+				return true
+			}
+		}
+		return false
+	}, 3*time.Second, 10*time.Millisecond)
+	assert.Contains(t, late.String("unattributed"), "ms earlier")
+	assert.Nil(t, late["after_turn_end"], "it is not placed on the old turn")
+}

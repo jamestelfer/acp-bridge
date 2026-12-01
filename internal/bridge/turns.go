@@ -2,9 +2,11 @@ package bridge
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/jamestelfer/crush-acp-bridge/internal/diag"
 	"github.com/jamestelfer/crush-acp-bridge/internal/translate"
@@ -17,6 +19,8 @@ type sessionTrace struct {
 	turn     *diag.SpanContext // the prompt request's span, or the external crush.turn span
 	external *diag.Span        // set when turn is a crush.turn this bridge started
 	last     *diag.SpanContext // the turn that ended last, which events trailing it belong to
+	lastOp   string            // the op of that turn
+	lastAt   time.Time         // when it ended
 	tools    map[string]openSpan
 	asks     map[string]openSpan // permission requests and question batches, by ID
 }
@@ -27,6 +31,21 @@ type openSpan struct {
 	ctx  context.Context
 	span *diag.Span
 	tool string // for an ask: the tool call it is under
+}
+
+// markEnded records the turn that just ended, with t.mu held.
+func (t *sessionTrace) markEnded(sc *diag.SpanContext, op string) {
+	t.last, t.lastOp, t.lastAt = sc, op, time.Now()
+}
+
+// endedAgo says which turn ended last and how long ago, when none is under way.
+func (t *sessionTrace) endedAgo() (op string, ago time.Duration, ok bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.turn != nil || t.last == nil {
+		return "", 0, false
+	}
+	return t.lastOp, time.Since(t.lastAt), true
 }
 
 func (t *sessionTrace) turnContext() (diag.SpanContext, bool) {
@@ -75,17 +94,21 @@ func isTurnWork(u translate.Update) bool {
 // under way, and returns the context the event is recorded on, with the reason
 // it is attributed to the stream instead when it belongs to no span of a
 // tracked session.
-func (a *Agent) routeEvent(w *workspace, keys translate.Keys, keysErr error, updates []translate.Update) (context.Context, string) {
+//
+// An event that trails a turn that has ended is recorded on that turn with
+// after_turn_end and ms_since_turn_end, so it is not read as part of the turn;
+// session bookkeeping that trails a turn is unattributed, naming the turn.
+func (a *Agent) routeEvent(w *workspace, keys translate.Keys, keysErr error, updates []translate.Update) (context.Context, string, []slog.Attr) {
 	stream := a.streamCtx(w)
 	switch {
 	case keysErr != nil:
-		return stream, "unparseable event: " + keysErr.Error()
+		return stream, "unparseable event: " + keysErr.Error(), nil
 	case keys.SessionID == "":
-		return stream, "event names no session"
+		return stream, "event names no session", nil
 	}
 	s := a.session(keys.SessionID)
 	if s == nil {
-		return stream, "event for an untracked session"
+		return stream, "event for an untracked session", nil
 	}
 	if _, ok := s.trace.turnContext(); !ok && slices.ContainsFunc(updates, isTurnWork) {
 		a.startExternalTurn(s, keys.SessionID, w)
@@ -102,13 +125,22 @@ func (a *Agent) routeEvent(w *workspace, keys translate.Keys, keysErr error, upd
 			break
 		}
 	}
+	metadata := keys.Type == "session" || keys.Type == "client_session"
+	if op, ago, trailing := s.trace.endedAgo(); trailing {
+		ms := ago.Milliseconds()
+		if metadata {
+			return stream, fmt.Sprintf("session metadata outside a turn (follows the %s turn that ended %dms earlier)", op, ms), nil
+		}
+		ctx, _ := a.ctxFor(s, "", "")
+		return ctx, "", []slog.Attr{slog.Bool("after_turn_end", true), slog.Int64("ms_since_turn_end", ms)}
+	}
 	if ctx, ok := a.ctxFor(s, askID, toolID); ok {
-		return ctx, ""
+		return ctx, "", nil
 	}
-	if keys.Type == "session" || keys.Type == "client_session" {
-		return stream, "session metadata outside a turn"
+	if metadata {
+		return stream, "session metadata outside a turn", nil
 	}
-	return stream, "no turn in progress for the session"
+	return stream, "no turn in progress for the session", nil
 }
 
 func cmpOr(a, b string) string {
@@ -154,7 +186,8 @@ func (a *Agent) endExternalTurn(s *session, endedBy string, abandon bool) {
 	sc := s.trace.turn
 	s.trace.external = nil
 	if span != nil {
-		s.trace.last, s.trace.turn = sc, nil
+		s.trace.markEnded(sc, diag.OpCrushTurn.String())
+		s.trace.turn = nil
 	}
 	s.trace.mu.Unlock()
 	if span == nil {
@@ -276,7 +309,11 @@ func (a *Agent) endTurn(s *session, u *translate.Update) {
 	external := s.trace.external
 	turn := s.trace.turn
 	if turn != nil {
-		s.trace.last = turn
+		op := diag.OpACPIn
+		if external != nil {
+			op = diag.OpCrushTurn
+		}
+		s.trace.markEnded(turn, op.String())
 	}
 	if external != nil {
 		s.trace.turn, s.trace.external = nil, nil

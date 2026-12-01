@@ -45,6 +45,12 @@
 // starts and, through span.link, to a later stream that delivers its events
 // after a resubscribe.
 //
+// For example, a prompt turn that a later stream now delivers:
+//
+//	{"time":"2026-12-01T03:05:09Z","level":"INFO","msg":"span.link",
+//	 "links":[{"trace_id":"4bf92f3577b34da6a3ce929d0e0e4736","span_id":"00f067aa0ba902b7"}],
+//	 "trace_id":"b5da23da0b3ee5334081cf4bd7ec8e93","span_id":"0db80577ed6b57e2"}
+//
 // "span.end" closes a span. It carries op, duration_ms, status and any
 // identifiers only learned during the span. duration_ms is a float, in
 // milliseconds.
@@ -105,7 +111,11 @@
 // are recorded once each, as they arrive, on the most specific span they belong
 // to: the permission or question batch, else the tool call, else the turn (the
 // prompt's acp.in span, or a crush.turn for another client's turn), else the
-// turn that ended last, which events trailing a turn belong to. An event that
+// turn that ended last, which events trailing a turn belong to; such a record
+// carries after_turn_end: true and ms_since_turn_end, so it is not read as part
+// of the turn, and session or client_session bookkeeping that trails a turn is
+// unattributed with a reason naming that turn ("... follows the acp.in turn that
+// ended 1200ms earlier"). An event that
 // belongs to no span is on the crush.stream span (the subscription's span for a
 // backend that opens no stream span) with an unattributed reason: "event for an
 // untracked session", "unparseable event: ...", "event names no session",
