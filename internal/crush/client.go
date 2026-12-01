@@ -11,11 +11,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"strings"
+
+	"github.com/jamestelfer/crush-acp-bridge/internal/diag"
 )
 
 // Client talks to a Crush server over HTTP.
@@ -126,7 +129,20 @@ func (c *Client) OpenWorkspace(ctx context.Context, path string) (*Workspace, er
 }
 
 // do sends a JSON request and decodes a JSON response into out when non-nil.
-func (c *Client) do(ctx context.Context, method, path string, in, out any) error {
+// The call is a crush.http span under the span in ctx, and at debug both
+// messages are recorded in full, headers and bodies, error responses included.
+func (c *Client) do(ctx context.Context, method, path string, in, out any) (err error) {
+	ctx, span := diag.Start(ctx, diag.OpCrushHTTP, diag.Attrs(
+		slog.String("http.method", method), slog.String("http.path", path)))
+	var status []slog.Attr
+	defer func() {
+		if err != nil {
+			span.Fail(err, status...)
+		} else {
+			span.End(status...)
+		}
+	}()
+
 	var body bytes.Buffer
 	if in != nil {
 		if err := json.MarshalWrite(&body, in); err != nil {
@@ -138,12 +154,28 @@ func (c *Client) do(ctx context.Context, method, path string, in, out any) error
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	diag.Wire(ctx, diag.WireRecord{
+		Protocol: diag.ProtocolCrushHTTP, Direction: diag.Out, Payload: body.Bytes(),
+		Attrs: httpAttrs(method, path, req.Header),
+	})
 
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = resp.Body.Close() }()
+
+	// The body is read whole so it can be recorded and then decoded.
+	data, readErr := io.ReadAll(resp.Body)
+	status = []slog.Attr{slog.Int("http.status", resp.StatusCode)}
+	diag.Wire(ctx, diag.WireRecord{
+		Protocol: diag.ProtocolCrushHTTP, Direction: diag.In, Payload: data,
+		Attrs: append(httpAttrs(method, path, resp.Header), status...),
+	})
+	if readErr != nil {
+		return readErr
+	}
+	resp.Body = io.NopCloser(bytes.NewReader(data))
 
 	switch resp.StatusCode {
 	case http.StatusConflict:
@@ -157,7 +189,15 @@ func (c *Client) do(ctx context.Context, method, path string, in, out any) error
 	if out == nil {
 		return nil
 	}
-	return json.UnmarshalRead(resp.Body, out)
+	return json.Unmarshal(data, out)
+}
+
+// httpAttrs are the fields a crush_http wire record carries besides its payload.
+func httpAttrs(method, path string, h http.Header) []slog.Attr {
+	return []slog.Attr{
+		slog.String("http.method", method), slog.String("http.path", path),
+		slog.Any("headers", map[string][]string(h)),
+	}
 }
 
 // noAgentMessage is how Crush 0.102.0 refuses an agent request in a workspace
@@ -305,26 +345,51 @@ func (w *Workspace) Events(ctx context.Context) (<-chan []byte, error) {
 	}
 	req.Header.Set("Accept", "text/event-stream")
 
-	resp, err := w.c.http.Do(req)
+	// The stream span lasts as long as the stream. Only the request and the
+	// response headers are recorded here; the events are not.
+	ctx, span := diag.Start(ctx, diag.OpCrushStream, diag.Attrs(
+		slog.String("http.method", http.MethodGet), slog.String("http.path", w.path("/events"))))
+	diag.Wire(ctx, diag.WireRecord{
+		Protocol: diag.ProtocolCrushSSE, Direction: diag.Out,
+		Attrs: httpAttrs(http.MethodGet, w.path("/events"), req.Header),
+	})
+	resp, err := w.c.http.Do(req.WithContext(ctx))
 	if err != nil {
+		span.Fail(err)
 		return nil, fmt.Errorf("events: %w", err)
 	}
+	status := slog.Int("http.status", resp.StatusCode)
+	diag.Wire(ctx, diag.WireRecord{
+		Protocol: diag.ProtocolCrushSSE, Direction: diag.In,
+		Attrs: append(httpAttrs(http.MethodGet, w.path("/events"), resp.Header), status),
+	})
 	if resp.StatusCode != http.StatusOK {
 		_ = resp.Body.Close()
 		if resp.StatusCode == http.StatusNotFound {
+			span.Fail(ErrNotFound, status)
 			return nil, fmt.Errorf("events: %w", ErrNotFound)
 		}
+		span.Fail(errors.New(resp.Status), status)
 		return nil, fmt.Errorf("events: %s", resp.Status)
 	}
 
 	out := make(chan []byte, 64)
-	go pump(ctx, resp.Body, out)
+	go streamEvents(ctx, span, status, resp.Body, out)
 	return out, nil
 }
 
+// streamEvents pumps the stream and ends its span with the stream.
+func streamEvents(ctx context.Context, span *diag.Span, status slog.Attr, body io.ReadCloser, out chan<- []byte) {
+	if err := pump(ctx, body, out); err != nil {
+		span.Fail(err, status)
+		return
+	}
+	span.End(status)
+}
+
 // pump forwards the data field of each SSE event to out, then closes both body
-// and out.
-func pump(ctx context.Context, body io.ReadCloser, out chan<- []byte) {
+// and out. It returns the error that ended the stream, if one did.
+func pump(ctx context.Context, body io.ReadCloser, out chan<- []byte) error {
 	defer close(out)
 	defer func() { _ = body.Close() }()
 
@@ -338,9 +403,13 @@ func pump(ctx context.Context, body io.ReadCloser, out chan<- []byte) {
 		select {
 		case out <- bytes.Clone(bytes.TrimSpace(data)):
 		case <-ctx.Done():
-			return
+			return nil
 		}
 	}
+	if ctx.Err() != nil {
+		return nil
+	}
+	return sc.Err()
 }
 
 // Ping checks that the workspace's server is reachable and healthy.
