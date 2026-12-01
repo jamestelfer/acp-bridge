@@ -188,6 +188,10 @@ func (t *acpTap) outbound(line []byte) []byte {
 
 	stripped, traceparent := stripTraceparent(line)
 	body := trimLine(stripped)
+	if traceparent == "" && bytes.Contains(body, []byte(`"traceparent"`)) {
+		diag.LoggerFrom(t.ctx).LogAttrs(t.ctx, slog.LevelWarn, "outbound traceparent not stripped",
+			slog.String("rpc.method", m.Method), slog.String("reason", "no params._meta.traceparent string to remove"))
+	}
 	if m.Method == "$/cancel_request" {
 		t.outboundCancel(body)
 		return stripped

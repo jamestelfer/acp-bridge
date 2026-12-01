@@ -85,6 +85,9 @@ func loggerFrom(ctx context.Context) *slog.Logger {
 
 var discard = slog.New(slog.DiscardHandler)
 
+// LoggerFrom returns the logger WithLogger put in ctx, or one that discards.
+func LoggerFrom(ctx context.Context) *slog.Logger { return loggerFrom(ctx) }
+
 // SpanFrom returns the span in ctx, if any.
 func SpanFrom(ctx context.Context) (SpanContext, bool) {
 	c, ok := ctx.Value(spanKey).(SpanContext)

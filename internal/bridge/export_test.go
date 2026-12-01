@@ -39,6 +39,7 @@ func (t *acpTap) Shutdown(reason string)       { t.shutdown(reason) }
 func Editor(conn *acp.AgentSideConnection) interface {
 	SessionUpdate(context.Context, acp.SessionNotification) error
 	RequestPermission(context.Context, acp.RequestPermissionRequest) (acp.RequestPermissionResponse, error)
+	CreateElicitation(context.Context, acp.CreateElicitationRequest) (acp.CreateElicitationResponse, error)
 } {
 	return editorConn{conn: conn}
 }
