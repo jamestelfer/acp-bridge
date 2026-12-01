@@ -70,7 +70,7 @@ func (a *Agent) askQuestions(s *session, u *translate.Update) {
 			a.log.Warn("question outcome not delivered",
 				"error", err, "batch_id", u.BatchID, "session_id", u.SessionID)
 			a.dropBatch(u.BatchID, run)
-			a.endAsk(s, key, err, "")
+			a.endAsk(s, key, err, "", settle.end()...)
 		case settle.posted.Load():
 			a.endAsk(s, key, nil, "", settle.end()...)
 		default:
@@ -86,7 +86,8 @@ type settleRecorder struct {
 	posted   atomic.Bool
 	mu       sync.Mutex
 	outcome  string // "answered" or "cancelled"
-	resolved bool   // Crush's reply: this call resolved the batch
+	replied  bool   // Crush's reply to the call arrived
+	resolved bool   // in that reply: this call resolved the batch
 }
 
 func (r *settleRecorder) AnswerQuestions(ctx context.Context, batchID string, answers []crush.QuestionAnswer) (bool, error) {
@@ -107,9 +108,8 @@ func (r *settleRecorder) note(outcome string, resolved bool, err error) {
 	defer r.mu.Unlock()
 	r.posted.Store(true)
 	r.outcome = outcome
-	if err == nil {
-		r.resolved = resolved
-	}
+	r.replied = err == nil
+	r.resolved = err == nil && resolved
 }
 
 // end is the attributes the question span's end record carries.
@@ -118,6 +118,12 @@ func (r *settleRecorder) end() []slog.Attr {
 	defer r.mu.Unlock()
 	if r.outcome == "" {
 		return nil
+	}
+	if !r.replied {
+		// No reply was read: the call failed, often because Crush's notification
+		// that the batch is resolved cancelled the context first. Whether this
+		// call resolved the batch is unknown.
+		return []slog.Attr{slog.String("outcome", r.outcome), slog.String("reply", "lost")}
 	}
 	return []slog.Attr{slog.String("outcome", r.outcome), slog.Bool("resolved", r.resolved)}
 }
