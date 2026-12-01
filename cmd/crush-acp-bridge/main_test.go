@@ -210,7 +210,7 @@ func TestRunReportsUnreachableCrushServer(t *testing.T) {
 	require.NotNil(t, failed)
 	assert.Equal(t, "ERROR", failed["level"])
 	assert.Contains(t, failed["error"], "is `crush server` running", "the detail is in the file too")
-	end := findRecord(recs, "span.end")
+	end := findSpanRecord(recs, "span.end", "bridge.start")
 	require.NotNil(t, end)
 	assert.Equal(t, "error", end["status"], "the start-up trace ends as a failure")
 	assert.Equal(t, end["trace_id"], failed["trace_id"], "the fatal error is part of the start-up trace")
@@ -273,6 +273,16 @@ func diagRecords(t *testing.T, dir string) []map[string]any {
 	return recs
 }
 
+// findSpanRecord returns the span.start or span.end record of the span with op.
+func findSpanRecord(recs []map[string]any, msg, op string) map[string]any {
+	for _, r := range recs {
+		if r["msg"] == msg && r["op"] == op {
+			return r
+		}
+	}
+	return nil
+}
+
 func findRecord(recs []map[string]any, msg string) map[string]any {
 	for _, r := range recs {
 		if r["msg"] == msg {
@@ -331,8 +341,8 @@ func TestRunStartUpTraceCarriesConfigurationAndVersions(t *testing.T) {
 
 	require.Equal(t, exitOK, code, "stderr: %s", stderr)
 	recs := diagRecords(t, dir)
-	start := findRecord(recs, "span.start")
-	end := findRecord(recs, "span.end")
+	start := findSpanRecord(recs, "span.start", "bridge.start")
+	end := findSpanRecord(recs, "span.end", "bridge.start")
 	require.NotNil(t, start)
 	require.NotNil(t, end)
 	assert.Equal(t, "bridge.start", start["op"])

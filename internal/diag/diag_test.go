@@ -131,7 +131,7 @@ func TestFailedAndAbandonedSpans(t *testing.T) {
 	ctx, rec := diagtest.New(t)
 	rctx, root := diag.Start(ctx, diag.OpACPRequest)
 
-	_, failed := diag.Start(rctx, diag.OpCrushCall)
+	_, failed := diag.Start(rctx, diag.OpCrushHTTP)
 	failed.Fail(errors.New("connection refused"), slog.Int("http.status", 0))
 	_, abandoned := diag.Start(rctx, diag.OpToolCall)
 	abandoned.Abandon("turn ended first")
@@ -357,6 +357,57 @@ func TestCaptureReportsARecordWithoutTraceContext(t *testing.T) {
 	assert.Equal(t, []string{"record without trace context: bare"}, rec.Problems())
 }
 
+func TestCaptureSeesAPayloadRecordedTwiceAcrossSpansOfATrace(t *testing.T) {
+	ctx, rec := diagtest.New(t)
+	rctx, root := diag.Start(ctx, diag.OpACPRequest)
+	cctx, call := diag.Start(rctx, diag.OpCrushHTTP)
+	line := diag.WireRecord{Protocol: diag.ProtocolCrushHTTP, Direction: diag.Out, Payload: []byte(`{"a":1}`)}
+
+	diag.Wire(rctx, line)
+	assert.Empty(t, rec.WireDuplicates())
+	diag.Wire(cctx, line)
+	call.End()
+	root.End()
+
+	assert.Len(t, rec.WireDuplicates(), 1, "the parent and the child both recorded it")
+}
+
+func TestEmptyPayloadsAreNotDuplicates(t *testing.T) {
+	ctx, rec := diagtest.New(t)
+	rctx, root := diag.Start(ctx, diag.OpACPRequest)
+
+	diag.Wire(rctx, diag.WireRecord{Protocol: diag.ProtocolCrushHTTP, Direction: diag.Out})
+	diag.Wire(rctx, diag.WireRecord{Protocol: diag.ProtocolCrushHTTP, Direction: diag.Out})
+	root.End()
+
+	assert.Empty(t, rec.WireDuplicates())
+}
+
+func TestWireRecordsCarryTheirExtraAttrs(t *testing.T) {
+	ctx, rec := diagtest.New(t)
+	rctx, root := diag.Start(ctx, diag.OpACPRequest)
+
+	diag.Wire(rctx, diag.WireRecord{
+		Protocol: diag.ProtocolCrushHTTP, Direction: diag.In, Payload: []byte(`{}`),
+		Attrs: []slog.Attr{slog.String("http.method", "GET"), slog.Int("http.status", 200)},
+	})
+	root.End()
+
+	w := rec.Find("wire")[0]
+	assert.Equal(t, "GET", w.String("http.method"))
+	assert.InDelta(t, 200, w["http.status"], 0)
+}
+
+func TestOpenChildrenAtParentEndAreListed(t *testing.T) {
+	ctx, rec := diagtest.NewUnchecked(t)
+	rctx, root := diag.Start(ctx, diag.OpACPRequest)
+	_, child := diag.Start(rctx, diag.OpToolCall)
+
+	root.End()
+	assert.Equal(t, []string{"tool_call still open when acp.request ended"}, rec.OpenChildrenAtParentEnd())
+	child.End()
+}
+
 func TestCaptureSeesAPayloadRecordedTwice(t *testing.T) {
 	ctx, rec := diagtest.New(t)
 	rctx, root := diag.Start(ctx, diag.OpACPRequest)
@@ -387,9 +438,9 @@ func TestFailWithNoErrorRecordsAnUnknownError(t *testing.T) {
 func TestOnlyFailedAndAbandonedSpansEndAtWarn(t *testing.T) {
 	ctx, rec := diagtest.New(t)
 	rctx, root := diag.Start(ctx, diag.OpACPRequest)
-	_, ok := diag.Start(rctx, diag.OpCrushCall)
+	_, ok := diag.Start(rctx, diag.OpCrushHTTP)
 	ok.End()
-	_, failed := diag.Start(rctx, diag.OpCrushCall)
+	_, failed := diag.Start(rctx, diag.OpCrushHTTP)
 	failed.Fail(errors.New("boom"))
 	_, abandoned := diag.Start(rctx, diag.OpToolCall)
 	abandoned.Abandon("turn ended")
@@ -410,7 +461,7 @@ func TestAWarnLevelFileStillShowsFailures(t *testing.T) {
 	var buf lockedBuffer
 	ctx := diag.WithLogger(t.Context(), diag.NewLogger(&buf, slog.LevelWarn))
 	rctx, root := diag.Start(ctx, diag.OpACPRequest)
-	_, failed := diag.Start(rctx, diag.OpCrushCall)
+	_, failed := diag.Start(rctx, diag.OpCrushHTTP)
 	failed.Fail(errors.New("boom"))
 	root.End()
 
