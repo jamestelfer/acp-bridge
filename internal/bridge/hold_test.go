@@ -11,7 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/jamestelfer/crush-acp-bridge/internal/bridge"
+	"github.com/jamestelfer/acp-bridge/internal/bridge"
 )
 
 // lastRootText is the text of the last run_complete of the trace's session:

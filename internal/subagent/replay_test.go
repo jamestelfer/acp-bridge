@@ -14,7 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/jamestelfer/crush-acp-bridge/internal/subagent"
+	"github.com/jamestelfer/acp-bridge/internal/subagent"
 )
 
 // quiet is ADR 15's quiet period, in seconds: the held work must look

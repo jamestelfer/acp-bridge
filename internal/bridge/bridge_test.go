@@ -21,9 +21,9 @@ import (
 	"github.com/coder/acp-go-sdk"
 	"github.com/stretchr/testify/require"
 
-	"github.com/jamestelfer/crush-acp-bridge/internal/bridge"
-	"github.com/jamestelfer/crush-acp-bridge/internal/crush"
-	"github.com/jamestelfer/crush-acp-bridge/internal/diag"
+	"github.com/jamestelfer/acp-bridge/internal/bridge"
+	"github.com/jamestelfer/acp-bridge/internal/crush"
+	"github.com/jamestelfer/acp-bridge/internal/diag"
 )
 
 // testHoldQuiet is the quiet period of a held prompt in tests that do not

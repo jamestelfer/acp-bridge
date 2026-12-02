@@ -22,4 +22,4 @@ Crush keeps one model and one main agent per directory, not per session.
 - A mode change made by another client, such as the Crush TUI, is invisible to the bridge. Its sessions keep reporting the old mode.
 - Two bridges in one directory each hold their own record of the mode.
 - A model change persists in the project and affects every Crush client there.
-- Reading the mode needs a Crush change: [#12](https://github.com/jamestelfer/crush-acp-bridge/issues/12).
+- Reading the mode needs a Crush change: [#12](https://github.com/jamestelfer/acp-bridge/issues/12).

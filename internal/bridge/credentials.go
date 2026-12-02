@@ -9,7 +9,7 @@ import (
 
 	"github.com/coder/acp-go-sdk"
 
-	"github.com/jamestelfer/crush-acp-bridge/internal/crush"
+	"github.com/jamestelfer/acp-bridge/internal/crush"
 )
 
 // credential is what one of Crush's providers needs before Crush will use it.

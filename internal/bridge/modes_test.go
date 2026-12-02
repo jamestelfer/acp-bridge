@@ -8,7 +8,7 @@ import (
 	"github.com/coder/acp-go-sdk"
 	"github.com/stretchr/testify/require"
 
-	"github.com/jamestelfer/crush-acp-bridge/internal/crush"
+	"github.com/jamestelfer/acp-bridge/internal/crush"
 )
 
 func modeIDs(m *acp.SessionModeState) []acp.SessionModeId {

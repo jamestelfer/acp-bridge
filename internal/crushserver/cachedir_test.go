@@ -11,7 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/jamestelfer/crush-acp-bridge/internal/crushserver"
+	"github.com/jamestelfer/acp-bridge/internal/crushserver"
 )
 
 // cacheOptions runs the fake with Crush's cache directory at a scratch

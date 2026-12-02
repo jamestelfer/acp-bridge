@@ -11,9 +11,9 @@ import (
 
 	"github.com/coder/acp-go-sdk"
 
-	"github.com/jamestelfer/crush-acp-bridge/internal/crush"
-	"github.com/jamestelfer/crush-acp-bridge/internal/diag"
-	"github.com/jamestelfer/crush-acp-bridge/internal/translate"
+	"github.com/jamestelfer/acp-bridge/internal/crush"
+	"github.com/jamestelfer/acp-bridge/internal/diag"
+	"github.com/jamestelfer/acp-bridge/internal/translate"
 )
 
 // questionHandler settles one batch from Crush's question tool. It returns an

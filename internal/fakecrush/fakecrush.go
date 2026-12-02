@@ -19,7 +19,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/jamestelfer/crush-acp-bridge/internal/crushserver"
+	"github.com/jamestelfer/acp-bridge/internal/crushserver"
 )
 
 // EnvMode selects how a re-executed test binary behaves as `crush server`:

@@ -16,10 +16,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/jamestelfer/crush-acp-bridge/internal/crushserver"
-	"github.com/jamestelfer/crush-acp-bridge/internal/diag"
-	"github.com/jamestelfer/crush-acp-bridge/internal/diag/diagtest"
-	"github.com/jamestelfer/crush-acp-bridge/internal/fakecrush"
+	"github.com/jamestelfer/acp-bridge/internal/crushserver"
+	"github.com/jamestelfer/acp-bridge/internal/diag"
+	"github.com/jamestelfer/acp-bridge/internal/diag/diagtest"
+	"github.com/jamestelfer/acp-bridge/internal/fakecrush"
 )
 
 // TestMain lets the test binary stand in for the crush executable.

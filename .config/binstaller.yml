@@ -1,7 +1,7 @@
 # yaml-language-server: $schema=https://raw.githubusercontent.com/binary-install/binstaller/main/schema/InstallSpec.json
 schema: v1
-name: crush-acp-bridge
-repo: jamestelfer/crush-acp-bridge
+name: acp-bridge
+repo: jamestelfer/acp-bridge
 asset:
   template: ${NAME}_${OS}_${ARCH}${EXT}
   default_extension: .tar.gz

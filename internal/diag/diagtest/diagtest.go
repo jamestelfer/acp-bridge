@@ -13,7 +13,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/jamestelfer/crush-acp-bridge/internal/diag"
+	"github.com/jamestelfer/acp-bridge/internal/diag"
 )
 
 // Record is one diagnostic line.

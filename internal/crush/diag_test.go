@@ -14,9 +14,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/jamestelfer/crush-acp-bridge/internal/crush"
-	"github.com/jamestelfer/crush-acp-bridge/internal/diag"
-	"github.com/jamestelfer/crush-acp-bridge/internal/diag/diagtest"
+	"github.com/jamestelfer/acp-bridge/internal/crush"
+	"github.com/jamestelfer/acp-bridge/internal/diag"
+	"github.com/jamestelfer/acp-bridge/internal/diag/diagtest"
 )
 
 func httpSpans(rec *diagtest.Capture, msg string) []diagtest.Record {

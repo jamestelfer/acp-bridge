@@ -1,4 +1,4 @@
-// Command crush-acp-bridge is the command line entry point.
+// Command acp-bridge is the command line entry point.
 package main
 
 import (
@@ -17,11 +17,11 @@ import (
 
 	"github.com/urfave/cli/v3"
 
-	"github.com/jamestelfer/crush-acp-bridge/internal/bridge"
-	"github.com/jamestelfer/crush-acp-bridge/internal/buildinfo"
-	"github.com/jamestelfer/crush-acp-bridge/internal/crush"
-	"github.com/jamestelfer/crush-acp-bridge/internal/crushserver"
-	"github.com/jamestelfer/crush-acp-bridge/internal/diag"
+	"github.com/jamestelfer/acp-bridge/internal/bridge"
+	"github.com/jamestelfer/acp-bridge/internal/buildinfo"
+	"github.com/jamestelfer/acp-bridge/internal/crush"
+	"github.com/jamestelfer/acp-bridge/internal/crushserver"
+	"github.com/jamestelfer/acp-bridge/internal/diag"
 )
 
 // Exit codes. Anything a supervisor might branch on lives here rather than
@@ -42,7 +42,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	b := build()
 
 	cmd := &cli.Command{
-		Name:      "crush-acp-bridge",
+		Name:      "acp-bridge",
 		Usage:     "Serve a Crush server session to an editor over ACP on stdio",
 		Version:   versionText(b),
 		ArgsUsage: " ",
@@ -109,7 +109,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		Action: func(ctx context.Context, cmd *cli.Command) error {
 			if cmd.Args().Present() {
 				return cli.Exit(
-					fmt.Sprintf("crush-acp-bridge takes no arguments, got %q", cmd.Args().Slice()),
+					fmt.Sprintf("acp-bridge takes no arguments, got %q", cmd.Args().Slice()),
 					exitUsage)
 			}
 			if _, _, err := diag.ParseLevel(cmd.String("log-level")); err != nil {
@@ -128,7 +128,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			}
 			logger, closeLog, err := openDiagnostics(cmd.String("log-dir"), cmd.String("log-level"))
 			if err != nil {
-				fmt.Fprintf(stderr, "crush-acp-bridge: diagnostics disabled: %v\n", err) //nolint:errcheck // nothing useful to do if stderr is gone
+				fmt.Fprintf(stderr, "acp-bridge: diagnostics disabled: %v\n", err) //nolint:errcheck // nothing useful to do if stderr is gone
 			}
 			defer func() { _ = closeLog.Close() }()
 			ctx = diag.WithLogger(ctx, logger)
@@ -174,7 +174,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 		return exit.ExitCode()
 	}
-	fmt.Fprintf(stderr, "crush-acp-bridge: %v\n", err) //nolint:errcheck // nothing useful to do if stderr is gone
+	fmt.Fprintf(stderr, "acp-bridge: %v\n", err) //nolint:errcheck // nothing useful to do if stderr is gone
 	return exitFailure
 }
 
@@ -335,7 +335,7 @@ func defaultLogDir() string {
 	if err != nil {
 		return ""
 	}
-	return filepath.Join(dir, "crush-acp-bridge", "diagnostics")
+	return filepath.Join(dir, "acp-bridge", "diagnostics")
 }
 
 // flagGiven reports whether args contains --name or --name=value.

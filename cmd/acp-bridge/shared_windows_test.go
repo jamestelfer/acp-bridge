@@ -10,8 +10,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/windows"
 
-	"github.com/jamestelfer/crush-acp-bridge/internal/crushserver"
-	"github.com/jamestelfer/crush-acp-bridge/internal/fakecrush"
+	"github.com/jamestelfer/acp-bridge/internal/crushserver"
+	"github.com/jamestelfer/acp-bridge/internal/fakecrush"
 )
 
 // sharedEnv points the shared server log at a fresh directory and makes a

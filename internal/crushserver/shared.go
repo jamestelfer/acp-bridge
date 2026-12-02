@@ -13,7 +13,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/jamestelfer/crush-acp-bridge/internal/crush"
+	"github.com/jamestelfer/acp-bridge/internal/crush"
 )
 
 // SharedOptions configures EnsureShared.
@@ -25,7 +25,7 @@ type SharedOptions struct {
 	// Crush TUI run with CRUSH_CLIENT_SERVER=1 looks.
 	Socket string
 	// LogFile receives a started server's output. Defaults to
-	// crush-acp-bridge/shared-server.log in the user cache directory.
+	// acp-bridge/shared-server.log in the user cache directory.
 	LogFile string
 	// StartTimeout bounds the wait for a started server to answer. Defaults
 	// to 30 seconds.
@@ -137,7 +137,7 @@ func sharedLogFile(path string) (string, error) {
 		if err != nil {
 			return "", fmt.Errorf("find a directory for the shared server log: %w", err)
 		}
-		path = filepath.Join(dir, "crush-acp-bridge", "shared-server.log")
+		path = filepath.Join(dir, "acp-bridge", "shared-server.log")
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return "", fmt.Errorf("create the shared server log directory: %w", err)

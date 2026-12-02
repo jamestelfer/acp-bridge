@@ -9,8 +9,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/jamestelfer/crush-acp-bridge/internal/crushserver"
-	"github.com/jamestelfer/crush-acp-bridge/internal/fakecrush"
+	"github.com/jamestelfer/acp-bridge/internal/crushserver"
+	"github.com/jamestelfer/acp-bridge/internal/fakecrush"
 )
 
 // sharedEnv points Crush's default socket and the shared server log at fresh

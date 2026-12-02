@@ -19,7 +19,7 @@ import (
 	"strings"
 	"sync/atomic"
 
-	"github.com/jamestelfer/crush-acp-bridge/internal/diag"
+	"github.com/jamestelfer/acp-bridge/internal/diag"
 )
 
 // Client talks to a Crush server over HTTP.

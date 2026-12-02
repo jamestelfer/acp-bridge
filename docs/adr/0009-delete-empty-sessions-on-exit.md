@@ -5,7 +5,7 @@
 
 ## Context
 
-Editors open ACP sessions they never prompt. Paseo opens one for each provider probe and catalogue refresh. `session/new` creates a Crush session at once, so each probe left an empty `ACP` session in Crush's database and the TUI's history ([#5](https://github.com/jamestelfer/crush-acp-bridge/issues/5)).
+Editors open ACP sessions they never prompt. Paseo opens one for each provider probe and catalogue refresh. `session/new` creates a Crush session at once, so each probe left an empty `ACP` session in Crush's database and the TUI's history ([#5](https://github.com/jamestelfer/acp-bridge/issues/5)).
 
 The ACP session ID is the Crush session ID. The README relies on it: a user opens the editor's session in the TUI with `crush --session <id>`.
 

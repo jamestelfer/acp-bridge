@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/jamestelfer/crush-acp-bridge/internal/buildinfo"
+	"github.com/jamestelfer/acp-bridge/internal/buildinfo"
 )
 
 // setBuildVars replaces the ldflags-injected variables for one test.
@@ -23,7 +23,7 @@ func setBuildVars(t *testing.T, v, r, c, d string) {
 func runVersion(t *testing.T) string {
 	t.Helper()
 	var stdout, stderr bytes.Buffer
-	code := run([]string{"crush-acp-bridge", "--version"}, strings.NewReader(""), &stdout, &stderr)
+	code := run([]string{"acp-bridge", "--version"}, strings.NewReader(""), &stdout, &stderr)
 	require.Equal(t, exitOK, code, "stderr: %s", stderr.String())
 	return stdout.String()
 }
@@ -37,21 +37,21 @@ func TestFallbackBuildIsAnUnreleasedBuildWithAVersion(t *testing.T) {
 
 	assert.NotEmpty(t, b.Version)
 	assert.False(t, b.Release)
-	assert.Equal(t, "crush-acp-bridge version "+b.Version+"\n", runVersion(t))
+	assert.Equal(t, "acp-bridge version "+b.Version+"\n", runVersion(t))
 }
 
 func TestUnreleasedBuildReportsTheCommittedVersionWithItsSuffix(t *testing.T) {
 	setBuildVars(t, "0.1.0+dev.abc1234", "", "abc1234", "2026-08-30T00:00:00Z")
 
 	assert.Equal(t, buildinfo.Info{Version: "0.1.0+dev.abc1234"}, build())
-	assert.Equal(t, "crush-acp-bridge version 0.1.0+dev.abc1234 (abc1234, 2026-08-30T00:00:00Z)\n", runVersion(t))
+	assert.Equal(t, "acp-bridge version 0.1.0+dev.abc1234 (abc1234, 2026-08-30T00:00:00Z)\n", runVersion(t))
 }
 
 func TestReleaseBuildReportsTheTagVersion(t *testing.T) {
 	setBuildVars(t, "0.1.0", "true", "abc1234", "2026-08-30T00:00:00Z")
 
 	assert.Equal(t, buildinfo.Info{Version: "0.1.0", Release: true}, build())
-	assert.Equal(t, "crush-acp-bridge version 0.1.0 (abc1234, 2026-08-30T00:00:00Z)\n", runVersion(t))
+	assert.Equal(t, "acp-bridge version 0.1.0 (abc1234, 2026-08-30T00:00:00Z)\n", runVersion(t))
 }
 
 func TestOnlyReleaseTrueMarksARelease(t *testing.T) {
@@ -91,8 +91,8 @@ func TestFallbackBuildWithoutAModuleVersionIsUnreleased(t *testing.T) {
 }
 
 func TestSkillURLPointsAtTheRefOfTheBuild(t *testing.T) {
-	const base = "https://github.com/jamestelfer/crush-acp-bridge/blob/"
-	const path = "/.agents/skills/diagnose-crush-acp-bridge/SKILL.md"
+	const base = "https://github.com/jamestelfer/acp-bridge/blob/"
+	const path = "/.agents/skills/diagnose-acp-bridge/SKILL.md"
 	tests := map[string]struct {
 		build buildinfo.Info
 		want  string
@@ -112,10 +112,10 @@ func TestHelpLinksTheSkillAtTheBuildsRef(t *testing.T) {
 	t.Run("unreleased", func(t *testing.T) {
 		var stdout, stderr bytes.Buffer
 
-		code := run([]string{"crush-acp-bridge", "--help"}, strings.NewReader(""), &stdout, &stderr)
+		code := run([]string{"acp-bridge", "--help"}, strings.NewReader(""), &stdout, &stderr)
 
 		require.Equal(t, exitOK, code)
-		assert.Contains(t, stdout.String(), "/blob/main/.agents/skills/diagnose-crush-acp-bridge/SKILL.md")
+		assert.Contains(t, stdout.String(), "/blob/main/.agents/skills/diagnose-acp-bridge/SKILL.md")
 	})
 	t.Run("release", func(t *testing.T) {
 		oldVersion, oldRelease := version, release
@@ -123,9 +123,9 @@ func TestHelpLinksTheSkillAtTheBuildsRef(t *testing.T) {
 		t.Cleanup(func() { version, release = oldVersion, oldRelease })
 		var stdout, stderr bytes.Buffer
 
-		code := run([]string{"crush-acp-bridge", "--help"}, strings.NewReader(""), &stdout, &stderr)
+		code := run([]string{"acp-bridge", "--help"}, strings.NewReader(""), &stdout, &stderr)
 
 		require.Equal(t, exitOK, code)
-		assert.Contains(t, stdout.String(), "/blob/v1.2.3/.agents/skills/diagnose-crush-acp-bridge/SKILL.md")
+		assert.Contains(t, stdout.String(), "/blob/v1.2.3/.agents/skills/diagnose-acp-bridge/SKILL.md")
 	})
 }

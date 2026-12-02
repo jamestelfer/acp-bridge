@@ -5,7 +5,7 @@ import (
 	"runtime/debug"
 	"strings"
 
-	"github.com/jamestelfer/crush-acp-bridge/internal/buildinfo"
+	"github.com/jamestelfer/acp-bridge/internal/buildinfo"
 )
 
 // Build metadata, injected with
@@ -30,7 +30,7 @@ func build() buildinfo.Info {
 }
 
 // skillPath is where the diagnosis skill lives in the repository.
-const skillPath = ".agents/skills/diagnose-crush-acp-bridge/SKILL.md"
+const skillPath = ".agents/skills/diagnose-acp-bridge/SKILL.md"
 
 // skillURL links to the diagnosis skill as it was at this build: a release at
 // its own tag, anything else on main, where the skill for unreleased code is.
@@ -39,7 +39,7 @@ func skillURL(b buildinfo.Info) string {
 	if b.Release {
 		ref = "v" + b.Version
 	}
-	return "https://github.com/jamestelfer/crush-acp-bridge/blob/" + ref + "/" + skillPath
+	return "https://github.com/jamestelfer/acp-bridge/blob/" + ref + "/" + skillPath
 }
 
 // versionText is the `--version` output: the version, then the commit and

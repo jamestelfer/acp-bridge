@@ -4,7 +4,7 @@ import (
 	"context"
 	"slices"
 
-	"github.com/jamestelfer/crush-acp-bridge/internal/crush"
+	"github.com/jamestelfer/acp-bridge/internal/crush"
 )
 
 // deleteEmpty deletes the sessions this bridge created and never prompted,

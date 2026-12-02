@@ -1,4 +1,4 @@
-# jamestelfer/crush-acp-bridge — build/attest/publish on the v* tag pushed by release-please.
+# jamestelfer/acp-bridge — build/attest/publish on the v* tag pushed by release-please.
 # Delegates to the shared chinmina release kit, pinned to the verified-actions
 # branch (third-party actions SHA-pinned and reviewed).
 name: release
@@ -24,7 +24,7 @@ jobs:
       attestations: write # record build attestations
     uses: chinmina/.github/.github/workflows/goreleaser-release.yml@verified-actions
     with:
-      # Keyless: mint the release-crush-acp-bridge token against the centralised trust
+      # Keyless: mint the release-acp-bridge token against the centralised trust
       # policies instead of github.token/a PAT. Identity/scope are derived by
       # convention — nothing passed.
       token-source: octo-sts

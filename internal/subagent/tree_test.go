@@ -5,7 +5,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
-	"github.com/jamestelfer/crush-acp-bridge/internal/subagent"
+	"github.com/jamestelfer/acp-bridge/internal/subagent"
 )
 
 func TestChildIDsNameTheToolCallThatStartedThem(t *testing.T) {

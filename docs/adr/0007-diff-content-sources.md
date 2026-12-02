@@ -32,6 +32,6 @@ The code is in `internal/bridge/diff.go`.
 ## Consequences
 
 - Paseo shows the whole-file diff in a pending edit permission, and the completed tool call keeps it.
-- An unprompted overwrite has no structured diff until Crush records the old content: [#11](https://github.com/jamestelfer/crush-acp-bridge/issues/11).
-- Paseo shows only the first fragment of a `multiedit` until the whole-file diff arrives: [#14](https://github.com/jamestelfer/crush-acp-bridge/issues/14).
+- An unprompted overwrite has no structured diff until Crush records the old content: [#11](https://github.com/jamestelfer/acp-bridge/issues/11).
+- Paseo shows only the first fragment of a `multiedit` until the whole-file diff arrives: [#14](https://github.com/jamestelfer/acp-bridge/issues/14).
 - Editors other than Paseo receive a confirmation-free result for successful edits.

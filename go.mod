@@ -1,4 +1,4 @@
-module github.com/jamestelfer/crush-acp-bridge
+module github.com/jamestelfer/acp-bridge
 
 go 1.27
 
