@@ -1,0 +1,16 @@
+agent=00869069-9941-405e-bb08-b6262c6f3f2b
+8.7 status=running
+12.0 status=running
+15.2 status=running
+18.4 permit allow
+18.7 status=running
+25.8 status=running
+29.1 status=running
+32.4 status=running
+35.6 status=running
+38.9 status=running
+42.1 permit allow
+42.4 status=running
+45.6 status=running
+48.9 status=idle
+53.9 final status=idle

@@ -1,0 +1,10 @@
+agent=5f69cb31-c46b-4f3c-988d-1c477eae56ec
+4.8 status=running
+8.1 status=running
+11.4 status=running
+14.7 status=running
+17.9 status=running
+21.2 status=running
+24.5 status=running
+27.8 status=idle
+32.8 final status=idle

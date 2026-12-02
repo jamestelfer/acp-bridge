@@ -1,0 +1,109 @@
+# TestSpikeReplay2HoldTree, run on spike/113-hold-prototype (080816e, the v1 prototype) with the uncommitted test file of the stray branch spike/113-hold-prototype-replay2, 2026-12-02.
+# The test source follows the output. The branch and its worktree were deleted after this run; its three traces are replayed against v2 by TestSpikeV2ReplaySettles on spike/113-hold-prototype-v2.
+
+=== RUN   TestSpikeReplay2HoldTree
+=== RUN   TestSpikeReplay2HoldTree/child-error-provider.sse
+    spike_hold_replay2_test.go:71: event 35: settled=true
+    spike_hold_replay2_test.go:83: end: settled=true owed=0 rootBusy=false busy children=[]
+=== RUN   TestSpikeReplay2HoldTree/grandchild-fetch.sse
+    spike_hold_replay2_test.go:71: event 68: settled=true
+    spike_hold_replay2_test.go:71: event 69: settled=false
+    spike_hold_replay2_test.go:71: event 74: settled=true
+    spike_hold_replay2_test.go:71: event 91: settled=false
+    spike_hold_replay2_test.go:83: end: settled=false owed=1 rootBusy=false busy children=[d8947456-e82f-47e7-8e6a-a44ff1d34525$$call_14860430749470671939 detached=no]
+=== RUN   TestSpikeReplay2HoldTree/fetch-background.sse
+    spike_hold_replay2_test.go:83: end: settled=false owed=0 rootBusy=false busy children=[66cdba0f-52e0-42ba-bebe-852cca6c444d$$call_6686144532443510657 detached=yes]
+--- PASS: TestSpikeReplay2HoldTree (0.01s)
+    --- PASS: TestSpikeReplay2HoldTree/child-error-provider.sse (0.00s)
+    --- PASS: TestSpikeReplay2HoldTree/grandchild-fetch.sse (0.00s)
+    --- PASS: TestSpikeReplay2HoldTree/fetch-background.sse (0.00s)
+PASS
+ok  	github.com/jamestelfer/crush-acp-bridge/internal/bridge	0.010s
+
+# ---- internal/bridge/spike_hold_replay2_test.go ----
+package bridge
+
+// SPIKE (#113), throwaway: feed the traces recorded for the ADR 15 review
+// straight into the prototype's holdTree, event by event, and report when
+// the held turn could settle. Never merge.
+
+import (
+	"bufio"
+	"encoding/json/v2"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+)
+
+func spikeEvents(t *testing.T, name string) [][]byte {
+	t.Helper()
+	f, err := os.Open(filepath.Join("..", "..", "testdata", "spike113", name))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = f.Close() })
+	var out [][]byte
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 0, 1<<20), 16<<20)
+	for sc.Scan() {
+		if data, ok := strings.CutPrefix(sc.Text(), "data:"); ok {
+			out = append(out, []byte(strings.TrimSpace(data)))
+		}
+	}
+	require.NoError(t, sc.Err())
+	return out
+}
+
+func spikeRoot(t *testing.T, events [][]byte) string {
+	t.Helper()
+	for _, data := range events {
+		var ev struct {
+			Type    string `json:"type"`
+			Payload struct {
+				Payload struct {
+					ID     string `json:"id"`
+					Parent string `json:"parent_session_id"`
+				} `json:"payload"`
+			} `json:"payload"`
+		}
+		require.NoError(t, json.Unmarshal(data, &ev))
+		if ev.Type == "session" && ev.Payload.Payload.Parent == "" && ev.Payload.Payload.ID != "" {
+			return ev.Payload.Payload.ID
+		}
+	}
+	require.FailNow(t, "no root session")
+	return ""
+}
+
+func TestSpikeReplay2HoldTree(t *testing.T) {
+	for _, name := range []string{"child-error-provider.sse", "grandchild-fetch.sse", "fetch-background.sse"} {
+		t.Run(name, func(t *testing.T) {
+			events := spikeEvents(t, name)
+			root := spikeRoot(t, events)
+			tracked := func(id string) bool { return id == root }
+			h := newHoldTree()
+			h.begin(root, "")
+			wasSettled := false
+			for i, data := range events {
+				h.observe(data, tracked)
+				h.mu.Lock()
+				settled := h.settledLocked(root, tracked)
+				h.mu.Unlock()
+				if settled != wasSettled {
+					t.Logf("event %d: settled=%v", i+1, settled)
+					wasSettled = settled
+				}
+			}
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			var busy []string
+			for c, b := range h.childBusy {
+				if b {
+					busy = append(busy, c+" detached="+map[bool]string{true: "yes", false: "no"}[h.detached[c]])
+				}
+			}
+			t.Logf("end: settled=%v owed=%d rootBusy=%v busy children=%v", wasSettled, h.owed[root], h.rootBusy[root], busy)
+		})
+	}
+}

@@ -1,0 +1,18 @@
+# v1 080816e, VERTEXAI_PROJECT/VERTEXAI_LOCATION unset
+=== RUN   TestSmoke
+    smoke_test.go:54: SMOKE_MODELS is unset; testing Crush's default model vertexai/gemini-3.1-pro-preview
+2026/12/02 18:27:30 INFO connection closed cause="peer connection closed"
+=== RUN   TestSmoke/shared_server_isolation
+    smoke_test.go:237: 
+        	Error Trace:	/tmp/spk/proto/internal/live/models_live_test.go:23
+        	            				/tmp/spk/proto/internal/live/smoke_test.go:1513
+        	            				/tmp/spk/proto/internal/live/smoke_test.go:237
+        	Error:      	no model selector offered
+        	Test:       	TestSmoke/shared_server_isolation
+2026/12/02 18:27:32 INFO connection closed cause="peer connection closed"
+2026/12/02 18:27:32 INFO connection closed cause="peer connection closed"
+--- FAIL: TestSmoke (2.09s)
+    --- FAIL: TestSmoke/shared_server_isolation (1.97s)
+FAIL
+FAIL	github.com/jamestelfer/crush-acp-bridge/internal/live	2.095s
+FAIL

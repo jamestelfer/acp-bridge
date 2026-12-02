@@ -13,7 +13,7 @@ Status: research notes for a decision; nothing here is decided. Accessed 2026-11
 | [05-verification-log.md](05-verification-log.md) | Independent re-checks (V1–V15) of the claims below |
 | [06-v2-go-sdks-and-clients.md](06-v2-go-sdks-and-clients.md) | Which Go SDKs implement ACP v2; which clients speak v2 |
 | [07-recorded-traces.md](07-recorded-traces.md) | Recorded Crush traces and a bridge run that confirm the dropped child permission, report-driven turns, and the background-shell shape |
-| [08-turn-policy-spike.md](08-turn-policy-spike.md) | Spike #113 (2026-12-02): Crush traces; Paseo, acpx, claude-agent-acp, opencode and bridge wire logs; a hold prototype; how claude-agent-acp v0.114.0, codex-acp v2.12.1, opencode v2.4.3 and nine other ACP agents handle work that outlives a turn; recommendation and the Proposed [ADR 15](../../adr/0015-hold-prompt-until-dispatched-subagents-report.md) |
+| [08-turn-policy-spike.md](08-turn-policy-spike.md) | Spike #113 (2026-12-02): Crush traces; Paseo, acpx, claude-agent-acp, opencode and bridge wire logs; two hold prototypes, the second built on ADR 15's rules and run live; how claude-agent-acp v0.114.0, codex-acp v2.12.1, opencode v2.4.3 and nine other ACP agents handle work that outlives a turn; recommendation and the Proposed [ADR 15](../../adr/0015-hold-prompt-until-dispatched-subagents-report.md) |
 
 Each document marks claims **Confirmed** / **Inferred** / **Unverified** and ends with its own contradictions and references. A claim below cites the document and, where re-checked, the verification row.
 
@@ -81,6 +81,7 @@ Prior art (03):
 - claude-agent-acp (v0.114.0) holds `session/prompt` for clients without `subagents`, but only for subagents that turn spawned or resumed, never for background shells, and ends the hold early on `session/cancel` or the next prompt (08 "Prior art").
 - opencode answers the prompt first and keeps streaming afterwards; children outlive a cancel (08 "Prior art").
 - codex-acp holds only for a vendor's legacy contract (10-minute bound); with Codex's defaults a finished child starts no parent turn (08 "Prior art").
+- Kimi CLI and Augment's auggie answer at the end of the active run and do not forward later work; a background agent's approval is rejected at Kimi's next prompt and denied by auggie between prompts (08 "Other ACP agents", from source).
 
 ### 5. Client support (04; V11–V14)
 

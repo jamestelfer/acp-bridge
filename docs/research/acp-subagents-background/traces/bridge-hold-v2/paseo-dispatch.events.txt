@@ -1,0 +1,47 @@
+   3 07:08:53.226 session                b-abc7b5e0305d parent=- created
+   5 07:08:53.870 message                b-abc7b5e0305d created user text finish:stop
+   6 07:08:53.871 message                b-abc7b5e0305d created assistant 
+   8 07:08:57.783 session                b-abc7b5e0305d parent=- updated
+  12 07:09:00.212 message                b-abc7b5e0305d updated assistant reasoning tool_call:agent_dispatch
+  13 07:09:00.415 message                b-abc7b5e0305d updated assistant reasoning tool_call:agent_dispatch
+  14 07:09:00.415 message                b-abc7b5e0305d created tool tool_result:agent_dispatch finish:stop
+  15 07:09:00.416 session                80756308688761 parent=e0305d created
+  16 07:09:00.417 session                b-abc7b5e0305d parent=- updated
+  17 07:09:00.418 message                b-abc7b5e0305d updated assistant reasoning tool_call:agent_dispatch finish:tool_use
+  18 07:09:00.418 message                80756308688761 created user text finish:stop
+  19 07:09:00.419 message                b-abc7b5e0305d created assistant 
+  20 07:09:00.420 message                80756308688761 created assistant 
+  21 07:09:01.795 session                80756308688761 parent=e0305d updated
+  23 07:09:02.966 agent_event            b-abc7b5e0305d agent_finished
+  24 07:09:02.967 run_complete           b-abc7b5e0305d run_id=63b1e41f 'dispatched'
+  25 07:09:02.967 session                b-abc7b5e0305d parent=- updated
+  26 07:09:02.967 message                b-abc7b5e0305d updated assistant text finish:end_turn
+  29 07:09:04.151 message                80756308688761 updated assistant reasoning tool_call:bash
+  30 07:09:04.210 message                80756308688761 updated assistant reasoning tool_call:bash
+  31 07:09:04.210 permission_notification 80756308688761 
+  32 07:09:04.211 permission_request     80756308688761 
+  33 07:09:05.109 permission_notification 80756308688761 
+  34 07:09:25.111 message                80756308688761 created tool tool_result:bash finish:stop
+  35 07:09:25.111 session                80756308688761 parent=e0305d updated
+  36 07:09:25.112 message                80756308688761 updated assistant reasoning tool_call:bash finish:tool_use
+  37 07:09:25.112 message                80756308688761 created assistant 
+  39 07:09:27.414 message                80756308688761 updated assistant reasoning tool_call:write
+  40 07:09:27.478 permission_notification 80756308688761 
+  41 07:09:27.478 permission_request     80756308688761 
+  42 07:09:27.479 message                80756308688761 updated assistant reasoning tool_call:write
+  43 07:09:28.795 permission_notification 80756308688761 
+  46 07:09:28.801 message                80756308688761 created tool tool_result:write finish:stop
+  47 07:09:28.802 session                80756308688761 parent=e0305d updated
+  48 07:09:28.802 message                80756308688761 updated assistant reasoning tool_call:write finish:tool_use
+  49 07:09:28.803 message                80756308688761 created assistant 
+  53 07:09:31.332 session                80756308688761 parent=e0305d updated
+  54 07:09:31.338 message                80756308688761 updated assistant text finish:end_turn
+  55 07:09:31.338 run_complete           80756308688761 run_id= 'The `sleep 20` command has be
+  56 07:09:31.338 session                b-abc7b5e0305d parent=- updated
+  57 07:09:31.349 message                b-abc7b5e0305d created user sub_agent_report:andre-sleep-and-write finish:stop
+  58 07:09:31.352 message                b-abc7b5e0305d created assistant 
+  60 07:09:34.653 session                b-abc7b5e0305d parent=- updated
+  61 07:09:34.653 message                b-abc7b5e0305d updated assistant text finish:end_turn
+  62 07:09:34.653 run_complete           b-abc7b5e0305d run_id= 'child reported'
+  63 07:09:34.653 agent_event            b-abc7b5e0305d agent_finished
+    07:09:35.055 LOG spike: held turn settled {'session_id': '5929f563-84e9-4c14-8deb-abc7b5e0305d', 'how': 'idle', 'stop_reason': 'end_turn', 'after': 'event 62: root run_complete'}

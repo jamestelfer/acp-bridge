@@ -1,0 +1,141 @@
+# branch spike/113-hold-prototype-v2 at 3440b3c (chore: spike #113 hold prototype v2 (throwaway, never merge)); worktree clean: yes
+# crush server v0.103.0 at http://127.0.0.1:8611; LIVE_CWD=/tmp/crushlive/proj; CRUSH_ACP_HOLD unset (hold on)
+go test -tags live -count=1 -timeout 120m -v ./internal/live/ -run TestSmoke
+=== RUN   TestSmoke
+    smoke_test.go:54: SMOKE_MODELS is unset; testing Crush's default model vertexai/gemini-3.1-pro-preview
+2026/12/02 18:13:08 INFO connection closed cause="peer connection closed"
+=== RUN   TestSmoke/session_lifecycle_and_probe_cleanup
+2026/12/02 18:13:13 INFO connection closed cause="peer connection closed"
+2026/12/02 18:13:13 INFO connection closed cause="peer connection closed"
+=== RUN   TestSmoke/resubscribe_on_stream_drop
+2026/12/02 18:13:20 INFO connection closed cause="peer connection closed"
+=== RUN   TestSmoke/managed_cache_cleanup_and_missing_credentials
+2026/12/02 18:13:22 INFO connection closed cause="peer connection closed"
+=== RUN   TestSmoke/shared_server_isolation
+2026/12/02 18:13:33 INFO connection closed cause="peer connection closed"
+2026/12/02 18:13:33 INFO connection closed cause="peer connection closed"
+=== RUN   TestSmoke/models
+=== RUN   TestSmoke/models/vertexai:gemini-3.1-pro-preview
+=== PAUSE TestSmoke/models/vertexai:gemini-3.1-pro-preview
+=== CONT  TestSmoke/models/vertexai:gemini-3.1-pro-preview
+2026/12/02 18:13:33 INFO connection closed cause="peer connection closed"
+=== RUN   TestSmoke/models/vertexai:gemini-3.1-pro-preview/exact_reply_unicode
+2026/12/02 18:13:37 INFO connection closed cause="peer connection closed"
+2026/12/02 18:13:43 INFO connection closed cause="peer connection closed"
+    smoke_test.go:277: vertexai/gemini-3.1-pro-preview: updates=2 message chunks=1 thought chunks=1 tool calls=0 (failed 0, max open 0, open now 0) kinds=[] permissions=0 elicitations=0
+=== RUN   TestSmoke/models/vertexai:gemini-3.1-pro-preview/multi_turn_memory
+2026/12/02 18:13:52 INFO connection closed cause="peer connection closed"
+    smoke_test.go:277: vertexai/gemini-3.1-pro-preview: updates=3 message chunks=2 thought chunks=1 tool calls=0 (failed 0, max open 0, open now 0) kinds=[] permissions=0 elicitations=0
+=== RUN   TestSmoke/models/vertexai:gemini-3.1-pro-preview/edit_with_diff
+2026/12/02 18:14:04 INFO connection closed cause="peer connection closed"
+    smoke_test.go:277: vertexai/gemini-3.1-pro-preview: updates=10 message chunks=1 thought chunks=2 tool calls=2 (failed 0, max open 1, open now 0) kinds=[read edit] permissions=1 elicitations=0
+=== RUN   TestSmoke/models/vertexai:gemini-3.1-pro-preview/several_files_in_one_turn
+2026/12/02 18:14:17 INFO connection closed cause="peer connection closed"
+    smoke_test.go:277: vertexai/gemini-3.1-pro-preview: updates=14 message chunks=1 thought chunks=1 tool calls=3 (failed 0, max open 1, open now 0) kinds=[edit edit edit] permissions=3 elicitations=0
+=== RUN   TestSmoke/models/vertexai:gemini-3.1-pro-preview/shell_tool_with_permission
+2026/12/02 18:14:26 INFO connection closed cause="peer connection closed"
+    smoke_test.go:277: vertexai/gemini-3.1-pro-preview: updates=5 message chunks=1 thought chunks=1 tool calls=1 (failed 0, max open 1, open now 0) kinds=[execute] permissions=1 elicitations=0
+=== RUN   TestSmoke/models/vertexai:gemini-3.1-pro-preview/tool_error_recovery
+2026/12/02 18:14:33 INFO connection closed cause="peer connection closed"
+    smoke_test.go:277: vertexai/gemini-3.1-pro-preview: updates=5 message chunks=1 thought chunks=1 tool calls=1 (failed 1, max open 1, open now 0) kinds=[read] permissions=0 elicitations=0
+=== RUN   TestSmoke/models/vertexai:gemini-3.1-pro-preview/plan_mode_does_not_edit
+2026/12/02 18:14:44 INFO connection closed cause="peer connection closed"
+    smoke_test.go:277: vertexai/gemini-3.1-pro-preview: updates=9 message chunks=4 thought chunks=2 tool calls=1 (failed 0, max open 1, open now 0) kinds=[read] permissions=0 elicitations=0
+=== RUN   TestSmoke/models/vertexai:gemini-3.1-pro-preview/attachments_and_vision
+2026/12/02 18:14:49 INFO connection closed cause="peer connection closed"
+    smoke_test.go:277: vertexai/gemini-3.1-pro-preview: updates=1 message chunks=1 thought chunks=0 tool calls=0 (failed 0, max open 0, open now 0) kinds=[] permissions=0 elicitations=0
+=== RUN   TestSmoke/models/vertexai:gemini-3.1-pro-preview/questions_chat_fallback
+2026/12/02 18:15:03 INFO connection closed cause="peer connection closed"
+    smoke_test.go:277: vertexai/gemini-3.1-pro-preview: updates=9 message chunks=2 thought chunks=3 tool calls=1 (failed 0, max open 1, open now 0) kinds=[other] permissions=0 elicitations=0
+=== RUN   TestSmoke/models/vertexai:gemini-3.1-pro-preview/questions_form_elicitation
+2026/12/02 18:15:18 INFO connection closed cause="peer connection closed"
+    smoke_test.go:277: vertexai/gemini-3.1-pro-preview: updates=10 message chunks=3 thought chunks=3 tool calls=1 (failed 0, max open 1, open now 0) kinds=[other] permissions=0 elicitations=1
+=== RUN   TestSmoke/models/vertexai:gemini-3.1-pro-preview/questions_form_decline
+2026/12/02 18:15:26 INFO connection closed cause="peer connection closed"
+    smoke_test.go:277: vertexai/gemini-3.1-pro-preview: updates=6 message chunks=1 thought chunks=1 tool calls=1 (failed 0, max open 1, open now 0) kinds=[other] permissions=0 elicitations=1
+=== RUN   TestSmoke/models/vertexai:gemini-3.1-pro-preview/cancel_mid_turn_then_continue
+2026/12/02 18:15:39 INFO connection closed cause="peer connection closed"
+    smoke_test.go:277: vertexai/gemini-3.1-pro-preview: updates=3 message chunks=1 thought chunks=2 tool calls=0 (failed 0, max open 0, open now 0) kinds=[] permissions=0 elicitations=0
+=== RUN   TestSmoke/models/vertexai:gemini-3.1-pro-preview/long_reply_streams_in_order
+2026/12/02 18:15:54 INFO connection closed cause="peer connection closed"
+    smoke_test.go:277: vertexai/gemini-3.1-pro-preview: updates=46 message chunks=45 thought chunks=1 tool calls=0 (failed 0, max open 0, open now 0) kinds=[] permissions=0 elicitations=0
+=== RUN   TestSmoke/models/vertexai:gemini-3.1-pro-preview/large_tool_output
+2026/12/02 18:16:04 INFO connection closed cause="peer connection closed"
+    smoke_test.go:277: vertexai/gemini-3.1-pro-preview: updates=5 message chunks=1 thought chunks=1 tool calls=1 (failed 0, max open 1, open now 0) kinds=[read] permissions=0 elicitations=0
+=== RUN   TestSmoke/models/vertexai:gemini-3.1-pro-preview/special_characters_in_tool_output
+2026/12/02 18:16:11 INFO connection closed cause="peer connection closed"
+    smoke_test.go:277: vertexai/gemini-3.1-pro-preview: updates=5 message chunks=1 thought chunks=1 tool calls=1 (failed 0, max open 1, open now 0) kinds=[execute] permissions=1 elicitations=0
+=== RUN   TestSmoke/models/vertexai:gemini-3.1-pro-preview/parallel_tool_calls
+2026/12/02 18:16:26 INFO connection closed cause="peer connection closed"
+    smoke_test.go:277: vertexai/gemini-3.1-pro-preview: updates=15 message chunks=2 thought chunks=1 tool calls=4 (failed 0, max open 4, open now 0) kinds=[read read read read] permissions=0 elicitations=0
+=== RUN   TestSmoke/models/vertexai:gemini-3.1-pro-preview/permission_denied_then_continue
+2026/12/02 18:16:36 INFO connection closed cause="peer connection closed"
+    smoke_test.go:277: vertexai/gemini-3.1-pro-preview: updates=7 message chunks=1 thought chunks=2 tool calls=1 (failed 1, max open 1, open now 0) kinds=[edit] permissions=1 elicitations=0
+=== RUN   TestSmoke/models/vertexai:gemini-3.1-pro-preview/permission_allow_for_session
+    smoke_test.go:733: 
+        	Error Trace:	/tmp/spk/proto-v2/internal/live/smoke_test.go:397
+        	            				/tmp/spk/proto-v2/internal/live/smoke_test.go:733
+        	            				/tmp/spk/proto-v2/internal/live/smoke_test.go:276
+        	Error:      	Received unexpected error:
+        	            	{"code":-32603,"message":"Internal error","data":{"error":"context deadline exceeded"}}
+        	Test:       	TestSmoke/models/vertexai:gemini-3.1-pro-preview/permission_allow_for_session
+2026/12/02 18:20:36 INFO connection closed cause="peer connection closed"
+    panic.go:694: vertexai/gemini-3.1-pro-preview: updates=31 message chunks=0 thought chunks=31 tool calls=0 (failed 0, max open 0, open now 0) kinds=[] permissions=0 elicitations=0
+=== RUN   TestSmoke/models/vertexai:gemini-3.1-pro-preview/cancel_while_permission_pending
+2026/12/02 18:20:47 INFO connection closed cause="peer connection closed"
+    smoke_test.go:277: vertexai/gemini-3.1-pro-preview: updates=7 message chunks=1 thought chunks=2 tool calls=1 (failed 1, max open 1, open now 0) kinds=[edit] permissions=1 elicitations=0
+=== RUN   TestSmoke/models/vertexai:gemini-3.1-pro-preview/cancel_while_question_pending
+2026/12/02 18:20:57 INFO connection closed cause="peer connection closed"
+    smoke_test.go:277: vertexai/gemini-3.1-pro-preview: updates=6 message chunks=1 thought chunks=1 tool calls=1 (failed 1, max open 1, open now 0) kinds=[other] permissions=0 elicitations=1
+=== RUN   TestSmoke/models/vertexai:gemini-3.1-pro-preview/concurrent_sessions_one_bridge
+2026/12/02 18:21:06 INFO connection closed cause="peer connection closed"
+    smoke_test.go:277: vertexai/gemini-3.1-pro-preview: updates=6 message chunks=4 thought chunks=2 tool calls=0 (failed 0, max open 0, open now 0) kinds=[] permissions=0 elicitations=0
+=== RUN   TestSmoke/models/vertexai:gemini-3.1-pro-preview/load_replays_tool_history
+2026/12/02 18:21:16 INFO connection closed cause="peer connection closed"
+    smoke_test.go:277: vertexai/gemini-3.1-pro-preview: updates=6 message chunks=1 thought chunks=1 tool calls=1 (failed 0, max open 1, open now 0) kinds=[edit] permissions=1 elicitations=0
+2026/12/02 18:21:20 INFO connection closed cause="peer connection closed"
+    smoke_test.go:277: vertexai/gemini-3.1-pro-preview: updates=7 message chunks=2 thought chunks=2 tool calls=1 (failed 0, max open 1, open now 0) kinds=[edit] permissions=0 elicitations=0
+=== RUN   TestSmoke/models/vertexai:gemini-3.1-pro-preview/switch_model_mid_conversation
+    smoke_test.go:837: SMOKE_MODELS names one model; nothing to switch to
+=== RUN   TestSmoke/models/vertexai:gemini-3.1-pro-preview/resource_link_prompt
+2026/12/02 18:21:30 INFO connection closed cause="peer connection closed"
+    smoke_test.go:277: vertexai/gemini-3.1-pro-preview: updates=5 message chunks=1 thought chunks=1 tool calls=1 (failed 0, max open 1, open now 0) kinds=[read] permissions=0 elicitations=0
+=== RUN   TestSmoke/models/vertexai:gemini-3.1-pro-preview/long_prompt_needle
+2026/12/02 18:21:50 INFO connection closed cause="peer connection closed"
+    smoke_test.go:277: vertexai/gemini-3.1-pro-preview: updates=2 message chunks=1 thought chunks=1 tool calls=0 (failed 0, max open 0, open now 0) kinds=[] permissions=0 elicitations=0
+--- FAIL: TestSmoke (522.32s)
+    --- PASS: TestSmoke/session_lifecycle_and_probe_cleanup (4.67s)
+    --- PASS: TestSmoke/resubscribe_on_stream_drop (6.76s)
+    --- PASS: TestSmoke/managed_cache_cleanup_and_missing_credentials (2.02s)
+    --- PASS: TestSmoke/shared_server_isolation (11.53s)
+    --- FAIL: TestSmoke/models (0.00s)
+        --- FAIL: TestSmoke/models/vertexai:gemini-3.1-pro-preview (497.22s)
+            --- PASS: TestSmoke/models/vertexai:gemini-3.1-pro-preview/exact_reply_unicode (5.13s)
+            --- PASS: TestSmoke/models/vertexai:gemini-3.1-pro-preview/multi_turn_memory (9.36s)
+            --- PASS: TestSmoke/models/vertexai:gemini-3.1-pro-preview/edit_with_diff (11.97s)
+            --- PASS: TestSmoke/models/vertexai:gemini-3.1-pro-preview/several_files_in_one_turn (12.98s)
+            --- PASS: TestSmoke/models/vertexai:gemini-3.1-pro-preview/shell_tool_with_permission (8.84s)
+            --- PASS: TestSmoke/models/vertexai:gemini-3.1-pro-preview/tool_error_recovery (7.27s)
+            --- PASS: TestSmoke/models/vertexai:gemini-3.1-pro-preview/plan_mode_does_not_edit (11.01s)
+            --- PASS: TestSmoke/models/vertexai:gemini-3.1-pro-preview/attachments_and_vision (5.26s)
+            --- PASS: TestSmoke/models/vertexai:gemini-3.1-pro-preview/questions_chat_fallback (13.91s)
+            --- PASS: TestSmoke/models/vertexai:gemini-3.1-pro-preview/questions_form_elicitation (14.79s)
+            --- PASS: TestSmoke/models/vertexai:gemini-3.1-pro-preview/questions_form_decline (8.40s)
+            --- PASS: TestSmoke/models/vertexai:gemini-3.1-pro-preview/cancel_mid_turn_then_continue (12.22s)
+            --- PASS: TestSmoke/models/vertexai:gemini-3.1-pro-preview/long_reply_streams_in_order (15.53s)
+            --- PASS: TestSmoke/models/vertexai:gemini-3.1-pro-preview/large_tool_output (9.94s)
+            --- PASS: TestSmoke/models/vertexai:gemini-3.1-pro-preview/special_characters_in_tool_output (7.17s)
+            --- PASS: TestSmoke/models/vertexai:gemini-3.1-pro-preview/parallel_tool_calls (14.87s)
+            --- PASS: TestSmoke/models/vertexai:gemini-3.1-pro-preview/permission_denied_then_continue (10.00s)
+            --- FAIL: TestSmoke/models/vertexai:gemini-3.1-pro-preview/permission_allow_for_session (240.00s)
+            --- PASS: TestSmoke/models/vertexai:gemini-3.1-pro-preview/cancel_while_permission_pending (10.50s)
+            --- PASS: TestSmoke/models/vertexai:gemini-3.1-pro-preview/cancel_while_question_pending (10.16s)
+            --- PASS: TestSmoke/models/vertexai:gemini-3.1-pro-preview/concurrent_sessions_one_bridge (8.72s)
+            --- PASS: TestSmoke/models/vertexai:gemini-3.1-pro-preview/load_replays_tool_history (14.85s)
+            --- SKIP: TestSmoke/models/vertexai:gemini-3.1-pro-preview/switch_model_mid_conversation (0.00s)
+            --- PASS: TestSmoke/models/vertexai:gemini-3.1-pro-preview/resource_link_prompt (17.12s)
+            --- PASS: TestSmoke/models/vertexai:gemini-3.1-pro-preview/long_prompt_needle (12.81s)
+FAIL
+FAIL	github.com/jamestelfer/crush-acp-bridge/internal/live	522.325s
+FAIL
+error: recipe `live` failed on line 38 with exit code 1

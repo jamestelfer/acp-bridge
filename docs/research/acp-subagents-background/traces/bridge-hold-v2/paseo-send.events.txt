@@ -1,0 +1,47 @@
+   2 07:11:40.648 session                9-5e479a734cd5 parent=- created
+   4 07:11:40.671 message                9-5e479a734cd5 created user text finish:stop
+   5 07:11:40.671 message                9-5e479a734cd5 created assistant 
+   7 07:11:44.760 session                9-5e479a734cd5 parent=- updated
+   9 07:11:46.396 message                9-5e479a734cd5 updated assistant reasoning tool_call:agent_dispatch
+  10 07:11:46.462 message                9-5e479a734cd5 updated assistant reasoning tool_call:agent_dispatch
+  11 07:11:46.464 message                9-5e479a734cd5 created tool tool_result:agent_dispatch finish:stop
+  12 07:11:46.465 session                9-5e479a734cd5 parent=- updated
+  13 07:11:46.465 session                54280596811968 parent=734cd5 created
+  14 07:11:46.465 message                9-5e479a734cd5 updated assistant reasoning tool_call:agent_dispatch finish:tool_use
+  15 07:11:46.465 message                9-5e479a734cd5 created assistant 
+  16 07:11:46.465 message                54280596811968 created user text finish:stop
+  17 07:11:46.465 message                54280596811968 created assistant 
+  19 07:11:48.650 session                54280596811968 parent=734cd5 updated
+  21 07:11:49.715 session                9-5e479a734cd5 parent=- updated
+  22 07:11:49.716 message                9-5e479a734cd5 updated assistant text finish:end_turn
+  23 07:11:49.716 run_complete           9-5e479a734cd5 run_id=a7408541 'dispatched'
+  24 07:11:49.716 agent_event            9-5e479a734cd5 agent_finished
+  28 07:11:50.492 session                54280596811968 parent=734cd5 updated
+  29 07:11:50.492 message                54280596811968 updated assistant reasoning text finish:end_turn
+  30 07:11:50.492 run_complete           54280596811968 run_id= 'FIRST'
+  31 07:11:50.492 session                9-5e479a734cd5 parent=- updated
+  32 07:11:50.504 message                9-5e479a734cd5 created user sub_agent_report:roberto-echoer finish:stop
+  33 07:11:50.504 message                9-5e479a734cd5 created assistant 
+  35 07:11:54.057 message                9-5e479a734cd5 updated assistant reasoning tool_call:agent_send
+  36 07:11:54.134 message                9-5e479a734cd5 updated assistant reasoning tool_call:agent_send
+  37 07:11:54.135 message                9-5e479a734cd5 created tool tool_result:agent_send finish:stop
+  38 07:11:54.136 session                9-5e479a734cd5 parent=- updated
+  39 07:11:54.136 message                54280596811968 created user text finish:stop
+  40 07:11:54.137 message                9-5e479a734cd5 updated assistant reasoning tool_call:agent_send finish:tool_use
+  41 07:11:54.139 message                54280596811968 created assistant 
+  42 07:11:54.139 message                9-5e479a734cd5 created assistant 
+  44 07:11:56.616 session                9-5e479a734cd5 parent=- updated
+  45 07:11:56.617 message                9-5e479a734cd5 updated assistant text finish:end_turn
+  46 07:11:56.617 run_complete           9-5e479a734cd5 run_id= 'sent'
+  47 07:11:56.617 agent_event            9-5e479a734cd5 agent_finished
+  49 07:11:57.528 session                54280596811968 parent=734cd5 updated
+  50 07:11:57.528 session                9-5e479a734cd5 parent=- updated
+  51 07:11:57.528 message                54280596811968 updated assistant text finish:end_turn
+  52 07:11:57.528 run_complete           54280596811968 run_id= 'SECOND'
+  53 07:11:57.537 message                9-5e479a734cd5 created user sub_agent_report:roberto-echoer finish:stop
+  54 07:11:57.537 message                9-5e479a734cd5 created assistant 
+  56 07:12:00.731 session                9-5e479a734cd5 parent=- updated
+  57 07:12:00.731 message                9-5e479a734cd5 updated assistant text finish:end_turn
+  58 07:12:00.731 agent_event            9-5e479a734cd5 agent_finished
+  59 07:12:00.731 run_complete           9-5e479a734cd5 run_id= 'done'
+    07:12:01.133 LOG spike: held turn settled {'session_id': '6b20c17b-c783-47f5-ab39-5e479a734cd5', 'how': 'idle', 'stop_reason': 'end_turn', 'after': 'event 59: root run_complete'}

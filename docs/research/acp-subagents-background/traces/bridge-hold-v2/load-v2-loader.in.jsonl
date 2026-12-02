@@ -1,0 +1,4 @@
+{"t": 1796194420.3548958, "msg": {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": 1, "clientCapabilities": {}}}}
+{"t": 1796194420.36132, "msg": {"jsonrpc": "2.0", "id": 2, "method": "session/load", "params": {"sessionId": "949865b9-0861-4237-8dfe-fbe089625080", "cwd": "/tmp/crushtrace/s113-load-v2", "mcpServers": []}}}
+{"t": 1796194423.9525042, "msg": {"jsonrpc": "2.0", "id": 1, "result": {"outcome": {"outcome": "selected", "optionId": "allow_once"}}}}
+{"t": 1796194448.9768364, "msg": {"jsonrpc": "2.0", "id": 2, "result": {"outcome": {"outcome": "selected", "optionId": "allow_once"}}}}

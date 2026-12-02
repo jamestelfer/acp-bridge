@@ -1,0 +1,31 @@
+   1 07:04:30.599 session                3-37d09fe6b2c6 parent=- created
+   3 07:04:30.669 message                3-37d09fe6b2c6 created user text finish:stop
+   4 07:04:30.670 message                3-37d09fe6b2c6 created assistant 
+   5 07:04:33.386 session                3-37d09fe6b2c6 parent=- updated
+   9 07:04:37.260 message                3-37d09fe6b2c6 updated assistant reasoning tool_call:agent_dispatch
+  10 07:04:37.517 message                3-37d09fe6b2c6 updated assistant reasoning tool_call:agent_dispatch
+  11 07:04:37.518 message                3-37d09fe6b2c6 created tool tool_result:agent_dispatch finish:stop
+  12 07:04:37.519 session                90156194193970 parent=e6b2c6 created
+  13 07:04:37.520 session                3-37d09fe6b2c6 parent=- updated
+  14 07:04:37.521 message                3-37d09fe6b2c6 updated assistant reasoning tool_call:agent_dispatch finish:tool_use
+  15 07:04:37.521 message                90156194193970 created user text finish:stop
+  16 07:04:37.522 message                3-37d09fe6b2c6 created assistant 
+  17 07:04:37.523 message                90156194193970 created assistant 
+  18 07:04:39.391 session                90156194193970 parent=e6b2c6 updated
+  20 07:04:39.711 session                3-37d09fe6b2c6 parent=- updated
+  21 07:04:39.711 message                3-37d09fe6b2c6 updated assistant text finish:end_turn
+  22 07:04:39.711 run_complete           3-37d09fe6b2c6 run_id=116973f9 'dispatched'
+  23 07:04:39.711 agent_event            3-37d09fe6b2c6 agent_finished
+  27 07:04:43.951 message                90156194193970 updated assistant reasoning tool_call:bash
+  28 07:04:44.082 message                90156194193970 updated assistant reasoning tool_call:bash
+  29 07:04:44.083 permission_notification 90156194193970 
+  30 07:04:44.083 permission_request     90156194193970 
+  31 07:04:44.089 permission_notification 90156194193970 
+    07:04:47.651 LOG cancel requested {'session_id': '10dd4e8a-95bd-41d8-bd23-37d09fe6b2c6'}
+    07:04:47.651 LOG spike: cancelling held child {'child': '4cb04e47-01a4-437d-a05e-835381cab3a4$$call_17983890156194193970'}
+  32 07:04:47.653 message                90156194193970 created tool tool_result:bash finish:stop
+  33 07:04:47.653 message                90156194193970 updated assistant reasoning tool_call:bash finish:canceled
+  34 07:04:47.653 run_complete           90156194193970 cancelled run_id= ''
+    07:04:47.653 LOG spike: held turn settled {'session_id': '10dd4e8a-95bd-41d8-bd23-37d09fe6b2c6', 'how': 'cancelled', 'stop_reason': 'cancelled', 'after': 'event 34: child run_complete'}
+  35 07:04:47.653 session                3-37d09fe6b2c6 parent=- updated
+  36 07:04:47.653 message                3-37d09fe6b2c6 created user sub_agent_report:amy-sleep-writer finish:stop
