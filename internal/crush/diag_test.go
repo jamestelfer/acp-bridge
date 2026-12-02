@@ -50,6 +50,7 @@ func TestEveryCrushCallIsASpanUnderItsCallers(t *testing.T) {
 		"POST /v1/workspaces/ws-1/sessions": func(w http.ResponseWriter, _ *http.Request) {
 			writeJSON(w, map[string]any{"id": "sess-9"})
 		},
+		"POST /v1/workspaces/ws-1/agent/init":      func(http.ResponseWriter, *http.Request) {},
 		"POST /v1/workspaces/ws-1/current-session": func(http.ResponseWriter, *http.Request) {},
 	})
 	c := crush.New(srv.URL)
@@ -63,7 +64,7 @@ func TestEveryCrushCallIsASpanUnderItsCallers(t *testing.T) {
 	root.End()
 
 	starts := httpSpans(rec, "span.start")
-	require.Len(t, starts, 4)
+	require.Len(t, starts, 5)
 	for _, s := range starts {
 		assert.Equal(t, root.Context().TraceID, s.String("trace_id"))
 		assert.Equal(t, root.Context().SpanID, s.String("parent_span_id"))
@@ -72,7 +73,7 @@ func TestEveryCrushCallIsASpanUnderItsCallers(t *testing.T) {
 		assert.NotEmpty(t, s.String("http.path"))
 	}
 	ends := httpSpans(rec, "span.end")
-	require.Len(t, ends, 4)
+	require.Len(t, ends, 5)
 	for _, e := range ends {
 		assert.Equal(t, "ok", e.String("status"))
 		assert.InDelta(t, 200, e["http.status"], 0)
@@ -122,8 +123,8 @@ func TestAtDebugBothMessagesAreRecordedOnceWithHeaders(t *testing.T) {
 	assert.Equal(t, []any{"fake"}, respHeaders["X-Served-By"])
 
 	assert.Empty(t, rec.WireDuplicates(), "each payload is recorded once")
-	assert.Len(t, wireOf(rec, "crush_http", "out"), 2, "the workspace open and the session call: one request record each")
-	assert.Len(t, wireOf(rec, "crush_http", "in"), 2, "and one response record each")
+	assert.Len(t, wireOf(rec, "crush_http", "out"), 3, "the workspace open, the agent init and the session call: one request record each")
+	assert.Len(t, wireOf(rec, "crush_http", "in"), 3, "and one response record each")
 }
 
 func TestErrorResponsesAreRecordedAndFailTheSpan(t *testing.T) {
@@ -205,7 +206,8 @@ func TestTheEnvironmentIsRecordedVerbatim(t *testing.T) {
 
 	require.NoError(t, err)
 	out := wireOf(rec, "crush_http", "out")
-	require.Len(t, out, 1)
+	require.NotEmpty(t, out)
+	require.Equal(t, "/workspaces", out[0].String("http.path"))
 	payload, ok := out[0]["payload"].(map[string]any)
 	require.True(t, ok)
 	assert.Contains(t, payload["env"], "CRUSH_DIAG_TEST_SECRET=hunter2")
@@ -287,6 +289,7 @@ func openFakeWithContext(t *testing.T, ctx context.Context, routes map[string]ht
 	routes["POST /v1/workspaces"] = func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, map[string]any{"id": "ws-1"})
 	}
+	withAgentInit(routes)
 	srv := newFakeServer(t, routes)
 	ws, err := crush.New(srv.URL).OpenWorkspace(ctx, "/work/proj")
 	require.NoError(t, err)

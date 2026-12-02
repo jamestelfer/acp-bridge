@@ -85,9 +85,9 @@ func TestSetModelWithinTheProviderKeepsTheSmallModel(t *testing.T) {
 		"GET /v1/workspaces/ws-1/config",
 		"POST /v1/workspaces/ws-1/config/model",
 		"POST /v1/workspaces/ws-1/agent/update",
-	}, calls(srv.all()[1:]), "the first request opened the workspace")
+	}, calls(srv.all()[2:]), "the first two requests opened the workspace and its agent")
 
-	set := srv.all()[2].Body
+	set := srv.all()[3].Body
 	require.Equal(t, map[string]any{
 		"scope":      float64(1), // the workspace's .crush/crush.json, as crush run --model does
 		"model_type": "large",
@@ -110,7 +110,7 @@ func TestSetModelOnAnotherProviderAlsoSwitchesTheSmallModel(t *testing.T) {
 
 	require.NoError(t, ws.SetModel(t.Context(), crush.ModelRef{Provider: "anthropic", Model: "claude-sonnet-4-6"}))
 
-	reqs := srv.all()[1:]
+	reqs := srv.all()[2:] // after opening the workspace and its agent
 	require.Equal(t, []string{
 		"GET /v1/workspaces/ws-1/config",
 		"POST /v1/workspaces/ws-1/config/model",

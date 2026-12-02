@@ -67,6 +67,12 @@ func (f *fakeServer) record(r *http.Request) {
 	f.requests = append(f.requests, rec)
 }
 
+func (f *fakeServer) first() request {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.requests[0]
+}
+
 func (f *fakeServer) last() request {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -89,9 +95,93 @@ func TestOpenWorkspaceRegistersProjectWithClientID(t *testing.T) {
 	require.NoError(t, err)
 
 	require.Equal(t, "ws-1", ws.ID())
-	req := srv.last()
+	req := srv.first()
+	require.Equal(t, "/v1/workspaces", req.Path)
 	require.Equal(t, "/work/proj", req.Body["path"])
 	require.Regexp(t, uuidRE, req.Body["client_id"], "Crush rejects client IDs that are not UUIDs")
+}
+
+// openWithInit opens a workspace against a fake whose POST /agent/init is
+// served by init.
+func openWithInit(t *testing.T, init http.HandlerFunc) (*crush.Workspace, *fakeServer, error) {
+	t.Helper()
+
+	srv := newFakeServer(t, map[string]http.HandlerFunc{
+		"POST /v1/workspaces": func(w http.ResponseWriter, _ *http.Request) {
+			writeJSON(w, map[string]any{"id": "ws-1"})
+		},
+		"POST /v1/workspaces/ws-1/agent/init": init,
+	})
+	ws, err := crush.New(srv.URL).OpenWorkspace(t.Context(), "/work/proj")
+	return ws, srv, err
+}
+
+func TestOpenWorkspaceAsksForAnInteractiveAgent(t *testing.T) {
+	// Crush after v0.104.0 builds no agent until a client asks for one.
+	ws, srv, err := openWithInit(t, func(http.ResponseWriter, *http.Request) {})
+	require.NoError(t, err)
+	require.NotNil(t, ws)
+
+	reqs := srv.all()
+	require.Len(t, reqs, 2)
+	assert.Equal(t, "/v1/workspaces", reqs[0].Path)
+	assert.Equal(t, request{
+		Method: http.MethodPost, Path: "/v1/workspaces/ws-1/agent/init",
+		Query: map[string]string{}, Body: map[string]any{"interactive": true},
+	}, reqs[1])
+}
+
+func TestOpenWorkspaceIgnoresAServerWithoutAgentInit(t *testing.T) {
+	ws, _, err := openWithInit(t, crushError(http.StatusNotFound, "404 page not found"))
+
+	require.NoError(t, err)
+	assert.Equal(t, "ws-1", ws.ID())
+}
+
+func TestOpenWorkspaceWithoutAProviderStillOpens(t *testing.T) {
+	// Crush cannot build an agent without a usable provider, and refuses the
+	// prompt later with ErrNoProvider, which the bridge explains.
+	ws, _, err := openWithInit(t, crushError(http.StatusInternalServerError, "coder agent configuration is missing"))
+
+	require.NoError(t, err)
+	assert.Equal(t, "ws-1", ws.ID())
+}
+
+func TestOpenWorkspaceFailsWhenAgentInitFails(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		status  int
+		message string
+	}{
+		{"forbidden", http.StatusForbidden, "forbidden"},
+		{"server error", http.StatusInternalServerError, "failed to create coordinator"},
+		{"bad gateway", http.StatusBadGateway, "upstream gone"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ws, _, err := openWithInit(t, crushError(tc.status, tc.message))
+
+			require.Error(t, err)
+			assert.Nil(t, ws)
+			assert.Contains(t, err.Error(), "open workspace: init agent: POST /workspaces/ws-1/agent/init")
+			assert.Contains(t, err.Error(), http.StatusText(tc.status))
+			assert.Contains(t, err.Error(), tc.message)
+			require.NotErrorIs(t, err, crush.ErrNotFound)
+			require.NotErrorIs(t, err, crush.ErrNoProvider)
+		})
+	}
+}
+
+func TestOpenWorkspaceFailsWhenAgentInitLosesTheConnection(t *testing.T) {
+	ws, _, err := openWithInit(t, func(w http.ResponseWriter, _ *http.Request) {
+		conn, _, hijackErr := http.NewResponseController(w).Hijack()
+		if hijackErr == nil {
+			_ = conn.Close()
+		}
+	})
+
+	require.Error(t, err)
+	assert.Nil(t, ws)
+	assert.Contains(t, err.Error(), "open workspace: init agent")
 }
 
 // openFake returns a workspace opened against a fake with the given extra routes.
@@ -101,10 +191,20 @@ func openFake(t *testing.T, routes map[string]http.HandlerFunc) (*crush.Workspac
 	routes["POST /v1/workspaces"] = func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, map[string]any{"id": "ws-1"})
 	}
+	withAgentInit(routes)
 	srv := newFakeServer(t, routes)
 	ws, err := crush.New(srv.URL).OpenWorkspace(t.Context(), "/work/proj")
 	require.NoError(t, err)
 	return ws, srv
+}
+
+// withAgentInit serves POST /agent/init for ws-1 as Crush does when it builds
+// the agent, unless routes already serve it.
+func withAgentInit(routes map[string]http.HandlerFunc) {
+	const initRoute = "POST /v1/workspaces/ws-1/agent/init"
+	if _, ok := routes[initRoute]; !ok {
+		routes[initRoute] = func(http.ResponseWriter, *http.Request) {}
+	}
 }
 
 func TestNewSessionReturnsServerAssignedID(t *testing.T) {
