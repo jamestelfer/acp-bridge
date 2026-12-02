@@ -1,5 +1,5 @@
 [tools]
-crush         = "0.103.0"
+crush         = "0.104.0"
 gcloud        = "594.0.1"
 go            = "1.27.4"
 golangci-lint = "2.15.0"
