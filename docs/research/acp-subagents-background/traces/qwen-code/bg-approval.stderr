@@ -1,0 +1,3 @@
+[perf] acp agent event loop stall: max=6882.852863ms
+[perf] acp agent event loop stall: max=8099.201023ms
+[perf] acp agent event loop stall: max=28202.500095ms

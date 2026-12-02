@@ -1,0 +1,3 @@
+prompt 3 sent 2.93 answered (11.578038930892944, 'end_turn')
+cancel sent 14.93
+agent->client after last answer: 0 {}

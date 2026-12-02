@@ -1,0 +1,24 @@
+# Qwen Code 0.29.2: denial records from the background subagent's transcript (HOME/.qwen/projects/<cwd>/subagents/<session>/*.jsonl), times in seconds from the client's first message.
+
+== bg-approval
+  31.17 functionCall run_shell_command {"command": "sleep 20 && echo done > shell.txt", "description": "Sleep for 20 seconds and then write 'done' to shell.txt
+  37.29 functionCall run_shell_command {"command": "sleep 20 # intentional-sleep: user requested to sleep 20 seconds", "description": "Sleep for 20 seconds as 
+  42.33 Tool "run_shell_command" requires permission, but background agents cannot prompt for confirmation. The tool call was denied.
+  56.88 functionCall write_file {"content": "done\n", "file_path": "/tmp/spk/vx/work/qwen-bg-approval/shell.txt"}
+  89.49 Tool "run_shell_command" requires permission, but background agents cannot prompt for confirmation. The tool call was denied.
+
+== bg-agent
+  42.48 functionCall run_shell_command {"description": "Wait for 20 seconds.", "command": "sleep 20"}
+  46.31 functionCall run_shell_command {"command": "sleep 20 # intentional-sleep: requested by user", "description": "Wait for 20 seconds."}
+  50.75 Tool "run_shell_command" requires permission, but background agents cannot prompt for confirmation. The tool call was denied.
+  61.36 functionCall run_shell_command {"is_background": true, "description": "Wait for 20 seconds", "command": "sleep 20"}
+  65.94 Tool "run_shell_command" requires permission, but background agents cannot prompt for confirmation. The tool call was denied.
+  70.39 functionCall write_file {"content": "done", "file_path": "/tmp/spk/vx/work/qwen-bg-agent/bg.txt"}
+
+== cancel-after-answer
+  23.50 functionCall run_shell_command {"command": "sleep 30"}
+  27.34 functionCall run_shell_command {"command": "sleep 30 # intentional-sleep: wait for command to finish"}
+  32.06 Tool "run_shell_command" requires permission, but background agents cannot prompt for confirmation. The tool call was denied.
+  37.32 functionCall run_shell_command {"is_background": true, "command": "sleep 30"}
+  41.74 Tool "run_shell_command" requires permission, but background agents cannot prompt for confirmation. The tool call was denied.
+  46.31 functionCall write_file {"content": "done", "file_path": "/tmp/spk/vx/work/qwen-cancel-after-answer/bg.txt"}

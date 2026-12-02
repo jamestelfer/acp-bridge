@@ -81,7 +81,8 @@ Prior art (03):
 - claude-agent-acp (v0.114.0) holds `session/prompt` for clients without `subagents`, but only for subagents that turn spawned or resumed, never for background shells, and ends the hold early on `session/cancel` or the next prompt (08 "Prior art").
 - opencode answers the prompt first and keeps streaming afterwards; children outlive a cancel (08 "Prior art").
 - codex-acp holds only for a vendor's legacy contract (10-minute bound); with Codex's defaults a finished child starts no parent turn (08 "Prior art").
-- Kimi CLI and Augment's auggie answer at the end of the active run and do not forward later work; a background agent's approval is rejected at Kimi's next prompt and denied by auggie between prompts (08 "Other ACP agents", from source).
+- Kimi CLI and Augment's auggie answer at the end of the active run and do not forward later work; a Kimi background agent's approval waits unseen until a later prompt rejects it, and auggie denies it (08 "Other ACP agents": Kimi recorded, auggie from source).
+- Qwen Code forwards a background agent's completion as an out-of-turn turn but denies its permission requests without asking the client; Gemini CLI's background shells finish unreported (08 "Other ACP agents", recorded on Vertex AI).
 
 ### 5. Client support (04; V11–V14)
 

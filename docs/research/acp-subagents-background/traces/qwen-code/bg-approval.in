@@ -1,0 +1,6 @@
+{"t": 1796201683.3117113, "msg": {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": 1, "clientCapabilities": {"fs": {"readTextFile": false, "writeTextFile": false}, "terminal": false}}}}
+{"t": 1796201684.9587476, "msg": {"jsonrpc": "2.0", "id": 2, "method": "session/new", "params": {"cwd": "/tmp/spk/vx/work/qwen-bg-approval", "mcpServers": []}}}
+{"t": 1796201685.0534716, "msg": {"jsonrpc": "2.0", "id": 3, "method": "session/prompt", "params": {"sessionId": "fd435199-ea7d-4861-a7d7-1fea8ca9a718", "prompt": [{"type": "text", "text": "Use the agent tool exactly once, with run_in_background set to true, to start a subagent with this task: \"Run the shell command: sleep 20 . Then run the shell command: echo done > shell.txt . Then reply with what happened.\" Do not wait for the subagent and do not check on it. Then reply with the single word: started"}]}}}
+{"t": 1796201691.2136538, "msg": {"jsonrpc": "2.0", "id": 0, "error": {"code": -32601, "message": "not supported"}}}
+{"t": 1796201700.8717268, "msg": {"jsonrpc": "2.0", "id": 1, "result": {"outcome": {"outcome": "selected", "optionId": "proceed_once"}}}}
+{"t": 1796201778.3578203, "msg": {"jsonrpc": "2.0", "id": 2, "error": {"code": -32601, "message": "not supported"}}}

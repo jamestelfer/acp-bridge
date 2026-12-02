@@ -1,0 +1,12 @@
+Gemini CLI 0.71.1 (npx -y @google/gemini-cli@0.71.1 --acp), driven by ../prior_art_client.py, 2026-12-02.
+Vertex AI, native: GOOGLE_GENAI_USE_VERTEXAI=true, GOOGLE_CLOUD_PROJECT=<project>, GOOGLE_CLOUD_LOCATION=global,
+GOOGLE_APPLICATION_CREDENTIALS=<gcloud application-default credentials>, HOME=<scratch dir>.
+<HOME>/.gemini/settings.json:
+  {"security":{"auth":{"selectedType":"vertex-ai"}},"model":{"name":"gemini-3.1-pro-preview"},
+   "general":{"disableAutoUpdate":true},"privacy":{"usageStatisticsEnabled":false}}
+clientCapabilities: {"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false}; no `subagents` run, since
+packages/cli/src/acp/ never reads it. Every session/request_permission answered allow_once.
+Runs (RUN.in / RUN.out wire logs, RUN.summary.txt from an.py: times in s from the client's first message):
+  bg-after-response   prompt asks for one run_shell_command with is_background=true: `sleep 25; echo done > bg.txt`; linger 45 s
+  cancel-background   same prompt; session/cancel 18.69 s, after the answer (CANCEL_AT=15)
+  second-prompt       same prompt; second prompt 15.51 s, after the answer (PROMPT2_AFTER=12)

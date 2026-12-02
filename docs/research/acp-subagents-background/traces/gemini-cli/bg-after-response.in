@@ -1,0 +1,4 @@
+{"t": 1796201144.8459969, "msg": {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": 1, "clientCapabilities": {"fs": {"readTextFile": false, "writeTextFile": false}, "terminal": false}}}}
+{"t": 1796201193.1629393, "msg": {"jsonrpc": "2.0", "id": 2, "method": "session/new", "params": {"cwd": "/tmp/spk/vx/work/gemini-bg-after-response", "mcpServers": []}}}
+{"t": 1796201193.2326555, "msg": {"jsonrpc": "2.0", "id": 3, "method": "session/prompt", "params": {"sessionId": "20cc9b3b-dafd-40d8-a81a-abff42bf367f", "prompt": [{"type": "text", "text": "Call run_shell_command exactly once with is_background set to true and command: sleep 25; echo done > bg.txt . Do not wait for it, do not check on it, and do not run any other command. Then reply with the single word: started"}]}}}
+{"t": 1796201198.4640636, "msg": {"jsonrpc": "2.0", "id": 0, "result": {"outcome": {"outcome": "selected", "optionId": "proceed_once"}}}}

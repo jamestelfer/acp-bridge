@@ -1,0 +1,18 @@
+codex-acp 2.12.1 (npm @agentclientprotocol/codex-acp@2.12.1, bundling codex-cli 0.172.0), 2026-12-02. Not runnable on this host.
+Vertex AI: Codex 0.172.0 speaks only the Responses API: `wire_api = "chat"` is refused with CHAT_WIRE_API_REMOVED_ERROR
+(codex-rs/model-provider-info/src/lib.rs L119-145 at rust-v0.172.0), and Vertex's OpenAI-compatible endpoint
+(.../endpoints/openapi) has no /responses (HTTP 404), so a custom provider pointed at it cannot work. Codex's built-in
+provider "gcp" ("Google Cloud Vertex AI", lib.rs L92-93, L672-700) uses ADC and
+https://aiplatform.googleapis.com/v1/projects/{project}/locations/{location}/publishers/openai/v1, and keeps only the
+models gpt-6-astra, gpt-6-luna, gpt-6.1-sol, gpt-6.1-terra, gpt-6.2-astra, gpt-6.2-sol
+(codex-rs/model-provider/src/gcp/mod.rs L160-170, L186-252).
+Configuration: CODEX_HOME=<scratch dir>, GOOGLE_CLOUD_PROJECT=<project>, GOOGLE_CLOUD_LOCATION=global; config.toml:
+  model_provider = "gcp"
+  model = "gpt-6.2-astra"
+Result (vertex-gcp-smoke, vertex-gcp-smoke2, prompt "Reply with the single word: hi"): codex-acp answers `end_turn`
+after the agent_message_chunk "exceeded retry limit, last status: 429 Too Many Requests".
+Direct POST .../locations/global/publishers/openai/v1/responses with the ADC token:
+  gpt-6.2-astra, gpt-6.2-sol: 429 {"error":{"code":429,"message":"Resource has been exhausted (e.g. check quota).","status":"RESOURCE_EXHAUSTED"}} (5 tries over 25 s, and again later)
+  gpt-6-luna, gpt-6.1-terra, gpt-6-astra, gpt-6.1-sol: 404 "Publisher model `projects/<project-number>/locations/us-east1/publishers/openai/models/<model>` was not found or your project does not have access to it."
+  regional endpoints (us-central1, us-east5, us-east1, europe-west4) for gpt-6.2-astra: 500 INTERNAL.
+So this project has no usable quota for any model Codex's Vertex provider allows.

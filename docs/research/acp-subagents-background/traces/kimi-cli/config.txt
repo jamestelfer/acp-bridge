@@ -1,0 +1,30 @@
+Kimi CLI 1.52.0 (PyPI kimi-cli==1.52.0, installed with uv on Python 3.13), driven by ../prior_art_client.py, 2026-12-02.
+1.52.0 is the final release: the `kimi` entry point is short-circuited to a deprecation notice
+(kimi_cli/deprecation.py; __main__.py `_deprecation_gate`), with "The original Typer CLI ... kept in the tree".
+The runs start that CLI as Kimi's own background worker does (background/manager.py `_worker_command`):
+  python -m kimi_cli.cli acp            (`--acp` answers every request "`kimi --acp` is deprecated")
+The installed acp/session.py and app.py are byte-identical to the 1.52.0 source cited in 08.
+Vertex AI, native (provider type "vertexai", llm.py L431-441, google-genai with vertexai=True and ADC):
+  KIMI_SHARE_DIR=<scratch dir>, GOOGLE_CLOUD_PROJECT=<project>, GOOGLE_CLOUD_LOCATION=global,
+  GOOGLE_APPLICATION_CREDENTIALS=<gcloud application-default credentials>
+  config.toml:
+    default_model = "vertex-gemini"
+    [providers.vertex]
+    type = "vertexai"
+    base_url = "https://aiplatform.googleapis.com"   # required non-empty (llm.py L337); a trailing "/" makes
+    api_key = ""                                    # google-genai drop the project from the URL (404)
+    [models.vertex-gemini]
+    provider = "vertex"
+    model = "gemini-3.1-pro-preview"
+    max_context_size = 1000000
+  ACP session/new requires a stored Kimi OAuth token whatever the provider (acp/server.py `_check_auth`, L128-148):
+  credentials/kimi-code.json holds a placeholder access_token; no Kimi service is called with it.
+  yolo-bg-then-prompt only: `default_yolo = true` (approvals auto-granted), separate share dir.
+Default (non-yolo) approval. clientCapabilities: {"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false};
+no `subagents` run, since kimi_cli/acp never reads it.
+Runs:
+  bg-agent             Agent tool, run_in_background: subagent runs `sleep 20`, then creates bg.txt; linger 90 s
+  cancel-background    same; session/cancel at 14.93 s, after the answer (11.58 s)
+  second-prompt        same; second prompt at 14.97 s, after the answer (12.04 s)
+  yolo-bg-then-prompt  same task with default_yolo; second prompt 50 s after the answer asks whether the agent reported
+kimi-internal.txt: Kimi's own wire, subagent wire and task records for these runs, and the ACP session's log line.

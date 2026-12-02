@@ -1,0 +1,2 @@
+prompt 3 sent 3.00 answered (12.992501258850098, 'end_turn')
+agent->client after last answer: 0 {}

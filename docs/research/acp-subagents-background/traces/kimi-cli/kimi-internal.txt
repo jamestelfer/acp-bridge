@@ -1,0 +1,56 @@
+# Kimi CLI 1.52.0 internal records for the ACP runs in this directory (times: seconds from the client's first message).
+# Source: KIMI_SHARE_DIR sessions/<hash>/<session>/wire.jsonl (root), subagents/*/wire.jsonl, tasks/*/runtime.json; logs/kimi.log.
+
+== bg-agent (session deffd74e-73be-4487-9507-a789f46900cb)
+     3.00 root     TurnBegin {"user_input": [{"type": "text", "text": "Use the agent tool exactly once, with run_in_background set to true, to start a subagent with this task: \"Run the shell command: sleep 20 . Then create the file bg.txt containing the word done. Then reply done.\" Do n
+    10.37 root     ToolCall {"type": "function", "id": "Agent_call_8330760254757930376", "function": {"name": "Agent", "arguments": "{\"prompt\": \"Run the shell command: sleep 20 . Then create the file bg.txt containing the word done. Then reply done.\", \"description\": \"Sleep and cre
+    10.37 root     ToolResult {"tool_call_id": "Agent_call_8330760254757930376", "is_error": false, "message": "Background task started.", "output": "task_id: agent-7wv2aec1\nkind: agent\nstatus: starting\ndescription: Sleep and create bg.txt\nagent_id: aed24d8ff\nactual_sub"}
+    12.99 root     TurnEnd {}
+    10.37 subagent TurnBegin {"user_input": "Run the shell command: sleep 20 . Then create the file bg.txt containing the word done. Then reply done."}
+    18.53 subagent ToolCall {"type": "function", "id": "Shell_call_1337806076663742042", "function": {"name": "Shell", "arguments": "{\"command\": \"sleep 20\"}"}}
+  task agent-7wv2aec1: status=killed updated=103.00 failure_reason='Stopped by TaskStop'
+
+== cancel-background (session 220305b4-4b34-4508-8220-e078146905df)
+     2.93 root     TurnBegin {"user_input": [{"type": "text", "text": "Use the agent tool exactly once, with run_in_background set to true, to start a subagent with this task: \"Run the shell command: sleep 20 . Then create the file bg.txt containing the word done. Then reply done.\" Do n
+     8.86 root     ToolCall {"type": "function", "id": "Agent_call_17378198659955024889", "function": {"name": "Agent", "arguments": "{\"prompt\": \"Run the shell command: sleep 20 . Then create the file bg.txt containing the word done. Then reply done.\", \"description\": \"Sleep and wr
+     8.86 root     ToolResult {"tool_call_id": "Agent_call_17378198659955024889", "is_error": false, "message": "Background task started.", "output": "task_id: agent-xpz7jfrt\nkind: agent\nstatus: starting\ndescription: Sleep and write file\nagent_id: a02137f52\nactual_subage"}
+    11.57 root     TurnEnd {}
+     8.86 subagent TurnBegin {"user_input": "Run the shell command: sleep 20 . Then create the file bg.txt containing the word done. Then reply done."}
+    17.48 subagent ToolCall {"type": "function", "id": "Shell_call_9762485224775985534", "function": {"name": "Shell", "arguments": "{\"command\": \"sleep 20\"}"}}
+  task agent-xpz7jfrt: status=awaiting_approval updated=17.48 failure_reason='Run command `sleep 20`'
+
+== second-prompt (session da96bc67-6056-476f-a1ea-08b49c3215b9)
+     2.97 root     TurnBegin {"user_input": [{"type": "text", "text": "Use the agent tool exactly once, with run_in_background set to true, to start a subagent with this task: \"Run the shell command: sleep 20 . Then create the file bg.txt containing the word done. Then reply done.\" Do n
+     9.25 root     ToolCall {"type": "function", "id": "Agent_call_8283947448663914088", "function": {"name": "Agent", "arguments": "{\"prompt\": \"Run the shell command: sleep 20 . Then create the file bg.txt containing the word done. Then reply done.\", \"description\": \"Sleep and wri
+     9.25 root     ToolResult {"tool_call_id": "Agent_call_8283947448663914088", "is_error": false, "message": "Background task started.", "output": "task_id: agent-t41el9wx\nkind: agent\nstatus: starting\ndescription: Sleep and write bg.txt\nagent_id: aa93efb3a\nactual_suba"}
+    12.04 root     TurnEnd {}
+    14.97 root     TurnBegin {"user_input": [{"type": "text", "text": "Without running any command or tool, reply with the single word: second"}]}
+    17.62 root     ApprovalRequest {"tool_call_id": "Shell_call_5282528015393487955", "sender": "Shell", "description": "Run command `sleep 20`", "source_kind": "background_agent", "agent_id": "aa93efb3a"}
+    17.63 root     ApprovalResponse {"request_id": "0c3e0226-9af8-4a16-b31f-32ca2a5b12a3", "response": "reject", "feedback": ""}
+    17.99 root     TurnEnd {}
+     9.25 subagent TurnBegin {"user_input": "Run the shell command: sleep 20 . Then create the file bg.txt containing the word done. Then reply done."}
+    17.63 subagent ToolCall {"type": "function", "id": "Shell_call_5282528015393487955", "function": {"name": "Shell", "arguments": "{\"command\": \"sleep 20\"}"}}
+    17.63 subagent ToolResult {"tool_call_id": "Shell_call_5282528015393487955", "is_error": true, "message": "The tool call is rejected by the user. Try a different approach to complete your task, or explain the limitation in your summary if no alternative is available. Do not retry the s
+    22.64 subagent ToolCall {"type": "function", "id": "Shell_call_13751630341900149886", "function": {"name": "Shell", "arguments": "{\"run_in_background\": true, \"command\": \"sleep 20\", \"description\": \"Sleep for 20 seconds\"}"}}
+  task agent-t41el9wx: status=killed updated=108.00 failure_reason='Stopped by TaskStop'
+
+== logs/kimi.log (ACP session)
+2026-12-02 19:56:48.661 | WARNING  | kimi_cli.acp.session:_handle_approval_request:479 |  - Tool call not found: Shell_call_5282528015393487955
+
+== yolo-bg-then-prompt (session d23e11e1-1e72-4ddc-972c-6a4688ea3f14; share dir with default_yolo = true)
+     2.98 root     TurnBegin {"user_input": "[{'type': 'text', 'text': 'Use the agent tool exactly once, with run_in_backgrou"}
+    10.25 root     ToolCall {"type": "function", "id": "Agent_call_4854937240699163217", "function": {"name": "Agent", "arguments": "{\"prompt\": \"Run the shell command: sleep 20 . Then create the file bg.txt containing the word done. Then reply done.\", \"
+    10.25 root     ToolResult {"tool_call_id": "Agent_call_4854937240699163217", "is_error": false, "message": "Background task started."}
+    12.59 root     TurnEnd {}
+    62.67 root     TurnBegin {"user_input": "[{'type': 'text', 'text': 'Without using any tool, say whether the background ag"}
+    62.67 root     Notification {"type": "task.completed", "source_kind": "background_task", "source_id": "agent-mmkqe8hp", "title": "Background task completed: Sleep and write file"}
+    69.10 root     TurnEnd {}
+    10.25 subagent TurnBegin {"user_input": "Run the shell command: sleep 20 . Then create the file bg.txt containing the wor"}
+    15.99 subagent ToolCall {"type": "function", "id": "Shell_call_3663854410774164768", "function": {"name": "Shell", "arguments": "{\"command\": \"sleep 20\"}"}}
+    36.00 subagent ToolResult {"tool_call_id": "Shell_call_3663854410774164768", "is_error": false, "message": "Command executed successfully."}
+    39.59 subagent ToolCall {"type": "function", "id": "WriteFile_call_1083441491887652957", "function": {"name": "WriteFile", "arguments": "{\"content\": \"done\\n\", \"path\": \"bg.txt\"}"}}
+    39.60 subagent ToolResult {"tool_call_id": "WriteFile_call_1083441491887652957", "is_error": false, "message": "File successfully overwritten. Current size: 5 bytes."}
+    42.26 subagent TurnEnd {}
+    42.26 subagent TurnBegin {"user_input": "Your previous response was too brief. Please provide a more comprehensive summar"}
+    54.30 subagent TurnEnd {}
+  task agent-mmkqe8hp: status=completed updated=54.31 failure_reason=None

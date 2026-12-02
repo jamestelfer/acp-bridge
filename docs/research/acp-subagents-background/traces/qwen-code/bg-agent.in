@@ -1,0 +1,6 @@
+{"t": 1796201175.4839044, "msg": {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": 1, "clientCapabilities": {"fs": {"readTextFile": false, "writeTextFile": false}, "terminal": false}}}}
+{"t": 1796201193.8859613, "msg": {"jsonrpc": "2.0", "id": 2, "method": "session/new", "params": {"cwd": "/tmp/spk/vx/work/qwen-bg-agent", "mcpServers": []}}}
+{"t": 1796201193.9909334, "msg": {"jsonrpc": "2.0", "id": 3, "method": "session/prompt", "params": {"sessionId": "7ce631b5-c865-4cb3-9f3e-7ba2dcbbfc27", "prompt": [{"type": "text", "text": "Use the agent tool exactly once, with run_in_background set to true, to start a subagent with this task: \"Run the shell command: sleep 20 . Then create the file bg.txt containing the word done. Then reply done.\" Do not wait for the subagent and do not check on it. Then reply with the single word: started"}]}}}
+{"t": 1796201200.533338, "msg": {"jsonrpc": "2.0", "id": 0, "error": {"code": -32601, "message": "not supported"}}}
+{"t": 1796201270.5935493, "msg": {"jsonrpc": "2.0", "id": 1, "error": {"code": -32601, "message": "not supported"}}}
+{"t": 1796201274.888134, "msg": {"jsonrpc": "2.0", "id": 2, "error": {"code": -32601, "message": "not supported"}}}

@@ -1,0 +1,7 @@
+Skipping project agents due to untrusted folder. To enable, ensure that the project root is trusted.
+Ripgrep is not available. Falling back to GrepTool.
+Project hooks disabled because the folder is not trusted.
+Skipping project agents due to untrusted folder. To enable, ensure that the project root is trusted.
+Ripgrep is not available. Falling back to GrepTool.
+Project hooks disabled because the folder is not trusted.
+[STARTUP] Phase 'cli_startup' was started but never ended. Skipping metrics.

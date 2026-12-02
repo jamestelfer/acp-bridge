@@ -8,6 +8,10 @@ Usage:
 - CANCEL_AFTER (seconds, optional) sends session/cancel that long after the prompt was sent.
 - With PROMPT2 and PROMPT2_AFTER set in the environment, it sends PROMPT2 as a second
   session/prompt that many seconds after the first, whether or not the first has answered.
+- With CANCEL_AT set in the environment, it sends session/cancel that many seconds after the
+  first prompt was sent, whether or not the prompt has answered (cancel during background work).
+- With TIME_FROM_ANSWER set, CANCEL_AT and PROMPT2_AFTER count from the first prompt's answer
+  instead of from when it was sent.
 - With LOAD_SESSION set in the environment, it sends session/load for that session ID
   instead of session/new and the prompt (PROMPT is then ignored).
 - After the prompt responses it stays connected LINGER seconds, then closes stdin.
@@ -92,8 +96,17 @@ if cancel_after is not None:
         if not r[0].is_set():
             send({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": sid}})
     threading.Thread(target=cancel, daemon=True).start()
+if os.environ.get("CANCEL_AT"):
+    def cancel_at():
+        if os.environ.get("TIME_FROM_ANSWER"):
+            r[0].wait(1800)
+        time.sleep(float(os.environ["CANCEL_AT"]))
+        send({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": sid}})
+    threading.Thread(target=cancel_at, daemon=True).start()
 second = None
 if os.environ.get("PROMPT2"):
+    if os.environ.get("TIME_FROM_ANSWER"):
+        r[0].wait(1800)
     time.sleep(float(os.environ.get("PROMPT2_AFTER", "0")))
     second = request("session/prompt", {"sessionId": sid,
                                          "prompt": [{"type": "text", "text": os.environ["PROMPT2"]}]})

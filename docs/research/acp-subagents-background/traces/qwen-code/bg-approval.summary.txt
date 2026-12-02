@@ -1,0 +1,16 @@
+prompt 3 sent 1.74 answered (42.700528383255005, 'end_turn')
+agent->client after last answer: 15 {'session/update:agent_message_chunk': 11, '_qwencode/start_turn': 1, 'session/update:agent_thought_chunk': 1, 'session/update:usage_update': 1, '_qwencode/end_turn': 1}
+   56.84 msg ""
+   56.87 msg ""
+   59.95 msg ""
+   89.48 msg ""
+   95.04 msg "Background agent \"general-purpose: Background sleep and echo\" completed."
+   95.05 {"jsonrpc": "2.0", "id": 2, "method": "_qwencode/start_turn", "params": {"sessionId": "fd435199-ea7d-4861-a7d7-1fea8ca9a718", "source": "background_notification", "turnId": "fd435199-ea7d-4861-a7d7-1fea8ca9a718########notification
+   95.05 msg "Background agent \"general-purpose: Background sleep and echo\" completed."
+   95.07 msg ""
+   100.58 msg ""
+   100.59 msg "The background agent has completed its task. Here is what happened:\n\nIt attempted to run the `sleep 20` and `echo don
+   100.59 msg ""
+   100.59 msg ""
+   100.59 {"jsonrpc": "2.0", "method": "_qwencode/end_turn", "params": {"sessionId": "fd435199-ea7d-4861-a7d7-1fea8ca9a718", "reason": "end_turn", "turnId": "fd435199-ea7d-4861-a7d7-1fea8ca9a718########notificationc0c2606c-8104-4a8f-a880-a0
+file shell.txt mtime 57.78
