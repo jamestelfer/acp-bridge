@@ -1,4 +1,9 @@
-# acp-bridge
+<h1>
+  <picture>
+    <source srcset="docs/assets/header@2x.jpg 2x, docs/assets/header.jpg 1x" type="image/jpeg">
+    <img src="docs/assets/header.jpg" srcset="docs/assets/header.jpg 1x, docs/assets/header@2x.jpg 2x" alt="ACP Bridge" width="800">
+  </picture>
+</h1>
 
 > [!NOTE]
 > **Working, but experimental.** The bridge can already self-host, though it
