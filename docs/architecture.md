@@ -15,7 +15,7 @@ Decisions behind this design are in [adr/](adr/README.md). The Crush API it reli
 | `cmd/crush-acp-bridge` | The `crush-acp-bridge` binary. Parses flags with urfave/cli v3, picks the server (`--crush-url`, `--managed` or `--shared`), builds the `Opener`, and calls `bridge.Serve`. |
 | `internal/bridge` | The ACP agent. Implements the ACP methods, tracks directories and sessions, forwards translated updates, relays permission requests, settles question batches through a strategy, and reconnects. |
 | `internal/translate` | Converts Crush SSE events and stored messages into ACP-shaped `Update` values. No ACP or HTTP dependency. |
-| `internal/subagent` | Follows the Crush sessions subagents run in: which session each descends from. No ACP or HTTP dependency. |
+| `internal/subagent` | Follows the Crush sessions subagents run in: which session each descends from, which runs are in flight and which reports a held prompt is owed. No ACP or HTTP dependency. |
 | `internal/crush` | HTTP client for the Crush server API, over TCP or a Unix socket. `*crush.Workspace` satisfies `bridge.Backend`. |
 | `internal/crushserver` | Runs Crush: `Start` supervises a child server for `--managed`; `EnsureShared` finds or starts the detached shared server for `--shared`. |
 | `internal/fakecrush` | A stand-in Crush server for tests, including a mode in which the test binary acts as the `crush` executable. |
@@ -68,7 +68,17 @@ A prompt waits on its session's `turn` channel for the end of its own Crush run 
 - The stop reason is the `finish` of the message the `run_complete` names. Crush's event fan-in can deliver the `run_complete` before that message's final update, so the bridge waits up to 1 second for it. A `run_complete` with `cancelled` ends the prompt `cancelled`; one with `error` and no error `finish` fails it. One that names no message, such as a queued prompt that a cancel dropped, ends the prompt at once.
 - The echo check lasts until the prompt returns, so a queued prompt's own user message, which Crush stores only when its run starts, is still dropped.
 
-On `session/cancel`, the bridge asks Crush to cancel and waits up to 2 seconds for the cancelled run to end, then answers `cancelled`.
+The prompt is then **held** until the work it started has finished ([ADR 15](adr/0015-hold-prompt-until-dispatched-subagents-report.md), issue #62), because Crush's `agent_dispatch` returns at once and a subagent's report later starts a parent turn no client prompted. `internal/subagent.Tracker` follows the work from the stream (`internal/bridge/hold.go` wires it in):
+
+- **Held work.** The root (the ACP session) and the held children: `agent_dispatch` children, backgrounded `agentic_fetch` children called by the root or a held child, and children an `agent_send` reopened during the hold. Children started before the prompt are not held for; their reports still wake the root, whose runs are held for.
+- **Idle.** The prompt's own run has ended; the root has no run in flight (an assistant message `created` starts one, the root's `run_complete` ends it); no held child has one (`run_complete`, or a fetch sub-session's turn-ending `finish`); and no report is owed (one per dispatch, backgrounded fetch or reopening `agent_send` result, keyed by calling session and `label`, paid by a `sub_agent_report` without `job` with that `label` in that session). Once all hold and have stayed so, with no change to the held work, for 400 ms, `GET …/agent/sessions/{id}` must report `is_busy: false` for the root and every held child, or the quiet period starts again.
+- **Stop reason.** The prompt answers with the stop reason of the root's last turn: the report turn's, when one ran. An error ends the prompt at once only when it ends the prompt's own run.
+- **Cancel.** `session/cancel` cancels the root and every held child with a run in flight, and answers `cancelled` once those runs have ended, or after 2 seconds. It does not wait for the children's `Stopped:` reports, which start no turn.
+- **A second prompt.** A `session/prompt` that arrives while one is held answers the held prompt at once with its stop reason so far, then runs and is held itself; the first prompt's work carries on. The ACP Go SDK cancels the older prompt's context when the newer one registers, so a prompt whose context ends waits briefly to learn whether a new prompt or `session/cancel` ended it.
+- **Limit.** `--subagent-hold-limit` (off by default) bounds the wait after the prompt's own run has ended; the prompt then answers with its stop reason so far.
+- **Not held for.** Background-job reports (`job` set), results reported into a child after it reported, and reports from children of earlier prompts. Outside a prompt they reach the editor as before.
+
+On `session/cancel` with no prompt waiting, the bridge asks Crush to cancel the root.
 
 ## Subagents
 
@@ -80,7 +90,7 @@ Crush runs a dispatched subagent, and an `agentic_fetch` that moved to the backg
 
 ## Reconnect
 
-When a stream ends while the bridge runs and the server still serves the workspace, the bridge subscribes again as the same client. Turns in flight keep waiting; the bridge reports its sessions again and catches up on each turn from the stored messages. Stored messages never hold a `run_complete`, so catch-up feeds the messages from the prompt's own user message on (the last user message, when its echo has not arrived) and ends the prompt at the first assistant message whose `finish` ends a turn and that nothing but the next run's user message follows. It stops feeding there: what follows belongs to a later run. When the server is gone or has forgotten the workspace, the directory's turns fail and the bridge reconnects with backoff, restoring the mode and current sessions. Prompts sent after the stream ends wait until it is back. Details and limits are in [ADR 10](adr/0010-resubscribe-on-event-stream-loss.md).
+When a stream ends while the bridge runs and the server still serves the workspace, the bridge subscribes again as the same client. Turns in flight keep waiting; the bridge reports its sessions again and catches up on each turn from the stored messages. Stored messages never hold a `run_complete`, so catch-up feeds the messages from the prompt's own user message on (the last user message, when its echo has not arrived) and ends the prompt's own run at the first assistant message whose `finish` ends a turn and that nothing but the next run's user message follows. It keeps feeding after that, since the turns that follow, such as a subagent's report turn, belong to the held prompt. A held prompt's work is rebuilt as well: the `agent_dispatch`, `agentic_fetch` and `agent_send` results and `sub_agent_report` parts in the root's stored messages give the children dispatched, backgrounded or reopened in the gap (by the `$$` rule) and the reports owed, matched by label; the held children's stored messages are read and fed the same way; and REST `is_busy` gives the runs in flight. When the server is gone or has forgotten the workspace, the directory's turns fail and the bridge reconnects with backoff, restoring the mode and current sessions. Prompts sent after the stream ends wait until it is back. Details and limits are in [ADR 10](adr/0010-resubscribe-on-event-stream-loss.md).
 
 ## Locking and ownership
 

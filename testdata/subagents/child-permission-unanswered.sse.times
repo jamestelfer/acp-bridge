@@ -1,0 +1,44 @@
+    0.528	1	update_available	updated		
+    1.075	2	mcp_event	updated		
+    1.080	3	mcp_event	updated		
+    1.137	4	mcp_event	updated		
+    1.166	5	mcp_event	updated		
+    1.223	6	mcp_event	updated		
+    1.291	-	root		199367a8-f5ea-494d-b13b-f13a39c5a08e	
+    1.292	7	session	created	199367a8-f5ea-494d-b13b-f13a39c5a08e	parent=- busy=False title='trace'
+    1.292	-	prompt		199367a8-f5ea-494d-b13b-f13a39c5a08e	Use the agent_dispatch tool with access write to start one s
+    1.293	8	client_session	updated	199367a8-f5ea-494d-b13b-f13a39c5a08e	
+    1.301	-	poll	busy	199367a8-f5ea-494d-b13b-f13a39c5a08e	False
+    1.301	-	poll	queued	199367a8-f5ea-494d-b13b-f13a39c5a08e	0
+    1.301	-	poll	ws_busy		True
+    1.305	9	message	created	199367a8-f5ea-494d-b13b-f13a39c5a08e	user text finish:stop
+    1.306	10	message	created	199367a8-f5ea-494d-b13b-f13a39c5a08e	assistant 
+    1.803	-	poll	busy	199367a8-f5ea-494d-b13b-f13a39c5a08e	True
+    3.545	11	session	updated	199367a8-f5ea-494d-b13b-f13a39c5a08e	parent=- busy=False title='Dispatch subagent to create notes.txt'
+    4.858	12	message	updated	199367a8-f5ea-494d-b13b-f13a39c5a08e	assistant reasoning
+    5.656	13	message	updated	199367a8-f5ea-494d-b13b-f13a39c5a08e	assistant reasoning
+    5.656	14	message	updated	199367a8-f5ea-494d-b13b-f13a39c5a08e	assistant reasoning tool_call:agent_dispatch
+    5.920	15	message	updated	199367a8-f5ea-494d-b13b-f13a39c5a08e	assistant reasoning tool_call:agent_dispatch
+    5.921	16	message	created	199367a8-f5ea-494d-b13b-f13a39c5a08e	tool tool_result:agent_dispatch finish:stop
+    5.922	17	session	created	938cc823-7567-4447-94a8-e8c5a8fc9b25$$call_9476155566829178627	parent=199367a8-f5ea-494d-b13b-f13a39c5a08e busy=False title='Subagent: chuck-create-notes'
+    5.922	18	session	updated	199367a8-f5ea-494d-b13b-f13a39c5a08e	parent=- busy=False title='Dispatch subagent to create notes.txt'
+    5.924	19	message	updated	199367a8-f5ea-494d-b13b-f13a39c5a08e	assistant reasoning tool_call:agent_dispatch finish:tool_use
+    5.924	20	message	created	938cc823-7567-4447-94a8-e8c5a8fc9b25$$call_9476155566829178627	user text finish:stop
+    5.925	21	message	created	199367a8-f5ea-494d-b13b-f13a39c5a08e	assistant 
+    5.925	22	message	created	938cc823-7567-4447-94a8-e8c5a8fc9b25$$call_9476155566829178627	assistant 
+    6.325	-	poll	busy	938cc823-7567-4447-94a8-e8c5a8fc9b25$$call_9476155566829178627	True
+    6.325	-	poll	queued	938cc823-7567-4447-94a8-e8c5a8fc9b25$$call_9476155566829178627	0
+    7.012	23	session	updated	938cc823-7567-4447-94a8-e8c5a8fc9b25$$call_9476155566829178627	parent=199367a8-f5ea-494d-b13b-f13a39c5a08e busy=False title='Create notes.txt with hi'
+    7.834	24	message	updated	199367a8-f5ea-494d-b13b-f13a39c5a08e	assistant text
+    7.859	25	session	updated	199367a8-f5ea-494d-b13b-f13a39c5a08e	parent=- busy=False title='Dispatch subagent to create notes.txt'
+    7.859	26	message	updated	199367a8-f5ea-494d-b13b-f13a39c5a08e	assistant text finish:end_turn
+    7.859	27	agent_event	created	199367a8-f5ea-494d-b13b-f13a39c5a08e	agent_finished
+    7.859	28	run_complete	updated	199367a8-f5ea-494d-b13b-f13a39c5a08e	'dispatched'
+    8.337	-	poll	busy	199367a8-f5ea-494d-b13b-f13a39c5a08e	False
+    8.337	-	poll	ws_busy		False
+    8.678	29	message	updated	938cc823-7567-4447-94a8-e8c5a8fc9b25$$call_9476155566829178627	assistant reasoning
+    9.807	30	message	updated	938cc823-7567-4447-94a8-e8c5a8fc9b25$$call_9476155566829178627	assistant reasoning
+    9.807	31	message	updated	938cc823-7567-4447-94a8-e8c5a8fc9b25$$call_9476155566829178627	assistant reasoning tool_call:write
+    9.857	32	message	updated	938cc823-7567-4447-94a8-e8c5a8fc9b25$$call_9476155566829178627	assistant reasoning tool_call:write
+    9.857	33	permission_notification	created	938cc823-7567-4447-94a8-e8c5a8fc9b25$$call_9476155566829178627	 granted=False denied=False
+    9.858	34	permission_request	created	938cc823-7567-4447-94a8-e8c5a8fc9b25$$call_9476155566829178627	write granted= denied=

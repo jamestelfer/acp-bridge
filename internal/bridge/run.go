@@ -114,6 +114,9 @@ func (s *session) settleStored(messageID string) bool {
 	if !ok {
 		return false
 	}
+	if r.complete == nil {
+		r.complete = &translate.Update{Kind: translate.RunCompleted, MessageID: messageID}
+	}
 	s.settleLocked(r, &end)
 	return true
 }
@@ -125,7 +128,13 @@ func (s *session) settleLocked(r *promptRun, fin *turnEnd) {
 	if r.timer != nil {
 		r.timer.Stop()
 	}
-	s.end(runEnd(r.complete, fin))
+	end := runEnd(r.complete, fin)
+	last := ""
+	if r.complete != nil {
+		last = r.complete.MessageID
+	}
+	s.noteOwnEnd(end, last)
+	s.end(end)
 }
 
 // runEnd is how a run ended: the finish of its last message, unless its

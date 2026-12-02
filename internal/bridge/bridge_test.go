@@ -26,6 +26,10 @@ import (
 	"github.com/jamestelfer/crush-acp-bridge/internal/diag"
 )
 
+// testHoldQuiet is the quiet period of a held prompt in tests that do not
+// set their own.
+const testHoldQuiet = 20 * time.Millisecond
+
 // trace is a recorded Crush SSE stream.
 type trace [][]byte
 
@@ -145,7 +149,13 @@ type fakeCrush struct {
 	ids       []string // handed out in order by NewSession when set
 	script    trace
 	onCancel  trace // replayed when the session is cancelled
-	events    chan []byte
+	// onCancelOf, when it has an entry for a session, is replayed instead of
+	// onCancel when that session is cancelled.
+	onCancelOf map[string]trace
+	// cancelDelay, when set, delays the events a cancel replays, and
+	// cancelLatency the cancel's answer.
+	cancelDelay, cancelLatency time.Duration
+	events                     chan []byte
 
 	mu           sync.Mutex
 	prompts      []string
@@ -156,6 +166,8 @@ type fakeCrush struct {
 	grantLost    bool              // Crush took another client's answer first
 	parents      map[string]string // subagent sessions' parents, for Session
 	sessionReads []string          // Session calls, in order
+	busy         map[string]bool   // sessions SessionBusy reports busy
+	busyReads    []string          // SessionBusy calls, in order
 	answered     []answered        // question batches answered, in order
 	cancelledQ   []string          // question batches cancelled, in order
 	answerErr    error             // returned once by AnswerQuestions when set
@@ -407,10 +419,26 @@ func (f *fakeCrush) lastRunLocked() string {
 }
 
 func (f *fakeCrush) Cancel(_ context.Context, sessionID string) error {
+	time.Sleep(f.cancelLatency)
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.cancels = append(f.cancels, sessionID)
-	for _, data := range withRunID(f.onCancel, sessionID, f.lastRunLocked()) {
+	replay := f.onCancel
+	if tr, ok := f.onCancelOf[sessionID]; ok {
+		replay = tr
+	}
+	replay = withRunID(replay, sessionID, f.lastRunLocked())
+	if f.cancelDelay > 0 {
+		// Crush ends the cancelled run a little after it answers.
+		events := f.events
+		time.AfterFunc(f.cancelDelay, func() {
+			for _, data := range replay {
+				events <- data
+			}
+		})
+		return nil
+	}
+	for _, data := range replay {
 		f.events <- data
 	}
 	return nil
@@ -421,6 +449,14 @@ func (f *fakeCrush) Grant(_ context.Context, p jsontext.Value, a crush.Action) (
 	defer f.mu.Unlock()
 	f.grants = append(f.grants, grant{p, a})
 	return f.grantErr == nil && !f.grantLost, f.grantErr
+}
+
+// SessionBusy reports Crush's is_busy for a session: what busy says, else idle.
+func (f *fakeCrush) SessionBusy(_ context.Context, id string) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.busyReads = append(f.busyReads, id)
+	return f.busy[id], nil
 }
 
 // Session returns a stored session, with the parent recorded in parents for a
@@ -614,6 +650,9 @@ func serveIn(t *testing.T, base context.Context, open bridge.Opener, ed *editor,
 	toAgentR, toAgentW := io.Pipe()
 	toEditorR, toEditorW := io.Pipe()
 
+	// Held prompts answer after a short quiet period, so that tests that
+	// replay whole turns run quickly; a test of the hold's timing sets its own.
+	opts = append([]bridge.Option{bridge.WithHoldQuiet(testHoldQuiet)}, opts...)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)

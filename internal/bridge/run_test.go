@@ -85,8 +85,12 @@ func userTextOf(t *testing.T, tr trace, sessionID string) string {
 }
 
 // A prompt sent while a subagent's report turn runs is queued behind that
-// turn. The report turn's finish must not end it: it ends on its own run's
-// run_complete, after its own reply, and its text is not echoed back.
+// turn. Under the hold (ADR 15) the first prompt is still held then, for the
+// subagent it dispatched: the second prompt answers it at once with its stop
+// reason so far, not cancelled, although the ACP SDK cancels the older
+// prompt's context (08 Q11). The report turn's finish must not end the second
+// prompt: it ends on its own run's run_complete, after its own reply, and its
+// text is not echoed back (#119).
 func TestPromptDuringAReportTurnEndsAfterItsOwnReply(t *testing.T) {
 	for _, name := range []string{
 		"collide-report-turn-runid.sse", // a one-step report turn: Crush queues the prompt behind it
@@ -99,18 +103,21 @@ func TestPromptDuringAReportTurnEndsAfterItsOwnReply(t *testing.T) {
 			conn := connect(t, backend, ed)
 			sid := start(t, conn)
 
-			resp := prompt(t, conn, sid, c.first)
-			require.Equal(t, acp.StopReasonEndTurn, resp.StopReason)
-			require.Equal(t, "dispatched", agentText(ed))
-
+			first := promptAsync(t, conn, sid, c.first)
+			require.Eventually(t, func() bool { return agentText(ed) == "dispatched" }, 2*time.Second, 10*time.Millisecond)
 			for _, data := range c.between {
 				backend.events <- data
 			}
+			assert.Never(t, func() bool { return len(first) > 0 }, 100*time.Millisecond, 10*time.Millisecond,
+				"the first prompt is held for its subagent")
 			backend.mu.Lock()
 			backend.script = c.during
 			backend.mu.Unlock()
-			resp = prompt(t, conn, sid, c.second)
+			resp := prompt(t, conn, sid, c.second)
 
+			r := awaitPrompt(t, first)
+			require.NoError(t, r.err)
+			assert.Equal(t, acp.StopReasonEndTurn, r.resp.StopReason, "handed off, not cancelled")
 			assert.Equal(t, acp.StopReasonEndTurn, resp.StopReason)
 			assert.True(t, strings.HasSuffix(agentText(ed), "BANANA"),
 				"the prompt returns after its own reply, not at the report turn's finish: %q", agentText(ed))

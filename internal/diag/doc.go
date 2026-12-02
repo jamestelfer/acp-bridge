@@ -141,6 +141,17 @@
 // model and stop_reason. A prompt's also carries run_id, the run ID the bridge
 // sent with the prompt, which Crush echoes on the run's run_complete event.
 //
+// A prompt is held after its own run ends until the subagent work it started
+// has finished (ADR 15), so its acp.in span covers the subagents' runs, their
+// reports and the root turns those reports start; their events are recorded on
+// it. A held prompt ends with one of these records on its span: "held prompt
+// settled" (held_children; rest_checks_busy, how many times Crush's
+// GET …/agent/sessions/{id} still reported a held session busy), "held prompt
+// handed off to a new prompt", "held prompt reached its limit" (WARN; limit,
+// waiting_on). "cancelling held subagent" (child_session_id) records each
+// subagent session/cancel stops. busy_session_id names a held session Crush
+// reported busy or whose state could not be read.
+//
 // A crush.turn starts at the first event that shows another client's turn under
 // way, with session_id, and ends at the turn's finish, when a prompt starts, or
 // when the stream ends. A prompt's acp.in span links to the event stream when it
