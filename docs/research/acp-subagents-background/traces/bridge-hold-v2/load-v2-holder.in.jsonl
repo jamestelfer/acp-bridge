@@ -1,0 +1,5 @@
+{"t": 1796194412.6028872, "msg": {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": 1, "clientCapabilities": {}}}}
+{"t": 1796194412.6096275, "msg": {"jsonrpc": "2.0", "id": 2, "method": "session/new", "params": {"cwd": "/tmp/crushtrace/s113-load-v2", "mcpServers": []}}}
+{"t": 1796194412.6168432, "msg": {"jsonrpc": "2.0", "id": 3, "method": "session/prompt", "params": {"sessionId": "949865b9-0861-4237-8dfe-fbe089625080", "prompt": [{"type": "text", "text": "Use the agent_dispatch tool to start one subagent with access write whose task is: run the shell command 'sleep 20' with the bash tool, then create the file notes.txt containing the single word hi. Do not wait for it: end your turn immediately after dispatching, saying only 'dispatched'."}]}}}
+{"t": 1796194423.95225, "msg": {"jsonrpc": "2.0", "id": 1, "result": {"outcome": {"outcome": "selected", "optionId": "allow_once"}}}}
+{"t": 1796194448.9766836, "msg": {"jsonrpc": "2.0", "id": 2, "result": {"outcome": {"outcome": "selected", "optionId": "allow_once"}}}}

@@ -1,0 +1,17 @@
+Qwen Code 0.29.2 (npm @qwen-code/qwen-code@0.29.2, `qwen --acp`), driven by ../prior_art_client.py, 2026-12-02.
+Vertex AI, native (AuthType.USE_VERTEX_AI with ADC): GOOGLE_GENAI_USE_VERTEXAI=true, GOOGLE_CLOUD_PROJECT=<project>,
+GOOGLE_CLOUD_LOCATION=global, GOOGLE_APPLICATION_CREDENTIALS=<gcloud application-default credentials>, HOME=<scratch dir>.
+<HOME>/.qwen/settings.json:
+  {"security":{"auth":{"selectedType":"vertex-ai"}},"model":{"name":"gemini-3.1-pro-preview"},
+   "privacy":{"usageStatisticsEnabled":false},"general":{"disableAutoUpdate":true}}
+Default approval mode. clientCapabilities: {"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false};
+no `subagents` run, since packages/cli/src/acp-integration never reads it. The client answers every
+session/request_permission allow_once and every other agent request (craft/drainMidTurnQueue, _qwencode/start_turn)
+with -32601.
+Runs (TIME_FROM_ANSWER: delays count from the first prompt's answer):
+  bg-agent             agent tool, run_in_background: subagent runs `sleep 20`, then creates bg.txt; linger 90 s
+  bg-approval          same, but the subagent's second step is the shell command `echo done > shell.txt`; linger 90 s
+  cancel-after-answer  subagent `sleep 30` then write_file bg.txt; session/cancel 3 s after the answer
+  second-after-answer  same task; second prompt 3 s after the answer
+qwen-internal.txt: the background subagents' own tool calls and denials, from Qwen's subagent transcripts.
+Trace note: the agent's available_commands_update _meta.availableSkillDetails (650 KB of bundled skill text) is replaced by a count.

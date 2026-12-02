@@ -1,6 +1,6 @@
 # Research: subagents and background work over ACP
 
-Status: research notes for a decision; nothing here is decided. Accessed 2026-11-28. Bridge state: acp-go-sdk v0.20.0 (schema 1.32.0), Crush v0.103.0.
+Status: research notes for a decision; nothing here is decided. Accessed 2026-11-28; 08 and the corrections it makes here and in 03 added 2026-12-02. Bridge state: acp-go-sdk v0.20.0 (schema 1.32.0), Crush v0.103.0.
 
 ## Documents
 
@@ -8,11 +8,12 @@ Status: research notes for a decision; nothing here is decided. Accessed 2026-11
 |---|---|
 | [01-acp-spec-movement.md](01-acp-spec-movement.md) | RFDs, PRs, issues; schema timeline across 27 v1 tags; stability and versioning policy; v2 |
 | [02-acp-sdk-movement.md](02-acp-sdk-movement.md) | acp-go-sdk, TypeScript and Rust SDK release history; unstable-API exposure; decoding of unknown variants |
-| [03-background-shells-and-subagents-mapping.md](03-background-shells-and-subagents-mapping.md) | Crush's background shells and subagents in source; how claude-agent-acp, codex-acp, Gemini CLI, opencode and goose map theirs |
+| [03-background-shells-and-subagents-mapping.md](03-background-shells-and-subagents-mapping.md) | Crush's background shells and subagents in source; how claude-agent-acp, codex-acp, Gemini CLI, opencode and goose map theirs (corrected by 08 where marked) |
 | [04-client-support.md](04-client-support.md) | Support matrix for Paseo, acpx, Zed, CodeCompanion, agent-shell and six others |
 | [05-verification-log.md](05-verification-log.md) | Independent re-checks (V1–V15) of the claims below |
 | [06-v2-go-sdks-and-clients.md](06-v2-go-sdks-and-clients.md) | Which Go SDKs implement ACP v2; which clients speak v2 |
 | [07-recorded-traces.md](07-recorded-traces.md) | Recorded Crush traces and a bridge run that confirm the dropped child permission, report-driven turns, and the background-shell shape |
+| [08-turn-policy-spike.md](08-turn-policy-spike.md) | Spike #113 (2026-12-02): Crush traces; Paseo, acpx, claude-agent-acp, opencode and bridge wire logs; two hold prototypes, the second built on ADR 15's rules and run live; how claude-agent-acp v0.114.0, codex-acp v2.12.1, opencode v2.4.3 and nine other ACP agents handle work that outlives a turn; recommendation and the Proposed [ADR 15](../../adr/0015-hold-prompt-until-dispatched-subagents-report.md) |
 
 Each document marks claims **Confirmed** / **Inferred** / **Unverified** and ends with its own contradictions and references. A claim below cites the document and, where re-checked, the verification row.
 
@@ -26,6 +27,7 @@ The first answer said subagent support is "only in the unstable part of the spec
 
 - **Subagents: stable in v1 since schema 1.34.0.** RFD `docs/rfds/subagents.mdx` is Completed (01 §2.1). The stable v1 wire shapes are identical to the 1.32.0 unstable shapes the bridge already compiles against, except `IdleStateUpdate.usage`, which remains unstable (V2).
 - **Churn before stabilising was low once released.** One breaking reshape (`SessionMessageChunk` participant fields, 1.27.0) and one patch-rule change over 51 days (1.24.0 → 1.34.0). The larger reshapes happened only on the unreleased PR branch (01 §3.1).
+- **Session updates outside a prompt turn are allowed in v1 for every client; requests are not.** `docs/protocol/v1/prompt-turn.mdx` L38 at `schema-v1.35.0`: "Session updates are not limited to active prompt turns" (added by PR #2214, 2026-09-23). Sending the parent's requests, such as `session/request_permission`, after the prompt response is sanctioned only for a client that advertises `subagents` (`subagents.mdx` L404–411). The spec is silent on holding a prompt for background work. This corrects 03, which said the base text "has no general rule either way" (08 "The ACP spec").
 - **Background work has no v1 standard.** The only proposal is `docs/rfds/v2/background-work.mdx`, in Preview and v2-only (V4). Issue #1847, "Tool calls that outlive their turn have no protocol expression", closed 2026-10-16 in favour of v2 (V4). The RFD says v1 clients "rely on adapter-specific extensions" (01 §2.2).
 - **`session/status` is a Draft RFD** and reports only whether a session is in memory (`open`/`saved`), not work state (01 §2.3, 02). No surveyed client calls it (04).
 - **v2 is in Preview:** latest `schema-v2.0.0-beta.4` (2026-11-23) alongside v1 `schema-v1.35.0` (V5). The announcement says it "is not frozen" and that "v1-only Agents and Clients will be common for some time" (01 §4).
@@ -71,20 +73,23 @@ Spec v1 (V6, V10):
 
 - With `clientCapabilities.subagents: {}`, the agent announces a child with `subagent_update`, reports its `state` (`running` / `requires_action` / `idle` / `unknown`), and may send parent updates and requests after `session/prompt` returns.
 - Advertising the capability brings in session-directed messages and the "restricted methods" allowlist: a client cannot prompt or change a child unless the child's `capabilities` allow it.
-- Without the capability, the agent must not send these.
+- Without the capability, the agent **MUST NOT** send `subagent_update`, `session_message` or `session_message_chunk` (`subagents.mdx` L59), and the parent's requests after the prompt response are not sanctioned; plain session updates outside a turn are allowed (finding 1).
 
 Prior art (03):
 
 - claude-agent-acp and codex-acp emit `subagent_update` only to clients that advertise the capability, and send plain tool calls otherwise (V9).
-- claude-agent-acp holds `session/prompt` open until background subagents settle, for clients that stop listening at the response.
-- opencode answers the prompt first and keeps streaming afterwards.
+- claude-agent-acp (v0.114.0) holds `session/prompt` for clients without `subagents`, but only for subagents that turn spawned or resumed, never for background shells, and ends the hold early on `session/cancel` or the next prompt (08 "Prior art").
+- opencode answers the prompt first and keeps streaming afterwards; children outlive a cancel (08 "Prior art").
+- codex-acp holds only for a vendor's legacy contract (10-minute bound); with Codex's defaults a finished child starts no parent turn (08 "Prior art").
+- Kimi CLI and Augment's auggie answer at the end of the active run and do not forward later work; a Kimi background agent's approval waits unseen until a later prompt rejects it, and auggie denies it (08 "Other ACP agents": Kimi recorded, auggie from source).
+- Qwen Code forwards a background agent's completion as an out-of-turn turn but denies its permission requests without asking the client; Gemini CLI's background shells finish unreported (08 "Other ACP agents", recorded on Vertex AI).
 
 ### 5. Client support (04; V11–V14)
 
 | Client | `subagents` | SessionReference content | Unknown variant | Updates outside a turn | SDK |
 |---|---|---|---|---|---|
-| Paseo 0.17.5 (0.18.1 latest) | No | **Drops the whole tool call** (V13) | Logged, dropped | Yes (Inferred) | TS 0.17.1 at 0.17.5, 0.18.1 and `main` (V12) |
-| acpx 0.22.0 (0.23.0 latest) | No | Item skipped | Logged, dropped | **No**: handlers cleared after each prompt | TS `^1.9.0` (V11) |
+| Paseo 0.17.5 (0.18.1 latest) | No | **Drops the whole tool call** (V13) | Logged, dropped | Yes (Inferred; observed on 0.18.2 in 08 Q8) | TS 0.17.1 at 0.17.5, 0.18.1 and `main` (V12) |
+| acpx 0.22.0 (0.23.0 latest) | No | Item skipped | Logged, dropped | **No**: handlers cleared after each prompt; it exits at the response (08 Q10) | TS `^1.9.0` (V11) |
 | Zed 1.30.2 | Only behind `acp-beta`, staff by default (V14) | Yes | Logged, dropped | Yes (Inferred) | Rust =5.3.0 |
 | CodeCompanion v20.3.0 | Yes | Yes | Ignored | Partial | Hand-written |
 
@@ -118,9 +123,9 @@ Separate the wire from the Go API:
 
 Each is carried from the source documents; the references are there.
 
-- Turn collision: what the bridge should do when a report-driven Crush run overlaps a user's ACP prompt on one parent session. Needs a recorded trace (03).
+- Turn collision: what the bridge should do when a report-driven Crush run overlaps a user's ACP prompt on one parent session. Recorded in 08 (Q6): Crush queues or folds the prompt, and `run_id` separates the turns.
 - Whether Crush offers any HTTP endpoint for background-shell state (03, Unverified).
 - Whether background-shell lookups filter by `owner` across sessions in a shared server (V8, partly confirmed).
-- Paseo out-of-turn rendering and Zed unknown-variant handling are inferred from code, not observed (04).
+- Zed unknown-variant handling is inferred from code, not observed (04). Paseo's out-of-turn rendering was observed in 08 (Q8).
 - Zulip and GitHub Discussions were not searched for objections (01).
-- `docs/paseo.md` records Paseo 0.17.3; 0.17.5 is installed and 0.18.1 released (04).
+- `docs/paseo.md` now records Paseo 0.18.2, used in 08.

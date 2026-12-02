@@ -1,0 +1,7 @@
+Claude on Vertex AI, rechecked 2026-12-02 with the gcloud ADC token:
+POST https://aiplatform.googleapis.com/v1/projects/<project>/locations/global/publishers/anthropic/models/claude-haiku-4-5:rawPredict
+body {"anthropic_version":"vertex-2023-10-16","max_tokens":16,"messages":[{"role":"user","content":"say hi"}]}
+-> HTTP 404, body in vertex-anthropic-404.json (NOT_FOUND: "Publisher model ... was not found or your project does not have access to it").
+Same 404 for claude-sonnet-4-5, and at locations/us-east5. The same token got HTTP 200 from
+.../locations/global/endpoints/openapi/chat/completions with google/gemini-3.1-pro-preview, so the token and project work.
+claude-agent-acp's runs in this directory (hold*, subagents-cap) therefore used the host's Claude Code login, model claude-haiku-4-5.

@@ -1,0 +1,17 @@
+[session/create] sessionId=0e28ae4e-70dd-40b2-b0bc-3c61055aae3f phase=validate-cwd durationMs=1 totalMs=1
+[session/create] sessionId=0e28ae4e-70dd-40b2-b0bc-3c61055aae3f phase=settings durationMs=54 totalMs=55
+[session/query] sessionId=0e28ae4e-70dd-40b2-b0bc-3c61055aae3f resume=none apiType=native baseUrl=native
+[session/create] sessionId=0e28ae4e-70dd-40b2-b0bc-3c61055aae3f phase=prepare-query durationMs=25 totalMs=80
+[session/create] sessionId=0e28ae4e-70dd-40b2-b0bc-3c61055aae3f phase=sdk-initialize durationMs=781 totalMs=861
+[session/create] sessionId=0e28ae4e-70dd-40b2-b0bc-3c61055aae3f phase=cli-settings durationMs=11 totalMs=872
+[session/create] sessionId=0e28ae4e-70dd-40b2-b0bc-3c61055aae3f phase=models durationMs=3 totalMs=875
+[session/create] sessionId=0e28ae4e-70dd-40b2-b0bc-3c61055aae3f phase=modes durationMs=5 totalMs=880
+[session/create] sessionId=0e28ae4e-70dd-40b2-b0bc-3c61055aae3f phase=agents durationMs=0 totalMs=880
+[session/create] sessionId=0e28ae4e-70dd-40b2-b0bc-3c61055aae3f phase=ultracode durationMs=12 totalMs=892
+[session/create] sessionId=0e28ae4e-70dd-40b2-b0bc-3c61055aae3f phase=register durationMs=2 totalMs=895
+Unexpected case: {"type":"system","subtype":"bridge_state","state":"ready","uuid":"00b964bc-e10f-4904-8ef5-ee3338a41f5d","session_id":"0e28ae4e-70dd-40b2-b0bc-3c61055aae3f","written_at":"2026-12-02T02:50:03.007Z"}
+Unexpected case: {"type":"system","subtype":"bridge_state","state":"connected","bridge_epoch":1,"uuid":"06308e15-2567-4302-940f-c605d4a074ab","session_id":"0e28ae4e-70dd-40b2-b0bc-3c61055aae3f","written_at":"2026-12-02T02:50:03.596Z"}
+Unexpected case: {"type":"system","subtype":"task_summary","detail":"Sleeping then creating notes.txt","uuid":"1fa38d5f-2d29-4ba4-8aa5-696d6d594464","session_id":"0e28ae4e-70dd-40b2-b0bc-3c61055aae3f","written_at":"2026-12-02T02:50:07.358Z"}
+Unexpected case: {"type":"system","subtype":"post_turn_summary","summarizes_uuid":"4e5de9ad-9825-4f56-944b-1ef1ed0c37b8","status_category":"review_ready","status_detail":"agent launched; work in progress, no result yet","needs_action":"","uuid":"d15cae6c-50f1-4fbb-b245-d311657ac0f5","session_id":"0e28ae4e-70dd-40b2-b0bc-3c61055aae3f","written_at":"2026-12-02T02:50:10.442Z"}
+Unexpected case: {"type":"system","subtype":"task_summary","detail":null,"uuid":"7382756d-dc45-4cfd-b144-63977977325e","session_id":"0e28ae4e-70dd-40b2-b0bc-3c61055aae3f","written_at":"2026-12-02T02:50:16.027Z"}
+[idle-compaction] skip: context 30983 tokens is below the 200000 minimum

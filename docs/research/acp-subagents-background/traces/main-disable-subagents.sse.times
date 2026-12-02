@@ -1,0 +1,23 @@
+    0.146	1	mcp_event	updated		
+    1.022	-	root		9cc6bdcb-0aa2-4608-8e85-f6a4821ad5ef	
+    1.022	2	session	created	9cc6bdcb-0aa2-4608-8e85-f6a4821ad5ef	parent=- busy=False title='trace'
+    1.023	3	client_session	updated	9cc6bdcb-0aa2-4608-8e85-f6a4821ad5ef	
+    1.023	-	prompt		9cc6bdcb-0aa2-4608-8e85-f6a4821ad5ef	run_id=- Reply with exactly the comma-separated list of the
+    1.030	4	message	created	9cc6bdcb-0aa2-4608-8e85-f6a4821ad5ef	user text finish:stop
+    1.032	5	message	created	9cc6bdcb-0aa2-4608-8e85-f6a4821ad5ef	assistant 
+    1.081	6	mcp_event	updated		
+    4.129	7	session	updated	9cc6bdcb-0aa2-4608-8e85-f6a4821ad5ef	parent=- busy=False title='Request for available tools'
+    5.450	8	message	updated	9cc6bdcb-0aa2-4608-8e85-f6a4821ad5ef	assistant reasoning
+    8.636	9	message	updated	9cc6bdcb-0aa2-4608-8e85-f6a4821ad5ef	assistant reasoning
+   11.503	10	message	updated	9cc6bdcb-0aa2-4608-8e85-f6a4821ad5ef	assistant reasoning
+   12.701	11	message	updated	9cc6bdcb-0aa2-4608-8e85-f6a4821ad5ef	assistant reasoning
+   12.735	12	message	updated	9cc6bdcb-0aa2-4608-8e85-f6a4821ad5ef	assistant reasoning text
+   12.927	13	message	updated	9cc6bdcb-0aa2-4608-8e85-f6a4821ad5ef	assistant reasoning text
+   13.104	14	message	updated	9cc6bdcb-0aa2-4608-8e85-f6a4821ad5ef	assistant reasoning text
+   13.298	15	message	updated	9cc6bdcb-0aa2-4608-8e85-f6a4821ad5ef	assistant reasoning text
+   13.481	16	message	updated	9cc6bdcb-0aa2-4608-8e85-f6a4821ad5ef	assistant reasoning text
+   13.671	17	message	updated	9cc6bdcb-0aa2-4608-8e85-f6a4821ad5ef	assistant reasoning text
+   13.754	18	session	updated	9cc6bdcb-0aa2-4608-8e85-f6a4821ad5ef	parent=- busy=False title='Request for available tools'
+   13.754	19	message	updated	9cc6bdcb-0aa2-4608-8e85-f6a4821ad5ef	assistant reasoning text finish:end_turn
+   13.754	20	run_complete	updated	9cc6bdcb-0aa2-4608-8e85-f6a4821ad5ef	run_id=- cancelled=False error=- 'bash, crush_info, crush_logs, download, edit, fetc'
+   13.754	21	agent_event	created	9cc6bdcb-0aa2-4608-8e85-f6a4821ad5ef	agent_finished

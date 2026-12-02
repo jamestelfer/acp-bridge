@@ -1,0 +1,7 @@
+{"t": 1796201926.731683, "msg": {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": 1, "clientCapabilities": {"fs": {"readTextFile": false, "writeTextFile": false}, "terminal": false}}}}
+{"t": 1796201928.2702699, "msg": {"jsonrpc": "2.0", "id": 2, "method": "session/new", "params": {"cwd": "/tmp/spk/vx/work/qwen-second-after-answer", "mcpServers": []}}}
+{"t": 1796201928.3657384, "msg": {"jsonrpc": "2.0", "id": 3, "method": "session/prompt", "params": {"sessionId": "562f2886-8636-4046-b88e-c4c00b68259d", "prompt": [{"type": "text", "text": "Use the agent tool exactly once, with run_in_background set to true, to start a subagent with this task: \"Run the shell command: sleep 30 . Then use the write_file tool to create the file bg.txt containing the word done. Then reply done.\" Do not wait for the subagent and do not check on it. Then reply with the single word: started"}]}}}
+{"t": 1796201935.0238001, "msg": {"jsonrpc": "2.0", "id": 0, "error": {"code": -32601, "message": "not supported"}}}
+{"t": 1796201945.9434733, "msg": {"jsonrpc": "2.0", "id": 1, "result": {"outcome": {"outcome": "selected", "optionId": "proceed_once"}}}}
+{"t": 1796201951.733349, "msg": {"jsonrpc": "2.0", "id": 4, "method": "session/prompt", "params": {"sessionId": "562f2886-8636-4046-b88e-c4c00b68259d", "prompt": [{"type": "text", "text": "Without running any command or tool, reply with the single word: second"}]}}}
+{"t": 1796201969.2293634, "msg": {"jsonrpc": "2.0", "id": 2, "error": {"code": -32601, "message": "not supported"}}}

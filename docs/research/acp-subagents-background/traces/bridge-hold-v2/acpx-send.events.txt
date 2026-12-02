@@ -1,0 +1,47 @@
+   1 06:59:18.343 session                4-dcad34651e20 parent=- created
+   3 06:59:18.421 message                4-dcad34651e20 created user text finish:stop
+   4 06:59:18.422 message                4-dcad34651e20 created assistant 
+   8 06:59:23.134 session                4-dcad34651e20 parent=- updated
+  10 06:59:23.243 message                4-dcad34651e20 updated assistant reasoning tool_call:agent_dispatch
+  11 06:59:23.436 message                4-dcad34651e20 updated assistant reasoning tool_call:agent_dispatch
+  12 06:59:23.440 message                4-dcad34651e20 created tool tool_result:agent_dispatch finish:stop
+  13 06:59:23.441 session                70582504344863 parent=651e20 created
+  14 06:59:23.441 session                4-dcad34651e20 parent=- updated
+  15 06:59:23.441 message                4-dcad34651e20 updated assistant reasoning tool_call:agent_dispatch finish:tool_use
+  16 06:59:23.441 message                70582504344863 created user text finish:stop
+  17 06:59:23.442 message                4-dcad34651e20 created assistant 
+  18 06:59:23.442 message                70582504344863 created assistant 
+  20 06:59:25.455 session                4-dcad34651e20 parent=- updated
+  21 06:59:25.455 message                4-dcad34651e20 updated assistant text finish:end_turn
+  22 06:59:25.456 run_complete           4-dcad34651e20 run_id=43a1452b 'dispatched'
+  23 06:59:25.456 agent_event            4-dcad34651e20 agent_finished
+  24 06:59:25.787 session                70582504344863 parent=651e20 updated
+  26 06:59:26.229 session                70582504344863 parent=651e20 updated
+  27 06:59:26.230 message                70582504344863 updated assistant text finish:end_turn
+  28 06:59:26.230 run_complete           70582504344863 run_id= 'FIRST'
+  29 06:59:26.230 session                4-dcad34651e20 parent=- updated
+  30 06:59:26.247 message                4-dcad34651e20 created user sub_agent_report:xochitl-echoer finish:stop
+  31 06:59:26.248 message                4-dcad34651e20 created assistant 
+  34 06:59:30.890 message                4-dcad34651e20 updated assistant reasoning tool_call:agent_send
+  35 06:59:30.950 message                4-dcad34651e20 updated assistant reasoning tool_call:agent_send
+  36 06:59:30.951 message                4-dcad34651e20 created tool tool_result:agent_send finish:stop
+  37 06:59:30.952 session                4-dcad34651e20 parent=- updated
+  38 06:59:30.953 message                70582504344863 created user text finish:stop
+  39 06:59:30.954 message                4-dcad34651e20 updated assistant reasoning tool_call:agent_send finish:tool_use
+  40 06:59:30.956 message                70582504344863 created assistant 
+  41 06:59:30.956 message                4-dcad34651e20 created assistant 
+  43 06:59:33.242 session                4-dcad34651e20 parent=- updated
+  44 06:59:33.242 message                4-dcad34651e20 updated assistant text finish:end_turn
+  45 06:59:33.242 run_complete           4-dcad34651e20 run_id= 'sent'
+  46 06:59:33.242 agent_event            4-dcad34651e20 agent_finished
+  48 06:59:33.579 session                70582504344863 parent=651e20 updated
+  49 06:59:33.580 message                70582504344863 updated assistant text finish:end_turn
+  50 06:59:33.580 run_complete           70582504344863 run_id= 'SECOND'
+  51 06:59:33.580 session                4-dcad34651e20 parent=- updated
+  52 06:59:33.592 message                4-dcad34651e20 created user sub_agent_report:xochitl-echoer finish:stop
+  53 06:59:33.592 message                4-dcad34651e20 created assistant 
+  57 06:59:37.400 session                4-dcad34651e20 parent=- updated
+  58 06:59:37.401 message                4-dcad34651e20 updated assistant reasoning text finish:end_turn
+  59 06:59:37.401 agent_event            4-dcad34651e20 agent_finished
+  60 06:59:37.401 run_complete           4-dcad34651e20 run_id= 'done'
+    06:59:37.803 LOG spike: held turn settled {'session_id': '8f856a8b-3e4a-4993-bbb4-dcad34651e20', 'how': 'idle', 'stop_reason': 'end_turn', 'after': 'event 60: root run_complete'}

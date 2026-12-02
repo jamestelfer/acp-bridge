@@ -1,0 +1,23 @@
+prompt 3 sent 1.76 answered (20.193052530288696, 'end_turn')
+cancel sent 23.19
+agent->client after last answer: 22 {'session/update:agent_message_chunk': 17, '_qwencode/start_turn': 1, 'session/update:agent_thought_chunk': 2, 'session/update:usage_update': 1, '_qwencode/end_turn': 1}
+   23.49 msg ""
+   23.51 msg ""
+   26.99 msg ""
+   27.34 msg ""
+   32.06 msg ""
+   37.32 msg ""
+   41.75 msg ""
+   46.30 msg ""
+   46.41 msg ""
+   49.43 msg ""
+   49.44 msg "Background agent \"general-purpose: Sleep and write done\" completed."
+   49.44 {"jsonrpc": "2.0", "id": 2, "method": "_qwencode/start_turn", "params": {"sessionId": "2e25f3eb-2b59-41b2-a7d3-9b18376d5788", "source": "background_notification", "turnId": "2e25f3eb-2b59-41b2-a7d3-9b18376d5788########notification
+   49.44 msg "Background agent \"general-purpose: Sleep and write done\" completed."
+   49.45 msg ""
+   57.85 msg ""
+   57.85 msg "The background task has completed successfully, and the file `bg.txt` has been created with the requested content."
+   57.85 msg ""
+   57.85 msg ""
+   57.85 {"jsonrpc": "2.0", "method": "_qwencode/end_turn", "params": {"sessionId": "2e25f3eb-2b59-41b2-a7d3-9b18376d5788", "reason": "end_turn", "turnId": "2e25f3eb-2b59-41b2-a7d3-9b18376d5788########notification79497dd5-d6c8-4de3-b52f-5d
+file bg.txt mtime 46.32

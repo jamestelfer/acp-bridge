@@ -1,0 +1,22 @@
+    0.481	1	update_available	updated		
+    1.062	2	mcp_event	updated		
+    1.075	3	session	created	af872fa4-19d8-419a-82fc-2661d4749686	parent=- busy=False title='trace'
+    1.076	-	root		af872fa4-19d8-419a-82fc-2661d4749686	
+    1.077	-	prompt		af872fa4-19d8-419a-82fc-2661d4749686	run_id=- Reply with exactly the comma-separated list of the
+    1.077	4	client_session	updated	af872fa4-19d8-419a-82fc-2661d4749686	
+    1.080	5	message	created	af872fa4-19d8-419a-82fc-2661d4749686	user text finish:stop
+    1.081	6	message	created	af872fa4-19d8-419a-82fc-2661d4749686	assistant 
+    3.047	7	session	updated	af872fa4-19d8-419a-82fc-2661d4749686	parent=- busy=False title='Tool list request'
+    4.754	8	message	updated	af872fa4-19d8-419a-82fc-2661d4749686	assistant reasoning
+    7.616	9	message	updated	af872fa4-19d8-419a-82fc-2661d4749686	assistant reasoning
+    9.095	10	message	updated	af872fa4-19d8-419a-82fc-2661d4749686	assistant reasoning
+    9.128	11	message	updated	af872fa4-19d8-419a-82fc-2661d4749686	assistant reasoning text
+    9.343	12	message	updated	af872fa4-19d8-419a-82fc-2661d4749686	assistant reasoning text
+    9.498	13	message	updated	af872fa4-19d8-419a-82fc-2661d4749686	assistant reasoning text
+    9.652	14	message	updated	af872fa4-19d8-419a-82fc-2661d4749686	assistant reasoning text
+    9.802	15	message	updated	af872fa4-19d8-419a-82fc-2661d4749686	assistant reasoning text
+    9.855	16	message	updated	af872fa4-19d8-419a-82fc-2661d4749686	assistant reasoning text
+   10.126	17	session	updated	af872fa4-19d8-419a-82fc-2661d4749686	parent=- busy=False title='Tool list request'
+   10.126	18	message	updated	af872fa4-19d8-419a-82fc-2661d4749686	assistant reasoning text finish:end_turn
+   10.126	19	run_complete	updated	af872fa4-19d8-419a-82fc-2661d4749686	run_id=- cancelled=False error=- 'agentic_fetch,bash,crush_info,crush_logs,download,'
+   10.126	20	agent_event	created	af872fa4-19d8-419a-82fc-2661d4749686	agent_finished

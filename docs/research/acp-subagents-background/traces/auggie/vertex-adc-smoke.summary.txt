@@ -1,0 +1,2 @@
+prompt 3 sent 3.61 answered (8.626871585845947, 'error:{"code": -32603, "message": "Internal error", "data": {"details": "No API key found for unknown.\\n\\n')
+agent->client after last answer: 0 {}

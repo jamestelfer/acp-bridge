@@ -1,0 +1,8 @@
+[User] Use the agent_dispatch tool to start exactly one subagent with label echoer and access read. Its task: reply with exactly the word FIRST and nothing else. After dispatching, end your turn by replying only: dispatched. When its report arrives, call the agent_send tool once to send that same subagent (use the label agent_dispatch returned) the message: reply with exactly the word SECOND and nothing else. Then end your turn by replying only: sent. When the second report arrives, reply only: done
+[Thought] **Dispatching Echoer Agent**
+
+I've initiated the `echoer` agent with strict instructions to respond solely with "FIRST". This action is now complete.
+[Other] Agent_dispatch
+dispatched
+[Other] Agent_send
+sentdone

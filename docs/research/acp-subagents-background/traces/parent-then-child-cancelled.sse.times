@@ -1,0 +1,64 @@
+    0.254	1	mcp_event	updated		
+    0.296	2	mcp_event	updated		
+    0.341	3	mcp_event	updated		
+    0.560	4	update_available	updated		
+    1.132	5	mcp_event	updated		
+    1.138	6	mcp_event	updated		
+    1.194	7	mcp_event	updated		
+    1.205	-	root		a70d74d5-8fd7-4dc3-8867-6a0beece23db	
+    1.205	8	session	created	a70d74d5-8fd7-4dc3-8867-6a0beece23db	parent=- busy=False title='trace'
+    1.206	-	prompt		a70d74d5-8fd7-4dc3-8867-6a0beece23db	Use the agent_dispatch tool with access write to start one s
+    1.207	9	client_session	updated	a70d74d5-8fd7-4dc3-8867-6a0beece23db	
+    1.212	-	poll	busy	a70d74d5-8fd7-4dc3-8867-6a0beece23db	False
+    1.212	-	poll	queued	a70d74d5-8fd7-4dc3-8867-6a0beece23db	0
+    1.212	-	poll	ws_busy		True
+    1.218	10	message	created	a70d74d5-8fd7-4dc3-8867-6a0beece23db	user text finish:stop
+    1.218	11	message	created	a70d74d5-8fd7-4dc3-8867-6a0beece23db	assistant 
+    1.224	12	mcp_event	updated		
+    1.281	13	mcp_event	updated		
+    1.714	-	poll	busy	a70d74d5-8fd7-4dc3-8867-6a0beece23db	True
+    2.676	14	session	updated	a70d74d5-8fd7-4dc3-8867-6a0beece23db	parent=- busy=False title='Dispatch subagent for bash tasks and reply done'
+    4.785	15	message	updated	a70d74d5-8fd7-4dc3-8867-6a0beece23db	assistant reasoning
+    7.778	16	message	updated	a70d74d5-8fd7-4dc3-8867-6a0beece23db	assistant reasoning
+   11.543	17	message	updated	a70d74d5-8fd7-4dc3-8867-6a0beece23db	assistant reasoning
+   13.488	18	message	updated	a70d74d5-8fd7-4dc3-8867-6a0beece23db	assistant reasoning
+   13.488	19	message	updated	a70d74d5-8fd7-4dc3-8867-6a0beece23db	assistant reasoning tool_call:agent_dispatch
+   13.689	20	message	updated	a70d74d5-8fd7-4dc3-8867-6a0beece23db	assistant reasoning tool_call:agent_dispatch
+   13.690	21	message	created	a70d74d5-8fd7-4dc3-8867-6a0beece23db	tool tool_result:agent_dispatch finish:stop
+   13.690	22	session	created	b5a74e96-f7a2-4515-ad50-6bd3fe3655ed$$call_520104018409571501	parent=a70d74d5-8fd7-4dc3-8867-6a0beece23db busy=False title='Subagent: benedict-sleeper'
+   13.691	23	session	updated	a70d74d5-8fd7-4dc3-8867-6a0beece23db	parent=- busy=False title='Dispatch subagent for bash tasks and reply done'
+   13.691	24	message	updated	a70d74d5-8fd7-4dc3-8867-6a0beece23db	assistant reasoning tool_call:agent_dispatch finish:tool_use
+   13.692	25	message	created	b5a74e96-f7a2-4515-ad50-6bd3fe3655ed$$call_520104018409571501	user text finish:stop
+   13.693	26	message	created	a70d74d5-8fd7-4dc3-8867-6a0beece23db	assistant 
+   13.702	27	message	created	b5a74e96-f7a2-4515-ad50-6bd3fe3655ed$$call_520104018409571501	assistant 
+   13.773	-	poll	busy	b5a74e96-f7a2-4515-ad50-6bd3fe3655ed$$call_520104018409571501	True
+   13.773	-	poll	queued	b5a74e96-f7a2-4515-ad50-6bd3fe3655ed$$call_520104018409571501	0
+   15.847	28	session	updated	b5a74e96-f7a2-4515-ad50-6bd3fe3655ed$$call_520104018409571501	parent=a70d74d5-8fd7-4dc3-8867-6a0beece23db busy=False title='Sleep command and file creation in Bash'
+   16.102	29	message	updated	a70d74d5-8fd7-4dc3-8867-6a0beece23db	assistant reasoning
+   16.102	30	message	updated	a70d74d5-8fd7-4dc3-8867-6a0beece23db	assistant reasoning tool_call:bash
+   16.200	31	message	updated	a70d74d5-8fd7-4dc3-8867-6a0beece23db	assistant reasoning tool_call:bash
+   16.200	32	permission_notification	created	a70d74d5-8fd7-4dc3-8867-6a0beece23db	 granted=False denied=False
+   16.200	33	permission_request	created	a70d74d5-8fd7-4dc3-8867-6a0beece23db	bash granted= denied=
+   16.202	34	permission_notification	created	a70d74d5-8fd7-4dc3-8867-6a0beece23db	 granted=True denied=False
+   16.709	35	message	updated	b5a74e96-f7a2-4515-ad50-6bd3fe3655ed$$call_520104018409571501	assistant reasoning
+   17.643	36	message	updated	b5a74e96-f7a2-4515-ad50-6bd3fe3655ed$$call_520104018409571501	assistant reasoning
+   17.643	37	message	updated	b5a74e96-f7a2-4515-ad50-6bd3fe3655ed$$call_520104018409571501	assistant reasoning tool_call:bash
+   17.742	38	message	updated	b5a74e96-f7a2-4515-ad50-6bd3fe3655ed$$call_520104018409571501	assistant reasoning tool_call:bash
+   17.742	39	permission_notification	created	b5a74e96-f7a2-4515-ad50-6bd3fe3655ed$$call_520104018409571501	 granted=False denied=False
+   17.742	40	permission_request	created	b5a74e96-f7a2-4515-ad50-6bd3fe3655ed$$call_520104018409571501	bash granted= denied=
+   17.743	41	permission_notification	created	b5a74e96-f7a2-4515-ad50-6bd3fe3655ed$$call_520104018409571501	 granted=True denied=False
+   20.643	-	action	child_tool		cancel_root
+   20.644	-	action_done	child_tool		cancel_root
+   20.645	42	message	created	a70d74d5-8fd7-4dc3-8867-6a0beece23db	tool tool_result:bash finish:stop
+   20.646	43	run_complete	updated	a70d74d5-8fd7-4dc3-8867-6a0beece23db	''
+   20.646	44	message	updated	a70d74d5-8fd7-4dc3-8867-6a0beece23db	assistant reasoning tool_call:bash finish:canceled
+   20.835	-	poll	busy	a70d74d5-8fd7-4dc3-8867-6a0beece23db	False
+   20.835	-	poll	ws_busy		False
+   25.643	-	action	child_tool		cancel_child
+   25.645	-	action_done	child_tool		cancel_child
+   25.645	45	message	created	b5a74e96-f7a2-4515-ad50-6bd3fe3655ed$$call_520104018409571501	tool tool_result:bash finish:stop
+   25.646	46	message	updated	b5a74e96-f7a2-4515-ad50-6bd3fe3655ed$$call_520104018409571501	assistant reasoning tool_call:bash finish:canceled
+   25.646	47	run_complete	updated	b5a74e96-f7a2-4515-ad50-6bd3fe3655ed$$call_520104018409571501	''
+   25.646	48	session	updated	a70d74d5-8fd7-4dc3-8867-6a0beece23db	parent=- busy=False title='Dispatch subagent for bash tasks and reply done'
+   25.647	49	message	created	a70d74d5-8fd7-4dc3-8867-6a0beece23db	user sub_agent_report:benedict-sleeper finish:stop
+   25.882	-	poll	busy	b5a74e96-f7a2-4515-ad50-6bd3fe3655ed$$call_520104018409571501	False

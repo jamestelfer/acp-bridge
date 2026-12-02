@@ -1,0 +1,7 @@
+# TestSmoke permission_allow_for_session in the full v2 run (testsmoke-v2.log): Crush's view of the session, read from the :8611 server at 2026-12-02T07:28:23Z, 8 min after the subtest timed out (07:20:36Z).
+# GET /v1/workspaces/f6b0adab-17ce-45ce-ad7b-ab259bb4434a/agent/sessions/8caf685c-c305-4d9a-b727-0e1cb8878284:
+{"id":"8caf685c-c305-4d9a-b727-0e1cb8878284","parent_session_id":"","title":"Create two separate text files via bash","message_count":0,"prompt_tokens":0,"completion_tokens":0,"summary_message_id":"","cost":0,"created_at":0,"updated_at":0,"attached_clients":0,"is_busy":true}
+
+# GET .../sessions/8caf685c-c305-4d9a-b727-0e1cb8878284/messages, summarised (role, created_at, updated_at as UTC, part types):
+user 07:16:36Z 07:16:36Z ['text', 'finish:stop']
+assistant 07:16:36Z 07:24:35Z ['reasoning', 'tool_call:bash', 'tool_call:bash']

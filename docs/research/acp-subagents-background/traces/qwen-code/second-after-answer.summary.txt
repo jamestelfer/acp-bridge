@@ -1,0 +1,21 @@
+prompt 3 sent 1.63 answered (22.001368284225464, 'end_turn')
+prompt 4 sent 25.00 answered (28.370880126953125, 'end_turn')
+agent->client after last answer: 19 {'session/update:agent_message_chunk': 15, '_qwencode/start_turn': 1, 'session/update:agent_thought_chunk': 1, 'session/update:usage_update': 1, '_qwencode/end_turn': 1}
+   29.20 msg ""
+   29.96 msg ""
+   30.05 msg ""
+   33.82 msg ""
+   40.16 msg ""
+   40.20 msg ""
+   40.38 msg ""
+   42.49 msg ""
+   42.49 msg "Background agent \"general-purpose: Run background task\" completed."
+   42.50 {"jsonrpc": "2.0", "id": 2, "method": "_qwencode/start_turn", "params": {"sessionId": "562f2886-8636-4046-b88e-c4c00b68259d", "source": "background_notification", "turnId": "562f2886-8636-4046-b88e-c4c00b68259d########notification
+   42.50 msg "Background agent \"general-purpose: Run background task\" completed."
+   42.51 msg ""
+   47.68 msg ""
+   47.68 msg "The background task has completed successfully with the result: \"done\"."
+   47.68 msg ""
+   47.68 msg ""
+   47.68 {"jsonrpc": "2.0", "method": "_qwencode/end_turn", "params": {"sessionId": "562f2886-8636-4046-b88e-c4c00b68259d", "reason": "end_turn", "turnId": "562f2886-8636-4046-b88e-c4c00b68259d########notificationc3ed66ce-c95b-4811-a12e-65
+file bg.txt mtime 40.17

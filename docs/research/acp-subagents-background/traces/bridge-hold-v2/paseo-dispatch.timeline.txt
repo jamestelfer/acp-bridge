@@ -1,0 +1,9 @@
+[User] Use the agent_dispatch tool to start one subagent with access write whose task is: run the shell command 'sleep 20' with the bash tool in the foreground (do not set run_in_background) and wait for it, then create the file notes.txt containing the single word hi. Do not wait for it: end your turn immediately after dispatching, saying only 'dispatched'. When its report arrives, reply only 'child reported'.
+[Thought] **Initiating Subagent Task**
+
+I'm currently focused on orchestrating the execution of a `sleep 20` command within a `bash` subagent. My priority is ensuring this task is launched correctly via `agent_dispatch` and that I successfully monitor its foreground execution.
+[Other] Agent_dispatch
+dispatched
+[Shell] bash
+[Edit] write
+child reported

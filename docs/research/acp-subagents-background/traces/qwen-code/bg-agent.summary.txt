@@ -1,0 +1,21 @@
+prompt 3 sent 18.51 answered (44.83699655532837, 'end_turn')
+agent->client after last answer: 21 {'session/update:agent_message_chunk': 15, '_qwencode/start_turn': 2, 'session/update:agent_thought_chunk': 2, 'session/update:usage_update': 1, '_qwencode/end_turn': 1}
+   46.32 msg ""
+   50.75 msg ""
+   51.13 msg ""
+   61.36 msg ""
+   65.94 msg ""
+   70.39 msg ""
+   87.33 msg ""
+   95.10 msg ""
+   95.11 msg "Background agent \"general-purpose: sleep and create file\" completed."
+   95.11 {"jsonrpc": "2.0", "id": 1, "method": "_qwencode/start_turn", "params": {"sessionId": "7ce631b5-c865-4cb3-9f3e-7ba2dcbbfc27", "source": "background_notification", "turnId": "7ce631b5-c865-4cb3-9f3e-7ba2dcbbfc27########notification
+   98.11 {"jsonrpc": "2.0", "id": 2, "method": "_qwencode/start_turn", "params": {"sessionId": "7ce631b5-c865-4cb3-9f3e-7ba2dcbbfc27", "source": "background_notification", "turnId": "7ce631b5-c865-4cb3-9f3e-7ba2dcbbfc27########notification
+   99.41 msg "Background agent \"general-purpose: sleep and create file\" completed."
+   99.43 msg ""
+   106.01 msg ""
+   106.01 msg "The background agent has completed its task. It successfully created the `bg.txt` file containing the word \"done\" and
+   106.01 msg ""
+   106.01 msg ""
+   106.01 {"jsonrpc": "2.0", "method": "_qwencode/end_turn", "params": {"sessionId": "7ce631b5-c865-4cb3-9f3e-7ba2dcbbfc27", "reason": "end_turn", "turnId": "7ce631b5-c865-4cb3-9f3e-7ba2dcbbfc27########notification25562522-33f6-4aeb-a955-05
+file bg.txt mtime 70.40

@@ -1,0 +1,22 @@
+    0.091	1	update_available	updated		
+    0.994	2	mcp_event	updated		
+    1.071	-	root		a4c1ac5e-e007-4372-8fb2-f22d1f7cb34f	
+    1.071	3	session	created	a4c1ac5e-e007-4372-8fb2-f22d1f7cb34f	parent=- busy=False title='trace'
+    1.072	4	client_session	updated	a4c1ac5e-e007-4372-8fb2-f22d1f7cb34f	
+    1.072	-	prompt		a4c1ac5e-e007-4372-8fb2-f22d1f7cb34f	run_id=- Reply with exactly the comma-separated list of the
+    1.086	5	message	created	a4c1ac5e-e007-4372-8fb2-f22d1f7cb34f	user text finish:stop
+    1.087	6	message	created	a4c1ac5e-e007-4372-8fb2-f22d1f7cb34f	assistant 
+    3.582	7	session	updated	a4c1ac5e-e007-4372-8fb2-f22d1f7cb34f	parent=- busy=False title='List of available tools'
+    4.803	8	message	updated	a4c1ac5e-e007-4372-8fb2-f22d1f7cb34f	assistant reasoning
+    8.039	9	message	updated	a4c1ac5e-e007-4372-8fb2-f22d1f7cb34f	assistant reasoning
+   10.414	10	message	updated	a4c1ac5e-e007-4372-8fb2-f22d1f7cb34f	assistant reasoning
+   10.448	11	message	updated	a4c1ac5e-e007-4372-8fb2-f22d1f7cb34f	assistant reasoning text
+   10.632	12	message	updated	a4c1ac5e-e007-4372-8fb2-f22d1f7cb34f	assistant reasoning text
+   10.820	13	message	updated	a4c1ac5e-e007-4372-8fb2-f22d1f7cb34f	assistant reasoning text
+   11.000	14	message	updated	a4c1ac5e-e007-4372-8fb2-f22d1f7cb34f	assistant reasoning text
+   11.189	15	message	updated	a4c1ac5e-e007-4372-8fb2-f22d1f7cb34f	assistant reasoning text
+   11.383	16	message	updated	a4c1ac5e-e007-4372-8fb2-f22d1f7cb34f	assistant reasoning text
+   11.465	17	session	updated	a4c1ac5e-e007-4372-8fb2-f22d1f7cb34f	parent=- busy=False title='List of available tools'
+   11.465	18	run_complete	updated	a4c1ac5e-e007-4372-8fb2-f22d1f7cb34f	run_id=- cancelled=False error=- 'agent, agentic_fetch, bash, crush_info, crush_logs'
+   11.466	19	message	updated	a4c1ac5e-e007-4372-8fb2-f22d1f7cb34f	assistant reasoning text finish:end_turn
+   11.466	20	agent_event	created	a4c1ac5e-e007-4372-8fb2-f22d1f7cb34f	agent_finished

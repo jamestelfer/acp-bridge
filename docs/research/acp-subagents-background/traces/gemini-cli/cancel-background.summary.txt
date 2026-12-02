@@ -1,0 +1,4 @@
+prompt 3 sent 3.69 answered (14.090716123580933, 'end_turn')
+cancel sent 18.69
+agent->client after last answer: 0 {}
+file bg.txt mtime 36.38

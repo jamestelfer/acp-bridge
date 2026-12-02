@@ -1,0 +1,9 @@
+Augment auggie 1.2.3 (npm tarball, node package/auggie-v2.mjs --acp), 2026-12-02. Not runnable without an Augment account.
+Tried with Vertex credentials: HOME=<scratch dir>, GOOGLE_CLOUD_PROJECT=<project>, GOOGLE_CLOUD_LOCATION=global,
+GOOGLE_APPLICATION_CREDENTIALS=<gcloud application-default credentials>.
+vertex-adc-smoke: session/new offers model "unknown/unknown" with no options; session/prompt answers
+  {"code":-32603,"message":"Internal error","data":{"details":"No API key found for unknown.\n\nUse /login or set an API key environment variable. ..."}}
+`auggie model list vertex` prints: No models available. Run `auggie auth login` to authenticate.
+Why (bundle line:column): the vendored provider layer can authenticate "google-vertex" from ADC (277:5420), but the
+model registry keeps only models with provider "augment" and api "augment-chat-stream" (`vx`, 5505:84278;
+`getSupported(){return this.models.filter(vx)}`, 5513:1769), so only an Augment account's models are offered.

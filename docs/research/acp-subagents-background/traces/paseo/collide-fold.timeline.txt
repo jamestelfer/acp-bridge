@@ -1,0 +1,10 @@
+[User] Use the agent_dispatch tool (default read access) to start one subagent whose task is to list the files in this directory with the ls tool and report how many there are. When its report arrives later, run the bash command 'sleep 20' with the bash tool, then reply 'reported'. Do not wait for it now: end your turn immediately after dispatching, saying only 'dispatched'.
+[Thought] **Initiating Subagent Task**
+
+I'm preparing to dispatch a subagent. Its immediate focus will be executing an `ls` command to list files, followed by reporting the total count of these files.
+[Other] Agent_dispatch
+dispatched
+[Shell] sleep 20
+[User] Also reply with the single word BANANA.
+reported
+BANANA

@@ -1,0 +1,25 @@
+# TestSmoke subtests repeated as separate go test runs (one subtest per run), 2026-12-02, Crush v0.103.0 on :8611, .envrc.private sourced (Vertex credentials set), CRUSH_ACP_LOG_LEVEL=debug.
+# v1 = spike/113-hold-prototype 080816e; main = origin/main aa29c59; v2 = spike/113-hold-prototype-v2 e9d1f13. ssi = shared_server_isolation; pafs = models/*/permission_allow_for_session.
+# Reproduction with VERTEXAI_PROJECT/VERTEXAI_LOCATION unset: ssi-repro-nocreds.test.log (FAIL, no model selector offered).
+v1-ssi 1: ok  	internal/live	11.768s --- PASS: TestSmoke/shared_server_isolation 
+v1-ssi 2: ok  	internal/live	13.265s --- PASS: TestSmoke/shared_server_isolation 
+v1-ssi 3: ok  	internal/live	12.987s --- PASS: TestSmoke/shared_server_isolation 
+v1-ssi 4: ok  	internal/live	14.590s --- PASS: TestSmoke/shared_server_isolation 
+v1-ssi 5: ok  	internal/live	12.523s --- PASS: TestSmoke/shared_server_isolation 
+main-ssi 1: ok  	internal/live	12.720s --- PASS: TestSmoke/shared_server_isolation 
+main-ssi 2: ok  	internal/live	11.012s --- PASS: TestSmoke/shared_server_isolation 
+main-ssi 3: ok  	internal/live	10.876s --- PASS: TestSmoke/shared_server_isolation 
+main-ssi 4: ok  	internal/live	12.176s --- PASS: TestSmoke/shared_server_isolation 
+main-ssi 5: ok  	internal/live	10.661s --- PASS: TestSmoke/shared_server_isolation 
+v2-ssi 1: ok  	internal/live	11.868s --- PASS: TestSmoke/shared_server_isolation 
+v2-ssi 2: ok  	internal/live	11.447s --- PASS: TestSmoke/shared_server_isolation 
+v2-ssi 3: ok  	internal/live	15.954s --- PASS: TestSmoke/shared_server_isolation 
+v2-ssi 4: ok  	internal/live	11.480s --- PASS: TestSmoke/shared_server_isolation 
+v2-ssi 5: ok  	internal/live	11.971s --- PASS: TestSmoke/shared_server_isolation 
+v2-pafs 1: ok  	internal/live	17.425s --- PASS: TestSmoke/models --- PASS: TestSmoke/models/vertexai:gemini-3.1-pro-preview --- PASS: TestSmoke/models/vertexai:gemini-3.1-pro-preview/permission_allow_for_session 
+v2-pafs 2: ok  	internal/live	14.734s --- PASS: TestSmoke/models --- PASS: TestSmoke/models/vertexai:gemini-3.1-pro-preview --- PASS: TestSmoke/models/vertexai:gemini-3.1-pro-preview/permission_allow_for_session 
+v2-pafs 3: ok  	internal/live	14.299s --- PASS: TestSmoke/models --- PASS: TestSmoke/models/vertexai:gemini-3.1-pro-preview --- PASS: TestSmoke/models/vertexai:gemini-3.1-pro-preview/permission_allow_for_session 
+v1-pafs 1: ok  	internal/live	13.031s --- PASS: TestSmoke/models --- PASS: TestSmoke/models/vertexai:gemini-3.1-pro-preview --- PASS: TestSmoke/models/vertexai:gemini-3.1-pro-preview/permission_allow_for_session 
+v1-pafs 2: ok  	internal/live	11.923s --- PASS: TestSmoke/models --- PASS: TestSmoke/models/vertexai:gemini-3.1-pro-preview --- PASS: TestSmoke/models/vertexai:gemini-3.1-pro-preview/permission_allow_for_session 
+v1-pafs 3: ok  	internal/live	16.029s --- PASS: TestSmoke/models --- PASS: TestSmoke/models/vertexai:gemini-3.1-pro-preview --- PASS: TestSmoke/models/vertexai:gemini-3.1-pro-preview/permission_allow_for_session 
+ALLDONE

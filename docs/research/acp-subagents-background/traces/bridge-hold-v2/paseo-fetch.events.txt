@@ -1,0 +1,49 @@
+   2 07:09:51.530 session                8-0b3b73ce9ddd parent=- created
+   4 07:09:51.564 message                8-0b3b73ce9ddd created user text finish:stop
+   5 07:09:51.566 message                8-0b3b73ce9ddd created assistant 
+   6 07:09:53.233 session                8-0b3b73ce9ddd parent=- updated
+   9 07:09:56.884 message                8-0b3b73ce9ddd updated assistant reasoning tool_call:agentic_fetch
+  10 07:09:57.019 message                8-0b3b73ce9ddd updated assistant reasoning tool_call:agentic_fetch
+  11 07:09:57.020 permission_notification 8-0b3b73ce9ddd 
+  12 07:09:57.020 permission_request     8-0b3b73ce9ddd 
+  14 07:09:58.437 permission_notification 8-0b3b73ce9ddd 
+  15 07:09:58.455 session                91870300168878 parent=ce9ddd created
+  16 07:09:58.455 message                91870300168878 created user text finish:stop
+  17 07:09:58.456 message                91870300168878 created assistant 
+  18 07:09:59.702 session                91870300168878 parent=ce9ddd updated
+  20 07:09:59.722 message                91870300168878 updated assistant reasoning tool_call:web_fetch
+  21 07:09:59.830 message                91870300168878 updated assistant reasoning tool_call:web_fetch
+  22 07:10:24.832 message                91870300168878 created tool tool_result:web_fetch finish:stop
+  23 07:10:24.833 session                91870300168878 parent=ce9ddd updated
+  24 07:10:24.833 message                91870300168878 updated assistant reasoning tool_call:web_fetch finish:tool_use
+  25 07:10:24.834 message                91870300168878 created assistant 
+  27 07:10:25.940 message                91870300168878 updated assistant reasoning tool_call:web_fetch
+  28 07:10:26.033 message                91870300168878 updated assistant reasoning tool_call:web_fetch
+  29 07:10:51.035 message                91870300168878 created tool tool_result:web_fetch finish:stop
+  30 07:10:51.036 session                91870300168878 parent=ce9ddd updated
+  31 07:10:51.036 message                91870300168878 updated assistant reasoning tool_call:web_fetch finish:tool_use
+  32 07:10:51.037 message                91870300168878 created assistant 
+  34 07:10:52.123 message                91870300168878 updated assistant reasoning tool_call:web_fetch
+  35 07:10:52.246 message                91870300168878 updated assistant reasoning tool_call:web_fetch
+  36 07:10:58.455 message                8-0b3b73ce9ddd created tool tool_result:agentic_fetch finish:stop
+  37 07:10:58.455 message                8-0b3b73ce9ddd updated assistant reasoning tool_call:agentic_fetch finish:tool_use
+  38 07:10:58.455 message                8-0b3b73ce9ddd created assistant 
+  39 07:10:58.455 session                8-0b3b73ce9ddd parent=- updated
+  41 07:11:01.548 session                8-0b3b73ce9ddd parent=- updated
+  42 07:11:01.548 message                8-0b3b73ce9ddd updated assistant text finish:end_turn
+  43 07:11:01.548 agent_event            8-0b3b73ce9ddd agent_finished
+  44 07:11:01.548 run_complete           8-0b3b73ce9ddd run_id=123f6b8d 'backgrounded'
+  45 07:11:17.248 message                91870300168878 created tool tool_result:web_fetch finish:stop
+  46 07:11:17.249 session                91870300168878 parent=ce9ddd updated
+  47 07:11:17.249 message                91870300168878 updated assistant reasoning tool_call:web_fetch finish:tool_use
+  48 07:11:17.249 message                91870300168878 created assistant 
+  53 07:11:18.834 session                91870300168878 parent=ce9ddd updated
+  54 07:11:18.834 message                91870300168878 updated assistant text finish:end_turn
+  55 07:11:18.835 session                8-0b3b73ce9ddd parent=- updated
+  56 07:11:18.845 message                8-0b3b73ce9ddd created user sub_agent_report:sarah-search-168878 finish:stop
+  57 07:11:18.846 message                8-0b3b73ce9ddd created assistant 
+  61 07:11:23.417 session                8-0b3b73ce9ddd parent=- updated
+  62 07:11:23.417 message                8-0b3b73ce9ddd updated assistant reasoning text finish:end_turn
+  63 07:11:23.417 run_complete           8-0b3b73ce9ddd run_id= 'apple, banana, cherry'
+  64 07:11:23.417 agent_event            8-0b3b73ce9ddd agent_finished
+    07:11:23.819 LOG spike: held turn settled {'session_id': '14abd906-e3b2-4dc2-a998-0b3b73ce9ddd', 'how': 'idle', 'stop_reason': 'end_turn', 'after': 'event 63: root run_complete'}

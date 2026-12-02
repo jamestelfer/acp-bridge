@@ -1,0 +1,51 @@
+    0.178	1	mcp_event	updated		
+    0.230	2	mcp_event	updated		
+    0.531	3	update_available	updated		
+    1.013	4	mcp_event	updated		
+    1.098	5	mcp_event	updated		
+    1.099	6	mcp_event	updated		
+    1.133	-	root		ec2cf145-eca2-4736-94c9-b0ab3df47c4c	
+    1.134	7	session	created	ec2cf145-eca2-4736-94c9-b0ab3df47c4c	parent=- busy=False title='trace'
+    1.135	8	client_session	updated	ec2cf145-eca2-4736-94c9-b0ab3df47c4c	
+    1.135	-	prompt		ec2cf145-eca2-4736-94c9-b0ab3df47c4c	Do exactly this, in order: 1) call agent_dispatch with acces
+    1.137	-	poll	busy	ec2cf145-eca2-4736-94c9-b0ab3df47c4c	False
+    1.137	-	poll	queued	ec2cf145-eca2-4736-94c9-b0ab3df47c4c	0
+    1.137	-	poll	ws_busy		True
+    1.146	9	message	created	ec2cf145-eca2-4736-94c9-b0ab3df47c4c	user text finish:stop
+    1.147	10	message	created	ec2cf145-eca2-4736-94c9-b0ab3df47c4c	assistant 
+    1.160	11	mcp_event	updated		
+    1.640	-	poll	busy	ec2cf145-eca2-4736-94c9-b0ab3df47c4c	True
+    2.639	12	session	updated	ec2cf145-eca2-4736-94c9-b0ab3df47c4c	parent=- busy=False title='Subagent Task and Stop Instructions'
+    5.113	13	message	updated	ec2cf145-eca2-4736-94c9-b0ab3df47c4c	assistant reasoning
+    6.378	14	message	updated	ec2cf145-eca2-4736-94c9-b0ab3df47c4c	assistant reasoning
+    6.378	15	message	updated	ec2cf145-eca2-4736-94c9-b0ab3df47c4c	assistant reasoning tool_call:agent_dispatch
+    6.426	16	message	updated	ec2cf145-eca2-4736-94c9-b0ab3df47c4c	assistant reasoning tool_call:agent_dispatch
+    6.426	17	message	created	ec2cf145-eca2-4736-94c9-b0ab3df47c4c	tool tool_result:agent_dispatch finish:stop
+    6.427	18	session	created	5d5b19cb-0a4f-43d5-8ab2-9acacad6286d$$call_9969570592156958663	parent=ec2cf145-eca2-4736-94c9-b0ab3df47c4c busy=False title='Subagent: enzo-sleeper'
+    6.428	19	session	updated	ec2cf145-eca2-4736-94c9-b0ab3df47c4c	parent=- busy=False title='Subagent Task and Stop Instructions'
+    6.428	20	message	updated	ec2cf145-eca2-4736-94c9-b0ab3df47c4c	assistant reasoning tool_call:agent_dispatch finish:tool_use
+    6.429	21	message	created	5d5b19cb-0a4f-43d5-8ab2-9acacad6286d$$call_9969570592156958663	user text finish:stop
+    6.429	22	message	created	ec2cf145-eca2-4736-94c9-b0ab3df47c4c	assistant 
+    6.430	23	message	created	5d5b19cb-0a4f-43d5-8ab2-9acacad6286d$$call_9969570592156958663	assistant 
+    6.663	-	poll	busy	5d5b19cb-0a4f-43d5-8ab2-9acacad6286d$$call_9969570592156958663	True
+    6.663	-	poll	queued	5d5b19cb-0a4f-43d5-8ab2-9acacad6286d$$call_9969570592156958663	0
+    7.512	24	session	updated	5d5b19cb-0a4f-43d5-8ab2-9acacad6286d$$call_9969570592156958663	parent=ec2cf145-eca2-4736-94c9-b0ab3df47c4c busy=False title='Bash command for sleep and file creation'
+    9.453	25	message	updated	ec2cf145-eca2-4736-94c9-b0ab3df47c4c	assistant reasoning
+    9.453	26	message	updated	ec2cf145-eca2-4736-94c9-b0ab3df47c4c	assistant reasoning tool_call:agent_stop
+    9.551	27	message	updated	ec2cf145-eca2-4736-94c9-b0ab3df47c4c	assistant reasoning tool_call:agent_stop
+    9.551	28	message	updated	5d5b19cb-0a4f-43d5-8ab2-9acacad6286d$$call_9969570592156958663	assistant finish:canceled
+    9.552	29	run_complete	updated	5d5b19cb-0a4f-43d5-8ab2-9acacad6286d$$call_9969570592156958663	''
+    9.552	30	session	updated	ec2cf145-eca2-4736-94c9-b0ab3df47c4c	parent=- busy=False title='Subagent Task and Stop Instructions'
+    9.553	31	message	created	ec2cf145-eca2-4736-94c9-b0ab3df47c4c	user sub_agent_report:enzo-sleeper finish:stop
+    9.553	32	message	created	ec2cf145-eca2-4736-94c9-b0ab3df47c4c	tool tool_result:agent_stop finish:stop
+    9.554	33	session	updated	ec2cf145-eca2-4736-94c9-b0ab3df47c4c	parent=- busy=False title='Subagent Task and Stop Instructions'
+    9.554	34	message	updated	ec2cf145-eca2-4736-94c9-b0ab3df47c4c	assistant reasoning tool_call:agent_stop finish:tool_use
+    9.554	35	message	created	ec2cf145-eca2-4736-94c9-b0ab3df47c4c	assistant 
+    9.688	-	poll	busy	5d5b19cb-0a4f-43d5-8ab2-9acacad6286d$$call_9969570592156958663	False
+   11.666	36	message	updated	ec2cf145-eca2-4736-94c9-b0ab3df47c4c	assistant text
+   11.706	37	session	updated	ec2cf145-eca2-4736-94c9-b0ab3df47c4c	parent=- busy=False title='Subagent Task and Stop Instructions'
+   11.706	38	run_complete	updated	ec2cf145-eca2-4736-94c9-b0ab3df47c4c	'stopped'
+   11.707	39	message	updated	ec2cf145-eca2-4736-94c9-b0ab3df47c4c	assistant text finish:end_turn
+   11.707	40	agent_event	created	ec2cf145-eca2-4736-94c9-b0ab3df47c4c	agent_finished
+   12.211	-	poll	busy	ec2cf145-eca2-4736-94c9-b0ab3df47c4c	False
+   12.211	-	poll	ws_busy		False

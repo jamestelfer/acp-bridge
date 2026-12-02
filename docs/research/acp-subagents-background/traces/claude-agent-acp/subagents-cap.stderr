@@ -1,0 +1,19 @@
+[session/create] sessionId=26b7483b-11c3-4ef6-bced-6c6be51ae7c8 phase=validate-cwd durationMs=1 totalMs=1
+[session/create] sessionId=26b7483b-11c3-4ef6-bced-6c6be51ae7c8 phase=settings durationMs=59 totalMs=60
+[session/query] sessionId=26b7483b-11c3-4ef6-bced-6c6be51ae7c8 resume=none apiType=native baseUrl=native
+[session/create] sessionId=26b7483b-11c3-4ef6-bced-6c6be51ae7c8 phase=prepare-query durationMs=26 totalMs=86
+[session/create] sessionId=26b7483b-11c3-4ef6-bced-6c6be51ae7c8 phase=sdk-initialize durationMs=775 totalMs=861
+[session/create] sessionId=26b7483b-11c3-4ef6-bced-6c6be51ae7c8 phase=cli-settings durationMs=27 totalMs=888
+[session/create] sessionId=26b7483b-11c3-4ef6-bced-6c6be51ae7c8 phase=models durationMs=4 totalMs=892
+[session/create] sessionId=26b7483b-11c3-4ef6-bced-6c6be51ae7c8 phase=modes durationMs=4 totalMs=896
+[session/create] sessionId=26b7483b-11c3-4ef6-bced-6c6be51ae7c8 phase=agents durationMs=0 totalMs=897
+[session/create] sessionId=26b7483b-11c3-4ef6-bced-6c6be51ae7c8 phase=ultracode durationMs=8 totalMs=905
+[session/create] sessionId=26b7483b-11c3-4ef6-bced-6c6be51ae7c8 phase=register durationMs=5 totalMs=910
+Unexpected case: {"type":"system","subtype":"bridge_state","state":"ready","uuid":"787c098d-0447-4d62-941c-a7c454d69a86","session_id":"26b7483b-11c3-4ef6-bced-6c6be51ae7c8","written_at":"2026-12-02T02:53:04.129Z"}
+Unexpected case: {"type":"system","subtype":"bridge_state","state":"connected","bridge_epoch":1,"uuid":"59839dfa-a494-4219-8556-b88f7a12f809","session_id":"26b7483b-11c3-4ef6-bced-6c6be51ae7c8","written_at":"2026-12-02T02:53:04.768Z"}
+Unexpected case: {"type":"system","subtype":"task_summary","detail":"Sleeping then creating notes file","uuid":"231f59e2-d1d2-476d-af75-a4cbe12fd41c","session_id":"26b7483b-11c3-4ef6-bced-6c6be51ae7c8","written_at":"2026-12-02T02:53:07.474Z"}
+Unexpected case: {"type":"system","subtype":"post_turn_summary","summarizes_uuid":"a13fb1db-7576-4db7-b9f8-3035991d080e","status_category":"review_ready","status_detail":"launched a subagent for the task; awaiting its results","needs_action":"","uuid":"73f376c8-2639-4a93-b1d2-cfc20f0df336","session_id":"26b7483b-11c3-4ef6-bced-6c6be51ae7c8","written_at":"2026-12-02T02:53:12.251Z"}
+[claude-agent-acp] Session 26b7483b-11c3-4ef6-bced-6c6be51ae7c8: dropping 1 unpaid trailing-idle debt at the running transition
+Unexpected case: {"type":"system","subtype":"post_turn_summary","summarizes_uuid":"70b84c77-fa77-45ce-b805-7a54164d0641","status_category":"completed","status_detail":"notes.txt created with \"hi\"; sleep finished","needs_action":"","uuid":"a6dfcf50-00c4-4e03-89e4-8eb5a4138494","session_id":"26b7483b-11c3-4ef6-bced-6c6be51ae7c8","written_at":"2026-12-02T02:53:36.462Z"}
+Unexpected case: {"type":"system","subtype":"task_summary","detail":null,"uuid":"65ef1f43-4a45-4ad3-bd97-eaee09703eb9","session_id":"26b7483b-11c3-4ef6-bced-6c6be51ae7c8","written_at":"2026-12-02T02:53:36.487Z"}
+[idle-compaction] skip: context 31539 tokens is below the 200000 minimum

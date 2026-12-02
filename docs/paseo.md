@@ -1,6 +1,6 @@
 # Paseo
 
-[Paseo](https://paseo.sh) runs any ACP agent from `~/.paseo/config.json`, so the bridge needs no Paseo plugin. The README covers the provider entry. This page records how Paseo 0.17.3 uses the bridge, and how to trace the traffic between them.
+[Paseo](https://paseo.sh) runs any ACP agent from `~/.paseo/config.json`, so the bridge needs no Paseo plugin. The README covers the provider entry. This page records how Paseo uses the bridge, and how to trace the traffic between them. The method list was traced with Paseo 0.17.3; the turn behaviour below was observed with 0.18.2 (provider SDK `@agentclientprotocol/sdk` 0.17.1) in the turn-policy spike ([08](research/acp-subagents-background/08-turn-policy-spike.md)).
 
 ## Provider configuration
 
@@ -32,6 +32,9 @@ No method-not-found is reachable from Paseo.
 - **Catalogue cache.** Paseo caches each provider's models and modes. `paseo provider diagnostic crush` re-probes the provider and refreshes the cache; its output reports the mode count (`modes=2`). `paseo provider models crush` lists the models with the current one as default.
 - **Modes.** Paseo asks for a mode (`coder` or `plan`) when it creates a Crush agent, including from another provider's agent.
 - **Resume and import.** Resuming an archived agent calls `session/load`. `paseo import` of a stored Crush session shows its conversation.
+- **Updates after the prompt response.** Paseo renders `session/update`s that arrive after `session/prompt` has returned, such as a subagent report turn, and lists an out-of-turn `session/request_permission` under `paseo permit ls`, where it can be answered. The agent shows `idle` meanwhile.
+- **A message sent while a prompt runs** makes Paseo send `session/cancel`, wait for the `cancelled` response, then send the new prompt.
+- **No prompt timeout.** A prompt held open for six minutes stayed `running`; `paseo stop` sends `session/cancel`.
 
 ## Rendering quirks
 
@@ -44,6 +47,8 @@ The bridge shapes some updates for Paseo; [ADR 7](adr/0007-diff-content-sources.
 - `paseo run --cwd` was seen twice starting in the caller's workspace instead of the given directory: [#13](https://github.com/jamestelfer/crush-acp-bridge/issues/13).
 
 ## Trace ACP traffic
+
+To leave your own daemon alone, run a second one with its own home: write a `config.json` with a different `daemon.listen` address, the relay off and only the `crush` provider, then `paseo daemon start --home <dir>`. Pass `--home <dir>` to every `paseo` command, and unset `PASEO_HOME`, `PASEO_WORKSPACE_ID`, `PASEO_AGENT_ID` and `PASEO_AGENT_CWD` when running inside a Paseo agent, or the CLI targets the caller's workspace.
 
 Paseo keeps an agent's stderr only for diagnostics. To see the ACP messages, point the provider at a wrapper that copies the bridge's stdin and stdout to files.
 
