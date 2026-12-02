@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.2.0](https://github.com/jamestelfer/acp-bridge/compare/v0.1.1...v0.2.0) (2026-12-02)
+
+
+### Features
+
+* hold a prompt until the subagent work it started has finished ([#62](https://github.com/jamestelfer/acp-bridge/issues/62)) ([#130](https://github.com/jamestelfer/acp-bridge/issues/130)) ([695e659](https://github.com/jamestelfer/acp-bridge/commit/695e6599c3cd942b735ccd73144cf8a380fee9b3))
+* show a subagent's tool calls and report in the root session ([#64](https://github.com/jamestelfer/acp-bridge/issues/64)) ([#131](https://github.com/jamestelfer/acp-bridge/issues/131)) ([214b560](https://github.com/jamestelfer/acp-bridge/commit/214b560d4821eb481582fdff03944c4af193f609))
+
+
+### Bug Fixes
+
+* ask a subagent's permission requests through the root session ([#63](https://github.com/jamestelfer/acp-bridge/issues/63)) ([#129](https://github.com/jamestelfer/acp-bridge/issues/129)) ([f64ac29](https://github.com/jamestelfer/acp-bridge/commit/f64ac29ebe9c8718f1153ae0a729d1b16aaf56c6))
+* ask Crush for an interactive agent after opening a workspace ([#121](https://github.com/jamestelfer/acp-bridge/issues/121)) ([aa29c59](https://github.com/jamestelfer/acp-bridge/commit/aa29c597e6d30a71ab47aa39aeea8561e5f952a9))
+* **deps:** update dependency crush to v0.104.0 ([#137](https://github.com/jamestelfer/acp-bridge/issues/137)) ([d7e14e5](https://github.com/jamestelfer/acp-bridge/commit/d7e14e51ded96e04560f4e1a888b6f898b3b43de))
+* **deps:** update jdx/mise-action action to v5.5.0 ([#138](https://github.com/jamestelfer/acp-bridge/issues/138)) ([b09171f](https://github.com/jamestelfer/acp-bridge/commit/b09171fc60e3b6bf7d3029d66e3ecdeb49d391da))
+* **deps:** update module github.com/maruel/natural to v1.3.1 ([#136](https://github.com/jamestelfer/acp-bridge/issues/136)) ([147ea82](https://github.com/jamestelfer/acp-bridge/commit/147ea825c28af608b1efc57f7277073970c991a2))
+* **deps:** update node.js to v26.14.0 ([#139](https://github.com/jamestelfer/acp-bridge/issues/139)) ([4434259](https://github.com/jamestelfer/acp-bridge/commit/44342597b07432a691ca775992ba3358ffb30d18))
+* end each prompt on its own run's run_complete, matched by run_id ([#122](https://github.com/jamestelfer/acp-bridge/issues/122)) ([d0da8ad](https://github.com/jamestelfer/acp-bridge/commit/d0da8adb63b38c93e2ee5cc71ced25247d0ab653))
+
 ## [0.1.1](https://github.com/jamestelfer/crush-acp-bridge/compare/v0.1.0...v0.1.1) (2026-12-01)
 
 
