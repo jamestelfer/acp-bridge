@@ -32,6 +32,13 @@ const EnvMode = "CRUSH_FAKE_SERVER"
 type Hooks struct {
 	// OnOpen is called with the path of each workspace the client opens.
 	OnOpen func(path string)
+	// OnInitAgent is called with the interactivity a client asks for each
+	// time it initialises the workspace's agent.
+	OnInitAgent func(interactive bool)
+	// Forgotten reports whether the server has forgotten the workspace, as
+	// one that restarted has: event subscriptions answer 404 while it
+	// returns true.
+	Forgotten func() bool
 	// OnDelete is called with the ID of each session the client deletes.
 	OnDelete func(sessionID string)
 	// OnSubscribe is called with the client ID of each event-stream
@@ -58,7 +65,22 @@ func Handler(hooks Hooks) http.Handler {
 		}
 		_, _ = w.Write([]byte(`{"id":"ws-1","version":"v9.9.9-fake"}`))
 	})
+	// Crush after v0.104.0 builds the agent only when a client asks; earlier
+	// versions answer the same way with the agent already built.
+	mux.HandleFunc("POST /v1/workspaces/ws-1/agent/init", func(_ http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Interactive bool `json:"interactive"`
+		}
+		_ = json.UnmarshalRead(r.Body, &body)
+		if hooks.OnInitAgent != nil {
+			hooks.OnInitAgent(body.Interactive)
+		}
+	})
 	mux.HandleFunc("GET /v1/workspaces/ws-1/events", func(w http.ResponseWriter, r *http.Request) {
+		if hooks.Forgotten != nil && hooks.Forgotten() {
+			http.Error(w, `{"message":"workspace not found"}`, http.StatusNotFound)
+			return
+		}
 		var drop <-chan struct{}
 		if hooks.OnSubscribe != nil {
 			drop = hooks.OnSubscribe(r.URL.Query().Get("client_id"))

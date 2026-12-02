@@ -136,7 +136,31 @@ func (c *Client) OpenWorkspace(ctx context.Context, path string) (*Workspace, er
 	if err := c.do(ctx, http.MethodPost, "/workspaces", body, &out); err != nil {
 		return nil, fmt.Errorf("open workspace: %w", err)
 	}
-	return &Workspace{c: c, id: out.ID, clientID: clientID, crushVersion: out.Version}, nil
+	ws := &Workspace{c: c, id: out.ID, clientID: clientID, crushVersion: out.Version}
+	if err := ws.initAgent(ctx); err != nil {
+		return nil, fmt.Errorf("open workspace: %w", err)
+	}
+	return ws, nil
+}
+
+// initAgent asks Crush to build the workspace's coder agent, as an
+// interactive one. Crush after v0.104.0 builds none when a workspace opens and
+// refuses every prompt until a client asks; the first client to ask decides
+// the agent's interactivity for every client. Earlier versions build the
+// agent on open and only refresh its models here.
+//
+// A server without the endpoint answers 404, which is not an error. Nor is a
+// workspace without a usable provider: Crush cannot build its agent, and
+// refuses the prompt later with ErrNoProvider, which the bridge explains.
+func (w *Workspace) initAgent(ctx context.Context) error {
+	body := struct {
+		Interactive bool `json:"interactive"`
+	}{Interactive: true}
+	err := w.c.do(ctx, http.MethodPost, w.path("/agent/init"), body, nil)
+	if err == nil || errors.Is(err, ErrNotFound) || errors.Is(err, ErrNoProvider) {
+		return nil
+	}
+	return fmt.Errorf("init agent: %w", err)
 }
 
 // do sends a JSON request and decodes a JSON response into out when non-nil.
@@ -221,6 +245,10 @@ func httpAttrs(method, path string, h http.Header) []slog.Attr {
 // whose agent it never built, because no provider had credentials.
 const noAgentMessage = "agent coordinator not initialized"
 
+// noAgentConfigMessage is how Crush 0.102.0 and later fail to build an agent
+// on POST /agent/init when no provider has credentials.
+const noAgentConfigMessage = "coder agent configuration is missing"
+
 // responseError describes a failed response, with the message Crush puts in
 // its JSON error body.
 func responseError(method, path string, resp *http.Response) error {
@@ -231,7 +259,8 @@ func responseError(method, path string, resp *http.Response) error {
 	if json.Unmarshal(data, &body) != nil || body.Message == "" {
 		return fmt.Errorf("%s %s: %s", method, path, resp.Status)
 	}
-	if resp.StatusCode == http.StatusBadRequest && body.Message == noAgentMessage {
+	if resp.StatusCode == http.StatusBadRequest && body.Message == noAgentMessage ||
+		resp.StatusCode == http.StatusInternalServerError && body.Message == noAgentConfigMessage {
 		return fmt.Errorf("%s %s: %s: %w", method, path, body.Message, ErrNoProvider)
 	}
 	return fmt.Errorf("%s %s: %s: %s", method, path, resp.Status, body.Message)
@@ -275,9 +304,9 @@ func (w *Workspace) path(suffix string) string { return "/workspaces/" + w.id + 
 // ErrBusy is returned by Prompt when the session is already running a turn.
 var ErrBusy = errors.New("session is busy")
 
-// ErrNoProvider is returned when the server has no agent for the workspace:
-// none of Crush's providers had the credentials it needs when the workspace
-// opened.
+// ErrNoProvider is returned when the server has no agent for the workspace
+// and cannot build one: none of Crush's providers has the credentials it
+// needs.
 var ErrNoProvider = errors.New("crush has no usable provider")
 
 // ErrNotFound is returned when the server has no such workspace, session or

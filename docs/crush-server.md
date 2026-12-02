@@ -10,6 +10,7 @@ All paths are under `/v1`. Workspace paths are under `/workspaces/{id}`, where `
 |---|---|---|
 | `GET /health` | | Liveness. The body is empty. The bridge pings it at start-up and polls it while a server starts. |
 | `POST /workspaces` | `path`, `client_id`, `env` | Opens a project. Returns `id`, and `version`, the server's Crush version (such as `v0.103.0`); it is the only response the bridge uses that carries the version. `client_id` must be a version 4 UUID. |
+| `POST …/agent/init` | `interactive` | Builds the workspace's coder agent when it has none, interactive or headless as asked; otherwise refreshes the existing agent's models. Returns `200` with an empty body. The bridge calls it with `interactive: true` after every workspace open and reopen. See [Agent initialisation](#agent-initialisation). |
 | `GET …/events` | `?client_id=` | The workspace's SSE stream. |
 | `POST …/current-session` | `?client_id=`; `session_id` | Reports which session the client views. Permission requests reach only the client viewing the session. |
 | `POST …/sessions` | `title` | Creates a session. Returns `id`. |
@@ -33,7 +34,8 @@ A failed request carries a JSON body, `{"message": "…"}`. The client includes 
 
 - `409 Conflict`: the session is busy. Returned for a prompt while a turn runs, including a turn another client started, and for a main agent change during a turn. The client maps it to `crush.ErrBusy`.
 - `404 Not Found`: no such workspace, session or resource. The client maps it to `crush.ErrNotFound`.
-- `400 Bad Request` with `agent coordinator not initialized` for a prompt: the workspace has no agent, because no provider had credentials when it opened. The client maps it to `crush.ErrNoProvider`.
+- `400 Bad Request` with `agent coordinator not initialized` for a prompt: the workspace has no agent, because no provider had credentials when it opened, or, after v0.104.0, because no client has called `POST …/agent/init`. The client maps it to `crush.ErrNoProvider`.
+- `500` with `coder agent configuration is missing` for `POST …/agent/init`: Crush cannot build the agent because no provider has credentials. The client maps it to `crush.ErrNoProvider`.
 - `500` with `failed to connect to database: data directory already in use by another crush process`: another server holds the project's data directory.
 
 ## Events
@@ -50,7 +52,7 @@ The outer `type` names the stream; the inner `type` is `created` or `updated`; t
 - An assistant `finish` part's `reason` is `end_turn`, `canceled`, `max_tokens`, `error`, `content_filter` or `unknown`, or a value for a tool round trip that does not end the turn. An `error` finish carries `message`, a title such as `Provider Error` or `Unauthorized`, and `details`. An assistant message also carries the `provider` and `model` that ran it.
 - `run_complete` arrives before the final message update when a turn is cancelled, so it does not mark the end of a turn.
 - `permission_request` payloads carry `id`, `session_id`, `tool_call_id`, `tool_name`, `description`, `action` and `params`. For `edit`, `multiedit` and `write`, `params` holds `file_path`, `old_content` and `new_content`.
-- `question_batch_request` payloads carry `id` (the batch), `session_id`, `tool_call_id`, `questions`, and `confirm_title` and `confirm_description` for a batch of several. Each question has `id`, `type` (`yes_no`, `single_choice`, `multi_choice` or `free_text`), `label`, `question`, `description` and, for the choice types, `choices` of `id`, `label` and `description`. Crush's `question` tool raises it and blocks until the batch is answered or cancelled. Only an interactive agent has the tool; a workspace that Crush opens for a client gets one. `question_batch_notification` (`batch_id`, `session_id`) follows when the batch is resolved, whoever resolved it. Crush enforces the limit on questions per batch itself before it raises the batch. Crush v0.102.0 and main key `questions/answer` on `batch_request_id`: `internal/backend/question.go` passes `req.BatchRequestID` to `Questions.Answer`, and `questionService.Answer` in `internal/question/question.go` takes the pending batch by that ID and returns false if it is not pending. A late answer for a resolved batch therefore does not land on a newer one. The earlier Crush behaviour, where it could, is described in [ADR 13](adr/0013-questions-via-elicitation-or-chat-fallback.md)'s Context with an amendment; the bridge still drops answers for a batch it knows is gone.
+- `question_batch_request` payloads carry `id` (the batch), `session_id`, `tool_call_id`, `questions`, and `confirm_title` and `confirm_description` for a batch of several. Each question has `id`, `type` (`yes_no`, `single_choice`, `multi_choice` or `free_text`), `label`, `question`, `description` and, for the choice types, `choices` of `id`, `label` and `description`. Crush's `question` tool raises it and blocks until the batch is answered or cancelled. Only an interactive agent has the tool; the bridge asks for one (see [Agent initialisation](#agent-initialisation)). `question_batch_notification` (`batch_id`, `session_id`) follows when the batch is resolved, whoever resolved it. Crush enforces the limit on questions per batch itself before it raises the batch. Crush v0.102.0 and main key `questions/answer` on `batch_request_id`: `internal/backend/question.go` passes `req.BatchRequestID` to `Questions.Answer`, and `questionService.Answer` in `internal/question/question.go` takes the pending batch by that ID and returns false if it is not pending. A late answer for a resolved batch therefore does not land on a newer one. The earlier Crush behaviour, where it could, is described in [ADR 13](adr/0013-questions-via-elicitation-or-chat-fallback.md)'s Context with an amendment; the bridge still drops answers for a batch it knows is gone.
 - Tool result metadata of `edit` and `multiedit` holds `old_content` and `new_content`. A `write` result holds only a unified `diff`. Crush omits empty content, so a missing `old_content` means a new or empty file.
 - A server that drops a slow client ends its stream. Events published while a client is unsubscribed are lost. A client may subscribe again with the same `client_id`; a server that does not serve the workspace answers `404`. Reporting the current session again re-delivers pending permission requests and question batches.
 
@@ -67,6 +69,25 @@ The server holds the main agent per workspace, in memory, starting on `coder`. N
 Clients send their environment in `env` when opening a workspace. The server resolves provider credentials, such as `VERTEXAI_PROJECT` and `VERTEXAI_LOCATION`, from it. The first client to open a project sets its environment for every later client.
 
 Crush drops a provider whose credentials are missing when it loads the workspace's configuration (`internal/config/load.go`): Vertex AI without both `VERTEXAI_PROJECT` and `VERTEXAI_LOCATION`, Bedrock without AWS credentials, and any other provider whose `api_key` resolves empty. With no provider left, Crush builds no agent and refuses every prompt with `400`; `GET …/config` then still names the dropped provider in `models.large`, but lists none of its models. While another provider has credentials, Crush instead replaces a selected model whose provider it dropped with that provider's default model, and saves the replacement to the global configuration as the preferred model.
+
+## Agent initialisation
+
+Crush v0.102.0 to v0.104.0 build the workspace's coder agent, interactive, when the workspace opens, if a provider has credentials. Crush `main` after v0.104.0 ([charmbracelet/crush#4390](https://github.com/charmbracelet/crush/pull/4390)) no longer does: `internal/app/app.go` `New` leaves the agent to its caller, and until a client calls `POST …/agent/init`, `GET …/agent` reports `is_ready: false` and every prompt fails with `400 agent coordinator not initialized`. The endpoint itself is the same in every version from v0.102.0 (`internal/server/proto.go` `handlePostWorkspaceAgentInit`, `internal/backend/agent.go` `InitAgent`):
+
+- With no agent, it builds one, interactive or headless as `interactive` asks. The first client to ask decides for every client of the workspace, and Crush never replaces the agent afterwards (`Workspace.initAgent`). An interactive agent has the `question` tool, `agent_dispatch` and background-job reports; a headless one does not.
+- With an agent already built, it keeps it, interactivity included, and refreshes its models (`UpdateModels`). A headless request first waits for MCP initialisation.
+- It answers `404 workspace not found` for an unknown workspace. A server without the endpoint would answer `404` too.
+- With no provider credentials, building fails with `500 coder agent configuration is missing`, and the prompt is then refused with `400 agent coordinator not initialized`.
+
+The bridge calls it with `interactive: true` after every workspace open and every reopen after a reconnect (`crush.Client.OpenWorkspace`), so its agent keeps the interactive tools. It ignores a `404` and the `500` for missing credentials, which leaves a credentials problem to be explained when the prompt is refused; any other failure fails the open.
+
+Observed live, with Vertex AI credentials and then without, against fresh projects:
+
+| Crush | `is_ready` after open | Prompt before init | `agent/init` | Prompt after init | `agent/init` without credentials |
+|---|---|---|---|---|---|
+| v0.102.0 | `true` | `202` | `200` | `202` | `500 coder agent configuration is missing` |
+| v0.103.0 | `true` | `202` | `200` | `202` | `500 coder agent configuration is missing` |
+| `main`, 2026-12-01 build | `false` | `400 agent coordinator not initialized` | `200` | `202` | `500 coder agent configuration is missing` |
 
 ## Lifetime
 

@@ -270,6 +270,66 @@ func TestResubscribeReusesTheClientID(t *testing.T) {
 	assert.Equal(t, int32(1), opens.Load(), "no new client is registered")
 }
 
+func TestEveryWorkspaceOpenAsksForAnInteractiveAgent(t *testing.T) {
+	// Crush after v0.104.0 builds no agent until a client asks, and a server
+	// that restarted has forgotten the agent along with the workspace.
+	var mu sync.Mutex
+	var calls []string
+	record := func(c string) {
+		mu.Lock()
+		defer mu.Unlock()
+		calls = append(calls, c)
+	}
+	var forgotten atomic.Bool
+	drops := make(chan chan struct{}, 4)
+	srv := httptest.NewServer(fakecrush.Handler(fakecrush.Hooks{
+		OnOpen: func(string) {
+			record("open")
+			forgotten.Store(false)
+		},
+		OnInitAgent: func(interactive bool) {
+			if interactive {
+				record("init interactive")
+			} else {
+				record("init headless")
+			}
+		},
+		Forgotten: forgotten.Load,
+		OnSubscribe: func(string) <-chan struct{} {
+			record("subscribe")
+			drop := make(chan struct{})
+			drops <- drop
+			return drop
+		},
+	}))
+	t.Cleanup(srv.Close)
+	client := crush.New(srv.URL)
+	open := func(ctx context.Context, cwd string) (bridge.Backend, error) { return client.OpenWorkspace(ctx, cwd) }
+	conn := connectWith(t, open, &editor{})
+	start(t, conn)
+
+	nextDrop := func() chan struct{} {
+		select {
+		case d := <-drops:
+			return d
+		case <-time.After(5 * time.Second):
+			require.FailNow(t, "the bridge did not subscribe")
+			return nil
+		}
+	}
+	first := nextDrop()
+	forgotten.Store(true) // the server restarts
+	close(first)
+	nextDrop()
+
+	mu.Lock()
+	defer mu.Unlock()
+	assert.Equal(t, []string{
+		"open", "init interactive", "subscribe",
+		"open", "init interactive", "subscribe",
+	}, calls, "the bridge asks for the agent after the open and after the reopen, before it subscribes")
+}
+
 func TestRestartedServerFailsTheTurnAndTheBridgeReconnects(t *testing.T) {
 	tr := loadTrace(t, "long-text-cancel.sse")
 	turn := tr.firstTurn(t, "end_turn")
