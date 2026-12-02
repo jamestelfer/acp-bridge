@@ -2,8 +2,10 @@ package bridge_test
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -22,7 +24,10 @@ func diagServe(t *testing.T, backend *fakeCrush, ed *editor, opts ...bridge.Opti
 	t.Helper()
 	base, rec := diagtest.NewUnchecked(t)
 	open := func(context.Context, string) (bridge.Backend, error) { return backend.open(), nil }
-	return serveIn(t, base, open, ed, nil, opts...).conn, rec
+	var runs atomic.Int32
+	// Run IDs appear in the snapshots, so they are made in order.
+	runIDs := bridge.WithRunIDs(func() string { return fmt.Sprintf("run-%d", runs.Add(1)) })
+	return serveIn(t, base, open, ed, nil, append([]bridge.Option{runIDs}, opts...)...).conn, rec
 }
 
 // settled waits for the asynchronous spans (a permission waiting on its grant)
@@ -53,8 +58,8 @@ func unattributed(rec *diagtest.Capture) []string {
 // it does for real.
 func splitAtPermission(t *testing.T) (tr, before, after trace) {
 	t.Helper()
-	// Events after the turn's final message arrive beside the prompt's response
-	// in no fixed order, so the replay stops at that message.
+	// Events after the run's run_complete arrive beside the prompt's response
+	// in no fixed order, so the replay stops at the run's end.
 	tr = loadTrace(t, "bash-permission.sse").firstTurn(t, "end_turn")
 	for i, data := range tr {
 		if eventType(t, data) == "permission_request" {
@@ -92,11 +97,23 @@ func TestQuestionBatchIsASpanUnderItsToolCall(t *testing.T) {
 	tr := loadTrace(t, "question-batch.sse").firstTurn(t, "end_turn")
 	before, after := splitAtBatch(t, tr)
 	backend := newFakeCrush(tr.sessionID(t), before)
-	backend.onAnswer = after
 	conn, rec := diagServe(t, backend, &editor{})
 	sid := start(t, conn)
 
-	prompt(t, conn, sid, questionPrompt)
+	done := promptAsync(t, conn, sid, questionPrompt)
+	// Crush's notification races the reply to the answer. The events after
+	// the answer are sent once the question span has ended, so the tree is
+	// the same on every run.
+	require.Eventually(t, func() bool {
+		for _, r := range rec.Find("span.end") {
+			if r.String("op") == "question" {
+				return true
+			}
+		}
+		return false
+	}, 3*time.Second, 5*time.Millisecond)
+	backend.push(after)
+	require.NoError(t, awaitPrompt(t, done).err)
 
 	assert.Empty(t, settled(t, rec))
 	assert.Empty(t, unattributed(rec))

@@ -148,6 +148,7 @@ Take `T` from recipe A, then B for the shape and D for what was said.
 ## 5. Things that look odd and are not
 
 - A late record with `after_turn_end:true` and `ms_since_turn_end` trails a turn that already finished; it is not part of the turn. Session metadata after a turn is unattributed, with a reason that names the turn it follows.
+- A prompt ends on the `run_complete` event whose `run_id` matches the `run_id` on the turn's `span.end` (also in the `POST …/agent` body), not on the first `finish`. A prompt sent while a subagent's report turn runs sees that turn's `finish` and `agent_finished` first, with no `run_complete`, and keeps waiting; its own run follows. A stuck prompt whose matching `run_complete` never arrived is waiting on Crush.
 - A prompt sent while another client's turn runs ends that `crush.turn` (`ended_by: "a prompt started"`); that other turn's later events start a fresh `crush.turn`.
 - `span.link` records add links after a span started. Links run from a served turn to the event stream that delivers it, and from a subscribe or reconnect to the stream it replaces. A prompt gets a second link when the stream was resubscribed during the turn.
 - `crush.http` spans for `409` and `404` appear failed at WARN; both are ordinary Crush answers.

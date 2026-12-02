@@ -133,7 +133,8 @@
 // tool_call, permission or question still open when its turn ends, the stream
 // is lost, or its tool call finishes first, ends abandoned with the reason.
 // The end record of a prompt's acp.in span and of a crush.turn carries provider,
-// model and stop_reason.
+// model and stop_reason. A prompt's also carries run_id, the run ID the bridge
+// sent with the prompt, which Crush echoes on the run's run_complete event.
 //
 // A crush.turn starts at the first event that shows another client's turn under
 // way, with session_id, and ends at the turn's finish, when a prompt starts, or

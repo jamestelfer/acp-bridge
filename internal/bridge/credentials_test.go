@@ -125,7 +125,8 @@ func TestTurnFailingWithStyledDetailsShowsPlainText(t *testing.T) {
 	assert.NotContains(t, reqErr.Message, "\x1b")
 }
 
-// errorFinish is a Crush event ending the session's turn with an error.
+// errorFinish is the Crush events ending the session's run with an error: the
+// message's error finish, then the run's run_complete.
 func errorFinish(t *testing.T, sessionID, provider, title, details string) trace {
 	t.Helper()
 	event := map[string]any{"type": "message", "payload": map[string]any{"type": "updated", "payload": map[string]any{
@@ -136,7 +137,10 @@ func errorFinish(t *testing.T, sessionID, provider, title, details string) trace
 	}}}
 	data, err := json.Marshal(event)
 	require.NoError(t, err)
-	return trace{data}
+	complete, err := json.Marshal(map[string]any{"type": "run_complete", "payload": map[string]any{"type": "updated",
+		"payload": map[string]any{"session_id": sessionID, "message_id": "m-1", "error": title}}})
+	require.NoError(t, err)
+	return trace{data, complete}
 }
 
 func TestTurnFailingOnCredentialsNamesTheProviderAndItsVariables(t *testing.T) {

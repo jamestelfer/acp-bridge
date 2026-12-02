@@ -29,6 +29,11 @@ func WithReplyWait(d time.Duration) Option {
 	return func(a *Agent) { a.replyWait = d }
 }
 
+// WithRunIDs replaces how the run ID sent with each prompt is made.
+func WithRunIDs(next func() string) Option {
+	return func(a *Agent) { a.newRunID = next }
+}
+
 // ACPTap is the ACP line tap, exported for tests.
 type ACPTap = acpTap
 

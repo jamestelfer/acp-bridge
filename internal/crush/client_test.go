@@ -249,6 +249,42 @@ func TestPromptSendsTextToSession(t *testing.T) {
 	assert.NotContains(t, req.Body, "attachments", "a text-only prompt sends no attachments")
 }
 
+func TestPromptSendsItsRunID(t *testing.T) {
+	ws, srv := openFake(t, map[string]http.HandlerFunc{
+		"POST /v1/workspaces/ws-1/agent": func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusAccepted)
+		},
+	})
+
+	require.NoError(t, ws.Prompt(t.Context(), "sess-9", crush.Prompt{Text: "hello", RunID: "run-1"}))
+
+	assert.Equal(t, "run-1", srv.last().Body["run_id"], "Crush echoes the run ID on the run's run_complete")
+}
+
+func TestEveryPromptCarriesAFreshRunID(t *testing.T) {
+	ws, srv := openFake(t, map[string]http.HandlerFunc{
+		"POST /v1/workspaces/ws-1/agent": func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusAccepted)
+		},
+	})
+
+	require.NoError(t, ws.Prompt(t.Context(), "sess-9", crush.Prompt{Text: "one"}))
+	first := srv.last().Body["run_id"]
+	require.NoError(t, ws.Prompt(t.Context(), "sess-9", crush.Prompt{Text: "two"}))
+	second := srv.last().Body["run_id"]
+
+	assert.Regexp(t, uuidRE, first)
+	assert.Regexp(t, uuidRE, second)
+	assert.NotEqual(t, first, second)
+}
+
+func TestNewRunIDIsAFreshUUID(t *testing.T) {
+	a, b := crush.NewRunID(), crush.NewRunID()
+
+	assert.Regexp(t, uuidRE, a)
+	assert.NotEqual(t, a, b)
+}
+
 func TestPromptSendsAttachmentsAsCrushEncodesThem(t *testing.T) {
 	ws, srv := openFake(t, map[string]http.HandlerFunc{
 		"POST /v1/workspaces/ws-1/agent": func(w http.ResponseWriter, _ *http.Request) {

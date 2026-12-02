@@ -45,7 +45,7 @@ Before `Serve` returns, the bridge deletes the sessions it created and the edito
 1. `Workspace.Events` opens `GET /v1/workspaces/{id}/events` and sends each SSE `data:` line on a channel.
 2. One `follow` goroutine per directory reads the channel and feeds each event to the directory's `translate.Translator`.
 3. The translator reads the envelope `{type, payload: {payload}}` and handles `message`, `permission_request`, `question_batch_request` (a `QuestionAsked` update, with `confirm_title` and `confirm_description`) and `question_batch_notification` (a `QuestionResolved` update). Crush publishes whole-message snapshots, so the translator remembers what it emitted per message and returns only new text, new reasoning, newly seen tool calls, tool input once complete, and tool results.
-4. A turn ends on an assistant `finish` part whose reason ends the turn: `end_turn`, `canceled` (ACP `cancelled`), `max_tokens`, or `error`, `content_filter` and `unknown` (ACP `error`). `run_complete` is not used: on cancel it arrives before the final message update.
+4. An assistant `finish` part whose reason ends the turn gives the turn's stop reason: `end_turn`, `canceled` (ACP `cancelled`), `max_tokens`, or `error`, `content_filter` and `unknown` (ACP `error`). A `run_complete` event (a `RunCompleted` update) ends a run; see below for how a prompt ends.
 5. `forward` turns each update into an ACP `session/update`: user, agent and thought chunks, tool call start and updates (kind, title, locations, raw input, diffs, output), permission requests and questions (see below).
 
 The bridge drops the echo of the editor's own prompt and forwards user messages typed in other Crush clients.
@@ -60,11 +60,18 @@ A question batch also runs in its own goroutine, after a tool call update that l
 - **Cancellation.** Each batch runs under a context that is cancelled on `session/cancel`, on `question_batch_notification` (Crush resolved it, for example in another client), when the question tool call finishes, and when the turn ends. Cancelling the context of a pending `elicitation/create` makes the SDK send `$/cancel_request` to the editor, and a cancelled batch never posts a late answer or cancel to Crush.
 - **Not done: `session/request_permission` is not cancelled on `session/cancel`.** Issue #44 listed applying the same turn-scoped cancellation to permission requests as something to consider; it was left out because it needs the same registry for permissions and a decision on whether to still send Crush a denial. It is open work, not a decision.
 
-A prompt waits on its session's `turn` channel for the end the translator reports. On `session/cancel`, the bridge asks Crush to cancel and waits up to 2 seconds for the cancelled finish, then answers `cancelled`.
+A prompt waits on its session's `turn` channel for the end of its own Crush run (issue #119):
+
+- Every `POST /agent` carries a fresh `run_id`. Crush never folds a prompt that carries one into another turn, and the run's `run_complete` echoes it.
+- The prompt ends on the `run_complete` with its `run_id`, not on the first `finish` in the session. A prompt sent while a subagent's report turn runs is queued behind that turn, so the report turn's `finish` comes first; it ends nothing. Another client's run, which carries no `run_id` or a different one, ends nothing either.
+- The stop reason is the `finish` of the message the `run_complete` names. Crush's event fan-in can deliver the `run_complete` before that message's final update, so the bridge waits up to 1 second for it. A `run_complete` with `cancelled` ends the prompt `cancelled`; one with `error` and no error `finish` fails it. One that names no message, such as a queued prompt that a cancel dropped, ends the prompt at once.
+- The echo check lasts until the prompt returns, so a queued prompt's own user message, which Crush stores only when its run starts, is still dropped.
+
+On `session/cancel`, the bridge asks Crush to cancel and waits up to 2 seconds for the cancelled run to end, then answers `cancelled`.
 
 ## Reconnect
 
-When a stream ends while the bridge runs and the server still serves the workspace, the bridge subscribes again as the same client. Turns in flight keep waiting; the bridge reports its sessions again and catches up on each turn from the stored messages. When the server is gone or has forgotten the workspace, the directory's turns fail and the bridge reconnects with backoff, restoring the mode and current sessions. Prompts sent after the stream ends wait until it is back. Details and limits are in [ADR 10](adr/0010-resubscribe-on-event-stream-loss.md).
+When a stream ends while the bridge runs and the server still serves the workspace, the bridge subscribes again as the same client. Turns in flight keep waiting; the bridge reports its sessions again and catches up on each turn from the stored messages. Stored messages never hold a `run_complete`, so catch-up feeds the messages from the prompt's own user message on (the last user message, when its echo has not arrived) and ends the prompt at the first assistant message whose `finish` ends a turn and that nothing but the next run's user message follows. It stops feeding there: what follows belongs to a later run. When the server is gone or has forgotten the workspace, the directory's turns fail and the bridge reconnects with backoff, restoring the mode and current sessions. Prompts sent after the stream ends wait until it is back. Details and limits are in [ADR 10](adr/0010-resubscribe-on-event-stream-loss.md).
 
 ## Locking and ownership
 

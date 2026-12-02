@@ -83,6 +83,7 @@ func Serve(ctx context.Context, open Opener, in io.Reader, out io.Writer, opts .
 		log:        slog.New(slog.DiscardHandler),
 		build:      buildinfo.Info{Version: "(devel)"},
 		replyWait:  replyWait,
+		newRunID:   crush.NewRunID,
 	}
 	for _, opt := range opts {
 		opt(a)
@@ -165,6 +166,8 @@ type Agent struct {
 	build    buildinfo.Info // reported in Initialize
 	// replyWait bounds how long Serve waits for answers after a disconnect.
 	replyWait time.Duration
+	// newRunID makes the run ID sent with each prompt.
+	newRunID func() string
 
 	mu         sync.Mutex
 	workspaces map[string]*workspace        // by directory
@@ -223,9 +226,15 @@ type session struct {
 
 	// sent is the text of the prompt this editor just submitted. Crush echoes
 	// it back as a user message; the editor already shows it, so the echo is
-	// dropped. Other clients' user messages are forwarded.
-	sentMu sync.Mutex
-	sent   string
+	// dropped. Other clients' user messages are forwarded. ownMessage is the
+	// ID of that echo, the prompt's own user message, once it has arrived.
+	sentMu     sync.Mutex
+	sent       string
+	ownMessage string
+
+	// run is the Crush run of the prompt that waits in the session.
+	runMu sync.Mutex
+	run   *promptRun
 
 	// announced holds the ACP tool call IDs this bridge has sent a tool_call
 	// notification for in this session, keyed by the ID as sent to the editor.
@@ -238,6 +247,8 @@ type session struct {
 type turnEnd struct {
 	reason acp.StopReason
 	err    error
+	// provider and model ran the turn, when Crush recorded them.
+	provider, model string
 }
 
 // errStreamLost ends a turn whose event stream dropped: its end will never
@@ -261,16 +272,24 @@ func internalError(msg string) error {
 	return acp.NewRequestError(-32603, msg, nil)
 }
 
-// takeSent reports whether text is the echo of the editor's own prompt, and
-// consumes the record if so.
-func (s *session) takeSent(text string) bool {
+// takeSent reports whether text, from user message messageID, is the echo of
+// the editor's own prompt, and consumes the record if so.
+func (s *session) takeSent(text, messageID string) bool {
 	s.sentMu.Lock()
 	defer s.sentMu.Unlock()
 	if s.sent == "" || s.sent != text {
 		return false
 	}
-	s.sent = ""
+	s.sent, s.ownMessage = "", messageID
 	return true
+}
+
+// ownMessageID returns the ID of the prompt's own user message, or "" before
+// Crush has echoed it.
+func (s *session) ownMessageID() string {
+	s.sentMu.Lock()
+	defer s.sentMu.Unlock()
+	return s.ownMessage
 }
 
 // pendingSent returns the text of the editor's prompt while Crush has not yet
@@ -284,7 +303,7 @@ func (s *session) pendingSent() string {
 func (s *session) setSent(text string) {
 	s.sentMu.Lock()
 	defer s.sentMu.Unlock()
-	s.sent = text
+	s.sent, s.ownMessage = text, ""
 }
 
 // announce records id as announced in s and reports whether this was the first
@@ -420,11 +439,16 @@ func (a *Agent) Prompt(ctx context.Context, req acp.PromptRequest) (acp.PromptRe
 		return acp.PromptResponse{}, err
 	}
 	defer a.trackTurn(ctx, s)()
-	// sent is set before active, so a catch-up that sees the turn active
-	// also sees which prompt it waits for. Crush stores the prompt text
-	// without its attachments.
+	// sent and the run are set before active, so a catch-up that sees the
+	// turn active also sees which prompt it waits for. Crush stores the
+	// prompt text without its attachments. The echo check lasts until the
+	// prompt returns: a prompt queued behind another turn is echoed only
+	// when its own run starts.
 	s.setSent(p.Text)
 	defer s.setSent("")
+	p.RunID = a.newRunID()
+	defer s.finishRun(s.beginRun(p.RunID))
+	a.tap.addEndAttrs(ctx, slog.String("run_id", p.RunID))
 	s.active.Store(true)
 	defer s.active.Store(false)
 	select { // discard a signal left over from a turn that ended after its prompt gave up
@@ -444,6 +468,7 @@ func (a *Agent) Prompt(ctx context.Context, req acp.PromptRequest) (acp.PromptRe
 
 	select {
 	case end := <-s.turn:
+		a.recordTurnEnd(ctx, end)
 		if end.err != nil {
 			a.log.ErrorContext(ctx, "prompt failed", "error", end.err)
 			if reqErr, ok := errors.AsType[*acp.RequestError](end.err); ok {
@@ -458,6 +483,17 @@ func (a *Agent) Prompt(ctx context.Context, req acp.PromptRequest) (acp.PromptRe
 	}
 }
 
+// recordTurnEnd puts how the prompt's run ended on the prompt span's end
+// record.
+func (a *Agent) recordTurnEnd(ctx context.Context, end turnEnd) {
+	reason := string(end.reason)
+	if end.err != nil {
+		reason = "error"
+	}
+	a.tap.addEndAttrs(ctx, slog.String("provider", end.provider), slog.String("model", end.model),
+		slog.String("stop_reason", reason))
+}
+
 // awaitCancelledTurn waits, after the SDK cancelled a prompt's context, for
 // Crush to end the turn. The SDK cancels it on session/cancel: ACP expects a
 // normal response with the cancelled stop reason, sent after the updates Crush
@@ -465,7 +501,8 @@ func (a *Agent) Prompt(ctx context.Context, req acp.PromptRequest) (acp.PromptRe
 // bridge then asks Crush for nothing, so there is no cancelled turn to wait for.
 func (a *Agent) awaitCancelledTurn(ctx context.Context, s *session) {
 	select {
-	case <-s.turn:
+	case end := <-s.turn:
+		a.recordTurnEnd(ctx, end)
 	case <-a.editor.conn.Done():
 	case <-time.After(cancelGrace):
 		a.log.WarnContext(ctx, "crush did not confirm the cancelled turn")
@@ -786,25 +823,60 @@ func (a *Agent) catchUp(ctx context.Context, b Backend, cwd string, w *workspace
 			a.log.WarnContext(ctx, "turn not caught up after the event stream closed", "session_id", id, "error", err)
 			continue
 		}
-		turn := currentTurn(messages)
-		if pending := s.pendingSent(); pending != "" && userText(turn) != pending {
-			// Crush has not stored the editor's prompt yet, so the last user
-			// message starts an earlier turn. The live stream delivers this one.
+		turn, ok := ownTurn(messages, s.ownMessageID(), s.pendingSent())
+		if !ok {
+			// Crush has not stored the editor's prompt yet: it is queued, or
+			// not yet received. The live stream delivers its run.
 			continue
 		}
+		// The run's run_complete is never stored, so a run that ended in the
+		// gap ends on the finish of its last stored message. What follows it
+		// belongs to later runs and is not part of the prompt.
+		stored := storedMessages(turn)
+		ended := ""
 		w.trMu.Lock()
-		for _, raw := range turn {
+		for i, raw := range turn {
 			updates, err := w.tr.FeedMessage(raw)
 			if err != nil {
 				a.log.WarnContext(ctx, "stored message not translated", "session_id", id, "error", err)
 				continue
 			}
-			for i := range updates {
-				a.forward(&updates[i])
+			for j := range updates {
+				a.forward(&updates[j])
+			}
+			if s.endsRun(stored, i) {
+				ended = stored[i].id
+				break
 			}
 		}
 		w.trMu.Unlock()
+		if ended != "" {
+			s.settleStored(ended)
+		}
 	}
+}
+
+// ownTurn returns the stored messages from the prompt's own user message on.
+// It reports false when Crush has not stored that message yet. Without the
+// message's ID, the echo has not arrived, and the prompt's message can only be
+// the last user message, with the prompt's text.
+func ownTurn(messages []jsontext.Value, ownID, pending string) ([]jsontext.Value, bool) {
+	if ownID != "" {
+		for i, raw := range messages {
+			var m struct {
+				ID string `json:"id"`
+			}
+			if json.Unmarshal(raw, &m) == nil && m.ID == ownID {
+				return messages[i:], true
+			}
+		}
+		return nil, false
+	}
+	turn := currentTurn(messages)
+	if pending != "" && userText(turn) != pending {
+		return nil, false
+	}
+	return turn, true
 }
 
 // currentTurn returns the messages from the last user message on: the turn in
@@ -971,7 +1043,7 @@ func (a *Agent) forward(u *translate.Update) {
 
 	switch u.Kind {
 	case translate.UserChunk:
-		if s.takeSent(u.Text) {
+		if s.takeSent(u.Text, u.MessageID) {
 			return
 		}
 		a.send(turn, sid, acp.UpdateUserMessageText(u.Text))
@@ -996,25 +1068,7 @@ func (a *Agent) forward(u *translate.Update) {
 		tool, _ := a.ctxFor(s, "", u.ToolCallID)
 		a.send(tool, sid, acp.UpdateToolCall(id, opts...))
 	case translate.ToolCallFinished:
-		a.cancelBatches(func(_ string, b batchRun) bool { return b.toolCallID == u.ToolCallID })
-		id := acp.ToolCallId(u.ToolCallID)
-		a.ensureToolCall(s, sid, id, u.ToolName, acp.ToolCallStatusInProgress)
-		status := acp.ToolCallStatusCompleted
-		content := []acp.ToolCallContent{acp.ToolContent(acp.TextBlock(u.Output))}
-		if u.IsError {
-			status = acp.ToolCallStatusFailed
-		} else if d := resultDiffs(u.ToolName, s.cwd, u.RawInput, u.RawParams, u.Metadata); d != nil {
-			// Paseo reads an edit's text content as a unified diff, so the
-			// diff replaces Crush's confirmation message.
-			content = d
-		}
-		tool, _ := a.ctxFor(s, "", u.ToolCallID)
-		a.send(tool, sid, acp.UpdateToolCall(
-			id,
-			acp.WithUpdateStatus(status),
-			acp.WithUpdateContent(content),
-		))
-		a.endTool(s, u)
+		a.finishToolCall(s, sid, u)
 	case translate.PermissionRequested:
 		a.requestPermission(s, u)
 	case translate.QuestionAsked, translate.QuestionResolved:
@@ -1022,17 +1076,43 @@ func (a *Agent) forward(u *translate.Update) {
 	case translate.TurnEnded:
 		a.cancelBatches(func(_ string, b batchRun) bool { return b.sessionID == u.SessionID })
 		a.endTurn(s, u)
-		s.end(turnEndOf(u))
+		s.recordFinish(u)
+	case translate.RunCompleted:
+		s.runCompleted(u)
 	}
+}
+
+// finishToolCall reports a tool call's result to the editor.
+func (a *Agent) finishToolCall(s *session, sid acp.SessionId, u *translate.Update) {
+	a.cancelBatches(func(_ string, b batchRun) bool { return b.toolCallID == u.ToolCallID })
+	id := acp.ToolCallId(u.ToolCallID)
+	a.ensureToolCall(s, sid, id, u.ToolName, acp.ToolCallStatusInProgress)
+	status := acp.ToolCallStatusCompleted
+	content := []acp.ToolCallContent{acp.ToolContent(acp.TextBlock(u.Output))}
+	if u.IsError {
+		status = acp.ToolCallStatusFailed
+	} else if d := resultDiffs(u.ToolName, s.cwd, u.RawInput, u.RawParams, u.Metadata); d != nil {
+		// Paseo reads an edit's text content as a unified diff, so the
+		// diff replaces Crush's confirmation message.
+		content = d
+	}
+	tool, _ := a.ctxFor(s, "", u.ToolCallID)
+	a.send(tool, sid, acp.UpdateToolCall(
+		id,
+		acp.WithUpdateStatus(status),
+		acp.WithUpdateContent(content),
+	))
+	a.endTool(s, u)
 }
 
 // turnEndOf is how a TurnEnded update ends the turn. ACP has no error stop
 // reason, so a turn Crush ended with an account of its error fails with it.
 func turnEndOf(u *translate.Update) turnEnd {
+	end := turnEnd{reason: acp.StopReason(u.StopReason), provider: u.Provider, model: u.Model}
 	if u.ErrorTitle != "" || u.ErrorDetail != "" {
-		return turnEnd{err: turnFailure(u.Provider, u.ErrorTitle, u.ErrorDetail)}
+		end.err = turnFailure(u.Provider, u.ErrorTitle, u.ErrorDetail)
 	}
-	return turnEnd{reason: acp.StopReason(u.StopReason)}
+	return end
 }
 
 // startToolCall announces a tool call when Crush's start event arrives first,

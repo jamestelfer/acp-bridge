@@ -359,10 +359,9 @@ func (a *Agent) abandonAll(s *session, reason string) {
 }
 
 // endTurn ends the session's turn at TurnEnded: an external crush.turn ends
-// here; a prompt's span ends with its response. Anything still open under it
-// is abandoned.
+// here; a prompt's span ends with its response, when its run completes, and
+// records how the run ended then. Anything still open under it is abandoned.
 func (a *Agent) endTurn(s *session, u *translate.Update) {
-	attrs := []slog.Attr{slog.String("provider", u.Provider), slog.String("model", u.Model)}
 	s.trace.mu.Lock()
 	external := s.trace.external
 	turn := s.trace.turn
@@ -378,12 +377,9 @@ func (a *Agent) endTurn(s *session, u *translate.Update) {
 	}
 	s.trace.mu.Unlock()
 	a.abandonOpen(s, "turn ended")
-	switch {
-	case external != nil:
-		external.End(append(attrs, slog.String("stop_reason", u.StopReason))...)
-	case turn != nil:
-		ctx := diag.ContextWith(a.serveCtx, *turn)
-		a.tap.addEndAttrs(ctx, append(attrs, slog.String("stop_reason", u.StopReason))...)
+	if external != nil {
+		external.End(slog.String("provider", u.Provider), slog.String("model", u.Model),
+			slog.String("stop_reason", u.StopReason))
 	}
 }
 

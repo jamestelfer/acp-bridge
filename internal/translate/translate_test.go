@@ -418,6 +418,32 @@ func TestFailedTurnCarriesCrushsErrorAndProvider(t *testing.T) {
 	}}, updates)
 }
 
+func TestRunCompleteEndsTheRunItNames(t *testing.T) {
+	// Crush v0.103.0 proto.RunComplete, for a run whose prompt carried a run ID.
+	event := `{"type":"run_complete","payload":{"type":"updated","payload":{"session_id":"s-1",` +
+		`"run_id":"run-1","message_id":"m-1","text":"BANANA"}}}`
+
+	updates, err := translate.New().Feed([]byte(event))
+	require.NoError(t, err)
+
+	require.Equal(t, []translate.Update{{
+		Kind: translate.RunCompleted, SessionID: "s-1", RunID: "run-1", MessageID: "m-1",
+	}}, updates)
+}
+
+func TestRunCompleteCarriesCancelAndError(t *testing.T) {
+	// A queued prompt dropped by a cancel ends with no message.
+	event := `{"type":"run_complete","payload":{"type":"updated","payload":{"session_id":"s-1",` +
+		`"run_id":"run-1","message_id":"","error":"context canceled","cancelled":true}}}`
+
+	updates, err := translate.New().Feed([]byte(event))
+	require.NoError(t, err)
+
+	require.Equal(t, []translate.Update{{
+		Kind: translate.RunCompleted, SessionID: "s-1", RunID: "run-1", Cancelled: true, RunError: "context canceled",
+	}}, updates)
+}
+
 func TestFailedTurnErrorDropsTerminalStyling(t *testing.T) {
 	// Crush 0.102.0 renders the link in its Copilot "model not enabled"
 	// details with lipgloss: an OSC 8 hyperlink around underlined, coloured text.
