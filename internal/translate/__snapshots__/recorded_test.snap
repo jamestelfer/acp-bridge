@@ -92,6 +92,11 @@
   "text": "done."
  },
  {
+  "kind": "run_completed",
+  "message_id": "4a86d4eb-5fd9-44fe-86cf-9d4afd91a29b",
+  "session_id": "c38ab493-fa44-4d8c-9cf2-081dde7ab647"
+ },
+ {
   "kind": "turn_ended",
   "message_id": "4a86d4eb-5fd9-44fe-86cf-9d4afd91a29b",
   "session_id": "c38ab493-fa44-4d8c-9cf2-081dde7ab647",
@@ -317,6 +322,11 @@
   "text": " and specified \"Recorded answer\" as the name to greet."
  },
  {
+  "kind": "run_completed",
+  "message_id": "135c6b1f-431c-48bc-a809-9c5aad5d63a8",
+  "session_id": "a8cd137c-4786-4409-b86d-c64711797633"
+ },
+ {
   "kind": "turn_ended",
   "message_id": "135c6b1f-431c-48bc-a809-9c5aad5d63a8",
   "session_id": "a8cd137c-4786-4409-b86d-c64711797633",
@@ -412,6 +422,11 @@
   "stop_reason": "end_turn"
  },
  {
+  "kind": "run_completed",
+  "message_id": "c4cd84a7-ff9a-4d95-8c46-47a1bdba3df9",
+  "session_id": "f3602434-50d2-4972-9b00-4762e2fb7c4b"
+ },
+ {
   "kind": "user_chunk",
   "message_id": "a543aa58-651e-4995-9808-7b1da60c8f98",
   "session_id": "f3602434-50d2-4972-9b00-4762e2fb7c4b",
@@ -434,6 +449,11 @@
   "message_id": "b73b0744-a61b-498a-a3a2-c50e02b72938",
   "session_id": "f3602434-50d2-4972-9b00-4762e2fb7c4b",
   "stop_reason": "end_turn"
+ },
+ {
+  "kind": "run_completed",
+  "message_id": "b73b0744-a61b-498a-a3a2-c50e02b72938",
+  "session_id": "f3602434-50d2-4972-9b00-4762e2fb7c4b"
  }
 ]
 ---

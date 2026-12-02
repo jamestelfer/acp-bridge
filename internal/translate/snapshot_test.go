@@ -34,6 +34,10 @@ type updateView struct {
 
 	ConfirmTitle       string `json:"confirm_title,omitzero"`
 	ConfirmDescription string `json:"confirm_description,omitzero"`
+
+	RunID     string `json:"run_id,omitzero"`
+	Cancelled bool   `json:"cancelled,omitzero"`
+	RunError  string `json:"run_error,omitzero"`
 }
 
 // streamOf replays a recorded trace and returns every update as snapshot JSON.
@@ -54,6 +58,7 @@ func streamOf(t *testing.T, name string) []byte {
 				Description: u.Description, RawPermission: u.RawPermission, RawParams: u.RawParams, Metadata: u.Metadata,
 				StopReason: u.StopReason, BatchID: u.BatchID, Questions: u.Questions,
 				ConfirmTitle: u.ConfirmTitle, ConfirmDescription: u.ConfirmDescription,
+				RunID: u.RunID, Cancelled: u.Cancelled, RunError: u.RunError,
 			})
 		}
 	}

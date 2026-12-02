@@ -68,18 +68,75 @@ func (tr trace) sessionID(t *testing.T) string {
 	return ""
 }
 
-// firstTurn returns the events up to and including the first assistant
-// message that ends with the given finish reason.
+// firstTurn returns the events up to and including both the first assistant
+// message that ends with the given finish reason and the run_complete of the
+// trace session that ends its run, which may come first.
 func (tr trace) firstTurn(t *testing.T, reason string) trace {
 	t.Helper()
 	marker := `"reason":"` + reason + `"`
+	finish := -1
 	for i, data := range tr {
 		if strings.Contains(string(data), `"role":"assistant"`) && strings.Contains(string(data), marker) {
-			return tr[:i+1]
+			finish = i
+			break
 		}
 	}
-	require.FailNowf(t, "missing finish", "trace has no assistant finish %q", reason)
-	return nil
+	require.NotEqualf(t, -1, finish, "trace has no assistant finish %q", reason)
+	complete := tr.runComplete(t, 0)
+	require.NotEqual(t, -1, complete, "trace has no run_complete")
+	return tr[:max(finish, complete)+1]
+}
+
+// runComplete returns the index of the first run_complete of the trace
+// session at or after from, or -1.
+func (tr trace) runComplete(t *testing.T, from int) int {
+	t.Helper()
+	sid := tr.sessionID(t)
+	for i := from; i < len(tr); i++ {
+		if isRunComplete(tr[i], sid) {
+			return i
+		}
+	}
+	return -1
+}
+
+// isRunComplete reports whether data is a run_complete event for session sid.
+func isRunComplete(data []byte, sid string) bool {
+	var ev struct {
+		Type    string `json:"type"`
+		Payload struct {
+			Payload struct {
+				SessionID string `json:"session_id"`
+			} `json:"payload"`
+		} `json:"payload"`
+	}
+	return json.Unmarshal(data, &ev) == nil && ev.Type == "run_complete" && ev.Payload.Payload.SessionID == sid
+}
+
+// withRunID returns tr with the run ID of each run_complete for session sid
+// set to runID, as Crush echoes the run ID of the prompt that started the run.
+// The fake sends events while the bridge reads them, so the events are
+// rewritten before the first is sent, to keep the timing tests rely on.
+func withRunID(tr trace, sid, runID string) trace {
+	if runID == "" {
+		return tr
+	}
+	out := make(trace, len(tr))
+	for i, data := range tr {
+		out[i] = data
+		if !bytes.Contains(data, []byte(`"type":"run_complete"`)) || !isRunComplete(data, sid) {
+			continue
+		}
+		var ev map[string]any
+		if json.Unmarshal(data, &ev) != nil {
+			continue
+		}
+		ev["payload"].(map[string]any)["payload"].(map[string]any)["run_id"] = runID
+		if stamped, err := json.Marshal(ev); err == nil {
+			out[i] = stamped
+		}
+	}
+	return out
 }
 
 // fakeCrush is a scripted Crush backend: a prompt replays recorded events.
@@ -118,6 +175,12 @@ type fakeCrush struct {
 	stale       atomic.Bool  // the server restarted and no longer knows the workspace
 	gone        atomic.Bool  // nothing answers: Ping fails
 	subscribes  atomic.Int32 // Events calls that succeeded
+
+	// runs are the run IDs of the prompts sent, in order. The run_complete
+	// events of the prompted session that a prompt replays or push sends
+	// carry the latest, as Crush echoes it.
+	runs    []string
+	runSess string
 
 	promptErr    error        // returned by Prompt when set, as Crush refusing the prompt
 	messageReads atomic.Int32 // Messages calls
@@ -308,7 +371,7 @@ func (f *fakeCrush) currentSessions() []string {
 	return append([]string(nil), f.currents...)
 }
 
-func (f *fakeCrush) Prompt(_ context.Context, _ string, p crush.Prompt) error {
+func (f *fakeCrush) Prompt(_ context.Context, sessionID string, p crush.Prompt) error {
 	if f.down.Load() {
 		return errors.New("dial unix crush.sock: connect: connection refused")
 	}
@@ -323,17 +386,28 @@ func (f *fakeCrush) Prompt(_ context.Context, _ string, p crush.Prompt) error {
 	defer f.mu.Unlock()
 	f.prompts = append(f.prompts, p.Text)
 	f.attachments = append(f.attachments, p.Attachments)
-	for _, data := range f.script {
+	f.runs = append(f.runs, p.RunID)
+	f.runSess = sessionID
+	for _, data := range withRunID(f.script, sessionID, p.RunID) {
 		f.events <- data
 	}
 	return nil
+}
+
+// lastRunLocked returns the run ID of the latest prompt, or "" before any,
+// with mu held.
+func (f *fakeCrush) lastRunLocked() string {
+	if len(f.runs) == 0 {
+		return ""
+	}
+	return f.runs[len(f.runs)-1]
 }
 
 func (f *fakeCrush) Cancel(_ context.Context, sessionID string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.cancels = append(f.cancels, sessionID)
-	for _, data := range f.onCancel {
+	for _, data := range withRunID(f.onCancel, sessionID, f.lastRunLocked()) {
 		f.events <- data
 	}
 	return nil
@@ -356,7 +430,7 @@ func (f *fakeCrush) AnswerQuestions(_ context.Context, batchID string, answers [
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.answered = append(f.answered, answered{batchID, answers})
-	for _, data := range f.onAnswer {
+	for _, data := range withRunID(f.onAnswer, f.runSess, f.lastRunLocked()) {
 		f.events <- data
 	}
 	err := f.answerErr
@@ -368,7 +442,7 @@ func (f *fakeCrush) CancelQuestions(_ context.Context, batchID string) (bool, er
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.cancelledQ = append(f.cancelledQ, batchID)
-	for _, data := range f.onCancelQ {
+	for _, data := range withRunID(f.onCancelQ, f.runSess, f.lastRunLocked()) {
 		f.events <- data
 	}
 	return f.cancelErr == nil, f.cancelErr
@@ -715,13 +789,20 @@ func TestPermissionDecisionIsRelayedToCrush(t *testing.T) {
 
 // cancelledTurn splits the trace's cancelled turn into the events before the
 // cancel and the final message update that reports it.
+//
+// The run_complete Crush sends on a cancel, which comes just before that
+// update, is part of what the cancel produces.
 func (tr trace) cancelledTurn(t *testing.T) (before, atCancel trace) {
 	t.Helper()
 	start := len(tr.firstTurn(t, "end_turn"))
 	for i := start; i < len(tr); i++ {
 		d := string(tr[i])
 		if strings.Contains(d, `"role":"assistant"`) && strings.Contains(d, `"reason":"canceled"`) {
-			return tr[start:i], tr[i : i+1]
+			cut := i
+			if c := tr.runComplete(t, start); c != -1 && c < i {
+				cut = c
+			}
+			return tr[start:cut], tr[cut : i+1]
 		}
 	}
 	require.FailNow(t, "trace has no cancelled turn")

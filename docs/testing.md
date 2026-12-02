@@ -15,7 +15,7 @@
 
 ## SSE trace replay
 
-`testdata/*.sse` are event streams recorded from Crush 0.102.0 on Vertex AI:
+`testdata/*.sse` are event streams recorded from Crush 0.102.0 on Vertex AI, unless the table says otherwise:
 
 | Trace | Covers |
 |---|---|
@@ -26,10 +26,12 @@
 | `http-bash-allow.sse` | A `bash` call allowed, recorded by `just record-trace` over `http://` |
 | `unix-bash-deny.sse` | A denied `bash` call, then a second prompt, recorded over `unix://` |
 | `question-batch.sse` | A `question` call asking a `single_choice`, a `yes_no` and a `free_text` question, recorded by `just record-trace` over `unix://` |
+| `collide-report-turn-runid.sse` | Crush 0.103.0. A prompt dispatches a subagent; a second prompt, with a `run_id`, is sent 0.3 s into the one-step report turn its report starts, is queued behind it and runs as its own turn. From the turn-policy spike (#113, Q6) |
+| `collide-report-fold-runid.sse` | Crush 0.103.0. As above, with a multi-step report turn that runs `bash`; the prompt, carrying a `run_id`, is not folded into it |
 
 `TestEveryTraceReplays` replays every `testdata/*.sse` through the translator, so a new trace is checked as soon as it is added.
 
-Translator tests feed each trace's `data:` lines to a `Translator` and snapshot the updates. Bridge tests serve a trace from a fake `bridge.Backend`, drive the agent over an in-memory ACP connection, and snapshot what the editor received. A trace can be cut to its first turn (`firstTurn`) or split across prompts.
+Translator tests feed each trace's `data:` lines to a `Translator` and snapshot the updates. Bridge tests serve a trace from a fake `bridge.Backend`, drive the agent over an in-memory ACP connection, and snapshot what the editor received. A trace can be cut to its first turn (`firstTurn`, which ends at the later of the turn's `finish` and its run's `run_complete`) or split across prompts. A prompt ends only on the `run_complete` carrying its `run_id`, so the fake backend rewrites the `run_id` of each of the prompted session's `run_complete` events it sends for a prompt, or after one, to that prompt's; events a test sends straight to the stream, as another client's, keep theirs.
 
 ## Snapshots
 

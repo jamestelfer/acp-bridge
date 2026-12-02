@@ -204,6 +204,11 @@
   "message_id": "5127e61d-da19-410a-84ef-30ebf33aaad2",
   "session_id": "9401071c-a891-49ec-88b1-eb081056b733",
   "stop_reason": "end_turn"
+ },
+ {
+  "kind": "run_completed",
+  "message_id": "5127e61d-da19-410a-84ef-30ebf33aaad2",
+  "session_id": "9401071c-a891-49ec-88b1-eb081056b733"
  }
 ]
 ---
@@ -409,6 +414,11 @@
   "stop_reason": "end_turn"
  },
  {
+  "kind": "run_completed",
+  "message_id": "13020c87-03fb-42b2-bb20-93adec203034",
+  "session_id": "004550f1-d3a1-4e48-b039-6549d3b6c864"
+ },
+ {
   "kind": "user_chunk",
   "message_id": "acfeb7e1-d919-46d6-a52e-edc1782984b7",
   "session_id": "004550f1-d3a1-4e48-b039-6549d3b6c864",
@@ -481,6 +491,13 @@
   "text": " how technical standards, academic collaboration, commercial speculation, and social adoption repeatedly reshaped what a network of networks could become.\n\n## Theoretical Foundations and the"
  },
  {
+  "cancelled": true,
+  "kind": "run_completed",
+  "message_id": "104fbfb3-b408-43a6-aa72-847eebcedfa1",
+  "run_error": "context canceled",
+  "session_id": "004550f1-d3a1-4e48-b039-6549d3b6c864"
+ },
+ {
   "kind": "turn_ended",
   "message_id": "104fbfb3-b408-43a6-aa72-847eebcedfa1",
   "session_id": "004550f1-d3a1-4e48-b039-6549d3b6c864",
@@ -503,6 +520,11 @@
   "message_id": "9aa28378-d552-453e-8fa2-c7e6101548dc",
   "session_id": "004550f1-d3a1-4e48-b039-6549d3b6c864",
   "stop_reason": "end_turn"
+ },
+ {
+  "kind": "run_completed",
+  "message_id": "9aa28378-d552-453e-8fa2-c7e6101548dc",
+  "session_id": "004550f1-d3a1-4e48-b039-6549d3b6c864"
  }
 ]
 ---
@@ -604,6 +626,11 @@
   "message_id": "522c5823-1aae-4727-96cb-d324cb8e0069",
   "session_id": "8ab86d06-37c1-4cda-9223-f7ec4b294ff4",
   "stop_reason": "end_turn"
+ },
+ {
+  "kind": "run_completed",
+  "message_id": "522c5823-1aae-4727-96cb-d324cb8e0069",
+  "session_id": "8ab86d06-37c1-4cda-9223-f7ec4b294ff4"
  }
 ]
 ---
@@ -749,6 +776,11 @@
   "message_id": "31cb37f4-147c-43ec-94cf-8ad9e01e76be",
   "session_id": "585b6c15-5efa-4d8e-8344-cfe7c6a3b26d",
   "stop_reason": "end_turn"
+ },
+ {
+  "kind": "run_completed",
+  "message_id": "31cb37f4-147c-43ec-94cf-8ad9e01e76be",
+  "session_id": "585b6c15-5efa-4d8e-8344-cfe7c6a3b26d"
  }
 ]
 ---

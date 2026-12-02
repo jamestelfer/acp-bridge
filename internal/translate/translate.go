@@ -38,6 +38,10 @@ const (
 	QuestionResolved
 	// TurnEnded closes a prompt turn; StopReason holds the ACP stop reason.
 	TurnEnded
+	// RunCompleted is Crush's end of a run: a top-level run in a session
+	// whose queue has drained, or a run started by a prompt that carried a
+	// run ID. RunID, MessageID, Cancelled and RunError describe it.
+	RunCompleted
 )
 
 var kindNames = map[Kind]string{
@@ -51,6 +55,7 @@ var kindNames = map[Kind]string{
 	QuestionAsked:       "question_asked",
 	QuestionResolved:    "question_resolved",
 	TurnEnded:           "turn_ended",
+	RunCompleted:        "run_completed",
 }
 
 // String returns the kind's name, for logs and snapshots.
@@ -109,6 +114,15 @@ type Update struct {
 	// an error, set for TurnEnded when Crush gives one.
 	ErrorTitle  string
 	ErrorDetail string
+
+	// RunID is the run ID the prompt that started the run carried, set for
+	// RunCompleted; empty when that prompt carried none. MessageID names the
+	// run's last assistant message, when it has one.
+	RunID string
+	// Cancelled is set for a RunCompleted run that was cancelled.
+	Cancelled bool
+	// RunError is the error a RunCompleted run ended with, if any.
+	RunError string
 }
 
 // QuestionType is the kind of answer a Question expects.
@@ -208,6 +222,8 @@ func (t *Translator) Feed(data []byte) ([]Update, error) {
 		return question(env.Payload.Payload)
 	case "question_batch_notification":
 		return questionResolved(env.Payload.Payload)
+	case "run_complete":
+		return runComplete(env.Payload.Payload)
 	default:
 		return nil, nil
 	}
@@ -428,6 +444,25 @@ func questionResolved(raw jsontext.Value) ([]Update, error) {
 		return nil, fmt.Errorf("decode question batch notification: %w", err)
 	}
 	return []Update{{Kind: QuestionResolved, SessionID: d.SessionID, BatchID: d.BatchID}}, nil
+}
+
+// runComplete reads Crush's proto.RunComplete. Its text is the run's final
+// assistant text, which the message events deliver; it is not used.
+func runComplete(raw jsontext.Value) ([]Update, error) {
+	var d struct {
+		SessionID string `json:"session_id"`
+		RunID     string `json:"run_id"`
+		MessageID string `json:"message_id"`
+		Error     string `json:"error"`
+		Cancelled bool   `json:"cancelled"`
+	}
+	if err := json.Unmarshal(raw, &d); err != nil {
+		return nil, fmt.Errorf("decode run_complete: %w", err)
+	}
+	return []Update{{
+		Kind: RunCompleted, SessionID: d.SessionID, RunID: d.RunID, MessageID: d.MessageID,
+		Cancelled: d.Cancelled, RunError: d.Error,
+	}}, nil
 }
 
 // delta returns the part of full not yet emitted for id, and records it as sent.

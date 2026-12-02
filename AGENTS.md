@@ -68,9 +68,10 @@ Tool versions (Go, golangci-lint, goreleaser, just, Crush, gcloud, Node) are pin
   during regeneration.
 - Repeat a test with separate `go test` runs, not `-count=N`: go-snaps names
   snapshots by call order, so a second iteration in one run fails.
-- End an SSE replay snapshot at the turn's final message: the events after it
-  (`run_complete`, `agent_event`) race the prompt response, so the snapshot
-  flakes under `-race`.
+- End an SSE replay snapshot at the end of the prompt's run, the later of its
+  final message and its `run_complete` (as `firstTurn` cuts): the events after
+  it (such as `agent_event`) race the prompt response, so the snapshot flakes
+  under `-race`.
 - Test a recipe in the diagnose skill only on what the previous recipe printed:
   looking IDs up by prefix once hid a real defect.
 

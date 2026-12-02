@@ -78,6 +78,7 @@
   ],
   "end.model": "gemini-3.1-pro-preview",
   "end.provider": "vertexai",
+  "end.run_id": "run-1",
   "end.status": "ok",
   "end.stop_reason": "end_turn",
   "links": [
@@ -104,6 +105,7 @@
    "acp out session/update",
    "crush_sse in session.updated",
    "crush_sse in message.updated",
+   "crush_sse in run_complete.updated",
    "acp out response"
   ]
  }
@@ -177,6 +179,7 @@
   ],
   "end.model": "gemini-3.1-pro-preview",
   "end.provider": "vertexai",
+  "end.run_id": "run-1",
   "end.status": "ok",
   "end.stop_reason": "end_turn",
   "links": [
@@ -292,6 +295,7 @@
   ],
   "end.model": "gemini-3.1-pro-preview",
   "end.provider": "vertexai",
+  "end.run_id": "run-1",
   "end.status": "ok",
   "end.stop_reason": "end_turn",
   "links": [
@@ -317,6 +321,7 @@
    "acp out session/update",
    "crush_sse in session.updated",
    "crush_sse in message.updated",
+   "crush_sse in run_complete.updated",
    "acp out response"
   ]
  }
@@ -428,7 +433,8 @@
    "crush_sse in message.updated",
    "acp out session/update",
    "crush_sse in session.updated",
-   "crush_sse in message.updated"
+   "crush_sse in message.updated",
+   "crush_sse in run_complete.updated"
   ]
  }
 ]

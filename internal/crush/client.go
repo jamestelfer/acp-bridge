@@ -289,6 +289,17 @@ var ErrNotFound = errors.New("not found")
 type Prompt struct {
 	Text        string
 	Attachments []Attachment
+	// RunID identifies the run the prompt starts. Crush echoes it on the
+	// run's run_complete event and never folds a prompt that carries one into
+	// another turn. Prompt fills in a fresh one when it is empty.
+	RunID string
+}
+
+// NewRunID returns a fresh run ID for a Prompt: a random version 4 UUID, as
+// Crush's own clients send.
+func NewRunID() string {
+	id, _ := newUUID() // crypto/rand.Read does not return an error
+	return id
 }
 
 // Attachment is a file sent with a prompt, as Crush's proto.Attachment
@@ -306,12 +317,17 @@ type agentMessage struct {
 	SessionID   string       `json:"session_id"`
 	Prompt      string       `json:"prompt"`
 	Attachments []Attachment `json:"attachments,omitempty"`
+	RunID       string       `json:"run_id"`
 }
 
 // Prompt starts an agent turn in the session. The run continues on the server
-// after Prompt returns; follow it through Events.
+// after Prompt returns; follow it through Events. Its end is the run_complete
+// event that carries p.RunID.
 func (w *Workspace) Prompt(ctx context.Context, sessionID string, p Prompt) error {
-	body := agentMessage{SessionID: sessionID, Prompt: p.Text, Attachments: p.Attachments}
+	if p.RunID == "" {
+		p.RunID = NewRunID()
+	}
+	body := agentMessage{SessionID: sessionID, Prompt: p.Text, Attachments: p.Attachments, RunID: p.RunID}
 	if err := w.c.do(ctx, http.MethodPost, w.path("/agent"), body, nil); err != nil {
 		return fmt.Errorf("prompt: %w", err)
 	}

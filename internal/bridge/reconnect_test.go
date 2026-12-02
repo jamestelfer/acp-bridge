@@ -88,7 +88,7 @@ func fullText(t *testing.T, tr trace) string {
 func (f *fakeCrush) push(tr trace) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	for _, data := range tr {
+	for _, data := range withRunID(tr, f.runSess, f.lastRunLocked()) {
 		f.events <- data
 	}
 }
@@ -467,4 +467,64 @@ func TestPromptWhileTheServerIsCheckedWaitsForTheReconnect(t *testing.T) {
 	require.NoError(t, r.err, "the prompt reaches the reopened workspace")
 	assert.Equal(t, acp.StopReasonEndTurn, r.resp.StopReason)
 	assert.Equal(t, int32(2), opens.Load())
+}
+
+// The prompt's run ends while the stream is down and a subagent's report turn
+// starts after it. Stored messages hold no run_complete, so catch-up ends the
+// prompt on its own last message, and the report turn is not shown in it.
+func TestRunThatEndsWhileTheStreamIsDownEndsBeforeTheNextRun(t *testing.T) {
+	const sid = "sess-1"
+	user := storedMessage(sid, "u-1", "user", `{"type":"text","data":{"text":"hi"}}`)
+	backend := newFakeCrush(sid, trace{user, assistantText(sid, "a-1", "par", "")})
+	backend.history = trace{
+		user,
+		assistantText(sid, "a-1", "partial answer", "end_turn"),
+		storedMessage(sid, "r-1", "user", `{"type":"sub_agent_report","data":{"output":"done"}}`),
+		assistantText(sid, "r-2", "report turn", ""),
+	}
+	ed := &editor{}
+	conn := connect(t, backend, ed)
+	acpSID := start(t, conn)
+
+	done := promptAsync(t, conn, acpSID, "hi")
+	require.Eventually(t, func() bool { return agentText(ed) != "" }, 2*time.Second, 10*time.Millisecond)
+	backend.drop()
+
+	r := awaitPrompt(t, done)
+	require.NoError(t, r.err)
+	assert.Equal(t, acp.StopReasonEndTurn, r.resp.StopReason, "the end is read from the stored messages")
+	assert.Equal(t, "partial answer", agentText(ed), "the next run's text is not part of the prompt")
+	assert.Empty(t, userChunks(ed))
+}
+
+// A finish in the stored messages that is not the end of the prompt's run,
+// such as a report turn's that the prompt was queued behind, does not end it.
+func TestCatchUpDoesNotEndThePromptOnAnEarlierRunsFinish(t *testing.T) {
+	const sid = "sess-1"
+	backend := newFakeCrush(sid, trace{assistantText(sid, "r-2", "repo", "")})
+	backend.history = trace{
+		storedMessage(sid, "r-1", "user", `{"type":"sub_agent_report","data":{"output":"done"}}`),
+		assistantText(sid, "r-2", "report turn", "end_turn"),
+	}
+	ed := &editor{}
+	conn := connect(t, backend, ed)
+	acpSID := start(t, conn)
+
+	done := promptAsync(t, conn, acpSID, "hi")
+	require.Eventually(t, func() bool { return agentText(ed) != "" }, 2*time.Second, 10*time.Millisecond)
+	reads := backend.messageReads.Load()
+	backend.drop()
+	require.Eventually(t, func() bool { return backend.messageReads.Load() > reads }, 5*time.Second, 10*time.Millisecond)
+
+	assert.Never(t, func() bool { return len(done) > 0 }, 300*time.Millisecond, 10*time.Millisecond,
+		"the prompt is still queued behind the report turn")
+	backend.push(trace{
+		storedMessage(sid, "u-1", "user", `{"type":"text","data":{"text":"hi"}}`),
+		assistantText(sid, "a-1", "answer", "end_turn"),
+		runCompleteEvent(sid, "a-1", ""),
+	})
+	r := awaitPrompt(t, done)
+	require.NoError(t, r.err)
+	assert.Equal(t, acp.StopReasonEndTurn, r.resp.StopReason)
+	assert.Empty(t, userChunks(ed))
 }
