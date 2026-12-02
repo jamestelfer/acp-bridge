@@ -23,7 +23,7 @@ However, Crush's `POST …/questions/answer` accepts empty `QuestionResponse` it
 
 ## Decision
 
-The bridge stops using `session/request_permission` for Crush's `question` tool. Permission requests are reserved strictly for tool authorization. Implementation is tracked in [#40](https://github.com/jamestelfer/crush-acp-bridge/issues/40).
+The bridge stops using `session/request_permission` for Crush's `question` tool. Permission requests are reserved strictly for tool authorization. Implementation is tracked in [#40](https://github.com/jamestelfer/acp-bridge/issues/40).
 
 Question handling is structured as a strategy selected at `initialize` from `clientCapabilities.elicitation.form` (present and non-null):
 
@@ -60,4 +60,4 @@ Question handling is structured as a strategy selected at `initialize` from `cli
 - Crush prefixes empty answers with `"User skipped this question"` before the `_question` note, so the note wording must clearly attribute the skip to client capability rather than user refusal.
 - In `--shared` mode, if an elicitation-less ACP client and a Crush TUI both view the same session concurrently, the chat fallback resolves the batch immediately before the TUI user can answer it.
 - Cancelling a turn or answering a batch in another Crush client withdraws the editor's open elicitation via `$/cancel_request` and avoids resolving a later batch by mistake.
-- The existing permission-based question code and its tests are removed cleanly before rebuilding around the strategy interface ([#40](https://github.com/jamestelfer/crush-acp-bridge/issues/40)).
+- The existing permission-based question code and its tests are removed cleanly before rebuilding around the strategy interface ([#40](https://github.com/jamestelfer/acp-bridge/issues/40)).

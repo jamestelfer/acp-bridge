@@ -12,10 +12,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/jamestelfer/crush-acp-bridge/internal/bridge"
-	"github.com/jamestelfer/crush-acp-bridge/internal/buildinfo"
-	"github.com/jamestelfer/crush-acp-bridge/internal/crush"
-	"github.com/jamestelfer/crush-acp-bridge/internal/translate"
+	"github.com/jamestelfer/acp-bridge/internal/bridge"
+	"github.com/jamestelfer/acp-bridge/internal/buildinfo"
+	"github.com/jamestelfer/acp-bridge/internal/crush"
+	"github.com/jamestelfer/acp-bridge/internal/translate"
 )
 
 const bashPrompt = "Run the shell command 'echo hello > out.txt' and then say done."
@@ -205,7 +205,7 @@ func TestInitializeAdvertisesTheBuildVersion(t *testing.T) {
 	info := initialize(t, conn).AgentInfo
 
 	require.NotNil(t, info)
-	assert.Equal(t, "crush-acp-bridge", info.Name)
+	assert.Equal(t, "acp-bridge", info.Name)
 	assert.Equal(t, "0.1.0+dev.abc1234", info.Version)
 }
 

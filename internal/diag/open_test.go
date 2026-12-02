@@ -19,7 +19,7 @@ var fixedNow = func() time.Time { return time.Date(2026, 12, 1, 2, 55, 52, 0, ti
 func TestFileNameHoldsUTCStartAndPIDAndIsLegalOnWindows(t *testing.T) {
 	name := fileName(time.Date(2026, 12, 1, 12, 55, 52, 0, time.FixedZone("AEDT", 11*3600)), 4242)
 
-	assert.Equal(t, "crush-acp-bridge-20261201T015552Z-4242.jsonl", name)
+	assert.Equal(t, "acp-bridge-20261201T015552Z-4242.jsonl", name)
 	assert.NotContains(t, name, ":")
 	assert.NotRegexp(t, `[<>"/\\|?*]`, name)
 }

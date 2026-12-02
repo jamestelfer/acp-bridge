@@ -11,8 +11,8 @@ import (
 
 	"github.com/coder/acp-go-sdk"
 
-	"github.com/jamestelfer/crush-acp-bridge/internal/subagent"
-	"github.com/jamestelfer/crush-acp-bridge/internal/translate"
+	"github.com/jamestelfer/acp-bridge/internal/subagent"
+	"github.com/jamestelfer/acp-bridge/internal/translate"
 )
 
 // A subagent runs in a Crush session of its own, a child of the session that

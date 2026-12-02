@@ -18,11 +18,11 @@ import (
 
 	"github.com/coder/acp-go-sdk"
 
-	"github.com/jamestelfer/crush-acp-bridge/internal/buildinfo"
-	"github.com/jamestelfer/crush-acp-bridge/internal/crush"
-	"github.com/jamestelfer/crush-acp-bridge/internal/diag"
-	"github.com/jamestelfer/crush-acp-bridge/internal/subagent"
-	"github.com/jamestelfer/crush-acp-bridge/internal/translate"
+	"github.com/jamestelfer/acp-bridge/internal/buildinfo"
+	"github.com/jamestelfer/acp-bridge/internal/crush"
+	"github.com/jamestelfer/acp-bridge/internal/diag"
+	"github.com/jamestelfer/acp-bridge/internal/subagent"
+	"github.com/jamestelfer/acp-bridge/internal/translate"
 )
 
 // Backend is the part of a Crush workspace the bridge uses. *crush.Workspace
@@ -375,7 +375,7 @@ func (a *Agent) Initialize(ctx context.Context, req acp.InitializeRequest) (acp.
 	a.recordNegotiation(ctx, req, form)
 	return acp.InitializeResponse{
 		ProtocolVersion: acp.ProtocolVersionNumber,
-		AgentInfo:       &acp.Implementation{Name: "crush-acp-bridge", Version: a.build.Version},
+		AgentInfo:       &acp.Implementation{Name: "acp-bridge", Version: a.build.Version},
 		AgentCapabilities: acp.AgentCapabilities{
 			LoadSession:        true,
 			PromptCapabilities: promptCapabilities,

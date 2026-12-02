@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/jamestelfer/crush-acp-bridge/internal/translate"
+	"github.com/jamestelfer/acp-bridge/internal/translate"
 )
 
 // scriptTraces are recorded by scripts/record-trace against a real Crush

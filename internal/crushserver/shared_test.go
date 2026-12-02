@@ -13,8 +13,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/jamestelfer/crush-acp-bridge/internal/crushserver"
-	"github.com/jamestelfer/crush-acp-bridge/internal/fakecrush"
+	"github.com/jamestelfer/acp-bridge/internal/crushserver"
+	"github.com/jamestelfer/acp-bridge/internal/fakecrush"
 )
 
 // The shared server tests run on every platform: against Crush's default

@@ -1,9 +1,9 @@
 ---
-name: diagnose-crush-acp-bridge
-description: Diagnose a stuck, failed or wrong turn that went through crush-acp-bridge (an editor talking to Crush over ACP) by reading the diagnostic file the bridge wrote. Use when the user says a prompt hung, errored, answered wrongly, or asks what the bridge sent to Crush or to the editor.
+name: diagnose-acp-bridge
+description: Diagnose a stuck, failed or wrong turn that went through acp-bridge (an editor talking to Crush over ACP) by reading the diagnostic file the bridge wrote. Use when the user says a prompt hung, errored, answered wrongly, or asks what the bridge sent to Crush or to the editor.
 ---
 
-# Diagnose crush-acp-bridge from its diagnostic file
+# Diagnose acp-bridge from its diagnostic file
 
 Every bridge run writes one file of JSON lines recording what it did. Read the file; do not guess and do not try to reproduce the problem first. You need `jq` (a PowerShell equivalent is given where `jq` is absent).
 
@@ -18,15 +18,15 @@ Every bridge run writes one file of JSON lines recording what it did. Read the f
 
 ## 1. Find the file
 
-One file per bridge process, named `crush-acp-bridge-<UTC start time>-<pid>.jsonl`. Files are never deleted.
+One file per bridge process, named `acp-bridge-<UTC start time>-<pid>.jsonl`. Files are never deleted.
 
 | OS | Default directory |
 |---|---|
-| macOS | `~/Library/Caches/crush-acp-bridge/diagnostics` |
-| Linux | `${XDG_CACHE_HOME:-~/.cache}/crush-acp-bridge/diagnostics` |
-| Windows | `%LocalAppData%\crush-acp-bridge\diagnostics` |
+| macOS | `~/Library/Caches/acp-bridge/diagnostics` |
+| Linux | `${XDG_CACHE_HOME:-~/.cache}/acp-bridge/diagnostics` |
+| Windows | `%LocalAppData%\acp-bridge\diagnostics` |
 
-`--log-dir` (or `CRUSH_ACP_LOG_DIR`) overrides the directory, and `crush-acp-bridge --help` prints the resolved default. Choose the file by its start time, or by the bridge's PID: the newest file is the most recent run, and an editor that starts one bridge per agent leaves one file each.
+`--log-dir` (or `CRUSH_ACP_LOG_DIR`) overrides the directory, and `acp-bridge --help` prints the resolved default. Choose the file by its start time, or by the bridge's PID: the newest file is the most recent run, and an editor that starts one bridge per agent leaves one file each.
 
 ```sh
 ls -t "$DIR"/*.jsonl | head -3        # newest first

@@ -1,11 +1,11 @@
-# crush-acp-bridge
+# acp-bridge
 
 A Go command line project, shipped as a single static executable.
 
 ## Design, status and knowledge
 
 - Design: `docs/architecture.md`; decisions: `docs/adr/` (numbered, never renumbered; a changed decision gets a new record that supersedes the old one, and `docs/adr/README.md` lists them all).
-- Requirements and status live in GitHub Issues on `jamestelfer/crush-acp-bridge`. When a team of agents (OpenRig `sdlc-v1`) works here, its missions and slices track execution of those issues, and each slice's PR closes or references its issue. `plans/next-steps.md` is the historical spike tracker; don't add new work to it.
+- Requirements and status live in GitHub Issues on `jamestelfer/acp-bridge`. When a team of agents (OpenRig `sdlc-v1`) works here, its missions and slices track execution of those issues, and each slice's PR closes or references its issue. `plans/next-steps.md` is the historical spike tracker; don't add new work to it.
 - Knowledge graduates into the repository: decisions to `docs/adr/`, Crush and editor behaviour findings to `docs/crush-server.md`, `docs/paseo.md` or `docs/testing.md`, user-facing behaviour to `README.md`.
 - Verification: `just verify` before every commit; `just live -run TestSmoke` against a running `crush server` before calling bridge behaviour done.
 
@@ -32,7 +32,7 @@ for production code, tests, and tools.
 
 ```
 just verify    # fmt + build + lint + test (run before committing)
-just build     # produces dist/crush-acp-bridge
+just build     # produces dist/acp-bridge
 just test      # go test ./...
 just snapshots # regenerate go-snaps golden files for review
 just fmt       # gofmt -w .
@@ -78,7 +78,7 @@ Tool versions (Go, golangci-lint, goreleaser, just, Crush, gcloud, Node) are pin
 ## Test doubles for Crush
 
 `internal/fakecrush` serves the part of the Crush API the bridge uses. Packages that start a child
-process (`internal/crushserver`, `cmd/crush-acp-bridge`) call `fakecrush.MaybeRunAsServer()` from `TestMain` and
+process (`internal/crushserver`, `cmd/acp-bridge`) call `fakecrush.MaybeRunAsServer()` from `TestMain` and
 spawn `os.Args[0]` as the `crush` executable, so tests need no external binary and run on every platform.
 
 ## Cross-platform rules
@@ -87,7 +87,7 @@ Linux, macOS and Windows on `amd64` and `arm64` are equal release targets. CI te
 
 ## Project layout
 
-`cmd/crush-acp-bridge/` holds the `main` package, built as the `crush-acp-bridge` binary. Application logic grows into packages alongside it; `main` stays a thin layer over them.
+`cmd/acp-bridge/` holds the `main` package, built as the `acp-bridge` binary. Application logic grows into packages alongside it; `main` stays a thin layer over them.
 
 ## Commits and PR titles
 
@@ -106,16 +106,16 @@ Cite PRs, issues, ADRs, tests or file paths, never commit hashes. Branches are s
 ## Key conventions
 
 - Every setting is a CLI flag backed by an environment variable through urfave/cli v3 `Sources`; the flag takes precedence. Diagnostics settings keep the `--log-*` names.
-- Logging and diagnostics: log with `log/slog` through the logger from `internal/diag`, always the `*Context` methods and a constant message. Lint rejects the standard `log` package, `os.Stdout`/`os.Stderr` and `fmt.Print*` outside `cmd/crush-acp-bridge/main.go`, and direct SDK sends to the editor. `REVIEW.md` holds the rules lint cannot check.
+- Logging and diagnostics: log with `log/slog` through the logger from `internal/diag`, always the `*Context` methods and a constant message. Lint rejects the standard `log` package, `os.Stdout`/`os.Stderr` and `fmt.Print*` outside `cmd/acp-bridge/main.go`, and direct SDK sends to the editor. `REVIEW.md` holds the rules lint cannot check.
 - `http.Server` always gets an explicit `ReadHeaderTimeout` and `IdleTimeout`.
 
 ## Releases
 
-release-please opens a release PR from Conventional Commits on `main`. Merging it creates a draft release and pushes the `v*` tag; `release.yml` then runs the shared chinmina GoReleaser workflow, which builds the matrix, generates `install.sh` via binstaller, attests provenance, publishes the draft, and commits the Homebrew cask to `jamestelfer/homebrew-tap` and the Nix recipe to `jamestelfer/nixpkgs`. The workflows mint keyless tokens through octo-sts, against the `release-please-crush-acp-bridge`, `release-crush-acp-bridge` and `release-tap` trust policies in `jamestelfer/.github`. Repository configuration follows `docs/reference/repository-configuration.md` in `chinmina/.github`.
+release-please opens a release PR from Conventional Commits on `main`. Merging it creates a draft release and pushes the `v*` tag; `release.yml` then runs the shared chinmina GoReleaser workflow, which builds the matrix, generates `install.sh` via binstaller, attests provenance, publishes the draft, and commits the Homebrew cask to `jamestelfer/homebrew-tap` and the Nix recipe to `jamestelfer/nixpkgs`. The workflows mint keyless tokens through octo-sts, against the `release-please-acp-bridge`, `release-acp-bridge` and `release-tap` trust policies in `jamestelfer/.github`. Repository configuration follows `docs/reference/repository-configuration.md` in `chinmina/.github`.
 
 ## Versioning
 
-`version.txt` is the committed version. release-please (`release-type: simple`) rewrites it, alongside `.release-please-manifest.json`, in every release PR. Every build injects the version through ldflags into `cmd/crush-acp-bridge/version.go`:
+`version.txt` is the committed version. release-please (`release-type: simple`) rewrites it, alongside `.release-please-manifest.json`, in every release PR. Every build injects the version through ldflags into `cmd/acp-bridge/version.go`:
 
 - `just build` and `just xbuild` (GoReleaser snapshot) build an unreleased build: `version.txt` plus semver build metadata, such as `0.1.0+dev.3a54b2e`. Build metadata, unlike a prerelease suffix, never sorts before the release it follows.
 - The GoReleaser release build reports the tag's version and sets `main.release=true`.

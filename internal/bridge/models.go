@@ -8,7 +8,7 @@ import (
 
 	"github.com/coder/acp-go-sdk"
 
-	"github.com/jamestelfer/crush-acp-bridge/internal/crush"
+	"github.com/jamestelfer/acp-bridge/internal/crush"
 )
 
 // modelConfigID identifies the model selector among a session's config

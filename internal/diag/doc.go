@@ -4,7 +4,7 @@
 // # File
 //
 // Open creates one new file per process in a directory: UTC start time and
-// PID in the name, such as crush-acp-bridge-20261201T025552Z-4242.jsonl. Each
+// PID in the name, such as acp-bridge-20261201T025552Z-4242.jsonl. Each
 // line is one JSON object.
 //
 // # Fields on every record

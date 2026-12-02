@@ -9,9 +9,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/jamestelfer/crush-acp-bridge/internal/diag"
-	"github.com/jamestelfer/crush-acp-bridge/internal/subagent"
-	"github.com/jamestelfer/crush-acp-bridge/internal/translate"
+	"github.com/jamestelfer/acp-bridge/internal/diag"
+	"github.com/jamestelfer/acp-bridge/internal/subagent"
+	"github.com/jamestelfer/acp-bridge/internal/translate"
 )
 
 // sessionTrace holds the spans of the turn a session is in. It never holds a

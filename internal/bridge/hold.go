@@ -8,7 +8,7 @@ import (
 
 	"github.com/coder/acp-go-sdk"
 
-	"github.com/jamestelfer/crush-acp-bridge/internal/subagent"
+	"github.com/jamestelfer/acp-bridge/internal/subagent"
 )
 
 // A prompt is held until the work it started has finished (ADR 15). Crush's

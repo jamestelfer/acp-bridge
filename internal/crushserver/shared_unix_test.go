@@ -13,7 +13,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/jamestelfer/crush-acp-bridge/internal/crushserver"
+	"github.com/jamestelfer/acp-bridge/internal/crushserver"
 )
 
 // sharedTarget points Crush's default socket at a fresh, short directory and

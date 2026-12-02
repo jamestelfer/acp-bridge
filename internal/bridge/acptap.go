@@ -12,7 +12,7 @@ import (
 	"log/slog"
 	"sync"
 
-	"github.com/jamestelfer/crush-acp-bridge/internal/diag"
+	"github.com/jamestelfer/acp-bridge/internal/diag"
 )
 
 // acpTap attributes every ACP line to a span. The reader tap sits between

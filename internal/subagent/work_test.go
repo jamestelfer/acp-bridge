@@ -6,7 +6,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
-	"github.com/jamestelfer/crush-acp-bridge/internal/subagent"
+	"github.com/jamestelfer/acp-bridge/internal/subagent"
 )
 
 // The events below are cut down from Crush v0.103.0's, with only the fields

@@ -23,7 +23,7 @@ build *args:
     date="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     env CGO_ENABLED=0 go build -trimpath \
         -ldflags "-X main.version=${version} -X main.commit=${commit} -X main.date=${date}" \
-        -o dist/crush-acp-bridge {{args}} ./cmd/crush-acp-bridge
+        -o dist/acp-bridge {{args}} ./cmd/acp-bridge
 
 # Run linter
 lint:
@@ -46,7 +46,7 @@ acpx prompt: build
     url="${CRUSH_ACP_URL:-http://127.0.0.1:8484}"
     npx -y "acpx@{{acpx_version}}" \
         --cwd "${LIVE_CWD:?set LIVE_CWD to the project directory}" \
-        --agent "$PWD/dist/crush-acp-bridge --crush-url ${url}" \
+        --agent "$PWD/dist/acp-bridge --crush-url ${url}" \
         --approve-all exec {{quote(prompt)}}
 
 # Record a Crush SSE trace into testdata/ (needs a running crush server and a configured provider)

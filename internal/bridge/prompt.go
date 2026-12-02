@@ -15,7 +15,7 @@ import (
 
 	"github.com/coder/acp-go-sdk"
 
-	"github.com/jamestelfer/crush-acp-bridge/internal/crush"
+	"github.com/jamestelfer/acp-bridge/internal/crush"
 )
 
 // promptCapabilities is the content the bridge forwards beyond text and

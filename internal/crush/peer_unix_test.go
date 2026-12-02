@@ -12,7 +12,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/jamestelfer/crush-acp-bridge/internal/crush"
+	"github.com/jamestelfer/acp-bridge/internal/crush"
 )
 
 // serveUnix serves h on a Unix socket owned by the current user and returns

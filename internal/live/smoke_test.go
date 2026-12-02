@@ -38,12 +38,12 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/jamestelfer/crush-acp-bridge/internal/crush"
-	"github.com/jamestelfer/crush-acp-bridge/internal/crushserver"
+	"github.com/jamestelfer/acp-bridge/internal/crush"
+	"github.com/jamestelfer/acp-bridge/internal/crushserver"
 )
 
 // TestSmoke runs a broad, expandable end-to-end smoke suite against the built
-// crush-acp-bridge binary and a real Crush server.
+// acp-bridge binary and a real Crush server.
 //
 // Run with `just live -run TestSmoke`. When CRUSH_ACP_URL is set, server-backed
 // checks talk to that server; otherwise TestSmoke starts a temporary isolated
@@ -1075,7 +1075,7 @@ type smokeConfig struct {
 	editor *smokeEditor
 }
 
-// smokeBridge wraps a running crush-acp-bridge process and its ACP connection.
+// smokeBridge wraps a running acp-bridge process and its ACP connection.
 type smokeBridge struct {
 	cmd    *exec.Cmd
 	stdin  io.WriteCloser
@@ -1104,7 +1104,7 @@ func (b *smokeBridge) load(ctx context.Context, req acp.LoadSessionRequest) (acp
 
 func startSmokeBridge(t *testing.T, ctx context.Context, cfg smokeConfig) *smokeBridge {
 	t.Helper()
-	bin, err := filepath.Abs(filepath.Join("..", "..", "dist", "crush-acp-bridge"))
+	bin, err := filepath.Abs(filepath.Join("..", "..", "dist", "acp-bridge"))
 	require.NoError(t, err)
 
 	ed := cmp.Or(cfg.editor, newSmokeEditor(acp.ClientCapabilities{}))

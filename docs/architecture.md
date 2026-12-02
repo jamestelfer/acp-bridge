@@ -3,7 +3,7 @@
 The bridge is an ACP agent on stdio that relays each ACP session to a Crush session on a `crush server`. Crush runs the model and every tool; the bridge translates and relays.
 
 ```
-editor ──ACP/stdio──▶ crush-acp-bridge ──HTTP + SSE──▶ crush server ──▶ model, tools, SQLite
+editor ──ACP/stdio──▶ acp-bridge ──HTTP + SSE──▶ crush server ──▶ model, tools, SQLite
 ```
 
 Decisions behind this design are in [adr/](adr/README.md). The Crush API it relies on is in [crush-server.md](crush-server.md).
@@ -12,7 +12,7 @@ Decisions behind this design are in [adr/](adr/README.md). The Crush API it reli
 
 | Package | Role |
 |---|---|
-| `cmd/crush-acp-bridge` | The `crush-acp-bridge` binary. Parses flags with urfave/cli v3, picks the server (`--crush-url`, `--managed` or `--shared`), builds the `Opener`, and calls `bridge.Serve`. |
+| `cmd/acp-bridge` | The `acp-bridge` binary. Parses flags with urfave/cli v3, picks the server (`--crush-url`, `--managed` or `--shared`), builds the `Opener`, and calls `bridge.Serve`. |
 | `internal/bridge` | The ACP agent. Implements the ACP methods, tracks directories and sessions, forwards translated updates, relays permission requests, settles question batches through a strategy, and reconnects. |
 | `internal/translate` | Converts Crush SSE events and stored messages into ACP-shaped `Update` values. No ACP or HTTP dependency. |
 | `internal/subagent` | Follows the Crush sessions subagents run in: which session each descends from, which runs are in flight and which reports a held prompt is owed. No ACP or HTTP dependency. |
@@ -105,11 +105,11 @@ When a stream ends while the bridge runs and the server still serves the workspa
 
 ## Diagnostics
 
-The diagnostic file lets an engineer's agent work out how the bridge handled an interaction from the file alone. Each run writes one file of JSON lines (`--log-dir`, `--log-level`; [ADR 14](adr/0014-diagnostic-traces-through-meta-traceparent.md)). The records form traces: one trace per request-like unit of work, never a session. `internal/diag` owns the model and the record format, which its package documentation describes; the skill at `.agents/skills/diagnose-crush-acp-bridge/SKILL.md` teaches an agent to read the file.
+The diagnostic file lets an engineer's agent work out how the bridge handled an interaction from the file alone. Each run writes one file of JSON lines (`--log-dir`, `--log-level`; [ADR 14](adr/0014-diagnostic-traces-through-meta-traceparent.md)). The records form traces: one trace per request-like unit of work, never a session. `internal/diag` owns the model and the record format, which its package documentation describes; the skill at `.agents/skills/diagnose-acp-bridge/SKILL.md` teaches an agent to read the file.
 
 - **Where traces start.** An inbound ACP request or notification (`acp.in`), a turn another Crush client runs (`crush.turn`), each event-stream subscription and reconnect, clean-up, and start-up (`bridge.start`). A policy table in `internal/diag` is the only place that says so.
 - **How ACP lines are attributed.** Taps on stdin and stdout (`internal/bridge/acptap.go`) start the `acp.in` span, stamp its `traceparent` into `params._meta` for the handler to adopt, record each line once, and strip the stamp before the editor sees a line. An editor's own `traceparent` continues its trace.
 - **What happens to requests in flight when stdin ends.** The ACP SDK closes `Done` and cancels its handlers' contexts as soon as stdin ends, before those handlers have written their responses. An editor that sends its requests and closes stdin, as a pipe does, still reads stdout, so `Serve` waits up to 5 seconds for the tap to see every request it read answered, and only then abandons the remaining `acp.in` spans with reason `connection closed` (#108). A prompt cancelled by the disconnect answers `cancelled` at once: the bridge sent Crush no cancel, so there is no confirmation to wait for.
 - **How Crush traffic is attributed.** `crush.Client.do` makes each HTTP call a `crush.http` span under its caller. `follow` records each event once on the most specific span it belongs to: a permission or question, a tool call, or the turn. The span tree under a turn is the tool calls, and under them the permissions and questions, and the requests those send to the editor.
 - **What is recorded.** Span starts and ends at info; ACP, Crush HTTP and Crush event payloads at debug, unredacted. The file is created owner-only and is never deleted by the bridge.
-- **What lint enforces.** Records use the diag logger and the context-carrying `slog` methods; stdout and stderr are touched only by `cmd/crush-acp-bridge/main.go`; sends to the editor go through the `editorConn` wrapper. `REVIEW.md` lists what lint cannot check.
+- **What lint enforces.** Records use the diag logger and the context-carrying `slog` methods; stdout and stderr are touched only by `cmd/acp-bridge/main.go`; sends to the editor go through the `editorConn` wrapper. `REVIEW.md` lists what lint cannot check.

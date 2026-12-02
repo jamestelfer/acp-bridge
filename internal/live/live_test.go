@@ -117,7 +117,7 @@ func dial(t *testing.T, ctx context.Context, ed *editor) (*acp.ClientSideConnect
 		t.Skip("CRUSH_ACP_URL and LIVE_CWD must be set")
 	}
 
-	bin, err := filepath.Abs(filepath.Join("..", "..", "dist", "crush-acp-bridge"))
+	bin, err := filepath.Abs(filepath.Join("..", "..", "dist", "acp-bridge"))
 	require.NoError(t, err)
 	cmd := exec.CommandContext(t.Context(), bin, "--crush-url", url, "--cwd", cwd)
 	cmd.Stderr = os.Stderr

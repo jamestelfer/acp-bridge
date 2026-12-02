@@ -1,4 +1,4 @@
-# crush-acp-bridge
+# acp-bridge
 
 > [!NOTE]
 > **Working, but experimental.** The bridge can already self-host, though it
@@ -13,7 +13,7 @@ Built and tested against Crush 0.102.0.
 ## Installation
 
 Pre-built binaries for Linux, macOS, and Windows (amd64 and arm64) are published to
-[GitHub Releases](https://github.com/jamestelfer/crush-acp-bridge/releases). Every artifact
+[GitHub Releases](https://github.com/jamestelfer/acp-bridge/releases). Every artifact
 carries a build provenance attestation; see [Verifying releases](#verifying-releases).
 
 <details>
@@ -23,7 +23,7 @@ carries a build provenance attestation; see [Verifying releases](#verifying-rele
 artifact's checksum and build provenance attestation:
 
 ```sh
-mise use -g github:jamestelfer/crush-acp-bridge
+mise use -g github:jamestelfer/acp-bridge
 ```
 
 </details>
@@ -35,14 +35,14 @@ Each release includes an installer that detects your platform and checks the
 download against the checksums embedded in the script:
 
 ```sh
-curl -fsSL https://github.com/jamestelfer/crush-acp-bridge/releases/latest/download/install.sh | sh
+curl -fsSL https://github.com/jamestelfer/acp-bridge/releases/latest/download/install.sh | sh
 ```
 
 It installs to `~/.local/bin`. Pass `-b` for another directory. To pin a
 version, fetch the script from that release, so its embedded checksums match:
 
 ```sh
-curl -fsSL https://github.com/jamestelfer/crush-acp-bridge/releases/download/v1.2.3/install.sh \
+curl -fsSL https://github.com/jamestelfer/acp-bridge/releases/download/v1.2.3/install.sh \
   | sh -s -- -b /usr/local/bin v1.2.3
 ```
 
@@ -51,8 +51,8 @@ for its release and enforces them on the binary, so verifying the script covers
 the binary for that release:
 
 ```sh
-curl -fsSL -O https://github.com/jamestelfer/crush-acp-bridge/releases/latest/download/install.sh
-gh attestation verify install.sh --repo jamestelfer/crush-acp-bridge \
+curl -fsSL -O https://github.com/jamestelfer/acp-bridge/releases/latest/download/install.sh
+gh attestation verify install.sh --repo jamestelfer/acp-bridge \
   --signer-workflow chinmina/.github/.github/workflows/goreleaser-release.yml
 sh install.sh
 ```
@@ -63,7 +63,7 @@ sh install.sh
 <summary><strong>Homebrew</strong></summary>
 
 ```sh
-brew install jamestelfer/tap/crush-acp-bridge
+brew install jamestelfer/tap/acp-bridge
 ```
 
 </details>
@@ -72,7 +72,7 @@ brew install jamestelfer/tap/crush-acp-bridge
 <summary><strong>Nix</strong></summary>
 
 ```sh
-nix profile install github:jamestelfer/nixpkgs#crush-acp-bridge
+nix profile install github:jamestelfer/nixpkgs#acp-bridge
 ```
 
 </details>
@@ -84,11 +84,11 @@ Download the archive for your platform, verify its provenance, and put the binar
 
 ```sh
 OS=linux ARCH=amd64   # or darwin/windows, arm64
-curl -fsSLO "https://github.com/jamestelfer/crush-acp-bridge/releases/latest/download/crush-acp-bridge_${OS}_${ARCH}.tar.gz"
-gh attestation verify "crush-acp-bridge_${OS}_${ARCH}.tar.gz" --repo jamestelfer/crush-acp-bridge \
+curl -fsSLO "https://github.com/jamestelfer/acp-bridge/releases/latest/download/acp-bridge_${OS}_${ARCH}.tar.gz"
+gh attestation verify "acp-bridge_${OS}_${ARCH}.tar.gz" --repo jamestelfer/acp-bridge \
   --signer-workflow chinmina/.github/.github/workflows/goreleaser-release.yml
-tar -xzf "crush-acp-bridge_${OS}_${ARCH}.tar.gz" crush-acp-bridge
-install -m 0755 crush-acp-bridge ~/.local/bin/
+tar -xzf "acp-bridge_${OS}_${ARCH}.tar.gz" acp-bridge
+install -m 0755 acp-bridge ~/.local/bin/
 ```
 
 Windows archives are `.zip`.
@@ -102,7 +102,7 @@ Builds from source report the module version, such as `v0.1.0`, instead of the
 release build metadata.
 
 ```sh
-go install github.com/jamestelfer/crush-acp-bridge/cmd/crush-acp-bridge@latest
+go install github.com/jamestelfer/acp-bridge/cmd/acp-bridge@latest
 ```
 
 </details>
@@ -118,7 +118,7 @@ No long-lived signing key exists.
 Verify a downloaded artifact with the [GitHub CLI](https://cli.github.com/) (2.49.0 or later):
 
 ```sh
-gh attestation verify crush-acp-bridge_linux_amd64.tar.gz --repo jamestelfer/crush-acp-bridge \
+gh attestation verify acp-bridge_linux_amd64.tar.gz --repo jamestelfer/acp-bridge \
   --signer-workflow chinmina/.github/.github/workflows/goreleaser-release.yml
 ```
 
@@ -135,7 +135,7 @@ commit, and every asset. Check a downloaded file against it with GitHub CLI
 2.81.0 or later:
 
 ```sh
-gh release verify-asset v1.2.3 crush-acp-bridge_linux_amd64.tar.gz --repo jamestelfer/crush-acp-bridge
+gh release verify-asset v1.2.3 acp-bridge_linux_amd64.tar.gz --repo jamestelfer/acp-bridge
 ```
 
 ## Usage
@@ -146,7 +146,7 @@ gh release verify-asset v1.2.3 crush-acp-bridge_linux_amd64.tar.gz --repo jamest
 `CRUSH_CLIENT_SERVER=1`. If no server answers, the bridge starts one in the background.
 
 ```sh
-crush-acp-bridge --shared
+acp-bridge --shared
 ```
 
 - The server outlives the bridge that started it. It exits on Crush's idle timeout, 60 seconds after its
@@ -157,7 +157,7 @@ crush-acp-bridge --shared
 - On Windows the server listens on a named pipe instead: `\\.\pipe\crush-<sid>.sock`, where `<sid>` is the
   user's SID. `--crush-socket` takes a pipe name there, such as `\\.\pipe\my-crush`. The bridge refuses a pipe
   whose server runs as another user, as Crush does.
-- A server the bridge starts logs to `crush-acp-bridge/shared-server.log` in the user cache directory.
+- A server the bridge starts logs to `acp-bridge/shared-server.log` in the user cache directory.
 - If the server goes away, the bridge reconnects and starts a new one. A turn in flight ends with an error;
   prompts sent while it reconnects wait for it.
 - `crush` must be on `PATH`, or pass `--crush-bin`.
@@ -173,7 +173,7 @@ when the editor disconnects. The bridge raises `CRUSH_SERVER_IDLE_TIMEOUT` to 86
 unless it is already set, and removes the server's temporary cache directory when it exits.
 
 ```sh
-crush-acp-bridge --managed
+acp-bridge --managed
 ```
 
 Crush allows one server per project. A second `--managed` bridge in the same directory fails to open
@@ -202,12 +202,12 @@ CRUSH_SERVER_IDLE_TIMEOUT=86400 crush server --host http://127.0.0.1:8484
 
 #### 2. Point the editor at the bridge
 
-Configure the editor to run `crush-acp-bridge` as an ACP agent over stdio. For an editor with a
+Configure the editor to run `acp-bridge` as an ACP agent over stdio. For an editor with a
 `command` and `args` agent entry:
 
 ```json
 {
-  "command": "crush-acp-bridge",
+  "command": "acp-bridge",
   "args": ["--crush-url", "http://127.0.0.1:8484"]
 }
 ```
@@ -260,7 +260,7 @@ that a provider rejects, for example for an invalid key, fails with Crush's acco
 | `--cwd` | | Open this directory in Crush for every session, ignoring the directory the editor sends. |
 | `--subagent-hold-limit` | `CRUSH_ACP_SUBAGENT_HOLD_LIMIT` | How long a prompt, after its own reply, waits for the subagents it started before answering anyway, such as `10m`. Their later work then reaches the editor outside the prompt, where some editors drop it. Defaults to `0`: wait until they finish. |
 | `--log-level` | `CRUSH_ACP_LOG_LEVEL` | Level of the diagnostic file: `debug`, `info`, `warn`, `error` or `off`. `off` writes no file. Defaults to `info`. |
-| `--log-dir` | `CRUSH_ACP_LOG_DIR` | Directory for this run's diagnostic file, one new file per run. Defaults to `crush-acp-bridge/diagnostics` in the user cache directory; `--help` shows the resolved path. |
+| `--log-dir` | `CRUSH_ACP_LOG_DIR` | Directory for this run's diagnostic file, one new file per run. Defaults to `acp-bridge/diagnostics` in the user cache directory; `--help` shows the resolved path. |
 
 Diagnostics are structured records ([`log/slog`](https://pkg.go.dev/log/slog), JSON lines) written to
 a per-run file, never to stdout or stderr. Stdout carries ACP messages only. Stderr carries only usage
@@ -312,7 +312,7 @@ provider that runs the bridge in shared mode, then run `paseo reload`:
       "crush": {
         "extends": "acp",
         "label": "Crush",
-        "command": ["/path/to/crush-acp-bridge", "--shared", "--crush-bin", "/path/to/crush"],
+        "command": ["/path/to/acp-bridge", "--shared", "--crush-bin", "/path/to/crush"],
         "env": { "VERTEXAI_PROJECT": "my-project", "VERTEXAI_LOCATION": "global" }
       }
     }

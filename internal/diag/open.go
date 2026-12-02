@@ -61,7 +61,7 @@ func open(dir, level string, now func() time.Time) (*slog.Logger, io.Closer, err
 
 // fileName has no colons, so it is legal on Windows.
 func fileName(t time.Time, pid int) string {
-	return fmt.Sprintf("crush-acp-bridge-%s-%d.jsonl", t.UTC().Format("20060102T150405Z"), pid)
+	return fmt.Sprintf("acp-bridge-%s-%d.jsonl", t.UTC().Format("20060102T150405Z"), pid)
 }
 
 // NewLogger returns a logger that writes diagnostic records to w.

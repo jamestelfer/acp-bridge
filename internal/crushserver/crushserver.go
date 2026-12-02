@@ -29,8 +29,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/jamestelfer/crush-acp-bridge/internal/crush"
-	"github.com/jamestelfer/crush-acp-bridge/internal/diag"
+	"github.com/jamestelfer/acp-bridge/internal/crush"
+	"github.com/jamestelfer/acp-bridge/internal/diag"
 )
 
 // Options configures Start.

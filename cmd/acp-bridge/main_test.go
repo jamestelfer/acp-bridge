@@ -20,8 +20,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/jamestelfer/crush-acp-bridge/internal/diag"
-	"github.com/jamestelfer/crush-acp-bridge/internal/fakecrush"
+	"github.com/jamestelfer/acp-bridge/internal/diag"
+	"github.com/jamestelfer/acp-bridge/internal/fakecrush"
 )
 
 // fakeCrush answers health checks and records the directories opened and
@@ -97,7 +97,7 @@ func runEditorOutput(t *testing.T, srv *fakeCrush, editorCwd string, extraArgs .
 	var out, errBuf syncBuffer
 	done := make(chan int, 1)
 	go func() {
-		args := append([]string{"crush-acp-bridge", "--crush-url", srv.URL}, extraArgs...)
+		args := append([]string{"acp-bridge", "--crush-url", srv.URL}, extraArgs...)
 		done <- run(args, stdinR, &out, &errBuf)
 	}()
 
@@ -199,7 +199,7 @@ func TestRunReportsUnreachableCrushServer(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	dir := t.TempDir()
 
-	code := run([]string{"crush-acp-bridge", "--crush-url", "http://127.0.0.1:1", "--log-dir", dir, "--log-level", "info"},
+	code := run([]string{"acp-bridge", "--crush-url", "http://127.0.0.1:1", "--log-dir", dir, "--log-level", "info"},
 		strings.NewReader(""), &stdout, &stderr)
 
 	assert.Equal(t, exitFailure, code)
@@ -220,16 +220,16 @@ func TestRunReportsUnreachableCrushServer(t *testing.T) {
 func TestRunHelpFlagPrintsUsageAndSucceeds(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 
-	code := run([]string{"crush-acp-bridge", "--help"}, strings.NewReader(""), &stdout, &stderr)
+	code := run([]string{"acp-bridge", "--help"}, strings.NewReader(""), &stdout, &stderr)
 
 	require.Equal(t, exitOK, code, "stderr: %s", stderr.String())
-	assert.Contains(t, stdout.String(), "crush-acp-bridge")
+	assert.Contains(t, stdout.String(), "acp-bridge")
 }
 
 func TestRunRejectsPositionalArgumentsAsUsageError(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 
-	code := run([]string{"crush-acp-bridge", "extra"}, strings.NewReader(""), &stdout, &stderr)
+	code := run([]string{"acp-bridge", "extra"}, strings.NewReader(""), &stdout, &stderr)
 
 	assert.Equal(t, exitUsage, code)
 	assert.Contains(t, stderr.String(), "takes no arguments")
@@ -238,7 +238,7 @@ func TestRunRejectsPositionalArgumentsAsUsageError(t *testing.T) {
 func TestRunRejectsUnknownFlagAsUsageError(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 
-	code := run([]string{"crush-acp-bridge", "--no-such-flag"}, strings.NewReader(""), &stdout, &stderr)
+	code := run([]string{"acp-bridge", "--no-such-flag"}, strings.NewReader(""), &stdout, &stderr)
 
 	assert.Equal(t, exitUsage, code)
 }
@@ -304,7 +304,7 @@ func isolateCacheDir(t *testing.T) string {
 	t.Setenv("CRUSH_ACP_LOG_LEVEL", "info")
 	cache, err := os.UserCacheDir()
 	require.NoError(t, err)
-	return filepath.Join(cache, "crush-acp-bridge", "diagnostics")
+	return filepath.Join(cache, "acp-bridge", "diagnostics")
 }
 
 func TestRunWritesDiagnosticsToTheFileAndNothingToStderr(t *testing.T) {
@@ -385,7 +385,7 @@ func TestRunWithDefaultFlagsCreatesOneFileInTheDefaultDirectory(t *testing.T) {
 	assert.Empty(t, stderr)
 	files := diagFiles(t, dir)
 	require.Len(t, files, 1)
-	assert.Regexp(t, `crush-acp-bridge-\d{8}T\d{6}Z-\d+\.jsonl$`, files[0])
+	assert.Regexp(t, `acp-bridge-\d{8}T\d{6}Z-\d+\.jsonl$`, files[0])
 	assert.NotNil(t, findRecord(diagRecords(t, dir), "span.start"))
 }
 
@@ -423,7 +423,7 @@ func TestRunWithNoUserCacheDirectoryTellsTheUserToSetLogDir(t *testing.T) {
 	code, stderr := runEditor(t, srv, "/editor/project")
 
 	require.Equal(t, exitOK, code)
-	assert.Equal(t, "crush-acp-bridge: diagnostics disabled: no user cache directory; set --log-dir\n", stderr)
+	assert.Equal(t, "acp-bridge: diagnostics disabled: no user cache directory; set --log-dir\n", stderr)
 	assert.Equal(t, []string{"/editor/project"}, srv.openedDirs(), "the bridge still ran")
 }
 
@@ -444,7 +444,7 @@ func TestRunLogLevelFiltersRecords(t *testing.T) {
 func TestRunRejectsUnknownLogLevelAsUsageError(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 
-	code := run([]string{"crush-acp-bridge", "--log-level", "loud"}, strings.NewReader(""), &stdout, &stderr)
+	code := run([]string{"acp-bridge", "--log-level", "loud"}, strings.NewReader(""), &stdout, &stderr)
 
 	assert.Equal(t, exitUsage, code)
 	assert.Contains(t, stderr.String(), "--log-level")
@@ -453,7 +453,7 @@ func TestRunRejectsUnknownLogLevelAsUsageError(t *testing.T) {
 func TestRunNoLongerKnowsLogFormat(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 
-	code := run([]string{"crush-acp-bridge", "--log-format", "json"}, strings.NewReader(""), &stdout, &stderr)
+	code := run([]string{"acp-bridge", "--log-format", "json"}, strings.NewReader(""), &stdout, &stderr)
 
 	assert.Equal(t, exitUsage, code)
 }
@@ -474,7 +474,7 @@ func TestRunHelpShowsTheResolvedDefaultLogDirectory(t *testing.T) {
 	dir := isolateCacheDir(t)
 	var stdout, stderr bytes.Buffer
 
-	code := run([]string{"crush-acp-bridge", "--help"}, strings.NewReader(""), &stdout, &stderr)
+	code := run([]string{"acp-bridge", "--help"}, strings.NewReader(""), &stdout, &stderr)
 
 	require.Equal(t, exitOK, code)
 	assert.Contains(t, stdout.String(), "(default: "+dir+")", "the path as the user would type it, not quoted")
@@ -516,7 +516,7 @@ func TestManagedModeRunsAChildServerThatLivesAndDiesWithTheBridge(t *testing.T) 
 	done := make(chan int, 1)
 	go func() {
 		done <- run([]string{
-			"crush-acp-bridge", "--managed", "--crush-bin", os.Args[0], "--log-dir", diagDir, "--log-level", "debug",
+			"acp-bridge", "--managed", "--crush-bin", os.Args[0], "--log-dir", diagDir, "--log-level", "debug",
 		}, stdinR, stdoutW, &stderr)
 		_ = stdoutW.Close()
 	}()
@@ -592,7 +592,7 @@ func loggedServerURL(t *testing.T, dir string) string {
 func TestManagedModeRejectsAnExplicitCrushURL(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 
-	code := run([]string{"crush-acp-bridge", "--managed", "--crush-url", "http://127.0.0.1:1"},
+	code := run([]string{"acp-bridge", "--managed", "--crush-url", "http://127.0.0.1:1"},
 		strings.NewReader(""), &stdout, &stderr)
 
 	assert.Equal(t, exitUsage, code)
@@ -602,7 +602,7 @@ func TestManagedModeRejectsAnExplicitCrushURL(t *testing.T) {
 func TestManagedModeReportsAMissingCrushBinary(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 
-	code := run([]string{"crush-acp-bridge", "--managed", "--crush-bin", "/no/such/crush"},
+	code := run([]string{"acp-bridge", "--managed", "--crush-bin", "/no/such/crush"},
 		strings.NewReader(""), &stdout, &stderr)
 
 	assert.Equal(t, exitFailure, code)
@@ -631,7 +631,7 @@ func TestCrushSocketWithoutSharedIsAUsageError(t *testing.T) {
 	t.Run("flag", func(t *testing.T) {
 		var stdout, stderr bytes.Buffer
 
-		code := run([]string{"crush-acp-bridge", "--crush-socket", "/tmp/crush.sock"}, strings.NewReader(""), &stdout, &stderr)
+		code := run([]string{"acp-bridge", "--crush-socket", "/tmp/crush.sock"}, strings.NewReader(""), &stdout, &stderr)
 
 		assert.Equal(t, exitUsage, code)
 		assert.Contains(t, stderr.String(), "--shared")
@@ -640,7 +640,7 @@ func TestCrushSocketWithoutSharedIsAUsageError(t *testing.T) {
 		t.Setenv("CRUSH_ACP_CRUSH_SOCKET", "/tmp/crush.sock")
 		var stdout, stderr bytes.Buffer
 
-		code := run([]string{"crush-acp-bridge", "--managed", "--crush-bin", "/no/such/crush"}, strings.NewReader(""), &stdout, &stderr)
+		code := run([]string{"acp-bridge", "--managed", "--crush-bin", "/no/such/crush"}, strings.NewReader(""), &stdout, &stderr)
 
 		assert.Equal(t, exitUsage, code)
 		assert.Contains(t, stderr.String(), "CRUSH_ACP_CRUSH_SOCKET")

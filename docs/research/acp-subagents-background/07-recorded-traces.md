@@ -8,7 +8,7 @@ Files in [`traces/`](traces/):
 |---|---|
 | `dispatch-write.sse` | `RECORD_SETTLE=1 RECORD_QUIET=20 scripts/record-trace http://127.0.0.1:8484 /tmp/crushtrace/dispatch … allow "Use the agent_dispatch tool to start one subagent whose task is to create the file notes.txt containing the single word hi. Do not wait for it: end your turn immediately after dispatching, saying only 'dispatched'."` |
 | `background-bash.sse` | Same settings; prompts "Run the shell command 'sleep 25; echo finished' with the bash tool in the background (run_in_background true). Do not wait for it; reply only 'started'." then "Now use job_output with wait true to read that background job's output, then tell me exactly what it printed." |
-| `bridge-stay-acp.log` | Wire log of `stay_client.py`, a minimal ACP v1 client. It runs `dist/crush-acp-bridge` against the same server, sends the dispatch prompt above, stays connected 120 s after the prompt returns, and allows every `session/request_permission` it receives |
+| `bridge-stay-acp.log` | Wire log of `stay_client.py`, a minimal ACP v1 client. It runs `dist/acp-bridge` against the same server, sends the dispatch prompt above, stays connected 120 s after the prompt returns, and allows every `session/request_permission` it receives |
 | `stay_client.py` | That client |
 
 `scripts/record-trace` was changed for these recordings:

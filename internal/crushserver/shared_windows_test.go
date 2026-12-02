@@ -11,7 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/windows"
 
-	"github.com/jamestelfer/crush-acp-bridge/internal/crushserver"
+	"github.com/jamestelfer/acp-bridge/internal/crushserver"
 )
 
 // sharedTarget returns options for a shared server on a fresh named pipe.

@@ -1,4 +1,4 @@
-# jamestelfer/crush-acp-bridge — release-please trigger (keyless octo-sts path).
+# jamestelfer/acp-bridge — release-please trigger (keyless octo-sts path).
 # Delegates to the shared chinmina release kit, pinned to the verified-actions
 # branch (third-party actions SHA-pinned and reviewed).
 name: release-please
@@ -22,7 +22,7 @@ jobs:
       id-token: write # octo-sts OIDC token exchange
     uses: chinmina/.github/.github/workflows/release-please.yml@verified-actions
     with:
-      # Keyless: mint the release-please-crush-acp-bridge token against the centralised
+      # Keyless: mint the release-please-acp-bridge token against the centralised
       # trust policies (identity/scope are derived by convention — nothing passed).
       token-source: octo-sts
     # No `secrets:` block: the octo-sts path is keyless. The `app` path passes

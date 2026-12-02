@@ -3,12 +3,12 @@ version: 2
 
 # Names the archives, cask, and Nix package. Without it, goreleaser uses the
 # repository name.
-project_name: crush-acp-bridge
+project_name: acp-bridge
 
 builds:
   - id: release
-    binary: crush-acp-bridge
-    main: ./cmd/crush-acp-bridge
+    binary: acp-bridge
+    main: ./cmd/acp-bridge
     flags:
       - "-trimpath"
     ldflags:
@@ -66,7 +66,7 @@ release:
   prerelease: auto
 
 homebrew_casks:
-  - name: crush-acp-bridge
+  - name: acp-bridge
     repository:
       owner: jamestelfer
       name: homebrew-tap
@@ -77,7 +77,7 @@ homebrew_casks:
     # prerelease: auto marks the release only. This stops the cask being
     # pushed for a prerelease tag.
     skip_upload: auto
-    homepage: "https://github.com/jamestelfer/crush-acp-bridge"
+    homepage: "https://github.com/jamestelfer/acp-bridge"
     description: "Agent Client Protocol (ACP) bridge for the Crush coding agent"
     # Clear the macOS quarantine attribute so the binary runs without a
     # Gatekeeper prompt. hooks.post.install would emit the deprecated
@@ -87,12 +87,12 @@ homebrew_casks:
     custom_block: |
       postflight_steps do
         on_macos do
-          run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ "{{staged_path}}" }}/crush-acp-bridge"]
+          run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ "{{staged_path}}" }}/acp-bridge"]
         end
       end
 
 nix:
-  - name: crush-acp-bridge
+  - name: acp-bridge
     repository:
       owner: jamestelfer
       name: nixpkgs
@@ -101,7 +101,7 @@ nix:
     commit_author:
       use_github_app_token: true
     skip_upload: auto # no recipe for prerelease tags
-    homepage: "https://github.com/jamestelfer/crush-acp-bridge"
+    homepage: "https://github.com/jamestelfer/acp-bridge"
     description: "Agent Client Protocol (ACP) bridge for the Crush coding agent"
     license: "asl20"
     # No main_program or formatter: binst 0.12.0 rejects both.

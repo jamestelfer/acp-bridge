@@ -1,6 +1,6 @@
 # ACP SDK movement: subagents, state and session status
 
-Research note for an architecture decision on subagent support in `crush-acp-bridge`, which is pinned to `github.com/coder/acp-go-sdk` v0.20.0 (`go.mod`). Accessed 2026-11-28 unless stated otherwise. Every claim carries a status:
+Research note for an architecture decision on subagent support in `acp-bridge`, which is pinned to `github.com/coder/acp-go-sdk` v0.20.0 (`go.mod`). Accessed 2026-11-28 unless stated otherwise. Every claim carries a status:
 
 - **Confirmed**: read in a primary source (code at a tag, release record, lockfile).
 - **Inferred**: follows from confirmed facts, not stated directly anywhere.

@@ -8,7 +8,7 @@ import (
 	"github.com/gkampitakis/go-snaps/snaps"
 	"github.com/stretchr/testify/require"
 
-	"github.com/jamestelfer/crush-acp-bridge/internal/translate"
+	"github.com/jamestelfer/acp-bridge/internal/translate"
 )
 
 // updateView is the snapshot form of an Update: kind by name, empty fields
