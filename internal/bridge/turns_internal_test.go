@@ -131,3 +131,27 @@ func TestShutdownAbandonsAnAskThatIsBeingSettledToo(t *testing.T) {
 	a.endAsk(s, "perm-1", nil, "") // the handler gets there later: nothing more is recorded
 	assert.Len(t, endsOf(rec, "permission"), 1)
 }
+
+// A subagent's permission request, asked through the root session, outlives
+// the root's turn: the root ends its own turn at once after a dispatch, while
+// the editor may still be answering the subagent.
+func TestRootTurnEndingLeavesASubagentsSpansOpen(t *testing.T) {
+	a, s, rec := newTurn(t)
+	child := childToolCallID("m1$$call_1", "call_9")
+	a.startToolSpan(s, child, "write")
+	a.startAsk(s, diag.OpPermission, "perm-9", child)
+
+	a.endTurn(s, &translate.Update{Kind: translate.TurnEnded, StopReason: "end_turn"})
+
+	tools := endsOf(rec, "tool_call")
+	require.Len(t, tools, 1, "only the root's own tool call is abandoned")
+	assert.Equal(t, "abandoned", tools[0].String("status"))
+	assert.Empty(t, endsOf(rec, "permission"))
+
+	a.endAsk(s, "perm-9", nil, "")
+	ends := endsOf(rec, "permission")
+	require.Len(t, ends, 1)
+	assert.Equal(t, "ok", ends[0].String("status"))
+	a.endTool(s, &translate.Update{ToolCallID: child})
+	assert.Len(t, endsOf(rec, "tool_call"), 2, "the subagent's tool call ends with its result")
+}

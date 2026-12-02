@@ -1,0 +1,135 @@
+
+[TestChildPermissionIsAskedThroughTheRootSession - 1]
+{
+ "permissions": [
+  {
+   "options": [
+    {
+     "kind": "allow_once",
+     "name": "Allow",
+     "optionId": "allow_once"
+    },
+    {
+     "kind": "allow_always",
+     "name": "Allow for this session",
+     "optionId": "allow_always"
+    },
+    {
+     "kind": "reject_once",
+     "name": "Reject",
+     "optionId": "reject_once"
+    }
+   ],
+   "sessionId": "096ab554-3bf5-49fc-9488-9ae183e13a9f",
+   "toolCall": {
+    "content": [
+     {
+      "newText": "hi\n",
+      "path": "/tmp/crushtrace/dispatch/notes.txt",
+      "type": "diff"
+     }
+    ],
+    "kind": "edit",
+    "rawInput": {
+     "file_path": "/tmp/crushtrace/dispatch/notes.txt",
+     "new_content": "hi\n"
+    },
+    "status": "pending",
+    "title": "Create file /tmp/crushtrace/dispatch/notes.txt",
+    "toolCallId": "9f5eb832-fe64-4991-915f-faf40a1cd099$$call_9637016987247353631:call_16002550767813994964"
+   }
+  }
+ ],
+ "updates": [
+  {
+   "content": {
+    "text": "Use the agent_dispatch tool to start one subagent whose task is to create the file notes.txt containing the single word hi. Do not wait for it: end your turn immediately after dispatching, saying only 'dispatched'.",
+    "type": "text"
+   },
+   "sessionUpdate": "user_message_chunk"
+  },
+  {
+   "content": {
+    "text": "**Initiating File Creation**\n\nI'm preparing to dispatch a subagent. Its sole purpose will be to create `notes.txt` with the content \"hi\". I've confirmed the necessary write access is set.\n\n",
+    "type": "text"
+   },
+   "sessionUpdate": "agent_thought_chunk"
+  },
+  {
+   "kind": "other",
+   "sessionUpdate": "tool_call",
+   "status": "in_progress",
+   "title": "agent_dispatch",
+   "toolCallId": "call_9637016987247353631"
+  },
+  {
+   "rawInput": {
+    "access": "write",
+    "label": "create-notes",
+    "prompt": "Create the file /tmp/crushtrace/dispatch/notes.txt containing the single word: hi"
+   },
+   "sessionUpdate": "tool_call_update",
+   "title": "Agent_dispatch",
+   "toolCallId": "call_9637016987247353631"
+  },
+  {
+   "content": [
+    {
+     "content": {
+      "text": "Started subagent \"noemie-create-notes\". The report arrives on its own and wakes you, so carry on with anything that does not need it, then end your turn. Do not sleep or check agent_status to wait for it.",
+      "type": "text"
+     },
+     "type": "content"
+    }
+   ],
+   "sessionUpdate": "tool_call_update",
+   "status": "completed",
+   "toolCallId": "call_9637016987247353631"
+  },
+  {
+   "content": {
+    "text": "dispatched",
+    "type": "text"
+   },
+   "sessionUpdate": "agent_message_chunk"
+  },
+  {
+   "kind": "edit",
+   "sessionUpdate": "tool_call",
+   "status": "pending",
+   "title": "write",
+   "toolCallId": "9f5eb832-fe64-4991-915f-faf40a1cd099$$call_9637016987247353631:call_16002550767813994964"
+  },
+  {
+   "content": [
+    {
+     "newText": "hi\n",
+     "path": "/tmp/crushtrace/dispatch/notes.txt",
+     "type": "diff"
+    }
+   ],
+   "sessionUpdate": "tool_call_update",
+   "toolCallId": "9f5eb832-fe64-4991-915f-faf40a1cd099$$call_9637016987247353631:call_16002550767813994964"
+  },
+  {
+   "content": [
+    {
+     "newText": "hi\n",
+     "path": "/tmp/crushtrace/dispatch/notes.txt",
+     "type": "diff"
+    }
+   ],
+   "sessionUpdate": "tool_call_update",
+   "status": "completed",
+   "toolCallId": "9f5eb832-fe64-4991-915f-faf40a1cd099$$call_9637016987247353631:call_16002550767813994964"
+  },
+  {
+   "content": {
+    "text": "Done. Created `/tmp/crushtrace/dispatch/notes.txt`.",
+    "type": "text"
+   },
+   "sessionUpdate": "agent_message_chunk"
+  }
+ ]
+}
+---

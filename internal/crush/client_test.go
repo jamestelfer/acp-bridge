@@ -337,13 +337,30 @@ func TestGrantEchoesRequestWithChosenAction(t *testing.T) {
 	})
 	raw := []byte(`{"id":"perm-1","tool_name":"bash","params":{"command":"ls"}}`)
 
-	require.NoError(t, ws.Grant(t.Context(), raw, crush.AllowForSession))
+	resolved, err := ws.Grant(t.Context(), raw, crush.AllowForSession)
+	require.NoError(t, err)
+	assert.True(t, resolved)
 
 	req := srv.last()
 	require.Equal(t, "allow_session", req.Body["action"])
 	require.Equal(t, map[string]any{
 		"id": "perm-1", "tool_name": "bash", "params": map[string]any{"command": "ls"},
 	}, req.Body["permission"])
+}
+
+// Crush takes the first answer to a permission request; a later one, such as
+// another client's, resolves nothing.
+func TestGrantReportsAnAnswerThatResolvedNothing(t *testing.T) {
+	ws, _ := openFake(t, map[string]http.HandlerFunc{
+		"POST /v1/workspaces/ws-1/permissions/grant": func(w http.ResponseWriter, _ *http.Request) {
+			writeJSON(w, map[string]any{"resolved": false})
+		},
+	})
+
+	resolved, err := ws.Grant(t.Context(), []byte(`{"id":"perm-1"}`), crush.Deny)
+
+	require.NoError(t, err)
+	assert.False(t, resolved)
 }
 
 func TestAnswerQuestionsSendsEachResponseAsCrushDecodesIt(t *testing.T) {

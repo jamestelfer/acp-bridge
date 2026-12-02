@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jamestelfer/crush-acp-bridge/internal/diag"
+	"github.com/jamestelfer/crush-acp-bridge/internal/subagent"
 	"github.com/jamestelfer/crush-acp-bridge/internal/translate"
 )
 
@@ -113,24 +114,21 @@ func (a *Agent) routeEvent(w *workspace, keys translate.Keys, keysErr error, upd
 		return stream, "event names no session", nil
 	}
 	s := a.session(keys.SessionID)
+	child := ""
 	if s == nil {
-		return stream, "event for an untracked session", nil
+		// A subagent's event belongs to the root session's spans; its work
+		// never starts a turn of the root's own.
+		if _, s = a.rootOf(keys.SessionID); s == nil {
+			return stream, "event for an untracked session", nil
+		}
+		child = keys.SessionID
 	}
-	if _, ok := s.trace.turnContext(); !ok && slices.ContainsFunc(updates, isTurnWork) {
+	if _, ok := s.trace.turnContext(); !ok && child == "" && slices.ContainsFunc(updates, isTurnWork) {
 		a.startExternalTurn(s, keys.SessionID, w)
 	}
 
 	askID := cmpOr(keys.PermissionID, keys.BatchID)
-	toolID := ""
-	for _, id := range slices.Backward(keys.ToolCallIDs) {
-		s.trace.mu.Lock()
-		_, open := s.trace.tools[id]
-		s.trace.mu.Unlock()
-		if open {
-			toolID = id
-			break
-		}
-	}
+	toolID := s.trace.lastOpenTool(child, keys.ToolCallIDs)
 	metadata := keys.Type == "session" || keys.Type == "client_session"
 	if op, ago, trailing := s.trace.endedAgo(); trailing {
 		ms := ago.Milliseconds()
@@ -147,6 +145,23 @@ func (a *Agent) routeEvent(w *workspace, keys translate.Keys, keysErr error, upd
 		return stream, "session metadata outside a turn", nil
 	}
 	return stream, "no turn in progress for the session", nil
+}
+
+// lastOpenTool returns the last of ids, an event's tool calls, whose span is
+// open, or "". A subagent's tool calls are open under their ID in the root
+// session, namespaced by child.
+func (t *sessionTrace) lastOpenTool(child string, ids []string) string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for _, id := range slices.Backward(ids) {
+		if child != "" {
+			id = childToolCallID(child, id)
+		}
+		if _, open := t.tools[id]; open {
+			return id
+		}
+	}
+	return ""
 }
 
 func cmpOr(a, b string) string {
@@ -213,10 +228,33 @@ type openSpans struct{ tools, asks map[string]openSpan }
 // With force it takes the asks being settled as well, for a shutdown, when
 // nothing will settle them before the file closes.
 func (t *sessionTrace) takeOpen(force bool) openSpans {
-	open := openSpans{tools: t.tools}
-	t.tools = nil
+	return t.takeOpenWhere(force, func(string) bool { return true })
+}
+
+// takeOwnOpen is takeOpen(false) for the spans of the session's own tool
+// calls. A subagent's tool calls and permission requests, relayed through the
+// session (their tool call IDs name the child's session), outlive the
+// session's turns, so their spans stay open.
+func (t *sessionTrace) takeOwnOpen() openSpans {
+	return t.takeOpenWhere(false, func(toolCallID string) bool { return !subagent.IsChild(toolCallID) })
+}
+
+// takeOpenWhere removes the open spans whose tool call satisfies take, with
+// t.mu held; see takeOpen for force.
+func (t *sessionTrace) takeOpenWhere(force bool, take func(toolCallID string) bool) openSpans {
+	open := openSpans{}
+	for id, tool := range t.tools {
+		if !take(id) {
+			continue
+		}
+		if open.tools == nil {
+			open.tools = map[string]openSpan{}
+		}
+		open.tools[id] = tool
+		delete(t.tools, id)
+	}
 	for id, ask := range t.asks {
-		if !force && ask.settling.Load() {
+		if (!force && ask.settling.Load()) || !take(ask.tool) {
 			continue
 		}
 		if open.asks == nil {
@@ -360,7 +398,9 @@ func (a *Agent) abandonAll(s *session, reason string) {
 
 // endTurn ends the session's turn at TurnEnded: an external crush.turn ends
 // here; a prompt's span ends with its response, when its run completes, and
-// records how the run ended then. Anything still open under it is abandoned.
+// records how the run ended then. Anything still open under it is abandoned,
+// apart from the tool calls and permission requests of a subagent relayed
+// through the session, which outlive the turn.
 func (a *Agent) endTurn(s *session, u *translate.Update) {
 	s.trace.mu.Lock()
 	external := s.trace.external
@@ -375,8 +415,9 @@ func (a *Agent) endTurn(s *session, u *translate.Update) {
 	if external != nil {
 		s.trace.turn, s.trace.external = nil, nil
 	}
+	open := s.trace.takeOwnOpen()
 	s.trace.mu.Unlock()
-	a.abandonOpen(s, "turn ended")
+	open.abandon("turn ended")
 	if external != nil {
 		external.End(slog.String("provider", u.Provider), slog.String("model", u.Model),
 			slog.String("stop_reason", u.StopReason))

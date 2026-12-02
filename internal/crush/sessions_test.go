@@ -33,6 +33,31 @@ func TestSessionsListsTheWorkspaceSessions(t *testing.T) {
 	}, got)
 }
 
+// A subagent's session names its parent; the bridge reads it for a child it
+// first meets after the child's session events went by.
+func TestSessionReadsOneSessionWithItsParent(t *testing.T) {
+	child := "m1$$call_1"
+	srv := newFakeServer(t, map[string]http.HandlerFunc{
+		"POST /v1/workspaces": func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, map[string]string{"id": "ws1"}) },
+		"GET /v1/workspaces/ws1/sessions/{sid}": func(w http.ResponseWriter, r *http.Request) {
+			if r.PathValue("sid") != child {
+				http.NotFound(w, r)
+				return
+			}
+			writeJSON(w, map[string]any{"id": child, "parent_session_id": "s1", "title": "Subagent: notes", "is_busy": true})
+		},
+	})
+	ws, err := crush.New(srv.URL).OpenWorkspace(t.Context(), "/work/proj")
+	require.NoError(t, err)
+
+	got, err := ws.Session(t.Context(), child)
+	require.NoError(t, err)
+	assert.Equal(t, crush.Session{ID: child, ParentID: "s1", Title: "Subagent: notes", Busy: true}, got)
+
+	_, err = ws.Session(t.Context(), "nope")
+	require.ErrorIs(t, err, crush.ErrNotFound)
+}
+
 func TestMessagesReturnsTheSessionMessagesAsSent(t *testing.T) {
 	srv := newFakeServer(t, map[string]http.HandlerFunc{
 		"POST /v1/workspaces": func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, map[string]string{"id": "ws1"}) },

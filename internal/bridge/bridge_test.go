@@ -147,34 +147,37 @@ type fakeCrush struct {
 	onCancel  trace // replayed when the session is cancelled
 	events    chan []byte
 
-	mu          sync.Mutex
-	prompts     []string
-	attachments [][]crush.Attachment // each prompt's attachments, in order
-	cancels     []string
-	grants      []grant
-	grantErr    error
-	answered    []answered // question batches answered, in order
-	cancelledQ  []string   // question batches cancelled, in order
-	answerErr   error      // returned once by AnswerQuestions when set
-	cancelErr   error      // returned by CancelQuestions when set
-	onAnswer    trace      // events Crush emits once a question batch is answered
-	onCancelQ   trace      // events Crush emits once a question batch is cancelled
-	notResolved bool       // Crush replies that the answer did not resolve the batch (another client did)
-	models      crush.Models
-	modelsErr   error
-	setModels   []crush.ModelRef
-	agents      []string
-	agentErr    error
-	currents    []string
-	currentErr  error // returned by SetCurrentSession when set
-	deleted     []string
-	deleteErr   error
-	stored      []crush.Session // returned by Sessions
-	history     trace           // the stored messages' source when set; else script
-	down        atomic.Bool
-	stale       atomic.Bool  // the server restarted and no longer knows the workspace
-	gone        atomic.Bool  // nothing answers: Ping fails
-	subscribes  atomic.Int32 // Events calls that succeeded
+	mu           sync.Mutex
+	prompts      []string
+	attachments  [][]crush.Attachment // each prompt's attachments, in order
+	cancels      []string
+	grants       []grant
+	grantErr     error
+	grantLost    bool              // Crush took another client's answer first
+	parents      map[string]string // subagent sessions' parents, for Session
+	sessionReads []string          // Session calls, in order
+	answered     []answered        // question batches answered, in order
+	cancelledQ   []string          // question batches cancelled, in order
+	answerErr    error             // returned once by AnswerQuestions when set
+	cancelErr    error             // returned by CancelQuestions when set
+	onAnswer     trace             // events Crush emits once a question batch is answered
+	onCancelQ    trace             // events Crush emits once a question batch is cancelled
+	notResolved  bool              // Crush replies that the answer did not resolve the batch (another client did)
+	models       crush.Models
+	modelsErr    error
+	setModels    []crush.ModelRef
+	agents       []string
+	agentErr     error
+	currents     []string
+	currentErr   error // returned by SetCurrentSession when set
+	deleted      []string
+	deleteErr    error
+	stored       []crush.Session // returned by Sessions
+	history      trace           // the stored messages' source when set; else script
+	down         atomic.Bool
+	stale        atomic.Bool  // the server restarted and no longer knows the workspace
+	gone         atomic.Bool  // nothing answers: Ping fails
+	subscribes   atomic.Int32 // Events calls that succeeded
 
 	// runs are the run IDs of the prompts sent, in order. The run_complete
 	// events of the prompted session that a prompt replays or push sends
@@ -413,11 +416,28 @@ func (f *fakeCrush) Cancel(_ context.Context, sessionID string) error {
 	return nil
 }
 
-func (f *fakeCrush) Grant(_ context.Context, p jsontext.Value, a crush.Action) error {
+func (f *fakeCrush) Grant(_ context.Context, p jsontext.Value, a crush.Action) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.grants = append(f.grants, grant{p, a})
-	return f.grantErr
+	return f.grantErr == nil && !f.grantLost, f.grantErr
+}
+
+// Session returns a stored session, with the parent recorded in parents for a
+// subagent's session.
+func (f *fakeCrush) Session(_ context.Context, id string) (crush.Session, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.sessionReads = append(f.sessionReads, id)
+	for _, s := range f.stored {
+		if s.ID == id {
+			return s, nil
+		}
+	}
+	if parent, ok := f.parents[id]; ok {
+		return crush.Session{ID: id, ParentID: parent}, nil
+	}
+	return crush.Session{}, fmt.Errorf("get session: %w", crush.ErrNotFound)
 }
 
 // answered is one question batch the bridge answered.

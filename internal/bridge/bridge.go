@@ -21,6 +21,7 @@ import (
 	"github.com/jamestelfer/crush-acp-bridge/internal/buildinfo"
 	"github.com/jamestelfer/crush-acp-bridge/internal/crush"
 	"github.com/jamestelfer/crush-acp-bridge/internal/diag"
+	"github.com/jamestelfer/crush-acp-bridge/internal/subagent"
 	"github.com/jamestelfer/crush-acp-bridge/internal/translate"
 )
 
@@ -32,7 +33,7 @@ type Backend interface {
 	SetCurrentSession(ctx context.Context, sessionID string) error
 	Prompt(ctx context.Context, sessionID string, p crush.Prompt) error
 	Cancel(ctx context.Context, sessionID string) error
-	Grant(ctx context.Context, permission jsontext.Value, action crush.Action) error
+	Grant(ctx context.Context, permission jsontext.Value, action crush.Action) (bool, error)
 	AnswerQuestions(ctx context.Context, batchID string, answers []crush.QuestionAnswer) (bool, error)
 	CancelQuestions(ctx context.Context, batchID string) (bool, error)
 	Events(ctx context.Context) (<-chan []byte, error)
@@ -42,6 +43,7 @@ type Backend interface {
 	SetMainAgent(ctx context.Context, agentID string) error
 	Sessions(ctx context.Context) ([]crush.Session, error)
 	Messages(ctx context.Context, sessionID string) ([]jsontext.Value, error)
+	Session(ctx context.Context, sessionID string) (crush.Session, error)
 }
 
 var _ Backend = (*crush.Workspace)(nil)
@@ -76,6 +78,7 @@ func Serve(ctx context.Context, open Opener, in io.Reader, out io.Writer, opts .
 		reconnects: map[string]chan struct{}{},
 		modes:      map[string]acp.SessionModeId{},
 		sessions:   map[string]*session{},
+		tree:       subagent.NewTree(),
 		asking:     map[string]bool{},
 		batches:    map[string]batchRun{},
 		questions:  chatFallbackQuestionHandler{},
@@ -174,6 +177,7 @@ type Agent struct {
 	reconnects map[string]chan struct{}     // closed when a directory reconnects
 	modes      map[string]acp.SessionModeId // Crush's active agent, by directory
 	sessions   map[string]*session
+	tree       *subagent.Tree      // which session each subagent's session descends from
 	asking     map[string]bool     // permission requests and question batches in progress, by ID
 	batches    map[string]batchRun // active question batches, by batch ID
 	batchRuns  uint64              // registrations of batches so far
@@ -319,6 +323,13 @@ func (s *session) announce(id acp.ToolCallId) bool {
 	}
 	s.announced[id] = true
 	return true
+}
+
+// announcedID reports whether s has announced id.
+func (s *session) announcedID(id acp.ToolCallId) bool {
+	s.announcedMu.Lock()
+	defer s.announcedMu.Unlock()
+	return s.announced[id]
 }
 
 // resetAnnounced forgets previously announced tool calls before a session/load
@@ -696,6 +707,9 @@ func (a *Agent) follow(events <-chan []byte, cwd string, w *workspace) {
 			received = true
 			w.trMu.Lock()
 			keys, keysErr := translate.KeysOf(data)
+			if keysErr == nil {
+				a.learnTree(cwd, w, keys)
+			}
 			updates, err := w.tr.Feed(data)
 			// Recorded once, on the span it belongs to, before any update from
 			// it is forwarded. Translation comes first only so an event that
@@ -1036,6 +1050,7 @@ func (a *Agent) send(ctx context.Context, sid acp.SessionId, update acp.SessionU
 func (a *Agent) forward(u *translate.Update) {
 	s := a.session(u.SessionID)
 	if s == nil {
+		a.forwardChild(u)
 		return
 	}
 	sid := acp.SessionId(u.SessionID)
@@ -1156,7 +1171,7 @@ func (a *Agent) ensureToolCall(s *session, sid acp.SessionId, id acp.ToolCallId,
 
 // requestPermission starts asking the editor about a Crush permission
 // request, unless it already is.
-func (a *Agent) requestPermission(s *session, u *translate.Update) {
+func (a *Agent) requestPermission(s *session, u *translate.Update, attrs ...slog.Attr) {
 	if !a.startAsking(u.PermissionID) {
 		return // re-delivered after a resubscribe while the editor answers it
 	}
@@ -1170,8 +1185,8 @@ func (a *Agent) requestPermission(s *session, u *translate.Update) {
 		tool, _ := a.ctxFor(s, "", u.ToolCallID)
 		a.send(tool, sid, acp.UpdateToolCall(id, acp.WithUpdateContent(diffs)))
 	}
-	ctx, settling := a.startAsk(s, diag.OpPermission, askKey(u.PermissionID, u.ToolCallID), u.ToolCallID,
-		slog.String("permission_id", u.PermissionID), slog.String("tool_name", u.ToolName))
+	attrs = append([]slog.Attr{slog.String("permission_id", u.PermissionID), slog.String("tool_name", u.ToolName)}, attrs...)
+	ctx, settling := a.startAsk(s, diag.OpPermission, askKey(u.PermissionID, u.ToolCallID), u.ToolCallID, attrs...)
 	// The editor may take minutes to answer; do not stall the event loop.
 	go a.askPermission(ctx, settling, s, a.backend(s.cwd), *u, diffs)
 }
@@ -1248,13 +1263,23 @@ func (a *Agent) askPermission(ctx context.Context, settling *atomic.Bool, s *ses
 	a.log.InfoContext(ctx, "permission decided",
 		"action", string(action), "tool", u.ToolName, "session_id", u.SessionID)
 	settling.Store(true) // from here this goroutine ends the permission span
-	grantErr := backend.Grant(ctx, u.RawPermission, action)
-	if grantErr != nil {
+	resolved, grantErr := backend.Grant(ctx, u.RawPermission, action)
+	ends := []slog.Attr{slog.String("action", string(action))}
+	switch {
+	case grantErr != nil:
 		a.log.WarnContext(ctx, "permission grant failed",
 			"error", grantErr, "action", string(action), "tool", u.ToolName, "session_id", u.SessionID)
+	case !resolved:
+		// Crush took another client's answer first, such as a client that
+		// loaded the same session; this one decided nothing.
+		a.log.WarnContext(ctx, "permission answer lost to another client",
+			"action", string(action), "tool", u.ToolName, "session_id", u.SessionID)
+	}
+	if grantErr == nil {
+		ends = append(ends, slog.Bool("resolved", resolved))
 	}
 	a.doneAsking(u.PermissionID)
-	a.endAsk(s, askKey(u.PermissionID, u.ToolCallID), cmpOrErr(err, grantErr), "", slog.String("action", string(action)))
+	a.endAsk(s, askKey(u.PermissionID, u.ToolCallID), cmpOrErr(err, grantErr), "", ends...)
 }
 
 // crushVersionOf is the Crush version the backend learned from traffic the
