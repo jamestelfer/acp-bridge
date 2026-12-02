@@ -31,6 +31,13 @@
 
 `TestEveryTraceReplays` replays every `testdata/*.sse` through the translator, so a new trace is checked as soon as it is added.
 
+`testdata/subagents/` holds recordings promoted from the turn-policy spike (#113, `docs/research/acp-subagents-background/traces/`), recorded from Crush 0.103.0 with subagents dispatched, backgrounded, reopened, denied, stopped and cancelled. The bridge tests of the subagent relay replay them; they are not part of `TestEveryTraceReplays`.
+
+| Trace | Covers |
+|---|---|
+| `subagents/dispatch-write.sse` | A write subagent asks permission to create a file, reports, and its report starts a parent turn |
+| `subagents/child-denied.sse` | The subagent's permission is denied; it still reports, `failed`, and the report turn writes the file itself |
+
 Translator tests feed each trace's `data:` lines to a `Translator` and snapshot the updates. Bridge tests serve a trace from a fake `bridge.Backend`, drive the agent over an in-memory ACP connection, and snapshot what the editor received. A trace can be cut to its first turn (`firstTurn`, which ends at the later of the turn's `finish` and its run's `run_complete`) or split across prompts. A prompt ends only on the `run_complete` carrying its `run_id`, so the fake backend rewrites the `run_id` of each of the prompted session's `run_complete` events it sends for a prompt, or after one, to that prompt's; events a test sends straight to the stream, as another client's, keep theirs.
 
 ## Snapshots

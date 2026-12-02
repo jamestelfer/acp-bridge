@@ -19,27 +19,46 @@ type Session struct {
 	Busy         bool // a turn is running
 }
 
+// storedSession is a session as Crush's session endpoints return it.
+type storedSession struct {
+	ID           string `json:"id"`
+	ParentID     string `json:"parent_session_id"`
+	Title        string `json:"title"`
+	MessageCount int64  `json:"message_count"`
+	UpdatedAt    int64  `json:"updated_at"` // Unix seconds
+	Busy         bool   `json:"is_busy"`
+}
+
+func (s storedSession) session() Session {
+	out := Session{ID: s.ID, ParentID: s.ParentID, Title: s.Title, MessageCount: s.MessageCount, Busy: s.Busy}
+	if s.UpdatedAt != 0 { // unset, not 1970
+		out.UpdatedAt = time.Unix(s.UpdatedAt, 0)
+	}
+	return out
+}
+
 // Sessions lists the workspace's sessions, including sub-agent sessions.
 func (w *Workspace) Sessions(ctx context.Context) ([]Session, error) {
-	var raw []struct {
-		ID           string `json:"id"`
-		ParentID     string `json:"parent_session_id"`
-		Title        string `json:"title"`
-		MessageCount int64  `json:"message_count"`
-		UpdatedAt    int64  `json:"updated_at"` // Unix seconds
-		Busy         bool   `json:"is_busy"`
-	}
+	var raw []storedSession
 	if err := w.c.do(ctx, http.MethodGet, w.path("/sessions"), nil, &raw); err != nil {
 		return nil, fmt.Errorf("list sessions: %w", err)
 	}
 	out := make([]Session, len(raw))
 	for i, s := range raw {
-		out[i] = Session{ID: s.ID, ParentID: s.ParentID, Title: s.Title, MessageCount: s.MessageCount, Busy: s.Busy}
-		if s.UpdatedAt != 0 { // unset, not 1970
-			out[i].UpdatedAt = time.Unix(s.UpdatedAt, 0)
-		}
+		out[i] = s.session()
 	}
 	return out, nil
+}
+
+// Session returns one stored session, its parent included. Crush's
+// GET /agent/sessions/{id} cannot serve for the parent: it fills in only the
+// ID, title and is_busy.
+func (w *Workspace) Session(ctx context.Context, sessionID string) (Session, error) {
+	var raw storedSession
+	if err := w.c.do(ctx, http.MethodGet, w.path("/sessions/"+url.PathEscape(sessionID)), nil, &raw); err != nil {
+		return Session{}, fmt.Errorf("get session: %w", err)
+	}
+	return raw.session(), nil
 }
 
 // Messages returns a session's messages in order, each in the form the event

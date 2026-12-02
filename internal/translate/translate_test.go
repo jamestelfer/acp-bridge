@@ -467,3 +467,12 @@ func TestFailedTurnErrorDropsTerminalStyling(t *testing.T) {
 	assert.Equal(t, `"GPT-9" is not enabled in Copilot. Go to the following page to enable it. `+
 		"https://github.com/settings/copilot/features", updates[0].ErrorDetail)
 }
+
+// A subagent's session event names the session that started it, which the
+// bridge needs to reach the ACP session the subagent's work belongs to.
+func TestKeysOfASessionEventNameItsParent(t *testing.T) {
+	keys, err := translate.KeysOf([]byte(`{"type":"session","payload":{"type":"created","payload":{"id":"m1$$call_1","parent_session_id":"root","title":"Subagent: notes"}}}`))
+
+	require.NoError(t, err)
+	assert.Equal(t, translate.Keys{Type: "session", SessionID: "m1$$call_1", ParentSessionID: "root"}, keys)
+}

@@ -347,7 +347,9 @@ Supported:
   diff covers the whole file, from Crush's permission request or edit result. Until one arrives, an edit
   shows each replaced fragment. A write Crush does not ask about, such as one already allowed for the
   session, records only a unified diff, which is shown as text.
-- Permission requests: allow once, allow for the session, and reject.
+- Permission requests: allow once, allow for the session, and reject. A subagent's requests are asked in
+  the session that dispatched it, with the subagent's tool call, so a subagent that writes a file does not
+  stall waiting for an answer no editor sees.
 - Questions from Crush's `question` tool. An editor that advertises form elicitation (`elicitation.form`)
   gets each batch as one form, with every question optional and a free-text box beside each single- or
   multi-choice question; submitting answers the batch, declining skips every question and lets the turn continue, and

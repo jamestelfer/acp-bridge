@@ -382,16 +382,19 @@ const (
 )
 
 // Grant answers a permission request. permission is the request exactly as
-// the server sent it.
-func (w *Workspace) Grant(ctx context.Context, permission jsontext.Value, action Action) error {
+// the server sent it. It reports whether this call resolved the request:
+// Crush takes the first answer to a request and ignores later ones, such as
+// one from another client viewing the same session.
+func (w *Workspace) Grant(ctx context.Context, permission jsontext.Value, action Action) (bool, error) {
 	body := struct {
 		Action     Action         `json:"action"`
 		Permission jsontext.Value `json:"permission"`
 	}{action, permission}
-	if err := w.c.do(ctx, http.MethodPost, w.path("/permissions/grant"), body, nil); err != nil {
-		return fmt.Errorf("grant: %w", err)
+	var out resolution
+	if err := w.c.do(ctx, http.MethodPost, w.path("/permissions/grant"), body, &out); err != nil {
+		return false, fmt.Errorf("grant: %w", err)
 	}
-	return nil
+	return out.Resolved, nil
 }
 
 // Events opens the workspace's server-sent event stream and returns the data

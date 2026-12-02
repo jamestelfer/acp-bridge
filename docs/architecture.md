@@ -15,6 +15,7 @@ Decisions behind this design are in [adr/](adr/README.md). The Crush API it reli
 | `cmd/crush-acp-bridge` | The `crush-acp-bridge` binary. Parses flags with urfave/cli v3, picks the server (`--crush-url`, `--managed` or `--shared`), builds the `Opener`, and calls `bridge.Serve`. |
 | `internal/bridge` | The ACP agent. Implements the ACP methods, tracks directories and sessions, forwards translated updates, relays permission requests, settles question batches through a strategy, and reconnects. |
 | `internal/translate` | Converts Crush SSE events and stored messages into ACP-shaped `Update` values. No ACP or HTTP dependency. |
+| `internal/subagent` | Follows the Crush sessions subagents run in: which session each descends from. No ACP or HTTP dependency. |
 | `internal/crush` | HTTP client for the Crush server API, over TCP or a Unix socket. `*crush.Workspace` satisfies `bridge.Backend`. |
 | `internal/crushserver` | Runs Crush: `Start` supervises a child server for `--managed`; `EnsureShared` finds or starts the detached shared server for `--shared`. |
 | `internal/fakecrush` | A stand-in Crush server for tests, including a mode in which the test binary acts as the `crush` executable. |
@@ -68,6 +69,14 @@ A prompt waits on its session's `turn` channel for the end of its own Crush run 
 - The echo check lasts until the prompt returns, so a queued prompt's own user message, which Crush stores only when its run starts, is still dropped.
 
 On `session/cancel`, the bridge asks Crush to cancel and waits up to 2 seconds for the cancelled run to end, then answers `cancelled`.
+
+## Subagents
+
+Crush runs a dispatched subagent, and an `agentic_fetch` that moved to the background, in a child session (`<messageID>$$<toolCallID>`) whose `parent_session_id` names the session that started it. The editor knows only the ACP sessions, so the bridge relays a child's work through its **root**, the ACP session the child descends from (`internal/bridge/child.go`).
+
+- `internal/subagent.Tree` records each session's parent from `session` events and walks up to the root, through grandchildren too. For an event from a child session the tree does not know, such as one created before this client subscribed (after `session/load`), `follow` reads the parents from `GET …/sessions/{id}` before it forwards the event.
+- A child's permission request is asked in the root session (#63). Its tool call is announced there first, under the ID `<childSessionID>:<toolCallID>`, so it cannot collide with the root's own; the answer goes back to Crush as the child's request, exactly as Crush sent it. When the child's result arrives, the tool call is completed in the root session.
+- Crush takes the first answer to a request. When another client viewing the session answered first, the grant returns `resolved: false`; the bridge logs `permission answer lost to another client` and records `resolved` on the permission span.
 
 ## Reconnect
 

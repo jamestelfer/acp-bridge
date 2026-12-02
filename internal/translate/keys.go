@@ -12,6 +12,9 @@ type Keys struct {
 	Type string
 	// SessionID is the Crush session the event is about, or "" when it names none.
 	SessionID string
+	// ParentSessionID is the parent a session event names: the session that
+	// started a subagent's session, or "" for a top-level session.
+	ParentSessionID string
 	// Role is the role of a message event.
 	Role string
 	// ToolCallIDs are the tool calls a message event carries, in order: a
@@ -74,12 +77,13 @@ func KeysOf(data []byte) (Keys, error) {
 		k.SessionID, k.BatchID = d.SessionID, d.BatchID
 	case "session":
 		var d struct {
-			ID string `json:"id"`
+			ID     string `json:"id"`
+			Parent string `json:"parent_session_id"`
 		}
 		if err := json.Unmarshal(raw, &d); err != nil {
 			return k, fmt.Errorf("decode session: %w", err)
 		}
-		k.SessionID = d.ID
+		k.SessionID, k.ParentSessionID = d.ID, d.Parent
 	default:
 		var d struct {
 			SessionID string `json:"session_id"`

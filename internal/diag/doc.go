@@ -120,11 +120,16 @@
 // backend that opens no stream span) with an unattributed reason: "event for an
 // untracked session", "unparseable event: ...", "event names no session",
 // "session metadata outside a turn" (a session or client_session event with no
-// turn under way) or "no turn in progress for the session".
+// turn under way) or "no turn in progress for the session". An event from a
+// subagent's session is recorded on the spans of the ACP session it descends
+// from, as that session's own events are, but never starts a crush.turn.
 //
 // The span tree under a turn: tool_call (tool_call_id, tool_name; ends with
 // outcome "completed" or "failed"), and under it permission (permission_id,
-// tool_name; ends with action allow, allow_session or deny) and question
+// tool_name, and child_session_id for a subagent's request asked through the
+// root session, whose tool_call_id is <child_session_id>:<tool call ID>; ends
+// with action allow, allow_session or deny, and resolved, Crush's reply saying
+// whether this answer decided the request, when the grant call succeeded) and question
 // (batch_id, questions; ends with outcome "answered" or "cancelled", and
 // either resolved, Crush's reply saying whether this call resolved the batch
 // (false: another client got there first), or reply "lost" when no reply was
