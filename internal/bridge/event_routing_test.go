@@ -97,11 +97,23 @@ func TestQuestionBatchIsASpanUnderItsToolCall(t *testing.T) {
 	tr := loadTrace(t, "question-batch.sse").firstTurn(t, "end_turn")
 	before, after := splitAtBatch(t, tr)
 	backend := newFakeCrush(tr.sessionID(t), before)
-	backend.onAnswer = after
 	conn, rec := diagServe(t, backend, &editor{})
 	sid := start(t, conn)
 
-	prompt(t, conn, sid, questionPrompt)
+	done := promptAsync(t, conn, sid, questionPrompt)
+	// Crush's notification races the reply to the answer. The events after
+	// the answer are sent once the question span has ended, so the tree is
+	// the same on every run.
+	require.Eventually(t, func() bool {
+		for _, r := range rec.Find("span.end") {
+			if r.String("op") == "question" {
+				return true
+			}
+		}
+		return false
+	}, 3*time.Second, 5*time.Millisecond)
+	backend.push(after)
+	require.NoError(t, awaitPrompt(t, done).err)
 
 	assert.Empty(t, settled(t, rec))
 	assert.Empty(t, unattributed(rec))
