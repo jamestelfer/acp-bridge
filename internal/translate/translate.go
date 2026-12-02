@@ -38,6 +38,11 @@ const (
 	QuestionResolved
 	// TurnEnded closes a prompt turn; StopReason holds the ACP stop reason.
 	TurnEnded
+	// SubagentReported is a subagent's report, or a background job's, landing
+	// in the session that started the work: Label names the work, Text is
+	// its output, IsError says it failed or was stopped, and Job is set for a
+	// background job.
+	SubagentReported
 	// RunCompleted is Crush's end of a run: a top-level run in a session
 	// whose queue has drained, or a run started by a prompt that carried a
 	// run ID. RunID, MessageID, Cancelled and RunError describe it.
@@ -55,6 +60,7 @@ var kindNames = map[Kind]string{
 	QuestionAsked:       "question_asked",
 	QuestionResolved:    "question_resolved",
 	TurnEnded:           "turn_ended",
+	SubagentReported:    "subagent_reported",
 	RunCompleted:        "run_completed",
 }
 
@@ -115,6 +121,11 @@ type Update struct {
 	ErrorTitle  string
 	ErrorDetail string
 
+	// Label and Job are set for SubagentReported: the label Crush gave the
+	// work, and the background job's ID when a job reported.
+	Label string
+	Job   string
+
 	// RunID is the run ID the prompt that started the run carried, set for
 	// RunCompleted; empty when that prompt carried none. MessageID names the
 	// run's last assistant message, when it has one.
@@ -165,9 +176,10 @@ type Translator struct {
 	doneTool    map[string]bool
 	// input and params hold a running call's input and permission
 	// parameters until its result arrives.
-	input  map[string]jsontext.Value
-	params map[string]jsontext.Value
-	ended  map[string]bool
+	input    map[string]jsontext.Value
+	params   map[string]jsontext.Value
+	ended    map[string]bool
+	reported map[string]bool // messages whose report was emitted
 }
 
 // New returns a Translator with no history.
@@ -182,6 +194,7 @@ func New() *Translator {
 		input:       map[string]jsontext.Value{},
 		params:      map[string]jsontext.Value{},
 		ended:       map[string]bool{},
+		reported:    map[string]bool{},
 	}
 }
 
@@ -258,18 +271,8 @@ func (t *Translator) message(raw jsontext.Value) ([]Update, error) {
 func (t *Translator) part(msg message, p part) ([]Update, error) {
 	assistant := msg.Role == "assistant"
 
-	if p.Type == "text" && msg.Role == "user" {
-		var d struct {
-			Text   string `json:"text"`
-			Hidden bool   `json:"hidden"`
-		}
-		if err := json.Unmarshal(p.Data, &d); err != nil {
-			return nil, err
-		}
-		if d.Hidden {
-			return nil, nil
-		}
-		return delta(UserChunk, msg.ID, d.Text, t.sentUser), nil
+	if msg.Role == "user" {
+		return t.userPart(msg, p)
 	}
 
 	switch p.Type {
@@ -303,6 +306,49 @@ func (t *Translator) part(msg message, p part) ([]Update, error) {
 		}
 	}
 	return nil, nil
+}
+
+// userPart reads a part of a user message: its visible text, or a subagent's
+// report that Crush posted as the message.
+func (t *Translator) userPart(msg message, p part) ([]Update, error) {
+	switch p.Type {
+	case "sub_agent_report":
+		return t.report(msg, p.Data)
+	case "text":
+		var d struct {
+			Text   string `json:"text"`
+			Hidden bool   `json:"hidden"`
+		}
+		if err := json.Unmarshal(p.Data, &d); err != nil {
+			return nil, err
+		}
+		if d.Hidden {
+			return nil, nil
+		}
+		return delta(UserChunk, msg.ID, d.Text, t.sentUser), nil
+	}
+	return nil, nil
+}
+
+// report reads a sub_agent_report part: Crush posts it, in a user message, into
+// the session that dispatched or backgrounded the work when the work ends.
+func (t *Translator) report(msg message, data jsontext.Value) ([]Update, error) {
+	if t.reported[msg.ID] {
+		return nil, nil
+	}
+	var d struct {
+		Label  string `json:"label"`
+		Output string `json:"output"`
+		Failed bool   `json:"failed"`
+		Job    string `json:"job"`
+	}
+	if err := json.Unmarshal(data, &d); err != nil {
+		return nil, err
+	}
+	t.reported[msg.ID] = true
+	return []Update{{
+		Kind: SubagentReported, MessageID: msg.ID, Label: d.Label, Text: d.Output, IsError: d.Failed, Job: d.Job,
+	}}, nil
 }
 
 func (t *Translator) toolCall(data jsontext.Value) ([]Update, error) {

@@ -35,7 +35,7 @@
      "new_content": "hi\n"
     },
     "status": "pending",
-    "title": "Create file /tmp/crushtrace/dispatch/notes.txt",
+    "title": "noemie-create-notes: Create file /tmp/crushtrace/dispatch/notes.txt",
     "toolCallId": "9f5eb832-fe64-4991-915f-faf40a1cd099$$call_9637016987247353631:call_16002550767813994964"
    }
   }
@@ -69,7 +69,7 @@
     "prompt": "Create the file /tmp/crushtrace/dispatch/notes.txt containing the single word: hi"
    },
    "sessionUpdate": "tool_call_update",
-   "title": "Agent_dispatch",
+   "title": "Dispatch create-notes (write)",
    "toolCallId": "call_9637016987247353631"
   },
   {
@@ -94,10 +94,30 @@
    "sessionUpdate": "agent_message_chunk"
   },
   {
+   "_meta": {
+    "crushAcpBridge": {
+     "subagentLabel": "noemie-create-notes",
+     "subagentSessionId": "9f5eb832-fe64-4991-915f-faf40a1cd099$$call_9637016987247353631"
+    }
+   },
    "kind": "edit",
    "sessionUpdate": "tool_call",
-   "status": "pending",
-   "title": "write",
+   "status": "in_progress",
+   "title": "noemie-create-notes: write",
+   "toolCallId": "9f5eb832-fe64-4991-915f-faf40a1cd099$$call_9637016987247353631:call_16002550767813994964"
+  },
+  {
+   "locations": [
+    {
+     "path": "/tmp/crushtrace/dispatch/notes.txt"
+    }
+   ],
+   "rawInput": {
+    "content": "hi\n",
+    "file_path": "/tmp/crushtrace/dispatch/notes.txt"
+   },
+   "sessionUpdate": "tool_call_update",
+   "title": "noemie-create-notes: Write /tmp/crushtrace/dispatch/notes.txt",
    "toolCallId": "9f5eb832-fe64-4991-915f-faf40a1cd099$$call_9637016987247353631:call_16002550767813994964"
   },
   {
@@ -124,6 +144,22 @@
    "toolCallId": "9f5eb832-fe64-4991-915f-faf40a1cd099$$call_9637016987247353631:call_16002550767813994964"
   },
   {
+   "content": [
+    {
+     "content": {
+      "text": "Created `/tmp/crushtrace/dispatch/notes.txt` with content `hi`.",
+      "type": "text"
+     },
+     "type": "content"
+    }
+   ],
+   "kind": "other",
+   "sessionUpdate": "tool_call",
+   "status": "completed",
+   "title": "Report from noemie-create-notes",
+   "toolCallId": "report:5cdedfbb-864a-498c-8b0b-b376f3766ef0"
+  },
+  {
    "content": {
     "text": "Done. Created `/tmp/crushtrace/dispatch/notes.txt`.",
     "type": "text"
@@ -132,4 +168,124 @@
   }
  ]
 }
+---
+
+[TestSubagentWorkIsShownInTheRootSession/agent-send - 1]
+[
+ {
+  "id": "call_17472898259061263246",
+  "status": "completed",
+  "title": "Dispatch echoer (read)"
+ },
+ {
+  "id": "report:0dd27e2d-df31-4e00-a1e8-55f87d7e7b89",
+  "status": "completed",
+  "title": "Report from francis-echoer"
+ },
+ {
+  "id": "call_18308880941631252953",
+  "status": "completed",
+  "title": "Send to francis-echoer"
+ },
+ {
+  "id": "report:bd8591a8-eaab-4f30-ad52-b1ebbbf79f0f",
+  "status": "completed",
+  "title": "Report from francis-echoer"
+ }
+]
+---
+
+[TestSubagentWorkIsShownInTheRootSession/agent-stop - 1]
+[
+ {
+  "id": "call_9969570592156958663",
+  "status": "completed",
+  "title": "Dispatch sleeper (write)"
+ },
+ {
+  "id": "call_8014276688615579938",
+  "status": "completed",
+  "title": "Stop enzo-sleeper"
+ },
+ {
+  "id": "report:a0a820b4-2741-4705-96a9-bae8cd7733cf",
+  "status": "failed",
+  "title": "Report from enzo-sleeper"
+ }
+]
+---
+
+[TestSubagentWorkIsShownInTheRootSession/grandchild-fetch - 1]
+[
+ {
+  "id": "call_6513663912633591760",
+  "status": "completed",
+  "title": "Dispatch fetcher (write)"
+ },
+ {
+  "id": "dd3292bf-843b-4a1e-9257-8a35e3621489$$call_6513663912633591760:call_14860430749470671939",
+  "status": "completed",
+  "title": "sarah-fetcher: Agentic_fetch http://127.0.0.1:8620/"
+ },
+ {
+  "id": "d8947456-e82f-47e7-8e6a-a44ff1d34525$$call_14860430749470671939:call_9639027258538584091",
+  "status": "completed",
+  "title": "sarah-fetcher: Web_fetch http://127.0.0.1:8620/a"
+ },
+ {
+  "id": "d8947456-e82f-47e7-8e6a-a44ff1d34525$$call_14860430749470671939:call_10354369439383715963",
+  "status": "completed",
+  "title": "sarah-fetcher: Web_fetch http://127.0.0.1:8620/b"
+ },
+ {
+  "id": "d8947456-e82f-47e7-8e6a-a44ff1d34525$$call_14860430749470671939:call_13496345342869916344",
+  "status": "completed",
+  "title": "sarah-fetcher: Web_fetch http://127.0.0.1:8620/c"
+ },
+ {
+  "id": "report:4e4b2d6e-ab51-4478-bd46-f4f511b16a0c",
+  "status": "completed",
+  "title": "Report from sarah-fetcher"
+ },
+ {
+  "id": "report:f93ebd34-a71f-4a70-967d-780dcce8e357",
+  "status": "completed",
+  "title": "sarah-fetcher: Report from akiko-search-671939"
+ }
+]
+---
+
+[TestSubagentWorkIsShownInTheRootSession/two-children - 1]
+[
+ {
+  "id": "call_4986776870894331801",
+  "status": "completed",
+  "title": "Dispatch create-a (write)"
+ },
+ {
+  "id": "call_4986776870894333044",
+  "status": "completed",
+  "title": "Dispatch create-b (write)"
+ },
+ {
+  "id": "722a7e66-c30f-4d26-9724-7b3d7f61c809$$call_4986776870894333044:call_10462031916104529805",
+  "status": "completed",
+  "title": "saskia-create-b: Write /tmp/crushtrace/s113-two-children/b.txt"
+ },
+ {
+  "id": "722a7e66-c30f-4d26-9724-7b3d7f61c809$$call_4986776870894331801:call_9411608276055545376",
+  "status": "completed",
+  "title": "amy-create-a: Write /tmp/crushtrace/s113-two-children/a.txt"
+ },
+ {
+  "id": "report:68dcd346-39ab-41b2-ba36-b060345ecb09",
+  "status": "completed",
+  "title": "Report from saskia-create-b"
+ },
+ {
+  "id": "report:579ed4ac-c03e-460c-a5ce-f1ebdc707101",
+  "status": "completed",
+  "title": "Report from amy-create-a"
+ }
+]
 ---

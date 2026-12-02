@@ -476,3 +476,31 @@ func TestKeysOfASessionEventNameItsParent(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, translate.Keys{Type: "session", SessionID: "m1$$call_1", ParentSessionID: "root"}, keys)
 }
+
+// Crush posts a subagent's report into the session that started the work, as
+// a user message with a sub_agent_report part; a stopped or failed subagent's
+// is marked failed, and a background job's carries the job's ID. Each
+// message's report is emitted once, however often it is resent.
+func TestSubagentReportIsEmittedOnce(t *testing.T) {
+	tr := translate.New()
+	event := []byte(`{"type":"message","payload":{"type":"created","payload":{"id":"r1","session_id":"root","role":"user",` +
+		`"parts":[{"type":"sub_agent_report","data":{"label":"bianca-late-writer","output":"Stopped: cancelled by the user.","failed":true}},` +
+		`{"type":"finish","data":{"reason":"stop"}}]}}}`)
+
+	got, err := tr.Feed(event)
+	require.NoError(t, err)
+	assert.Equal(t, []translate.Update{{
+		Kind: translate.SubagentReported, SessionID: "root", MessageID: "r1",
+		Label: "bianca-late-writer", Text: "Stopped: cancelled by the user.", IsError: true,
+	}}, got)
+
+	again, err := tr.Feed(event)
+	require.NoError(t, err)
+	assert.Empty(t, again)
+
+	job, err := tr.FeedMessage([]byte(`{"id":"r2","session_id":"root","role":"user","parts":[` +
+		`{"type":"sub_agent_report","data":{"label":"run sleep","output":"finished\n","job":"001"}}]}`))
+	require.NoError(t, err)
+	require.Len(t, job, 1)
+	assert.Equal(t, "001", job[0].Job)
+}

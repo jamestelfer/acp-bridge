@@ -365,6 +365,9 @@ Supported:
   ([ADR 15](docs/adr/0015-hold-prompt-until-dispatched-subagents-report.md)). The prompt stays busy for as
   long as they work; `--subagent-hold-limit` bounds the wait. Cancelling the prompt stops its subagents
   too. A prompt sent while one is held answers the held prompt at once; the subagents carry on.
+  A subagent's tool calls are shown in the prompt's session, titled with the subagent's label, and each
+  report as a finished tool call; the subagent's own text and reasoning are not shown. The subagent tools
+  have titles such as `Dispatch create-notes (write)`.
 - `session/cancel`. The prompt returns the `cancelled` stop reason.
 - Turn failures. A turn Crush ends with an error fails the prompt with Crush's account of it. A prompt that
   fails for want of provider credentials names the provider and its variables.

@@ -857,6 +857,11 @@ var modelChecks = []struct {
 		assert.True(t, slices.ContainsFunc(ed.permissions(), isChildPermission),
 			"the subagent's write is asked in the root session")
 		assert.Contains(t, ed.resetText(), "CHILD_REPORTED", "the report turn's reply arrives inside the prompt")
+		titles := ed.toolCallTitles()
+		assert.True(t, slices.ContainsFunc(titles, func(s string) bool { return strings.HasPrefix(s, "Dispatch ") }),
+			"the dispatch has a readable title: %q", titles)
+		assert.True(t, slices.ContainsFunc(titles, func(s string) bool { return strings.HasPrefix(s, "Report from ") }),
+			"the subagent's report is shown: %q", titles)
 	}},
 	{"cancel_stops_held_subagents", func(t *testing.T, ctx context.Context, r *modelRun) {
 		// ADR 15: session/cancel during a hold stops the subagents too, which
@@ -1256,6 +1261,7 @@ func (e *smokeEditor) SessionUpdate(_ context.Context, n acp.SessionNotification
 			e.violate("tool call %s announced again after it finished", c.ToolCallId)
 		}
 		e.calls[c.ToolCallId] = trackedCall{session: n.SessionId, status: cmp.Or(c.Status, acp.ToolCallStatusPending)}
+		e.toolTitles = append(e.toolTitles, c.Title)
 		e.maxOpen = max(e.maxOpen, e.openCalls())
 		e.recordToolContent(c.Content)
 	}

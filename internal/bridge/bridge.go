@@ -260,6 +260,14 @@ type session struct {
 	holdMu sync.Mutex
 	hold   *heldPrompt
 
+	// views holds how the subagents' tool calls shown in the session appear,
+	// by ACP tool call ID, and childOpen those of them not yet finished.
+	viewsMu   sync.Mutex
+	views     map[acp.ToolCallId]toolView
+	childOpen map[acp.ToolCallId]bool
+	// loading is set while session/load replays the session's history.
+	loading atomic.Bool
+
 	// announced holds the ACP tool call IDs this bridge has sent a tool_call
 	// notification for in this session, keyed by the ID as sent to the editor.
 	announcedMu sync.Mutex
@@ -343,13 +351,6 @@ func (s *session) announce(id acp.ToolCallId) bool {
 	}
 	s.announced[id] = true
 	return true
-}
-
-// announcedID reports whether s has announced id.
-func (s *session) announcedID(id acp.ToolCallId) bool {
-	s.announcedMu.Lock()
-	defer s.announcedMu.Unlock()
-	return s.announced[id]
 }
 
 // resetAnnounced forgets previously announced tool calls before a session/load
@@ -513,6 +514,7 @@ func (a *Agent) Prompt(ctx context.Context, req acp.PromptRequest) (acp.PromptRe
 	case <-ctx.Done():
 		end = a.interrupted(ctx, s, h, sid)
 	}
+	a.closeChildCalls(s, req.SessionId)
 	return a.answer(ctx, end)
 }
 
@@ -1141,19 +1143,7 @@ func (a *Agent) forward(u *translate.Update) {
 	case translate.ToolCallStarted:
 		a.startToolCall(s, sid, u)
 	case translate.ToolCallInput:
-		id := acp.ToolCallId(u.ToolCallID)
-		a.ensureToolCall(s, sid, id, u.ToolName, acp.ToolCallStatusInProgress)
-		title, locs := describeTool(u.ToolName, u.RawInput)
-		opts := []acp.ToolCallUpdateOpt{
-			acp.WithUpdateTitle(title),
-			acp.WithUpdateLocations(locs),
-			acp.WithUpdateRawInput(u.RawInput),
-		}
-		if d := inputDiffs(u.ToolName, s.cwd, u.RawInput); d != nil {
-			opts = append(opts, acp.WithUpdateContent(d))
-		}
-		tool, _ := a.ctxFor(s, "", u.ToolCallID)
-		a.send(tool, sid, acp.UpdateToolCall(id, opts...))
+		a.toolCallInput(s, sid, u)
 	case translate.ToolCallFinished:
 		a.finishToolCall(s, sid, u)
 	case translate.PermissionRequested:
@@ -1167,7 +1157,27 @@ func (a *Agent) forward(u *translate.Update) {
 		s.noteRootTurn(turnEndOf(u), u.MessageID)
 	case translate.RunCompleted:
 		s.runCompleted(u)
+	case translate.SubagentReported:
+		a.showReport(s, sid, u)
 	}
+}
+
+// toolCallInput shows a tool call's complete input: its title, locations and
+// any diff the input describes.
+func (a *Agent) toolCallInput(s *session, sid acp.SessionId, u *translate.Update) {
+	id := acp.ToolCallId(u.ToolCallID)
+	a.ensureToolCall(s, sid, id, u.ToolName, acp.ToolCallStatusInProgress)
+	title, locs := describeTool(u.ToolName, u.RawInput)
+	opts := []acp.ToolCallUpdateOpt{
+		acp.WithUpdateTitle(s.viewOf(id).title(title)),
+		acp.WithUpdateLocations(locs),
+		acp.WithUpdateRawInput(u.RawInput),
+	}
+	if d := inputDiffs(u.ToolName, s.cwd, u.RawInput); d != nil {
+		opts = append(opts, acp.WithUpdateContent(d))
+	}
+	tool, _ := a.ctxFor(s, "", u.ToolCallID)
+	a.send(tool, sid, acp.UpdateToolCall(id, opts...))
 }
 
 // finishToolCall reports a tool call's result to the editor.
@@ -1213,9 +1223,10 @@ func (a *Agent) startToolCall(s *session, sid acp.SessionId, u *translate.Update
 	tool, _ := a.ctxFor(s, "", u.ToolCallID)
 	if s.announce(id) {
 		a.send(tool, sid, acp.StartToolCall(
-			id, name,
+			id, s.viewOf(id).title(name),
 			acp.WithStartKind(toolKind(name)),
 			acp.WithStartStatus(acp.ToolCallStatusInProgress),
+			s.viewOf(id).meta(),
 		))
 		return
 	}
@@ -1236,9 +1247,10 @@ func (a *Agent) ensureToolCall(s *session, sid acp.SessionId, id acp.ToolCallId,
 	a.startToolSpan(s, string(id), name)
 	tool, _ := a.ctxFor(s, "", string(id))
 	a.send(tool, sid, acp.StartToolCall(
-		id, name,
+		id, s.viewOf(id).title(name),
 		acp.WithStartKind(toolKind(name)),
 		acp.WithStartStatus(status),
+		s.viewOf(id).meta(),
 	))
 }
 

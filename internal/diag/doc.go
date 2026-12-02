@@ -136,7 +136,11 @@
 // read, so whether it resolved the batch is unknown). Each outbound ACP request they cause is an acp.out
 // child of theirs, and the Crush calls they make are crush.http children. A
 // tool_call, permission or question still open when its turn ends, the stream
-// is lost, or its tool call finishes first, ends abandoned with the reason.
+// is lost, or its tool call finishes first, ends abandoned with the reason; a
+// subagent's tool_call and permission (tool_call_id
+// <child_session_id>:<tool call ID>) are left open when the root's turn ends,
+// and a subagent's tool_call still open when its held prompt answers ends
+// failed.
 // The end record of a prompt's acp.in span and of a crush.turn carries provider,
 // model and stop_reason. A prompt's also carries run_id, the run ID the bridge
 // sent with the prompt, which Crush echoes on the run's run_complete event.
