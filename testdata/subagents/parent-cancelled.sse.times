@@ -1,0 +1,105 @@
+    0.285	1	mcp_event	updated		
+    0.546	2	update_available	updated		
+    1.078	3	mcp_event	updated		
+    1.083	4	mcp_event	updated		
+    1.140	5	mcp_event	updated		
+    1.170	6	mcp_event	updated		
+    1.226	7	mcp_event	updated		
+    1.248	-	root		5943719c-167d-44ea-899b-875c1a662acb	
+    1.248	8	session	created	5943719c-167d-44ea-899b-875c1a662acb	parent=- busy=False title='trace'
+    1.249	-	prompt		5943719c-167d-44ea-899b-875c1a662acb	Use the agent_dispatch tool with access write to start one s
+    1.249	9	client_session	updated	5943719c-167d-44ea-899b-875c1a662acb	
+    1.255	-	poll	busy	5943719c-167d-44ea-899b-875c1a662acb	False
+    1.256	-	poll	queued	5943719c-167d-44ea-899b-875c1a662acb	0
+    1.256	-	poll	ws_busy		True
+    1.259	10	message	created	5943719c-167d-44ea-899b-875c1a662acb	user text finish:stop
+    1.260	11	message	created	5943719c-167d-44ea-899b-875c1a662acb	assistant 
+    1.758	-	poll	busy	5943719c-167d-44ea-899b-875c1a662acb	True
+    3.944	12	session	updated	5943719c-167d-44ea-899b-875c1a662acb	parent=- busy=False title='Subagent Dispatch and Delayed Bash Commands'
+    4.662	13	message	updated	5943719c-167d-44ea-899b-875c1a662acb	assistant reasoning
+    7.881	14	message	updated	5943719c-167d-44ea-899b-875c1a662acb	assistant reasoning
+    8.211	15	message	updated	5943719c-167d-44ea-899b-875c1a662acb	assistant reasoning
+    8.211	16	message	updated	5943719c-167d-44ea-899b-875c1a662acb	assistant reasoning tool_call:agent_dispatch
+    8.261	17	message	updated	5943719c-167d-44ea-899b-875c1a662acb	assistant reasoning tool_call:agent_dispatch
+    8.262	18	message	created	5943719c-167d-44ea-899b-875c1a662acb	tool tool_result:agent_dispatch finish:stop
+    8.262	19	session	created	dd87ef94-31a4-4921-a214-d01774ff42be$$call_17534151815086553796	parent=5943719c-167d-44ea-899b-875c1a662acb busy=False title='Subagent: paulo-late-writer'
+    8.262	20	session	updated	5943719c-167d-44ea-899b-875c1a662acb	parent=- busy=False title='Subagent Dispatch and Delayed Bash Commands'
+    8.263	21	message	updated	5943719c-167d-44ea-899b-875c1a662acb	assistant reasoning tool_call:agent_dispatch finish:tool_use
+    8.263	22	message	created	dd87ef94-31a4-4921-a214-d01774ff42be$$call_17534151815086553796	user text finish:stop
+    8.264	23	message	created	5943719c-167d-44ea-899b-875c1a662acb	assistant 
+    8.264	24	message	created	dd87ef94-31a4-4921-a214-d01774ff42be$$call_17534151815086553796	assistant 
+    8.287	-	poll	busy	dd87ef94-31a4-4921-a214-d01774ff42be$$call_17534151815086553796	True
+    8.287	-	poll	queued	dd87ef94-31a4-4921-a214-d01774ff42be$$call_17534151815086553796	0
+    9.293	25	session	updated	dd87ef94-31a4-4921-a214-d01774ff42be$$call_17534151815086553796	parent=5943719c-167d-44ea-899b-875c1a662acb busy=False title='Bash Script to Sleep and Create File'
+   10.912	26	message	updated	dd87ef94-31a4-4921-a214-d01774ff42be$$call_17534151815086553796	assistant reasoning
+   11.127	27	message	updated	5943719c-167d-44ea-899b-875c1a662acb	assistant reasoning
+   11.127	28	message	updated	5943719c-167d-44ea-899b-875c1a662acb	assistant reasoning tool_call:bash
+   11.256	29	message	updated	5943719c-167d-44ea-899b-875c1a662acb	assistant reasoning tool_call:bash
+   11.257	30	permission_notification	created	5943719c-167d-44ea-899b-875c1a662acb	 granted=False denied=False
+   11.257	31	permission_request	created	5943719c-167d-44ea-899b-875c1a662acb	bash granted= denied=
+   11.258	32	permission_notification	created	5943719c-167d-44ea-899b-875c1a662acb	 granted=True denied=False
+   12.182	33	message	updated	dd87ef94-31a4-4921-a214-d01774ff42be$$call_17534151815086553796	assistant reasoning
+   12.182	34	message	updated	dd87ef94-31a4-4921-a214-d01774ff42be$$call_17534151815086553796	assistant reasoning tool_call:bash
+   12.250	35	message	updated	dd87ef94-31a4-4921-a214-d01774ff42be$$call_17534151815086553796	assistant reasoning tool_call:bash
+   12.250	36	permission_notification	created	dd87ef94-31a4-4921-a214-d01774ff42be$$call_17534151815086553796	 granted=False denied=False
+   12.250	37	permission_request	created	dd87ef94-31a4-4921-a214-d01774ff42be$$call_17534151815086553796	bash granted= denied=
+   12.251	38	permission_notification	created	dd87ef94-31a4-4921-a214-d01774ff42be$$call_17534151815086553796	 granted=True denied=False
+   15.182	-	action	child_tool		cancel_root
+   15.184	-	action_done	child_tool		cancel_root
+   15.185	39	message	created	5943719c-167d-44ea-899b-875c1a662acb	tool tool_result:bash finish:stop
+   15.185	40	run_complete	updated	5943719c-167d-44ea-899b-875c1a662acb	''
+   15.185	41	message	updated	5943719c-167d-44ea-899b-875c1a662acb	assistant reasoning tool_call:bash finish:canceled
+   15.342	-	poll	busy	5943719c-167d-44ea-899b-875c1a662acb	False
+   15.342	-	poll	ws_busy		False
+   37.253	42	message	created	dd87ef94-31a4-4921-a214-d01774ff42be$$call_17534151815086553796	tool tool_result:bash finish:stop
+   37.254	43	session	updated	dd87ef94-31a4-4921-a214-d01774ff42be$$call_17534151815086553796	parent=5943719c-167d-44ea-899b-875c1a662acb busy=False title='Bash Script to Sleep and Create File'
+   37.254	44	message	updated	dd87ef94-31a4-4921-a214-d01774ff42be$$call_17534151815086553796	assistant reasoning tool_call:bash finish:tool_use
+   37.254	45	message	created	dd87ef94-31a4-4921-a214-d01774ff42be$$call_17534151815086553796	assistant 
+   39.494	46	message	updated	dd87ef94-31a4-4921-a214-d01774ff42be$$call_17534151815086553796	assistant reasoning
+   39.494	47	message	updated	dd87ef94-31a4-4921-a214-d01774ff42be$$call_17534151815086553796	assistant reasoning tool_call:write
+   39.595	48	message	updated	dd87ef94-31a4-4921-a214-d01774ff42be$$call_17534151815086553796	assistant reasoning tool_call:write
+   39.596	49	permission_notification	created	dd87ef94-31a4-4921-a214-d01774ff42be$$call_17534151815086553796	 granted=False denied=False
+   39.596	50	permission_request	created	dd87ef94-31a4-4921-a214-d01774ff42be$$call_17534151815086553796	write granted= denied=
+   39.598	51	permission_notification	created	dd87ef94-31a4-4921-a214-d01774ff42be$$call_17534151815086553796	 granted=True denied=False
+   39.598	52	file	created	dd87ef94-31a4-4921-a214-d01774ff42be$$call_17534151815086553796	
+   39.599	53	file	created	dd87ef94-31a4-4921-a214-d01774ff42be$$call_17534151815086553796	
+   39.604	54	message	created	dd87ef94-31a4-4921-a214-d01774ff42be$$call_17534151815086553796	tool tool_result:write finish:stop
+   39.604	55	session	updated	dd87ef94-31a4-4921-a214-d01774ff42be$$call_17534151815086553796	parent=5943719c-167d-44ea-899b-875c1a662acb busy=False title='Bash Script to Sleep and Create File'
+   39.604	56	message	updated	dd87ef94-31a4-4921-a214-d01774ff42be$$call_17534151815086553796	assistant reasoning tool_call:write finish:tool_use
+   39.605	57	message	created	dd87ef94-31a4-4921-a214-d01774ff42be$$call_17534151815086553796	assistant 
+   41.739	58	message	updated	dd87ef94-31a4-4921-a214-d01774ff42be$$call_17534151815086553796	assistant text
+   41.895	59	message	updated	dd87ef94-31a4-4921-a214-d01774ff42be$$call_17534151815086553796	assistant text
+   41.998	60	message	updated	dd87ef94-31a4-4921-a214-d01774ff42be$$call_17534151815086553796	assistant text
+   42.075	61	session	updated	dd87ef94-31a4-4921-a214-d01774ff42be$$call_17534151815086553796	parent=5943719c-167d-44ea-899b-875c1a662acb busy=False title='Bash Script to Sleep and Create File'
+   42.076	62	message	updated	dd87ef94-31a4-4921-a214-d01774ff42be$$call_17534151815086553796	assistant text finish:end_turn
+   42.076	63	run_complete	updated	dd87ef94-31a4-4921-a214-d01774ff42be$$call_17534151815086553796	'I have successfully run the `sleep 25` command and then crea'
+   42.076	64	session	updated	5943719c-167d-44ea-899b-875c1a662acb	parent=- busy=False title='Subagent Dispatch and Delayed Bash Commands'
+   42.088	65	message	created	5943719c-167d-44ea-899b-875c1a662acb	user sub_agent_report:paulo-late-writer finish:stop
+   42.088	66	message	created	5943719c-167d-44ea-899b-875c1a662acb	assistant 
+   42.567	-	poll	busy	5943719c-167d-44ea-899b-875c1a662acb	True
+   42.567	-	poll	busy	dd87ef94-31a4-4921-a214-d01774ff42be$$call_17534151815086553796	False
+   42.567	-	poll	ws_busy		True
+   45.016	67	message	updated	5943719c-167d-44ea-899b-875c1a662acb	assistant reasoning
+   45.017	68	message	updated	5943719c-167d-44ea-899b-875c1a662acb	assistant reasoning tool_call:bash
+   45.110	69	message	updated	5943719c-167d-44ea-899b-875c1a662acb	assistant reasoning tool_call:bash
+   45.110	70	permission_notification	created	5943719c-167d-44ea-899b-875c1a662acb	 granted=False denied=False
+   45.110	71	permission_request	created	5943719c-167d-44ea-899b-875c1a662acb	bash granted= denied=
+   45.111	72	permission_notification	created	5943719c-167d-44ea-899b-875c1a662acb	 granted=True denied=False
+  105.113	73	message	created	5943719c-167d-44ea-899b-875c1a662acb	tool tool_result:bash finish:stop
+  105.113	74	session	updated	5943719c-167d-44ea-899b-875c1a662acb	parent=- busy=False title='Subagent Dispatch and Delayed Bash Commands'
+  105.114	75	message	updated	5943719c-167d-44ea-899b-875c1a662acb	assistant reasoning tool_call:bash finish:tool_use
+  105.114	76	message	created	5943719c-167d-44ea-899b-875c1a662acb	assistant 
+  108.305	77	message	updated	5943719c-167d-44ea-899b-875c1a662acb	assistant reasoning
+  108.305	78	message	updated	5943719c-167d-44ea-899b-875c1a662acb	assistant reasoning tool_call:job_output
+  108.592	79	message	updated	5943719c-167d-44ea-899b-875c1a662acb	assistant reasoning tool_call:job_output
+  108.593	80	message	created	5943719c-167d-44ea-899b-875c1a662acb	tool tool_result:job_output finish:stop
+  108.593	81	session	updated	5943719c-167d-44ea-899b-875c1a662acb	parent=- busy=False title='Subagent Dispatch and Delayed Bash Commands'
+  108.593	82	message	updated	5943719c-167d-44ea-899b-875c1a662acb	assistant reasoning tool_call:job_output finish:tool_use
+  108.594	83	message	created	5943719c-167d-44ea-899b-875c1a662acb	assistant 
+  112.618	84	message	updated	5943719c-167d-44ea-899b-875c1a662acb	assistant text
+  112.662	85	session	updated	5943719c-167d-44ea-899b-875c1a662acb	parent=- busy=False title='Subagent Dispatch and Delayed Bash Commands'
+  112.663	86	message	updated	5943719c-167d-44ea-899b-875c1a662acb	assistant text finish:end_turn
+  112.663	87	run_complete	updated	5943719c-167d-44ea-899b-875c1a662acb	'done'
+  112.663	88	agent_event	created	5943719c-167d-44ea-899b-875c1a662acb	agent_finished
+  112.719	-	poll	busy	5943719c-167d-44ea-899b-875c1a662acb	False
+  112.719	-	poll	ws_busy		False

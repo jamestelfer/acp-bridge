@@ -258,6 +258,7 @@ that a provider rejects, for example for an invalid key, fails with Crush's acco
 | `--listen` | | `host:port` for the `--managed` server. Defaults to a free local port. |
 | `--crush-url` | `CRUSH_ACP_URL` | Base URL of the Crush server: `http://`, `unix://`, or `npipe://` on Windows. Defaults to `http://127.0.0.1:8484`. |
 | `--cwd` | | Open this directory in Crush for every session, ignoring the directory the editor sends. |
+| `--subagent-hold-limit` | `CRUSH_ACP_SUBAGENT_HOLD_LIMIT` | How long a prompt, after its own reply, waits for the subagents it started before answering anyway, such as `10m`. Their later work then reaches the editor outside the prompt, where some editors drop it. Defaults to `0`: wait until they finish. |
 | `--log-level` | `CRUSH_ACP_LOG_LEVEL` | Level of the diagnostic file: `debug`, `info`, `warn`, `error` or `off`. `off` writes no file. Defaults to `info`. |
 | `--log-dir` | `CRUSH_ACP_LOG_DIR` | Directory for this run's diagnostic file, one new file per run. Defaults to `crush-acp-bridge/diagnostics` in the user cache directory; `--help` shows the resolved path. |
 
@@ -358,6 +359,12 @@ Supported:
   model asks in chat. A batch that looks like it asks for a password, key, token or other credential is
   never shown as a form; it goes to chat even for a form-capable editor. Questions are never sent as
   permission requests, so an editor that auto-approves permissions cannot answer them by accident.
+- Subagents. A prompt that dispatches subagents, or whose `agentic_fetch` moves to the background, stays
+  open until they have reported and the turns their reports start have replied, so everything they do,
+  their permission requests included, arrives inside the prompt
+  ([ADR 15](docs/adr/0015-hold-prompt-until-dispatched-subagents-report.md)). The prompt stays busy for as
+  long as they work; `--subagent-hold-limit` bounds the wait. Cancelling the prompt stops its subagents
+  too. A prompt sent while one is held answers the held prompt at once; the subagents carry on.
 - `session/cancel`. The prompt returns the `cancelled` stop reason.
 - Turn failures. A turn Crush ends with an error fails the prompt with Crush's account of it. A prompt that
   fails for want of provider credentials names the provider and its variables.

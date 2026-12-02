@@ -58,6 +58,26 @@ func TestSessionReadsOneSessionWithItsParent(t *testing.T) {
 	require.ErrorIs(t, err, crush.ErrNotFound)
 }
 
+// A held prompt confirms with Crush that its work has finished before it
+// answers; GET …/agent/sessions/{id} tracks runs, a subagent's included.
+func TestSessionBusyReadsTheAgentSession(t *testing.T) {
+	srv := newFakeServer(t, map[string]http.HandlerFunc{
+		"POST /v1/workspaces": func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, map[string]string{"id": "ws1"}) },
+		"GET /v1/workspaces/ws1/agent/sessions/{sid}": func(w http.ResponseWriter, r *http.Request) {
+			writeJSON(w, map[string]any{"id": r.PathValue("sid"), "is_busy": r.PathValue("sid") == "m1$$call_1"})
+		},
+	})
+	ws, err := crush.New(srv.URL).OpenWorkspace(t.Context(), "/work/proj")
+	require.NoError(t, err)
+
+	busy, err := ws.SessionBusy(t.Context(), "m1$$call_1")
+	require.NoError(t, err)
+	assert.True(t, busy)
+	busy, err = ws.SessionBusy(t.Context(), "s1")
+	require.NoError(t, err)
+	assert.False(t, busy)
+}
+
 func TestMessagesReturnsTheSessionMessagesAsSent(t *testing.T) {
 	srv := newFakeServer(t, map[string]http.HandlerFunc{
 		"POST /v1/workspaces": func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, map[string]string{"id": "ws1"}) },

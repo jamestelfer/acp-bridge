@@ -531,8 +531,10 @@ func TestPromptWhileTheServerIsCheckedWaitsForTheReconnect(t *testing.T) {
 
 // The prompt's run ends while the stream is down and a subagent's report turn
 // starts after it. Stored messages hold no run_complete, so catch-up ends the
-// prompt on its own last message, and the report turn is not shown in it.
-func TestRunThatEndsWhileTheStreamIsDownEndsBeforeTheNextRun(t *testing.T) {
+// prompt's own run on its last message. The report turn belongs to the held
+// prompt (ADR 15): catch-up shows it, Crush's is_busy says it is still
+// running, and the prompt answers when it ends.
+func TestRunThatEndsWhileTheStreamIsDownIsHeldThroughTheNextRun(t *testing.T) {
 	const sid = "sess-1"
 	user := storedMessage(sid, "u-1", "user", `{"type":"text","data":{"text":"hi"}}`)
 	backend := newFakeCrush(sid, trace{user, assistantText(sid, "a-1", "par", "")})
@@ -542,18 +544,30 @@ func TestRunThatEndsWhileTheStreamIsDownEndsBeforeTheNextRun(t *testing.T) {
 		storedMessage(sid, "r-1", "user", `{"type":"sub_agent_report","data":{"output":"done"}}`),
 		assistantText(sid, "r-2", "report turn", ""),
 	}
+	backend.busy = map[string]bool{sid: true}
 	ed := &editor{}
 	conn := connect(t, backend, ed)
 	acpSID := start(t, conn)
 
 	done := promptAsync(t, conn, acpSID, "hi")
 	require.Eventually(t, func() bool { return agentText(ed) != "" }, 2*time.Second, 10*time.Millisecond)
+	reads := backend.messageReads.Load()
 	backend.drop()
+	require.Eventually(t, func() bool { return agentText(ed) == "partial answerreport turn" }, 5*time.Second, 10*time.Millisecond,
+		"catch-up shows the report turn: %q", agentText(ed))
+	require.Greater(t, backend.messageReads.Load(), reads)
+
+	assert.Never(t, func() bool { return len(done) > 0 }, 200*time.Millisecond, 10*time.Millisecond,
+		"the report turn still runs")
+	backend.mu.Lock()
+	backend.busy = nil
+	backend.mu.Unlock()
+	backend.push(trace{assistantText(sid, "r-2", "report turn", "end_turn"), runCompleteEvent(sid, "r-2", "")})
 
 	r := awaitPrompt(t, done)
 	require.NoError(t, r.err)
-	assert.Equal(t, acp.StopReasonEndTurn, r.resp.StopReason, "the end is read from the stored messages")
-	assert.Equal(t, "partial answer", agentText(ed), "the next run's text is not part of the prompt")
+	assert.Equal(t, acp.StopReasonEndTurn, r.resp.StopReason)
+	assert.Equal(t, "partial answerreport turn", agentText(ed))
 	assert.Empty(t, userChunks(ed))
 }
 

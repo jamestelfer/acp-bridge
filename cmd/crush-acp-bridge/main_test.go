@@ -696,3 +696,31 @@ func TestManagedServerOutlivesASignalUntilEmptySessionsAreDeleted(t *testing.T) 
 		return strings.Contains(stderr.String(), "fake crush: deleted session sess-1")
 	}, 5*time.Second, 10*time.Millisecond, "stderr: %s", stderr.String())
 }
+
+// The limit on a prompt held for its subagents (ADR 15) is off by default and
+// set by flag or environment, the flag taking precedence.
+func TestRunSubagentHoldLimitComesFromFlagOrEnvironment(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		env  string
+		args []string
+		want time.Duration
+	}{
+		{"default", "", nil, 0},
+		{"environment", "2m", nil, 2 * time.Minute},
+		{"flag", "2m", []string{"--subagent-hold-limit", "90s"}, 90 * time.Second},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Setenv("CRUSH_ACP_SUBAGENT_HOLD_LIMIT", c.env)
+			srv := newFakeCrush(t)
+			dir := t.TempDir()
+
+			code, stderr := runEditor(t, srv, "/editor/project", append([]string{"--log-dir", dir, "--log-level", "info"}, c.args...)...)
+
+			require.Equal(t, exitOK, code, "stderr: %s", stderr)
+			start := findSpanRecord(diagRecords(t, dir), "span.start", "bridge.start")
+			require.NotNil(t, start)
+			assert.EqualValues(t, c.want.Nanoseconds(), start["flags.subagent_hold_limit"])
+		})
+	}
+}

@@ -1,0 +1,76 @@
+    0.129	1	mcp_event	updated		
+    0.176	2	mcp_event	updated		
+    0.230	3	mcp_event	updated		
+    0.531	4	update_available	updated		
+    1.013	5	mcp_event	updated		
+    1.092	6	session	created	8a7d975c-afcf-4b3f-964f-6f40f162b414	parent=- busy=False title='trace'
+    1.092	-	root		8a7d975c-afcf-4b3f-964f-6f40f162b414	
+    1.093	7	client_session	updated	8a7d975c-afcf-4b3f-964f-6f40f162b414	
+    1.094	-	prompt		8a7d975c-afcf-4b3f-964f-6f40f162b414	Use the agent_dispatch tool to start one subagent with write
+    1.095	-	poll	busy	8a7d975c-afcf-4b3f-964f-6f40f162b414	False
+    1.095	-	poll	queued	8a7d975c-afcf-4b3f-964f-6f40f162b414	0
+    1.095	-	poll	ws_busy		True
+    1.098	8	mcp_event	updated		
+    1.099	9	mcp_event	updated		
+    1.106	10	message	created	8a7d975c-afcf-4b3f-964f-6f40f162b414	user text finish:stop
+    1.106	11	message	created	8a7d975c-afcf-4b3f-964f-6f40f162b414	assistant 
+    1.160	12	mcp_event	updated		
+    1.598	-	poll	busy	8a7d975c-afcf-4b3f-964f-6f40f162b414	True
+    2.733	13	session	updated	8a7d975c-afcf-4b3f-964f-6f40f162b414	parent=- busy=False title='Agent Dispatch for Nested Task Delegation'
+    5.421	14	message	updated	8a7d975c-afcf-4b3f-964f-6f40f162b414	assistant reasoning
+    8.157	15	message	updated	8a7d975c-afcf-4b3f-964f-6f40f162b414	assistant reasoning
+   10.567	16	message	updated	8a7d975c-afcf-4b3f-964f-6f40f162b414	assistant reasoning
+   10.567	17	message	updated	8a7d975c-afcf-4b3f-964f-6f40f162b414	assistant reasoning tool_call:agent_dispatch
+   10.719	18	message	updated	8a7d975c-afcf-4b3f-964f-6f40f162b414	assistant reasoning tool_call:agent_dispatch
+   10.719	19	message	created	8a7d975c-afcf-4b3f-964f-6f40f162b414	tool tool_result:agent_dispatch finish:stop
+   10.719	20	session	created	a9d56720-bb15-4984-93a6-cf846ff65583$$call_2561772340190423170	parent=8a7d975c-afcf-4b3f-964f-6f40f162b414 busy=False title='Subagent: bjorn-nested-test'
+   10.720	21	session	updated	8a7d975c-afcf-4b3f-964f-6f40f162b414	parent=- busy=False title='Agent Dispatch for Nested Task Delegation'
+   10.721	22	message	updated	8a7d975c-afcf-4b3f-964f-6f40f162b414	assistant reasoning tool_call:agent_dispatch finish:tool_use
+   10.722	23	message	created	a9d56720-bb15-4984-93a6-cf846ff65583$$call_2561772340190423170	user text finish:stop
+   10.724	24	message	created	8a7d975c-afcf-4b3f-964f-6f40f162b414	assistant 
+   10.724	25	message	created	a9d56720-bb15-4984-93a6-cf846ff65583$$call_2561772340190423170	assistant 
+   11.152	-	poll	busy	a9d56720-bb15-4984-93a6-cf846ff65583$$call_2561772340190423170	True
+   11.152	-	poll	queued	a9d56720-bb15-4984-93a6-cf846ff65583$$call_2561772340190423170	0
+   14.024	26	message	updated	a9d56720-bb15-4984-93a6-cf846ff65583$$call_2561772340190423170	assistant reasoning
+   14.508	27	message	updated	8a7d975c-afcf-4b3f-964f-6f40f162b414	assistant text
+   14.548	28	run_complete	updated	8a7d975c-afcf-4b3f-964f-6f40f162b414	'dispatched'
+   14.548	29	session	updated	8a7d975c-afcf-4b3f-964f-6f40f162b414	parent=- busy=False title='Agent Dispatch for Nested Task Delegation'
+   14.548	30	message	updated	8a7d975c-afcf-4b3f-964f-6f40f162b414	assistant text finish:end_turn
+   14.549	31	agent_event	created	8a7d975c-afcf-4b3f-964f-6f40f162b414	agent_finished
+   14.684	-	poll	busy	8a7d975c-afcf-4b3f-964f-6f40f162b414	False
+   14.684	-	poll	ws_busy		False
+   15.104	32	session	updated	a9d56720-bb15-4984-93a6-cf846ff65583$$call_2561772340190423170	parent=8a7d975c-afcf-4b3f-964f-6f40f162b414 busy=False title='Subagent File Creation Task'
+   16.486	33	message	updated	a9d56720-bb15-4984-93a6-cf846ff65583$$call_2561772340190423170	assistant reasoning
+   18.813	34	message	updated	a9d56720-bb15-4984-93a6-cf846ff65583$$call_2561772340190423170	assistant reasoning
+   21.826	35	message	updated	a9d56720-bb15-4984-93a6-cf846ff65583$$call_2561772340190423170	assistant reasoning
+   22.872	36	message	updated	a9d56720-bb15-4984-93a6-cf846ff65583$$call_2561772340190423170	assistant reasoning
+   22.906	37	message	updated	a9d56720-bb15-4984-93a6-cf846ff65583$$call_2561772340190423170	assistant reasoning text
+   23.088	38	message	updated	a9d56720-bb15-4984-93a6-cf846ff65583$$call_2561772340190423170	assistant reasoning text
+   23.269	39	message	updated	a9d56720-bb15-4984-93a6-cf846ff65583$$call_2561772340190423170	assistant reasoning text
+   23.448	40	message	updated	a9d56720-bb15-4984-93a6-cf846ff65583$$call_2561772340190423170	assistant reasoning text
+   23.645	41	message	updated	a9d56720-bb15-4984-93a6-cf846ff65583$$call_2561772340190423170	assistant reasoning text
+   23.704	42	message	updated	a9d56720-bb15-4984-93a6-cf846ff65583$$call_2561772340190423170	assistant reasoning text
+   23.741	43	session	updated	a9d56720-bb15-4984-93a6-cf846ff65583$$call_2561772340190423170	parent=8a7d975c-afcf-4b3f-964f-6f40f162b414 busy=False title='Subagent File Creation Task'
+   23.742	44	message	updated	a9d56720-bb15-4984-93a6-cf846ff65583$$call_2561772340190423170	assistant reasoning text finish:end_turn
+   23.742	45	run_complete	updated	a9d56720-bb15-4984-93a6-cf846ff65583$$call_2561772340190423170	'NO_DISPATCH_TOOL agentic_fetch,bash,crush_info,crush_logs,do'
+   23.742	46	session	updated	8a7d975c-afcf-4b3f-964f-6f40f162b414	parent=- busy=False title='Agent Dispatch for Nested Task Delegation'
+   23.750	47	message	created	8a7d975c-afcf-4b3f-964f-6f40f162b414	user sub_agent_report:bjorn-nested-test finish:stop
+   23.751	48	message	created	8a7d975c-afcf-4b3f-964f-6f40f162b414	assistant 
+   23.762	-	poll	busy	8a7d975c-afcf-4b3f-964f-6f40f162b414	True
+   23.762	-	poll	busy	a9d56720-bb15-4984-93a6-cf846ff65583$$call_2561772340190423170	False
+   23.762	-	poll	ws_busy		True
+   27.432	49	message	updated	8a7d975c-afcf-4b3f-964f-6f40f162b414	assistant reasoning
+   30.587	50	message	updated	8a7d975c-afcf-4b3f-964f-6f40f162b414	assistant reasoning
+   30.817	51	message	updated	8a7d975c-afcf-4b3f-964f-6f40f162b414	assistant reasoning
+   30.851	52	message	updated	8a7d975c-afcf-4b3f-964f-6f40f162b414	assistant reasoning text
+   31.024	53	message	updated	8a7d975c-afcf-4b3f-964f-6f40f162b414	assistant reasoning text
+   31.207	54	message	updated	8a7d975c-afcf-4b3f-964f-6f40f162b414	assistant reasoning text
+   31.381	55	message	updated	8a7d975c-afcf-4b3f-964f-6f40f162b414	assistant reasoning text
+   31.593	56	message	updated	8a7d975c-afcf-4b3f-964f-6f40f162b414	assistant reasoning text
+   31.652	57	message	updated	8a7d975c-afcf-4b3f-964f-6f40f162b414	assistant reasoning text
+   31.707	58	session	updated	8a7d975c-afcf-4b3f-964f-6f40f162b414	parent=- busy=False title='Agent Dispatch for Nested Task Delegation'
+   31.707	59	message	updated	8a7d975c-afcf-4b3f-964f-6f40f162b414	assistant reasoning text finish:end_turn
+   31.707	60	run_complete	updated	8a7d975c-afcf-4b3f-964f-6f40f162b414	'The subagent has finished and reported:\n\n`NO_DISPATCH_TOOL a'
+   31.707	61	agent_event	created	8a7d975c-afcf-4b3f-964f-6f40f162b414	agent_finished
+   31.828	-	poll	busy	8a7d975c-afcf-4b3f-964f-6f40f162b414	False
+   31.828	-	poll	ws_busy		False

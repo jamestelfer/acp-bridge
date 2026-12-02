@@ -1,0 +1,85 @@
+    0.292	1	mcp_event	updated		
+    0.336	2	mcp_event	updated		
+    0.597	3	update_available	updated		
+    1.128	4	mcp_event	updated		
+    1.134	5	mcp_event	updated		
+    1.190	6	mcp_event	updated		
+    1.220	7	mcp_event	updated		
+    1.252	-	root		fe93c516-b0c7-464c-b6a6-6f93909111ed	
+    1.252	8	session	created	fe93c516-b0c7-464c-b6a6-6f93909111ed	parent=- busy=False title='trace'
+    1.254	-	prompt		fe93c516-b0c7-464c-b6a6-6f93909111ed	Use the agent_dispatch tool with access write to start one s
+    1.254	9	client_session	updated	fe93c516-b0c7-464c-b6a6-6f93909111ed	
+    1.259	-	poll	busy	fe93c516-b0c7-464c-b6a6-6f93909111ed	False
+    1.259	-	poll	queued	fe93c516-b0c7-464c-b6a6-6f93909111ed	0
+    1.259	-	poll	ws_busy		True
+    1.274	10	message	created	fe93c516-b0c7-464c-b6a6-6f93909111ed	user text finish:stop
+    1.275	11	message	created	fe93c516-b0c7-464c-b6a6-6f93909111ed	assistant 
+    1.277	12	mcp_event	updated		
+    1.762	-	poll	busy	fe93c516-b0c7-464c-b6a6-6f93909111ed	True
+    4.773	13	session	updated	fe93c516-b0c7-464c-b6a6-6f93909111ed	parent=- busy=False title='Dispatch subagent to create notes.txt'
+    5.169	14	message	updated	fe93c516-b0c7-464c-b6a6-6f93909111ed	assistant reasoning
+    5.877	15	message	updated	fe93c516-b0c7-464c-b6a6-6f93909111ed	assistant reasoning
+    5.877	16	message	updated	fe93c516-b0c7-464c-b6a6-6f93909111ed	assistant reasoning tool_call:agent_dispatch
+    6.169	17	message	updated	fe93c516-b0c7-464c-b6a6-6f93909111ed	assistant reasoning tool_call:agent_dispatch
+    6.169	18	message	created	fe93c516-b0c7-464c-b6a6-6f93909111ed	tool tool_result:agent_dispatch finish:stop
+    6.169	19	session	created	f034ced8-5e26-4b88-a843-9dbd9277edaf$$call_14285252986087904242	parent=fe93c516-b0c7-464c-b6a6-6f93909111ed busy=False title='Subagent: mindy-notes-writer'
+    6.170	20	session	updated	fe93c516-b0c7-464c-b6a6-6f93909111ed	parent=- busy=False title='Dispatch subagent to create notes.txt'
+    6.171	21	message	updated	fe93c516-b0c7-464c-b6a6-6f93909111ed	assistant reasoning tool_call:agent_dispatch finish:tool_use
+    6.171	22	message	created	f034ced8-5e26-4b88-a843-9dbd9277edaf$$call_14285252986087904242	user text finish:stop
+    6.172	23	message	created	fe93c516-b0c7-464c-b6a6-6f93909111ed	assistant 
+    6.172	24	message	created	f034ced8-5e26-4b88-a843-9dbd9277edaf$$call_14285252986087904242	assistant 
+    6.288	-	poll	busy	f034ced8-5e26-4b88-a843-9dbd9277edaf$$call_14285252986087904242	True
+    6.288	-	poll	queued	f034ced8-5e26-4b88-a843-9dbd9277edaf$$call_14285252986087904242	0
+    7.520	25	session	updated	f034ced8-5e26-4b88-a843-9dbd9277edaf$$call_14285252986087904242	parent=fe93c516-b0c7-464c-b6a6-6f93909111ed busy=False title='Create notes.txt with hi'
+    8.612	26	message	updated	fe93c516-b0c7-464c-b6a6-6f93909111ed	assistant text
+    8.688	27	session	updated	fe93c516-b0c7-464c-b6a6-6f93909111ed	parent=- busy=False title='Dispatch subagent to create notes.txt'
+    8.688	28	message	updated	fe93c516-b0c7-464c-b6a6-6f93909111ed	assistant text finish:end_turn
+    8.688	29	run_complete	updated	fe93c516-b0c7-464c-b6a6-6f93909111ed	'dispatched'
+    8.688	30	agent_event	created	fe93c516-b0c7-464c-b6a6-6f93909111ed	agent_finished
+    8.804	-	poll	busy	fe93c516-b0c7-464c-b6a6-6f93909111ed	False
+    8.804	-	poll	ws_busy		False
+    9.033	31	message	updated	f034ced8-5e26-4b88-a843-9dbd9277edaf$$call_14285252986087904242	assistant reasoning
+    9.659	32	message	updated	f034ced8-5e26-4b88-a843-9dbd9277edaf$$call_14285252986087904242	assistant reasoning
+    9.659	33	message	updated	f034ced8-5e26-4b88-a843-9dbd9277edaf$$call_14285252986087904242	assistant reasoning tool_call:write
+    9.763	34	message	updated	f034ced8-5e26-4b88-a843-9dbd9277edaf$$call_14285252986087904242	assistant reasoning tool_call:write
+    9.763	35	permission_notification	created	f034ced8-5e26-4b88-a843-9dbd9277edaf$$call_14285252986087904242	 granted=False denied=False
+    9.763	36	permission_request	created	f034ced8-5e26-4b88-a843-9dbd9277edaf$$call_14285252986087904242	write granted= denied=
+    9.764	37	permission_notification	created	f034ced8-5e26-4b88-a843-9dbd9277edaf$$call_14285252986087904242	 granted=True denied=False
+    9.765	38	file	created	f034ced8-5e26-4b88-a843-9dbd9277edaf$$call_14285252986087904242	
+    9.766	39	file	created	f034ced8-5e26-4b88-a843-9dbd9277edaf$$call_14285252986087904242	
+    9.768	40	message	created	f034ced8-5e26-4b88-a843-9dbd9277edaf$$call_14285252986087904242	tool tool_result:write finish:stop
+    9.768	41	session	updated	f034ced8-5e26-4b88-a843-9dbd9277edaf$$call_14285252986087904242	parent=fe93c516-b0c7-464c-b6a6-6f93909111ed busy=False title='Create notes.txt with hi'
+    9.769	42	message	updated	f034ced8-5e26-4b88-a843-9dbd9277edaf$$call_14285252986087904242	assistant reasoning tool_call:write finish:tool_use
+    9.769	43	message	created	f034ced8-5e26-4b88-a843-9dbd9277edaf$$call_14285252986087904242	assistant 
+   12.162	44	message	updated	f034ced8-5e26-4b88-a843-9dbd9277edaf$$call_14285252986087904242	assistant text
+   12.260	45	message	updated	f034ced8-5e26-4b88-a843-9dbd9277edaf$$call_14285252986087904242	assistant text
+   12.337	46	session	updated	f034ced8-5e26-4b88-a843-9dbd9277edaf$$call_14285252986087904242	parent=fe93c516-b0c7-464c-b6a6-6f93909111ed busy=False title='Create notes.txt with hi'
+   12.337	47	message	updated	f034ced8-5e26-4b88-a843-9dbd9277edaf$$call_14285252986087904242	assistant text finish:end_turn
+   12.337	48	run_complete	updated	f034ced8-5e26-4b88-a843-9dbd9277edaf$$call_14285252986087904242	'I have created the file `/tmp/crushtrace/s113-collide-report'
+   12.338	49	session	updated	fe93c516-b0c7-464c-b6a6-6f93909111ed	parent=- busy=False title='Dispatch subagent to create notes.txt'
+   12.357	50	message	created	fe93c516-b0c7-464c-b6a6-6f93909111ed	user sub_agent_report:mindy-notes-writer finish:stop
+   12.358	51	message	created	fe93c516-b0c7-464c-b6a6-6f93909111ed	assistant 
+   12.658	-	action	report		prompt:Also reply with the single word BANANA.
+   12.659	-	action_done	report		prompt:Also reply with the single word BANANA.
+   12.835	-	poll	busy	fe93c516-b0c7-464c-b6a6-6f93909111ed	True
+   12.835	-	poll	queued	fe93c516-b0c7-464c-b6a6-6f93909111ed	1
+   12.835	-	poll	busy	f034ced8-5e26-4b88-a843-9dbd9277edaf$$call_14285252986087904242	False
+   12.835	-	poll	ws_busy		True
+   15.852	52	message	updated	fe93c516-b0c7-464c-b6a6-6f93909111ed	assistant reasoning
+   16.836	53	message	updated	fe93c516-b0c7-464c-b6a6-6f93909111ed	assistant reasoning
+   16.869	54	message	updated	fe93c516-b0c7-464c-b6a6-6f93909111ed	assistant reasoning text
+   16.988	55	session	updated	fe93c516-b0c7-464c-b6a6-6f93909111ed	parent=- busy=False title='Dispatch subagent to create notes.txt'
+   16.988	56	message	updated	fe93c516-b0c7-464c-b6a6-6f93909111ed	assistant reasoning text finish:end_turn
+   16.988	57	agent_event	created	fe93c516-b0c7-464c-b6a6-6f93909111ed	agent_finished
+   16.989	58	message	created	fe93c516-b0c7-464c-b6a6-6f93909111ed	user text finish:stop
+   16.990	59	message	created	fe93c516-b0c7-464c-b6a6-6f93909111ed	assistant 
+   17.374	-	poll	queued	fe93c516-b0c7-464c-b6a6-6f93909111ed	0
+   20.721	60	message	updated	fe93c516-b0c7-464c-b6a6-6f93909111ed	assistant reasoning
+   21.020	61	message	updated	fe93c516-b0c7-464c-b6a6-6f93909111ed	assistant reasoning
+   21.055	62	message	updated	fe93c516-b0c7-464c-b6a6-6f93909111ed	assistant reasoning text
+   21.118	63	session	updated	fe93c516-b0c7-464c-b6a6-6f93909111ed	parent=- busy=False title='Dispatch subagent to create notes.txt'
+   21.118	64	run_complete	updated	fe93c516-b0c7-464c-b6a6-6f93909111ed	'BANANA'
+   21.118	65	message	updated	fe93c516-b0c7-464c-b6a6-6f93909111ed	assistant reasoning text finish:end_turn
+   21.118	66	agent_event	created	fe93c516-b0c7-464c-b6a6-6f93909111ed	agent_finished
+   21.409	-	poll	busy	fe93c516-b0c7-464c-b6a6-6f93909111ed	False
+   21.409	-	poll	ws_busy		False

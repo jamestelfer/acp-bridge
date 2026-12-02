@@ -64,7 +64,7 @@ It then answers with the stop reason of the root's last turn, or `cancelled`.
 - children dispatched, backgrounded or reopened in the gap, from `agent_dispatch`, `agentic_fetch` and `agent_send` tool results in stored messages, by the `$$` rule and the `label`;
 - reports owed, from the `agent_dispatch`, `agentic_fetch` and `agent_send` tool results and the `sub_agent_report` parts in stored messages since the hold began, matched by label.
 
-*Bound.* A setting bounds the hold; it is off by default. At the bound the prompt is answered with the stop reason so far, and later work is forwarded out of turn.
+*Bound.* A setting bounds the hold; it is off by default. It bounds the wait after the prompt's own run has ended (as built, `--subagent-hold-limit`), so a slow reply of the prompt's own is not cut short. At the bound the prompt is answered with the stop reason so far, and later work is forwarded out of turn.
 
 *Not held for.* Background-job reports (`job` set), a result reported into a child after that child reported (08 Q2), and reports from children started before the prompt. When they arrive outside a prompt, they are forwarded to the editor as today.
 

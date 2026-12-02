@@ -44,6 +44,7 @@ type Backend interface {
 	Sessions(ctx context.Context) ([]crush.Session, error)
 	Messages(ctx context.Context, sessionID string) ([]jsontext.Value, error)
 	Session(ctx context.Context, sessionID string) (crush.Session, error)
+	SessionBusy(ctx context.Context, sessionID string) (bool, error)
 }
 
 var _ Backend = (*crush.Workspace)(nil)
@@ -62,6 +63,14 @@ func WithLogger(l *slog.Logger) Option {
 	return func(a *Agent) { a.log = l }
 }
 
+// WithHoldLimit bounds how long a prompt, once its own run has ended, waits
+// for the subagent work it started (ADR 15). At the limit the prompt answers
+// with its stop reason so far, and later work reaches the editor out of turn.
+// Zero, the default, holds without a limit.
+func WithHoldLimit(d time.Duration) Option {
+	return func(a *Agent) { a.holdLimit = d }
+}
+
 // WithBuild sets the build the bridge reports to the editor. The default is
 // an unreleased build with version "(devel)".
 func WithBuild(b buildinfo.Info) Option {
@@ -72,13 +81,16 @@ func WithBuild(b buildinfo.Info) Option {
 // ends. Each ACP session opens Crush in the directory the editor sends. Before
 // it returns, Serve deletes the sessions it created that are still empty.
 func Serve(ctx context.Context, open Opener, in io.Reader, out io.Writer, opts ...Option) error {
+	tree := subagent.NewTree()
 	a := &Agent{
 		open:       open,
 		workspaces: map[string]*workspace{},
 		reconnects: map[string]chan struct{}{},
 		modes:      map[string]acp.SessionModeId{},
 		sessions:   map[string]*session{},
-		tree:       subagent.NewTree(),
+		tree:       tree,
+		work:       subagent.NewTracker(tree),
+		holdQuiet:  holdQuiet,
 		asking:     map[string]bool{},
 		batches:    map[string]batchRun{},
 		questions:  chatFallbackQuestionHandler{},
@@ -177,10 +189,14 @@ type Agent struct {
 	reconnects map[string]chan struct{}     // closed when a directory reconnects
 	modes      map[string]acp.SessionModeId // Crush's active agent, by directory
 	sessions   map[string]*session
-	tree       *subagent.Tree      // which session each subagent's session descends from
-	asking     map[string]bool     // permission requests and question batches in progress, by ID
-	batches    map[string]batchRun // active question batches, by batch ID
-	batchRuns  uint64              // registrations of batches so far
+	tree       *subagent.Tree    // which session each subagent's session descends from
+	work       *subagent.Tracker // the subagent work held prompts wait for
+	// holdQuiet is how long held work must look finished before the REST
+	// check; holdLimit bounds a hold, or is zero for none.
+	holdQuiet, holdLimit time.Duration
+	asking               map[string]bool     // permission requests and question batches in progress, by ID
+	batches              map[string]batchRun // active question batches, by batch ID
+	batchRuns            uint64              // registrations of batches so far
 	// questions settles question batches; Initialize may choose another.
 	questions questionHandler
 
@@ -239,6 +255,10 @@ type session struct {
 	// run is the Crush run of the prompt that waits in the session.
 	runMu sync.Mutex
 	run   *promptRun
+
+	// hold is the prompt in the session that waits for the work it started.
+	holdMu sync.Mutex
+	hold   *heldPrompt
 
 	// announced holds the ACP tool call IDs this bridge has sent a tool_call
 	// notification for in this session, keyed by the ID as sent to the editor.
@@ -446,9 +466,14 @@ func (a *Agent) Prompt(ctx context.Context, req acp.PromptRequest) (acp.PromptRe
 	if err := a.checkVision(ctx, a.backend(s.cwd), p); err != nil {
 		return acp.PromptResponse{}, a.refuseContent(ctx, req.SessionId, err)
 	}
+	// A prompt sent while another is held answers the held one first.
+	a.handOff(ctx, s)
 	if s, err = a.startPrompt(req.SessionId); err != nil {
 		return acp.PromptResponse{}, err
 	}
+	sid := string(req.SessionId)
+	h := a.beginHold(s, sid)
+	defer a.endHold(s, h) // last: the session is idle again
 	defer a.trackTurn(ctx, s)()
 	// sent and the run are set before active, so a catch-up that sees the
 	// turn active also sees which prompt it waits for. Crush stores the
@@ -477,21 +502,31 @@ func (a *Agent) Prompt(ctx context.Context, req acp.PromptRequest) (acp.PromptRe
 		return acp.PromptResponse{}, err
 	}
 
+	var end turnEnd
 	select {
-	case end := <-s.turn:
-		a.recordTurnEnd(ctx, end)
-		if end.err != nil {
-			a.log.ErrorContext(ctx, "prompt failed", "error", end.err)
-			if reqErr, ok := errors.AsType[*acp.RequestError](end.err); ok {
-				return acp.PromptResponse{}, reqErr
-			}
-			return acp.PromptResponse{}, internalError(end.err.Error())
+	case end = <-s.turn:
+		if end.err == nil {
+			end = a.awaitWork(ctx, s, h, sid)
 		}
-		return acp.PromptResponse{StopReason: end.reason}, nil
+	case <-h.handOff:
+		end = h.soFar()
 	case <-ctx.Done():
-		a.awaitCancelledTurn(ctx, s)
-		return acp.PromptResponse{StopReason: acp.StopReasonCancelled}, nil
+		end = a.interrupted(ctx, s, h, sid)
 	}
+	return a.answer(ctx, end)
+}
+
+// answer is the response to a prompt that ended with end.
+func (a *Agent) answer(ctx context.Context, end turnEnd) (acp.PromptResponse, error) {
+	a.recordTurnEnd(ctx, end)
+	if end.err != nil {
+		a.log.ErrorContext(ctx, "prompt failed", "error", end.err)
+		if reqErr, ok := errors.AsType[*acp.RequestError](end.err); ok {
+			return acp.PromptResponse{}, reqErr
+		}
+		return acp.PromptResponse{}, internalError(end.err.Error())
+	}
+	return acp.PromptResponse{StopReason: end.reason}, nil
 }
 
 // recordTurnEnd puts how the prompt's run ended on the prompt span's end
@@ -505,27 +540,14 @@ func (a *Agent) recordTurnEnd(ctx context.Context, end turnEnd) {
 		slog.String("stop_reason", reason))
 }
 
-// awaitCancelledTurn waits, after the SDK cancelled a prompt's context, for
-// Crush to end the turn. The SDK cancels it on session/cancel: ACP expects a
+// cancelGrace bounds how long Prompt waits, after session/cancel, for Crush to
+// end the cancelled runs before answering the editor anyway. ACP expects a
 // normal response with the cancelled stop reason, sent after the updates Crush
-// still has in flight. It also cancels it when the editor disconnects; the
-// bridge then asks Crush for nothing, so there is no cancelled turn to wait for.
-func (a *Agent) awaitCancelledTurn(ctx context.Context, s *session) {
-	select {
-	case end := <-s.turn:
-		a.recordTurnEnd(ctx, end)
-	case <-a.editor.conn.Done():
-	case <-time.After(cancelGrace):
-		a.log.WarnContext(ctx, "crush did not confirm the cancelled turn")
-	}
-}
-
-// cancelGrace bounds how long Prompt waits for Crush to report a cancelled
-// turn before answering the editor anyway.
+// still has in flight.
 const cancelGrace = 2 * time.Second
 
-// Cancel stops the running turn. The turn ends when Crush reports the
-// cancelled finish, which makes Prompt return StopReasonCancelled.
+// Cancel stops the running turn, and the held subagents with a run in flight.
+// The prompt answers StopReasonCancelled once Crush has ended those runs.
 func (a *Agent) Cancel(ctx context.Context, n acp.CancelNotification) error {
 	ctx = a.adopt(ctx, n.Meta)
 	defer a.tap.endNotification(ctx)
@@ -535,7 +557,10 @@ func (a *Agent) Cancel(ctx context.Context, n acp.CancelNotification) error {
 	}
 	a.log.InfoContext(ctx, "cancel requested", "session_id", string(n.SessionId))
 	a.cancelBatches(func(_ string, b batchRun) bool { return b.sessionID == string(n.SessionId) })
-	return a.backend(s.cwd).Cancel(ctx, string(n.SessionId))
+	backend := a.backend(s.cwd)
+	err = backend.Cancel(ctx, string(n.SessionId))
+	a.cancelHeld(ctx, s, backend)
+	return err
 }
 
 func (a *Agent) session(id string) *session {
@@ -721,9 +746,11 @@ func (a *Agent) follow(events <-chan []byte, cwd string, w *workspace) {
 			diag.Wire(ctx, diag.WireRecord{
 				Protocol: diag.ProtocolCrushSSE, Direction: diag.In, Payload: data, Unattributed: unattributed, Attrs: attrs,
 			})
+			roots := a.work.Observe(data)
 			for i := range updates {
 				a.forward(&updates[i])
 			}
+			a.pokeHolds(roots)
 			w.trMu.Unlock()
 		}
 		// The stream's end ends the turns other clients were running on it.
@@ -827,47 +854,92 @@ func (a *Agent) linkTurnsToStream(cwd string, stream diag.SpanContext) {
 // catchUp feeds the stored messages of each turn in flight in cwd through the
 // directory's translator. Events sent while the stream was down are lost, so
 // this delivers what the editor missed, and a turn that ended in the gap ends.
+// A held prompt's work is rebuilt as well (rebuildHold).
 func (a *Agent) catchUp(ctx context.Context, b Backend, cwd string, w *workspace) {
 	for id, s := range a.sessionsIn(cwd) {
 		if !s.active.Load() {
 			continue
 		}
+		h := s.currentHold()
 		messages, err := b.Messages(ctx, id)
 		if err != nil {
 			a.log.WarnContext(ctx, "turn not caught up after the event stream closed", "session_id", id, "error", err)
 			continue
 		}
-		turn, ok := ownTurn(messages, s.ownMessageID(), s.pendingSent())
-		if !ok {
-			// Crush has not stored the editor's prompt yet: it is queued, or
-			// not yet received. The live stream delivers its run.
+		if turn, ok := ownTurn(messages, s.ownMessageID(), s.pendingSent()); ok {
+			a.catchUpTurn(ctx, w, s, id, turn)
+		}
+		// Otherwise Crush has not stored the editor's prompt yet: it is
+		// queued, or not yet received. The live stream delivers its run.
+		if h != nil {
+			a.rebuildHold(ctx, b, w, h)
+		}
+	}
+}
+
+// catchUpTurn feeds turn, the stored messages from the prompt's own user
+// message on, to the editor. The run's run_complete is never stored, so a run
+// that ended in the gap ends on the finish of its last stored message. What
+// follows it, such as a turn a subagent's report started, belongs to the held
+// prompt too, so it is fed as well; the stop reason of those turns follows
+// the run's own.
+func (a *Agent) catchUpTurn(ctx context.Context, w *workspace, s *session, id string, turn []jsontext.Value) {
+	stored := storedMessages(turn)
+	w.trMu.Lock()
+	defer w.trMu.Unlock()
+	ended := false
+	for i, raw := range turn {
+		a.work.ObserveStored(raw)
+		updates, err := w.tr.FeedMessage(raw)
+		if err != nil {
+			a.log.WarnContext(ctx, "stored message not translated", "session_id", id, "error", err)
 			continue
 		}
-		// The run's run_complete is never stored, so a run that ended in the
-		// gap ends on the finish of its last stored message. What follows it
-		// belongs to later runs and is not part of the prompt.
-		stored := storedMessages(turn)
-		ended := ""
+		for j := range updates {
+			a.forward(&updates[j])
+		}
+		if !ended && s.endsRun(stored, i) {
+			ended = s.settleStored(stored[i].id)
+		}
+	}
+}
+
+// rebuildHold restores, after events were lost, what h waits for, since stored
+// messages carry no run_complete or session events (ADR 15, "Lost stream"):
+// the children dispatched, backgrounded or reopened in the gap and the
+// reports owed come from the stored tool results and reports, which
+// catchUpTurn fed to the tracker for the root; the held children's stored
+// messages are read and fed the same way, and reach the editor through the
+// root; the runs in flight come from Crush's REST is_busy.
+func (a *Agent) rebuildHold(ctx context.Context, b Backend, w *workspace, h *heldPrompt) {
+	for _, child := range a.work.Held(h.work) {
+		messages, err := b.Messages(ctx, child)
+		if err != nil {
+			a.log.WarnContext(ctx, "held subagent not caught up after the event stream closed", "child_session_id", child, "error", err)
+			continue
+		}
 		w.trMu.Lock()
-		for i, raw := range turn {
+		for _, raw := range messages {
+			a.work.ObserveStored(raw)
 			updates, err := w.tr.FeedMessage(raw)
 			if err != nil {
-				a.log.WarnContext(ctx, "stored message not translated", "session_id", id, "error", err)
 				continue
 			}
 			for j := range updates {
 				a.forward(&updates[j])
 			}
-			if s.endsRun(stored, i) {
-				ended = stored[i].id
-				break
-			}
 		}
 		w.trMu.Unlock()
-		if ended != "" {
-			s.settleStored(ended)
-		}
 	}
+	for _, id := range a.work.Sessions(h.work) {
+		busy, err := b.SessionBusy(ctx, id)
+		if err != nil {
+			a.log.WarnContext(ctx, "held session's state not read from crush", "busy_session_id", id, "error", err)
+			continue
+		}
+		a.work.SetBusy(id, busy)
+	}
+	h.poke()
 }
 
 // ownTurn returns the stored messages from the prompt's own user message on.
@@ -1092,6 +1164,7 @@ func (a *Agent) forward(u *translate.Update) {
 		a.cancelBatches(func(_ string, b batchRun) bool { return b.sessionID == u.SessionID })
 		a.endTurn(s, u)
 		s.recordFinish(u)
+		s.noteRootTurn(turnEndOf(u), u.MessageID)
 	case translate.RunCompleted:
 		s.runCompleted(u)
 	}

@@ -1,0 +1,89 @@
+    0.079	1	update_available	updated		
+    0.252	2	mcp_event	updated		
+    0.970	3	mcp_event	updated		
+    1.065	4	session	created	b1381f71-0a70-4c9f-b192-9af967501cce	parent=- busy=False title='trace'
+    1.065	-	root		b1381f71-0a70-4c9f-b192-9af967501cce	
+    1.067	5	client_session	updated	b1381f71-0a70-4c9f-b192-9af967501cce	
+    1.067	-	prompt		b1381f71-0a70-4c9f-b192-9af967501cce	run_id=- Use the agent_dispatch tool to start exactly one s
+    1.069	-	poll	busy	b1381f71-0a70-4c9f-b192-9af967501cce	False
+    1.069	-	poll	queued	b1381f71-0a70-4c9f-b192-9af967501cce	0
+    1.069	-	poll	ws_busy		False
+    1.077	6	message	created	b1381f71-0a70-4c9f-b192-9af967501cce	user text finish:stop
+    1.078	7	message	created	b1381f71-0a70-4c9f-b192-9af967501cce	assistant 
+    1.205	8	mcp_event	updated		
+    1.571	-	poll	busy	b1381f71-0a70-4c9f-b192-9af967501cce	True
+    1.571	-	poll	ws_busy		True
+    2.596	9	session	updated	b1381f71-0a70-4c9f-b192-9af967501cce	parent=- busy=False title='Agent dispatch and subagent communication task'
+    4.635	10	message	updated	b1381f71-0a70-4c9f-b192-9af967501cce	assistant reasoning
+    7.065	11	mcp_event	updated		
+    7.091	12	message	updated	b1381f71-0a70-4c9f-b192-9af967501cce	assistant reasoning
+    7.168	13	message	updated	b1381f71-0a70-4c9f-b192-9af967501cce	assistant reasoning
+    7.168	14	message	updated	b1381f71-0a70-4c9f-b192-9af967501cce	assistant reasoning tool_call:agent_dispatch
+    7.237	15	message	updated	b1381f71-0a70-4c9f-b192-9af967501cce	assistant reasoning tool_call:agent_dispatch
+    7.237	16	message	created	b1381f71-0a70-4c9f-b192-9af967501cce	tool tool_result:agent_dispatch finish:stop
+    7.238	17	session	created	35da5c6a-7e7a-42bf-9a49-fa4a9760ebc7$$call_17472898259061263246	parent=b1381f71-0a70-4c9f-b192-9af967501cce busy=False title='Subagent: francis-echoer'
+    7.238	18	session	updated	b1381f71-0a70-4c9f-b192-9af967501cce	parent=- busy=False title='Agent dispatch and subagent communication task'
+    7.238	19	message	updated	b1381f71-0a70-4c9f-b192-9af967501cce	assistant reasoning tool_call:agent_dispatch finish:tool_use
+    7.239	20	message	created	35da5c6a-7e7a-42bf-9a49-fa4a9760ebc7$$call_17472898259061263246	user text finish:stop
+    7.240	21	message	created	b1381f71-0a70-4c9f-b192-9af967501cce	assistant 
+    7.240	22	message	created	35da5c6a-7e7a-42bf-9a49-fa4a9760ebc7$$call_17472898259061263246	assistant 
+    7.601	-	poll	busy	35da5c6a-7e7a-42bf-9a49-fa4a9760ebc7$$call_17472898259061263246	True
+    7.601	-	poll	queued	35da5c6a-7e7a-42bf-9a49-fa4a9760ebc7$$call_17472898259061263246	0
+    7.993	23	mcp_event	updated		
+    9.307	24	session	updated	35da5c6a-7e7a-42bf-9a49-fa4a9760ebc7$$call_17472898259061263246	parent=b1381f71-0a70-4c9f-b192-9af967501cce busy=False title='Request for Single Word Title'
+    9.483	25	message	updated	b1381f71-0a70-4c9f-b192-9af967501cce	assistant text
+    9.489	26	session	updated	b1381f71-0a70-4c9f-b192-9af967501cce	parent=- busy=False title='Agent dispatch and subagent communication task'
+    9.489	27	message	updated	b1381f71-0a70-4c9f-b192-9af967501cce	assistant text finish:end_turn
+    9.489	28	run_complete	updated	b1381f71-0a70-4c9f-b192-9af967501cce	run_id=- cancelled=False error=- 'dispatched'
+    9.489	29	agent_event	created	b1381f71-0a70-4c9f-b192-9af967501cce	agent_finished
+    9.615	-	poll	busy	b1381f71-0a70-4c9f-b192-9af967501cce	False
+    9.615	-	poll	ws_busy		False
+   10.152	30	message	updated	35da5c6a-7e7a-42bf-9a49-fa4a9760ebc7$$call_17472898259061263246	assistant text
+   10.210	31	session	updated	35da5c6a-7e7a-42bf-9a49-fa4a9760ebc7$$call_17472898259061263246	parent=b1381f71-0a70-4c9f-b192-9af967501cce busy=False title='Request for Single Word Title'
+   10.210	32	message	updated	35da5c6a-7e7a-42bf-9a49-fa4a9760ebc7$$call_17472898259061263246	assistant text finish:end_turn
+   10.211	33	run_complete	updated	35da5c6a-7e7a-42bf-9a49-fa4a9760ebc7$$call_17472898259061263246	run_id=- cancelled=False error=- 'FIRST'
+   10.211	34	session	updated	b1381f71-0a70-4c9f-b192-9af967501cce	parent=- busy=False title='Agent dispatch and subagent communication task'
+   10.219	35	message	created	b1381f71-0a70-4c9f-b192-9af967501cce	user sub_agent_report:francis-echoer finish:stop
+   10.219	36	message	created	b1381f71-0a70-4c9f-b192-9af967501cce	assistant 
+   10.623	-	poll	busy	b1381f71-0a70-4c9f-b192-9af967501cce	True
+   10.623	-	poll	busy	35da5c6a-7e7a-42bf-9a49-fa4a9760ebc7$$call_17472898259061263246	False
+   10.623	-	poll	ws_busy		True
+   13.850	37	message	updated	b1381f71-0a70-4c9f-b192-9af967501cce	assistant reasoning
+   14.854	38	message	updated	b1381f71-0a70-4c9f-b192-9af967501cce	assistant reasoning
+   14.855	39	message	updated	b1381f71-0a70-4c9f-b192-9af967501cce	assistant reasoning tool_call:agent_send
+   14.904	40	message	updated	b1381f71-0a70-4c9f-b192-9af967501cce	assistant reasoning tool_call:agent_send
+   14.905	41	message	created	b1381f71-0a70-4c9f-b192-9af967501cce	tool tool_result:agent_send finish:stop
+   14.905	42	session	updated	b1381f71-0a70-4c9f-b192-9af967501cce	parent=- busy=False title='Agent dispatch and subagent communication task'
+   14.906	43	message	created	35da5c6a-7e7a-42bf-9a49-fa4a9760ebc7$$call_17472898259061263246	user text finish:stop
+   14.906	44	message	updated	b1381f71-0a70-4c9f-b192-9af967501cce	assistant reasoning tool_call:agent_send finish:tool_use
+   14.906	45	message	created	35da5c6a-7e7a-42bf-9a49-fa4a9760ebc7$$call_17472898259061263246	assistant 
+   14.907	46	message	created	b1381f71-0a70-4c9f-b192-9af967501cce	assistant 
+   15.157	-	poll	busy	35da5c6a-7e7a-42bf-9a49-fa4a9760ebc7$$call_17472898259061263246	True
+   17.068	47	message	updated	b1381f71-0a70-4c9f-b192-9af967501cce	assistant text
+   17.081	48	mcp_event	updated		
+   17.164	49	session	updated	b1381f71-0a70-4c9f-b192-9af967501cce	parent=- busy=False title='Agent dispatch and subagent communication task'
+   17.164	50	run_complete	updated	b1381f71-0a70-4c9f-b192-9af967501cce	run_id=- cancelled=False error=- 'sent'
+   17.164	51	message	updated	b1381f71-0a70-4c9f-b192-9af967501cce	assistant text finish:end_turn
+   17.164	52	agent_event	created	b1381f71-0a70-4c9f-b192-9af967501cce	agent_finished
+   17.170	-	poll	busy	b1381f71-0a70-4c9f-b192-9af967501cce	False
+   17.170	-	poll	ws_busy		False
+   18.003	53	mcp_event	updated		
+   19.339	54	message	updated	35da5c6a-7e7a-42bf-9a49-fa4a9760ebc7$$call_17472898259061263246	assistant text
+   19.399	55	session	updated	35da5c6a-7e7a-42bf-9a49-fa4a9760ebc7$$call_17472898259061263246	parent=b1381f71-0a70-4c9f-b192-9af967501cce busy=False title='Request for Single Word Title'
+   19.399	56	message	updated	35da5c6a-7e7a-42bf-9a49-fa4a9760ebc7$$call_17472898259061263246	assistant text finish:end_turn
+   19.399	57	run_complete	updated	35da5c6a-7e7a-42bf-9a49-fa4a9760ebc7$$call_17472898259061263246	run_id=- cancelled=False error=- 'SECOND'
+   19.399	58	session	updated	b1381f71-0a70-4c9f-b192-9af967501cce	parent=- busy=False title='Agent dispatch and subagent communication task'
+   19.411	59	message	created	b1381f71-0a70-4c9f-b192-9af967501cce	user sub_agent_report:francis-echoer finish:stop
+   19.411	60	message	created	b1381f71-0a70-4c9f-b192-9af967501cce	assistant 
+   19.693	-	poll	busy	b1381f71-0a70-4c9f-b192-9af967501cce	True
+   19.693	-	poll	busy	35da5c6a-7e7a-42bf-9a49-fa4a9760ebc7$$call_17472898259061263246	False
+   19.693	-	poll	ws_busy		True
+   21.962	61	message	updated	b1381f71-0a70-4c9f-b192-9af967501cce	assistant text
+   22.014	62	session	updated	b1381f71-0a70-4c9f-b192-9af967501cce	parent=- busy=False title='Agent dispatch and subagent communication task'
+   22.014	63	message	updated	b1381f71-0a70-4c9f-b192-9af967501cce	assistant text finish:end_turn
+   22.015	64	agent_event	created	b1381f71-0a70-4c9f-b192-9af967501cce	agent_finished
+   22.015	65	run_complete	updated	b1381f71-0a70-4c9f-b192-9af967501cce	run_id=- cancelled=False error=- 'done'
+   22.211	-	poll	busy	b1381f71-0a70-4c9f-b192-9af967501cce	False
+   22.211	-	poll	ws_busy		False
+   23.275	66	mcp_event	updated		
+   24.193	67	mcp_event	updated		

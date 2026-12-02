@@ -1,0 +1,93 @@
+    0.149	1	mcp_event	updated		
+    0.204	2	mcp_event	updated		
+    0.256	3	mcp_event	updated		
+    0.534	4	update_available	updated		
+    1.068	5	mcp_event	updated		
+    1.069	6	mcp_event	updated		
+    1.096	-	root		c9e00376-0aaa-4734-b312-17cf15d9eada	
+    1.096	7	session	created	c9e00376-0aaa-4734-b312-17cf15d9eada	parent=- busy=False title='trace'
+    1.098	8	client_session	updated	c9e00376-0aaa-4734-b312-17cf15d9eada	
+    1.098	-	prompt		c9e00376-0aaa-4734-b312-17cf15d9eada	run_id=9e6592cc-5454-46b6-8819-3dce7b2ccd66 Use the agent_dispatch tool with access write to s
+    1.101	-	poll	busy	c9e00376-0aaa-4734-b312-17cf15d9eada	False
+    1.101	-	poll	queued	c9e00376-0aaa-4734-b312-17cf15d9eada	0
+    1.101	-	poll	ws_busy		True
+    1.122	9	message	created	c9e00376-0aaa-4734-b312-17cf15d9eada	user text finish:stop
+    1.123	10	message	created	c9e00376-0aaa-4734-b312-17cf15d9eada	assistant 
+    1.135	11	mcp_event	updated		
+    1.182	12	mcp_event	updated		
+    1.603	-	poll	busy	c9e00376-0aaa-4734-b312-17cf15d9eada	True
+    4.987	13	session	updated	c9e00376-0aaa-4734-b312-17cf15d9eada	parent=- busy=False title='Subagent Dispatch and File Creation Task'
+    5.644	14	message	updated	c9e00376-0aaa-4734-b312-17cf15d9eada	assistant reasoning
+    7.414	15	message	updated	c9e00376-0aaa-4734-b312-17cf15d9eada	assistant reasoning
+    7.414	16	message	updated	c9e00376-0aaa-4734-b312-17cf15d9eada	assistant reasoning tool_call:agent_dispatch
+    7.551	17	message	updated	c9e00376-0aaa-4734-b312-17cf15d9eada	assistant reasoning tool_call:agent_dispatch
+    7.552	18	message	created	c9e00376-0aaa-4734-b312-17cf15d9eada	tool tool_result:agent_dispatch finish:stop
+    7.552	19	session	created	c0c2e275-efc3-45a0-919a-cb2ade95f1b0$$call_12716372757394505502	parent=c9e00376-0aaa-4734-b312-17cf15d9eada busy=False title='Subagent: amy-write-notes'
+    7.553	20	session	updated	c9e00376-0aaa-4734-b312-17cf15d9eada	parent=- busy=False title='Subagent Dispatch and File Creation Task'
+    7.553	21	message	updated	c9e00376-0aaa-4734-b312-17cf15d9eada	assistant reasoning tool_call:agent_dispatch finish:tool_use
+    7.554	22	message	created	c0c2e275-efc3-45a0-919a-cb2ade95f1b0$$call_12716372757394505502	user text finish:stop
+    7.555	23	message	created	c9e00376-0aaa-4734-b312-17cf15d9eada	assistant 
+    7.555	24	message	created	c0c2e275-efc3-45a0-919a-cb2ade95f1b0$$call_12716372757394505502	assistant 
+    7.633	-	poll	busy	c0c2e275-efc3-45a0-919a-cb2ade95f1b0$$call_12716372757394505502	True
+    7.633	-	poll	queued	c0c2e275-efc3-45a0-919a-cb2ade95f1b0$$call_12716372757394505502	0
+    8.427	25	session	updated	c0c2e275-efc3-45a0-919a-cb2ade95f1b0$$call_12716372757394505502	parent=c9e00376-0aaa-4734-b312-17cf15d9eada busy=False title='Create a notes.txt file with hi'
+   10.673	26	message	updated	c9e00376-0aaa-4734-b312-17cf15d9eada	assistant text
+   10.796	27	session	updated	c9e00376-0aaa-4734-b312-17cf15d9eada	parent=- busy=False title='Subagent Dispatch and File Creation Task'
+   10.796	28	message	updated	c9e00376-0aaa-4734-b312-17cf15d9eada	assistant text finish:end_turn
+   10.796	29	run_complete	updated	c9e00376-0aaa-4734-b312-17cf15d9eada	run_id=9e6592cc-5454-46b6-8819-3dce7b2ccd66 cancelled=False error=- 'dispatched'
+   10.796	30	agent_event	created	c9e00376-0aaa-4734-b312-17cf15d9eada	agent_finished
+   11.137	31	message	updated	c0c2e275-efc3-45a0-919a-cb2ade95f1b0$$call_12716372757394505502	assistant reasoning
+   11.157	-	poll	busy	c9e00376-0aaa-4734-b312-17cf15d9eada	False
+   11.157	-	poll	ws_busy		False
+   12.058	32	message	updated	c0c2e275-efc3-45a0-919a-cb2ade95f1b0$$call_12716372757394505502	assistant reasoning
+   12.058	33	message	updated	c0c2e275-efc3-45a0-919a-cb2ade95f1b0$$call_12716372757394505502	assistant reasoning tool_call:write
+   12.080	34	message	updated	c0c2e275-efc3-45a0-919a-cb2ade95f1b0$$call_12716372757394505502	assistant reasoning tool_call:write
+   12.080	35	permission_notification	created	c0c2e275-efc3-45a0-919a-cb2ade95f1b0$$call_12716372757394505502	 granted=False denied=False
+   12.081	36	permission_request	created	c0c2e275-efc3-45a0-919a-cb2ade95f1b0$$call_12716372757394505502	write granted= denied=
+   12.082	37	permission_notification	created	c0c2e275-efc3-45a0-919a-cb2ade95f1b0$$call_12716372757394505502	 granted=True denied=False
+   12.083	38	file	created	c0c2e275-efc3-45a0-919a-cb2ade95f1b0$$call_12716372757394505502	
+   12.083	39	file	created	c0c2e275-efc3-45a0-919a-cb2ade95f1b0$$call_12716372757394505502	
+   12.087	40	message	created	c0c2e275-efc3-45a0-919a-cb2ade95f1b0$$call_12716372757394505502	tool tool_result:write finish:stop
+   12.088	41	session	updated	c0c2e275-efc3-45a0-919a-cb2ade95f1b0$$call_12716372757394505502	parent=c9e00376-0aaa-4734-b312-17cf15d9eada busy=False title='Create a notes.txt file with hi'
+   12.088	42	message	updated	c0c2e275-efc3-45a0-919a-cb2ade95f1b0$$call_12716372757394505502	assistant reasoning tool_call:write finish:tool_use
+   12.090	43	message	created	c0c2e275-efc3-45a0-919a-cb2ade95f1b0$$call_12716372757394505502	assistant 
+   15.149	44	message	updated	c0c2e275-efc3-45a0-919a-cb2ade95f1b0$$call_12716372757394505502	assistant text
+   15.304	45	message	updated	c0c2e275-efc3-45a0-919a-cb2ade95f1b0$$call_12716372757394505502	assistant text
+   15.348	46	message	updated	c0c2e275-efc3-45a0-919a-cb2ade95f1b0$$call_12716372757394505502	assistant text
+   15.384	47	session	updated	c0c2e275-efc3-45a0-919a-cb2ade95f1b0$$call_12716372757394505502	parent=c9e00376-0aaa-4734-b312-17cf15d9eada busy=False title='Create a notes.txt file with hi'
+   15.384	48	message	updated	c0c2e275-efc3-45a0-919a-cb2ade95f1b0$$call_12716372757394505502	assistant text finish:end_turn
+   15.385	49	run_complete	updated	c0c2e275-efc3-45a0-919a-cb2ade95f1b0$$call_12716372757394505502	run_id=- cancelled=False error=- 'I have created the file at the absolute path `/tmp'
+   15.386	50	session	updated	c9e00376-0aaa-4734-b312-17cf15d9eada	parent=- busy=False title='Subagent Dispatch and File Creation Task'
+   15.396	51	message	created	c9e00376-0aaa-4734-b312-17cf15d9eada	user sub_agent_report:amy-write-notes finish:stop
+   15.397	52	message	created	c9e00376-0aaa-4734-b312-17cf15d9eada	assistant 
+   15.693	-	poll	busy	c9e00376-0aaa-4734-b312-17cf15d9eada	True
+   15.693	-	poll	busy	c0c2e275-efc3-45a0-919a-cb2ade95f1b0$$call_12716372757394505502	False
+   15.693	-	poll	ws_busy		True
+   18.396	-	action	report		prompt:Also reply with the single word BANANA.
+   18.397	-	prompt		c9e00376-0aaa-4734-b312-17cf15d9eada	run_id=176145df-bee8-4c5d-8624-74dbf7c66d78 Also reply with the single word BANANA.
+   18.397	-	action_done	report		prompt:Also reply with the single word BANANA.
+   18.720	-	poll	queued	c9e00376-0aaa-4734-b312-17cf15d9eada	1
+   18.903	53	message	updated	c9e00376-0aaa-4734-b312-17cf15d9eada	assistant reasoning
+   18.903	54	message	updated	c9e00376-0aaa-4734-b312-17cf15d9eada	assistant reasoning tool_call:bash
+   19.048	55	message	updated	c9e00376-0aaa-4734-b312-17cf15d9eada	assistant reasoning tool_call:bash
+   19.048	56	permission_notification	created	c9e00376-0aaa-4734-b312-17cf15d9eada	 granted=False denied=False
+   19.049	57	permission_request	created	c9e00376-0aaa-4734-b312-17cf15d9eada	bash granted= denied=
+   19.050	58	permission_notification	created	c9e00376-0aaa-4734-b312-17cf15d9eada	 granted=True denied=False
+   27.055	59	message	created	c9e00376-0aaa-4734-b312-17cf15d9eada	tool tool_result:bash finish:stop
+   27.055	60	message	updated	c9e00376-0aaa-4734-b312-17cf15d9eada	assistant reasoning tool_call:bash finish:tool_use
+   27.055	61	message	created	c9e00376-0aaa-4734-b312-17cf15d9eada	assistant 
+   27.055	62	session	updated	c9e00376-0aaa-4734-b312-17cf15d9eada	parent=- busy=False title='Subagent Dispatch and File Creation Task'
+   29.912	63	message	updated	c9e00376-0aaa-4734-b312-17cf15d9eada	assistant text
+   30.002	64	session	updated	c9e00376-0aaa-4734-b312-17cf15d9eada	parent=- busy=False title='Subagent Dispatch and File Creation Task'
+   30.002	65	message	updated	c9e00376-0aaa-4734-b312-17cf15d9eada	assistant text finish:end_turn
+   30.002	66	agent_event	created	c9e00376-0aaa-4734-b312-17cf15d9eada	agent_finished
+   30.002	67	message	created	c9e00376-0aaa-4734-b312-17cf15d9eada	user text finish:stop
+   30.003	68	message	created	c9e00376-0aaa-4734-b312-17cf15d9eada	assistant 
+   30.332	-	poll	queued	c9e00376-0aaa-4734-b312-17cf15d9eada	0
+   33.244	69	message	updated	c9e00376-0aaa-4734-b312-17cf15d9eada	assistant text
+   33.337	70	session	updated	c9e00376-0aaa-4734-b312-17cf15d9eada	parent=- busy=False title='Subagent Dispatch and File Creation Task'
+   33.337	71	run_complete	updated	c9e00376-0aaa-4734-b312-17cf15d9eada	run_id=176145df-bee8-4c5d-8624-74dbf7c66d78 cancelled=False error=- 'BANANA'
+   33.337	72	message	updated	c9e00376-0aaa-4734-b312-17cf15d9eada	assistant text finish:end_turn
+   33.338	73	agent_event	created	c9e00376-0aaa-4734-b312-17cf15d9eada	agent_finished
+   33.355	-	poll	busy	c9e00376-0aaa-4734-b312-17cf15d9eada	False
+   33.355	-	poll	ws_busy		False

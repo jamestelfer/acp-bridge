@@ -25,6 +25,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -360,6 +361,53 @@ func (r *modelRun) checkStoredText(t *testing.T) {
 		assert.Equal(t, strings.Join(strings.Fields(want), " "), strings.Join(strings.Fields(got), " "),
 			"the editor must be shown exactly the text Crush stored for session %s", sid)
 	}
+}
+
+// isChildPermission reports whether a permission request is a subagent's,
+// asked in the root session under the child's namespaced tool call ID.
+func isChildPermission(r acp.RequestPermissionRequest) bool {
+	return strings.Contains(string(r.ToolCall.ToolCallId), "$$")
+}
+
+// childSessions lists the sessions Crush started for subagents that sid's
+// stored agent_dispatch calls started. GET …/sessions does not list them, so
+// they are read from the calls: a child's ID is <messageID>$$<toolCallID>.
+func childSessions(t *testing.T, ctx context.Context, serverURL, cwd string, sid acp.SessionId) []string {
+	t.Helper()
+	ws, err := crush.New(serverURL).OpenWorkspace(ctx, cwd)
+	require.NoError(t, err)
+	msgs, err := ws.Messages(ctx, string(sid))
+	require.NoError(t, err)
+	var out []string
+	for _, raw := range msgs {
+		var m struct {
+			ID    string `json:"id"`
+			Parts []struct {
+				Type string `json:"type"`
+				Data struct {
+					ID   string `json:"id"`
+					Name string `json:"name"`
+				} `json:"data"`
+			} `json:"parts"`
+		}
+		require.NoError(t, json.Unmarshal(raw, &m))
+		for _, p := range m.Parts {
+			if p.Type == "tool_call" && p.Data.Name == "agent_dispatch" {
+				out = append(out, m.ID+"$$"+p.Data.ID)
+			}
+		}
+	}
+	return out
+}
+
+// sessionBusy reports whether Crush has a run in flight in session id.
+func sessionBusy(t *testing.T, ctx context.Context, serverURL, cwd, id string) bool {
+	t.Helper()
+	ws, err := crush.New(serverURL).OpenWorkspace(ctx, cwd)
+	require.NoError(t, err)
+	busy, err := ws.SessionBusy(ctx, id)
+	require.NoError(t, err)
+	return busy
 }
 
 // storedAssistantText is the text of every assistant message Crush stored for sid, in order.
@@ -785,6 +833,76 @@ var modelChecks = []struct {
 		resp = prompt(t, ctx, b, sid, acp.TextBlock("Reply with exactly: AFTER_QUESTION_CANCEL"))
 		assert.Equal(t, acp.StopReasonEndTurn, resp.StopReason)
 		assert.Contains(t, ed.resetText(), "AFTER_QUESTION_CANCEL")
+	}},
+	{"subagent_dispatch_is_held", func(t *testing.T, ctx context.Context, r *modelRun) {
+		// ADR 15: the prompt is held until the subagent it dispatched has
+		// reported and the report turn has replied, so all of it, the
+		// subagent's permission request included, arrives inside the prompt.
+		ed := newSmokeEditor(acp.ClientCapabilities{})
+		b, sid, cwd := r.start(t, ctx, ed)
+		resp := prompt(t, ctx, b, sid, acp.TextBlock(
+			"Use the agent_dispatch tool with access write to start one subagent whose task is to create the file "+
+				"notes.txt in the current directory containing exactly SMOKE_SUBAGENT, using its write tool. "+
+				"Do not wait for it: end your turn immediately after dispatching, saying only 'dispatched'. "+
+				"When its report arrives, reply with exactly: CHILD_REPORTED"))
+		children := childSessions(t, ctx, r.serverURL, cwd, sid)
+		if len(children) == 0 {
+			t.Skipf("%s did not dispatch a subagent; tool calls seen: %v", r.model, ed.toolKinds())
+		}
+		assert.Equal(t, acp.StopReasonEndTurn, resp.StopReason)
+		needFile(t, ed, filepath.Join(cwd, "notes.txt"))
+		got, err := os.ReadFile(filepath.Join(cwd, "notes.txt"))
+		require.NoError(t, err)
+		assert.Equal(t, "SMOKE_SUBAGENT", strings.TrimSpace(string(got)))
+		assert.True(t, slices.ContainsFunc(ed.permissions(), isChildPermission),
+			"the subagent's write is asked in the root session")
+		assert.Contains(t, ed.resetText(), "CHILD_REPORTED", "the report turn's reply arrives inside the prompt")
+	}},
+	{"cancel_stops_held_subagents", func(t *testing.T, ctx context.Context, r *modelRun) {
+		// ADR 15: session/cancel during a hold stops the subagents too, which
+		// Crush leaves running when only their parent is cancelled.
+		ed := newSmokeEditor(acp.ClientCapabilities{})
+		b, sid, cwd := r.start(t, ctx, ed)
+		running := make(chan struct{}, 1)
+		ed.setOnPermission(func(req acp.RequestPermissionRequest) acp.RequestPermissionResponse {
+			if isChildPermission(req) {
+				select {
+				case running <- struct{}{}:
+				default:
+				}
+			}
+			return choose(acp.PermissionOptionKindAllowOnce)(req)
+		})
+		done := make(chan acp.PromptResponse, 1)
+		go func() {
+			resp, _ := b.turn(ctx, sid, acp.TextBlock(
+				"Use the agent_dispatch tool with access write to start one subagent whose task is to run the bash "+
+					"command 'sleep 90' and, after it finishes, create the file late.txt containing LATE. "+
+					"Do not wait for it: end your turn immediately after dispatching, saying only 'dispatched'."))
+			done <- resp
+		}()
+		select {
+		case <-running:
+		case resp := <-done:
+			t.Skipf("%s answered %s before its subagent asked to run the command; tool calls seen: %v",
+				r.model, resp.StopReason, ed.toolKinds())
+		case <-time.After(2 * time.Minute):
+			t.Skipf("%s's subagent never asked to run the command", r.model)
+		}
+		time.Sleep(3 * time.Second) // the command runs
+		cancelled := time.Now()
+		require.NoError(t, b.conn.Cancel(ctx, acp.CancelNotification{SessionId: sid}))
+		select {
+		case resp := <-done:
+			assert.Equal(t, acp.StopReasonCancelled, resp.StopReason)
+			assert.Less(t, time.Since(cancelled), 10*time.Second, "the cancel ends the hold at once")
+		case <-time.After(30 * time.Second):
+			require.FailNow(t, "the held prompt did not answer the cancel")
+		}
+		for _, child := range childSessions(t, ctx, r.serverURL, cwd, sid) {
+			assert.False(t, sessionBusy(t, ctx, r.serverURL, cwd, child), "subagent %s still runs after the cancel", child)
+		}
+		assert.NoFileExists(t, filepath.Join(cwd, "late.txt"))
 	}},
 	{"concurrent_sessions_one_bridge", func(t *testing.T, ctx context.Context, r *modelRun) {
 		ed := newSmokeEditor(acp.ClientCapabilities{})

@@ -34,6 +34,18 @@ func WithRunIDs(next func() string) Option {
 	return func(a *Agent) { a.newRunID = next }
 }
 
+// WithHoldQuiet replaces how long held work must look finished before the
+// bridge checks with Crush and answers (ADR 15's 400 ms).
+func WithHoldQuiet(d time.Duration) Option {
+	return func(a *Agent) { a.holdQuiet = d }
+}
+
+// HoldQuiet is ADR 15's quiet period.
+const HoldQuiet = holdQuiet
+
+// CancelGrace bounds how long a cancelled prompt waits for Crush.
+const CancelGrace = cancelGrace
+
 // ACPTap is the ACP line tap, exported for tests.
 type ACPTap = acpTap
 

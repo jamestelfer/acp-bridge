@@ -61,6 +61,20 @@ func (w *Workspace) Session(ctx context.Context, sessionID string) (Session, err
 	return raw.session(), nil
 }
 
+// SessionBusy reports whether a session has a run in flight, from
+// GET …/agent/sessions/{id}. Unlike the is_busy of a session event, which is
+// always false, it tracks runs, a subagent's and a backgrounded fetch's
+// included.
+func (w *Workspace) SessionBusy(ctx context.Context, sessionID string) (bool, error) {
+	var out struct {
+		Busy bool `json:"is_busy"`
+	}
+	if err := w.c.do(ctx, http.MethodGet, w.path("/agent/sessions/"+url.PathEscape(sessionID)), nil, &out); err != nil {
+		return false, fmt.Errorf("agent session: %w", err)
+	}
+	return out.Busy, nil
+}
+
 // Messages returns a session's messages in order, each in the form the event
 // stream carries.
 func (w *Workspace) Messages(ctx context.Context, sessionID string) ([]jsontext.Value, error) {

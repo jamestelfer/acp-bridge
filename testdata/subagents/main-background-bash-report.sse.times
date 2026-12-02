@@ -1,0 +1,46 @@
+    0.133	1	mcp_event	updated		
+    1.046	2	session	created	16369ab5-43bd-4d40-a24c-e7e0f36dddb5	parent=- busy=False title='trace'
+    1.047	-	root		16369ab5-43bd-4d40-a24c-e7e0f36dddb5	
+    1.056	-	prompt		16369ab5-43bd-4d40-a24c-e7e0f36dddb5	run_id=- Run the shell command 'sleep 15; echo finished' wi
+    1.057	3	client_session	updated	16369ab5-43bd-4d40-a24c-e7e0f36dddb5	
+    1.062	-	poll	busy	16369ab5-43bd-4d40-a24c-e7e0f36dddb5	False
+    1.062	-	poll	queued	16369ab5-43bd-4d40-a24c-e7e0f36dddb5	0
+    1.062	-	poll	ws_busy		True
+    1.072	4	mcp_event	updated		
+    1.089	5	message	created	16369ab5-43bd-4d40-a24c-e7e0f36dddb5	user text finish:stop
+    1.090	6	message	created	16369ab5-43bd-4d40-a24c-e7e0f36dddb5	assistant 
+    1.577	-	poll	busy	16369ab5-43bd-4d40-a24c-e7e0f36dddb5	True
+    3.348	7	session	updated	16369ab5-43bd-4d40-a24c-e7e0f36dddb5	parent=- busy=False title='Run background shell command with bash tool'
+    4.846	8	message	updated	16369ab5-43bd-4d40-a24c-e7e0f36dddb5	assistant reasoning
+    6.420	9	message	updated	16369ab5-43bd-4d40-a24c-e7e0f36dddb5	assistant reasoning
+    6.420	10	message	updated	16369ab5-43bd-4d40-a24c-e7e0f36dddb5	assistant reasoning tool_call:bash
+    6.508	11	message	updated	16369ab5-43bd-4d40-a24c-e7e0f36dddb5	assistant reasoning tool_call:bash
+    6.509	12	permission_notification	created	16369ab5-43bd-4d40-a24c-e7e0f36dddb5	 granted=False denied=False
+    6.509	13	permission_request	created	16369ab5-43bd-4d40-a24c-e7e0f36dddb5	bash granted= denied=
+    6.510	14	permission_notification	created	16369ab5-43bd-4d40-a24c-e7e0f36dddb5	 granted=True denied=False
+    7.512	15	message	created	16369ab5-43bd-4d40-a24c-e7e0f36dddb5	tool tool_result:bash finish:stop
+    7.512	16	session	updated	16369ab5-43bd-4d40-a24c-e7e0f36dddb5	parent=- busy=False title='Run background shell command with bash tool'
+    7.512	17	message	updated	16369ab5-43bd-4d40-a24c-e7e0f36dddb5	assistant reasoning tool_call:bash finish:tool_use
+    7.513	18	message	created	16369ab5-43bd-4d40-a24c-e7e0f36dddb5	assistant 
+    9.669	19	message	updated	16369ab5-43bd-4d40-a24c-e7e0f36dddb5	assistant text
+    9.708	20	run_complete	updated	16369ab5-43bd-4d40-a24c-e7e0f36dddb5	run_id=- cancelled=False error=- 'started'
+    9.708	21	session	updated	16369ab5-43bd-4d40-a24c-e7e0f36dddb5	parent=- busy=False title='Run background shell command with bash tool'
+    9.708	22	message	updated	16369ab5-43bd-4d40-a24c-e7e0f36dddb5	assistant text finish:end_turn
+    9.709	23	agent_event	created	16369ab5-43bd-4d40-a24c-e7e0f36dddb5	agent_finished
+   10.188	-	poll	busy	16369ab5-43bd-4d40-a24c-e7e0f36dddb5	False
+   10.188	-	poll	ws_busy		False
+   21.530	24	message	created	16369ab5-43bd-4d40-a24c-e7e0f36dddb5	user sub_agent_report:run sleep command in background finish:stop
+   21.530	25	message	created	16369ab5-43bd-4d40-a24c-e7e0f36dddb5	assistant 
+   21.750	-	poll	busy	16369ab5-43bd-4d40-a24c-e7e0f36dddb5	True
+   21.750	-	poll	ws_busy		True
+   21.882	26	mcp_event	updated		
+   22.808	27	mcp_event	updated		
+   24.838	28	message	updated	16369ab5-43bd-4d40-a24c-e7e0f36dddb5	assistant reasoning
+   25.116	29	message	updated	16369ab5-43bd-4d40-a24c-e7e0f36dddb5	assistant reasoning
+   25.149	30	message	updated	16369ab5-43bd-4d40-a24c-e7e0f36dddb5	assistant reasoning text
+   25.190	31	session	updated	16369ab5-43bd-4d40-a24c-e7e0f36dddb5	parent=- busy=False title='Run background shell command with bash tool'
+   25.191	32	run_complete	updated	16369ab5-43bd-4d40-a24c-e7e0f36dddb5	run_id=- cancelled=False error=- 'The background job has finished successfully.'
+   25.191	33	message	updated	16369ab5-43bd-4d40-a24c-e7e0f36dddb5	assistant reasoning text finish:end_turn
+   25.191	34	agent_event	created	16369ab5-43bd-4d40-a24c-e7e0f36dddb5	agent_finished
+   25.273	-	poll	busy	16369ab5-43bd-4d40-a24c-e7e0f36dddb5	False
+   25.273	-	poll	ws_busy		False

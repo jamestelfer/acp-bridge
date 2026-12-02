@@ -1,0 +1,123 @@
+    0.503	1	update_available	updated		
+    1.050	2	mcp_event	updated		
+    1.069	3	session	created	7aa98eaa-e268-4958-a987-b8ec3da85bb4	parent=- busy=False title='trace'
+    1.069	-	root		7aa98eaa-e268-4958-a987-b8ec3da85bb4	
+    1.070	4	client_session	updated	7aa98eaa-e268-4958-a987-b8ec3da85bb4	
+    1.071	-	prompt		7aa98eaa-e268-4958-a987-b8ec3da85bb4	run_id=- Call the agent_dispatch tool exactly once, with ac
+    1.076	-	poll	busy	7aa98eaa-e268-4958-a987-b8ec3da85bb4	False
+    1.076	-	poll	queued	7aa98eaa-e268-4958-a987-b8ec3da85bb4	0
+    1.076	-	poll	ws_busy		True
+    1.092	5	message	created	7aa98eaa-e268-4958-a987-b8ec3da85bb4	user text finish:stop
+    1.093	6	message	created	7aa98eaa-e268-4958-a987-b8ec3da85bb4	assistant 
+    1.578	-	poll	busy	7aa98eaa-e268-4958-a987-b8ec3da85bb4	True
+    3.927	7	session	updated	7aa98eaa-e268-4958-a987-b8ec3da85bb4	parent=- busy=False title='Agent dispatch for sequential URL fetch'
+    4.459	8	message	updated	7aa98eaa-e268-4958-a987-b8ec3da85bb4	assistant reasoning
+    6.972	9	message	updated	7aa98eaa-e268-4958-a987-b8ec3da85bb4	assistant reasoning
+    6.972	10	message	updated	7aa98eaa-e268-4958-a987-b8ec3da85bb4	assistant reasoning tool_call:agent_dispatch
+    7.233	11	message	updated	7aa98eaa-e268-4958-a987-b8ec3da85bb4	assistant reasoning tool_call:agent_dispatch
+    7.233	12	message	created	7aa98eaa-e268-4958-a987-b8ec3da85bb4	tool tool_result:agent_dispatch finish:stop
+    7.234	13	session	created	dd3292bf-843b-4a1e-9257-8a35e3621489$$call_6513663912633591760	parent=7aa98eaa-e268-4958-a987-b8ec3da85bb4 busy=False title='Subagent: sarah-fetcher'
+    7.234	14	session	updated	7aa98eaa-e268-4958-a987-b8ec3da85bb4	parent=- busy=False title='Agent dispatch for sequential URL fetch'
+    7.235	15	message	updated	7aa98eaa-e268-4958-a987-b8ec3da85bb4	assistant reasoning tool_call:agent_dispatch finish:tool_use
+    7.236	16	message	created	dd3292bf-843b-4a1e-9257-8a35e3621489$$call_6513663912633591760	user text finish:stop
+    7.236	17	message	created	7aa98eaa-e268-4958-a987-b8ec3da85bb4	assistant 
+    7.237	18	message	created	dd3292bf-843b-4a1e-9257-8a35e3621489$$call_6513663912633591760	assistant 
+    7.614	-	poll	busy	dd3292bf-843b-4a1e-9257-8a35e3621489$$call_6513663912633591760	True
+    7.614	-	poll	queued	dd3292bf-843b-4a1e-9257-8a35e3621489$$call_6513663912633591760	0
+    9.257	19	message	updated	7aa98eaa-e268-4958-a987-b8ec3da85bb4	assistant text
+    9.285	20	session	updated	7aa98eaa-e268-4958-a987-b8ec3da85bb4	parent=- busy=False title='Agent dispatch for sequential URL fetch'
+    9.285	21	message	updated	7aa98eaa-e268-4958-a987-b8ec3da85bb4	assistant text finish:end_turn
+    9.286	22	run_complete	updated	7aa98eaa-e268-4958-a987-b8ec3da85bb4	run_id=- cancelled=False error=- 'dispatched'
+    9.286	23	agent_event	created	7aa98eaa-e268-4958-a987-b8ec3da85bb4	agent_finished
+    9.632	-	poll	busy	7aa98eaa-e268-4958-a987-b8ec3da85bb4	False
+    9.633	-	poll	ws_busy		False
+   10.009	24	session	updated	dd3292bf-843b-4a1e-9257-8a35e3621489$$call_6513663912633591760	parent=7aa98eaa-e268-4958-a987-b8ec3da85bb4 busy=False title='Sequential URL fetching via agentic tool'
+   10.136	25	message	updated	dd3292bf-843b-4a1e-9257-8a35e3621489$$call_6513663912633591760	assistant reasoning
+   11.371	26	message	updated	dd3292bf-843b-4a1e-9257-8a35e3621489$$call_6513663912633591760	assistant reasoning
+   11.371	27	message	updated	dd3292bf-843b-4a1e-9257-8a35e3621489$$call_6513663912633591760	assistant reasoning tool_call:agentic_fetch
+   11.476	28	message	updated	dd3292bf-843b-4a1e-9257-8a35e3621489$$call_6513663912633591760	assistant reasoning tool_call:agentic_fetch
+   11.476	29	permission_notification	created	dd3292bf-843b-4a1e-9257-8a35e3621489$$call_6513663912633591760	 granted=False denied=False
+   11.476	30	permission_request	created	dd3292bf-843b-4a1e-9257-8a35e3621489$$call_6513663912633591760	agentic_fetch granted= denied=
+   11.477	31	permission_notification	created	dd3292bf-843b-4a1e-9257-8a35e3621489$$call_6513663912633591760	 granted=True denied=False
+   11.495	32	session	created	d8947456-e82f-47e7-8e6a-a44ff1d34525$$call_14860430749470671939	parent=dd3292bf-843b-4a1e-9257-8a35e3621489$$call_6513663912633591760 busy=False title='Fetch Analysis'
+   11.496	33	message	created	d8947456-e82f-47e7-8e6a-a44ff1d34525$$call_14860430749470671939	user text finish:stop
+   11.496	34	message	created	d8947456-e82f-47e7-8e6a-a44ff1d34525$$call_14860430749470671939	assistant 
+   11.659	-	poll	busy	d8947456-e82f-47e7-8e6a-a44ff1d34525$$call_14860430749470671939	True
+   11.659	-	poll	queued	d8947456-e82f-47e7-8e6a-a44ff1d34525$$call_14860430749470671939	0
+   12.698	35	session	updated	d8947456-e82f-47e7-8e6a-a44ff1d34525$$call_14860430749470671939	parent=dd3292bf-843b-4a1e-9257-8a35e3621489$$call_6513663912633591760 busy=False title='Sequential web fetch of three local URLs'
+   12.982	36	message	updated	d8947456-e82f-47e7-8e6a-a44ff1d34525$$call_14860430749470671939	assistant reasoning
+   12.982	37	message	updated	d8947456-e82f-47e7-8e6a-a44ff1d34525$$call_14860430749470671939	assistant reasoning tool_call:web_fetch
+   13.113	38	message	updated	d8947456-e82f-47e7-8e6a-a44ff1d34525$$call_14860430749470671939	assistant reasoning tool_call:web_fetch
+   38.116	39	message	created	d8947456-e82f-47e7-8e6a-a44ff1d34525$$call_14860430749470671939	tool tool_result:web_fetch finish:stop
+   38.117	40	message	updated	d8947456-e82f-47e7-8e6a-a44ff1d34525$$call_14860430749470671939	assistant reasoning tool_call:web_fetch finish:tool_use
+   38.117	41	message	created	d8947456-e82f-47e7-8e6a-a44ff1d34525$$call_14860430749470671939	assistant 
+   38.117	42	session	updated	d8947456-e82f-47e7-8e6a-a44ff1d34525$$call_14860430749470671939	parent=dd3292bf-843b-4a1e-9257-8a35e3621489$$call_6513663912633591760 busy=False title='Sequential web fetch of three local URLs'
+   39.266	43	message	updated	d8947456-e82f-47e7-8e6a-a44ff1d34525$$call_14860430749470671939	assistant reasoning
+   39.266	44	message	updated	d8947456-e82f-47e7-8e6a-a44ff1d34525$$call_14860430749470671939	assistant reasoning tool_call:web_fetch
+   39.460	45	message	updated	d8947456-e82f-47e7-8e6a-a44ff1d34525$$call_14860430749470671939	assistant reasoning tool_call:web_fetch
+   64.462	46	message	created	d8947456-e82f-47e7-8e6a-a44ff1d34525$$call_14860430749470671939	tool tool_result:web_fetch finish:stop
+   64.462	47	session	updated	d8947456-e82f-47e7-8e6a-a44ff1d34525$$call_14860430749470671939	parent=dd3292bf-843b-4a1e-9257-8a35e3621489$$call_6513663912633591760 busy=False title='Sequential web fetch of three local URLs'
+   64.463	48	message	updated	d8947456-e82f-47e7-8e6a-a44ff1d34525$$call_14860430749470671939	assistant reasoning tool_call:web_fetch finish:tool_use
+   64.463	49	message	created	d8947456-e82f-47e7-8e6a-a44ff1d34525$$call_14860430749470671939	assistant 
+   65.421	50	message	updated	d8947456-e82f-47e7-8e6a-a44ff1d34525$$call_14860430749470671939	assistant reasoning
+   65.421	51	message	updated	d8947456-e82f-47e7-8e6a-a44ff1d34525$$call_14860430749470671939	assistant reasoning tool_call:web_fetch
+   65.736	52	message	updated	d8947456-e82f-47e7-8e6a-a44ff1d34525$$call_14860430749470671939	assistant reasoning tool_call:web_fetch
+   71.495	53	message	created	dd3292bf-843b-4a1e-9257-8a35e3621489$$call_6513663912633591760	tool tool_result:agentic_fetch finish:stop
+   71.495	54	session	updated	dd3292bf-843b-4a1e-9257-8a35e3621489$$call_6513663912633591760	parent=7aa98eaa-e268-4958-a987-b8ec3da85bb4 busy=False title='Sequential URL fetching via agentic tool'
+   71.496	55	message	updated	dd3292bf-843b-4a1e-9257-8a35e3621489$$call_6513663912633591760	assistant reasoning tool_call:agentic_fetch finish:tool_use
+   71.496	56	message	created	dd3292bf-843b-4a1e-9257-8a35e3621489$$call_6513663912633591760	assistant 
+   74.214	57	message	updated	dd3292bf-843b-4a1e-9257-8a35e3621489$$call_6513663912633591760	assistant reasoning
+   74.270	58	message	updated	dd3292bf-843b-4a1e-9257-8a35e3621489$$call_6513663912633591760	assistant reasoning
+   74.304	59	message	updated	dd3292bf-843b-4a1e-9257-8a35e3621489$$call_6513663912633591760	assistant reasoning text
+   74.451	60	message	updated	dd3292bf-843b-4a1e-9257-8a35e3621489$$call_6513663912633591760	assistant reasoning text
+   74.651	61	message	updated	dd3292bf-843b-4a1e-9257-8a35e3621489$$call_6513663912633591760	assistant reasoning text
+   74.798	62	message	updated	dd3292bf-843b-4a1e-9257-8a35e3621489$$call_6513663912633591760	assistant reasoning text
+   74.904	63	message	updated	dd3292bf-843b-4a1e-9257-8a35e3621489$$call_6513663912633591760	assistant reasoning text
+   75.182	64	session	updated	dd3292bf-843b-4a1e-9257-8a35e3621489$$call_6513663912633591760	parent=7aa98eaa-e268-4958-a987-b8ec3da85bb4 busy=False title='Sequential URL fetching via agentic tool'
+   75.182	65	message	updated	dd3292bf-843b-4a1e-9257-8a35e3621489$$call_6513663912633591760	assistant reasoning text finish:end_turn
+   75.182	66	run_complete	updated	dd3292bf-843b-4a1e-9257-8a35e3621489$$call_6513663912633591760	run_id=- cancelled=False error=- 'Still working after 1m0s, so this subagent moved t'
+   75.182	67	session	updated	7aa98eaa-e268-4958-a987-b8ec3da85bb4	parent=- busy=False title='Agent dispatch for sequential URL fetch'
+   75.204	68	message	created	7aa98eaa-e268-4958-a987-b8ec3da85bb4	user sub_agent_report:sarah-fetcher finish:stop
+   75.205	69	message	created	7aa98eaa-e268-4958-a987-b8ec3da85bb4	assistant 
+   75.372	-	poll	busy	7aa98eaa-e268-4958-a987-b8ec3da85bb4	True
+   75.373	-	poll	busy	dd3292bf-843b-4a1e-9257-8a35e3621489$$call_6513663912633591760	False
+   75.373	-	poll	ws_busy		True
+   78.981	70	message	updated	7aa98eaa-e268-4958-a987-b8ec3da85bb4	assistant reasoning
+   81.781	71	message	updated	7aa98eaa-e268-4958-a987-b8ec3da85bb4	assistant reasoning
+   81.814	72	message	updated	7aa98eaa-e268-4958-a987-b8ec3da85bb4	assistant reasoning text
+   81.965	73	message	updated	7aa98eaa-e268-4958-a987-b8ec3da85bb4	assistant reasoning text
+   82.035	74	run_complete	updated	7aa98eaa-e268-4958-a987-b8ec3da85bb4	run_id=- cancelled=False error=- 'I am waiting for the background job to finish. End'
+   82.035	75	session	updated	7aa98eaa-e268-4958-a987-b8ec3da85bb4	parent=- busy=False title='Agent dispatch for sequential URL fetch'
+   82.035	76	message	updated	7aa98eaa-e268-4958-a987-b8ec3da85bb4	assistant reasoning text finish:end_turn
+   82.036	77	agent_event	created	7aa98eaa-e268-4958-a987-b8ec3da85bb4	agent_finished
+   82.479	-	poll	busy	7aa98eaa-e268-4958-a987-b8ec3da85bb4	False
+   82.479	-	poll	ws_busy		False
+   90.738	78	message	created	d8947456-e82f-47e7-8e6a-a44ff1d34525$$call_14860430749470671939	tool tool_result:web_fetch finish:stop
+   90.738	79	session	updated	d8947456-e82f-47e7-8e6a-a44ff1d34525$$call_14860430749470671939	parent=dd3292bf-843b-4a1e-9257-8a35e3621489$$call_6513663912633591760 busy=False title='Sequential web fetch of three local URLs'
+   90.738	80	message	updated	d8947456-e82f-47e7-8e6a-a44ff1d34525$$call_14860430749470671939	assistant reasoning tool_call:web_fetch finish:tool_use
+   90.739	81	message	created	d8947456-e82f-47e7-8e6a-a44ff1d34525$$call_14860430749470671939	assistant 
+   92.343	82	message	updated	d8947456-e82f-47e7-8e6a-a44ff1d34525$$call_14860430749470671939	assistant text
+   92.434	83	message	updated	d8947456-e82f-47e7-8e6a-a44ff1d34525$$call_14860430749470671939	assistant text
+   92.531	84	message	updated	d8947456-e82f-47e7-8e6a-a44ff1d34525$$call_14860430749470671939	assistant text
+   92.621	85	message	updated	d8947456-e82f-47e7-8e6a-a44ff1d34525$$call_14860430749470671939	assistant text
+   92.664	86	message	updated	d8947456-e82f-47e7-8e6a-a44ff1d34525$$call_14860430749470671939	assistant text
+   92.828	87	session	updated	d8947456-e82f-47e7-8e6a-a44ff1d34525$$call_14860430749470671939	parent=dd3292bf-843b-4a1e-9257-8a35e3621489$$call_6513663912633591760 busy=False title='Sequential web fetch of three local URLs'
+   92.828	88	message	updated	d8947456-e82f-47e7-8e6a-a44ff1d34525$$call_14860430749470671939	assistant text finish:end_turn
+   92.829	89	session	updated	dd3292bf-843b-4a1e-9257-8a35e3621489$$call_6513663912633591760	parent=7aa98eaa-e268-4958-a987-b8ec3da85bb4 busy=False title='Sequential URL fetching via agentic tool'
+   92.847	90	message	created	dd3292bf-843b-4a1e-9257-8a35e3621489$$call_6513663912633591760	user sub_agent_report:akiko-search-671939 finish:stop
+   92.848	91	message	created	dd3292bf-843b-4a1e-9257-8a35e3621489$$call_6513663912633591760	assistant 
+   93.104	-	poll	busy	dd3292bf-843b-4a1e-9257-8a35e3621489$$call_6513663912633591760	True
+   93.104	-	poll	busy	d8947456-e82f-47e7-8e6a-a44ff1d34525$$call_14860430749470671939	False
+   93.104	-	poll	ws_busy		True
+   96.717	92	message	updated	dd3292bf-843b-4a1e-9257-8a35e3621489$$call_6513663912633591760	assistant reasoning
+   97.157	93	message	updated	dd3292bf-843b-4a1e-9257-8a35e3621489$$call_6513663912633591760	assistant reasoning
+   97.190	94	message	updated	dd3292bf-843b-4a1e-9257-8a35e3621489$$call_6513663912633591760	assistant reasoning text
+   97.370	95	message	updated	dd3292bf-843b-4a1e-9257-8a35e3621489$$call_6513663912633591760	assistant reasoning text
+   97.556	96	message	updated	dd3292bf-843b-4a1e-9257-8a35e3621489$$call_6513663912633591760	assistant reasoning text
+   97.700	97	message	updated	dd3292bf-843b-4a1e-9257-8a35e3621489$$call_6513663912633591760	assistant reasoning text
+   97.749	98	session	updated	dd3292bf-843b-4a1e-9257-8a35e3621489$$call_6513663912633591760	parent=7aa98eaa-e268-4958-a987-b8ec3da85bb4 busy=False title='Sequential URL fetching via agentic tool'
+   97.749	99	run_complete	updated	dd3292bf-843b-4a1e-9257-8a35e3621489$$call_6513663912633591760	run_id=- cancelled=False error=- 'The three words contained in the pages are apple, '
+   97.749	100	message	updated	dd3292bf-843b-4a1e-9257-8a35e3621489$$call_6513663912633591760	assistant reasoning text finish:end_turn
+   97.749	101	agent_event	created	dd3292bf-843b-4a1e-9257-8a35e3621489$$call_6513663912633591760	agent_finished
+   98.209	-	poll	busy	dd3292bf-843b-4a1e-9257-8a35e3621489$$call_6513663912633591760	False
+   98.209	-	poll	ws_busy		False

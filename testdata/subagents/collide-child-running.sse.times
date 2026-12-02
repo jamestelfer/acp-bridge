@@ -1,0 +1,102 @@
+    0.204	1	mcp_event	updated		
+    0.252	2	mcp_event	updated		
+    0.298	3	mcp_event	updated		
+    0.340	4	mcp_event	updated		
+    0.580	5	update_available	updated		
+    1.132	6	mcp_event	updated		
+    1.133	7	session	created	c27ac646-6a2d-48d8-a699-af35b7ba1c7d	parent=- busy=False title='trace'
+    1.133	-	root		c27ac646-6a2d-48d8-a699-af35b7ba1c7d	
+    1.134	-	prompt		c27ac646-6a2d-48d8-a699-af35b7ba1c7d	Use the agent_dispatch tool with access write to start one s
+    1.135	8	client_session	updated	c27ac646-6a2d-48d8-a699-af35b7ba1c7d	
+    1.138	9	mcp_event	updated		
+    1.139	-	poll	busy	c27ac646-6a2d-48d8-a699-af35b7ba1c7d	False
+    1.139	-	poll	queued	c27ac646-6a2d-48d8-a699-af35b7ba1c7d	0
+    1.139	-	poll	ws_busy		True
+    1.148	10	message	created	c27ac646-6a2d-48d8-a699-af35b7ba1c7d	user text finish:stop
+    1.149	11	message	created	c27ac646-6a2d-48d8-a699-af35b7ba1c7d	assistant 
+    1.194	12	mcp_event	updated		
+    1.224	13	mcp_event	updated		
+    1.281	14	mcp_event	updated		
+    1.641	-	poll	busy	c27ac646-6a2d-48d8-a699-af35b7ba1c7d	True
+    2.456	15	session	updated	c27ac646-6a2d-48d8-a699-af35b7ba1c7d	parent=- busy=False title='Subagent Dispatch Task Instruction'
+    4.915	16	message	updated	c27ac646-6a2d-48d8-a699-af35b7ba1c7d	assistant reasoning
+    5.662	17	message	updated	c27ac646-6a2d-48d8-a699-af35b7ba1c7d	assistant reasoning
+    5.662	18	message	updated	c27ac646-6a2d-48d8-a699-af35b7ba1c7d	assistant reasoning tool_call:agent_dispatch
+    6.012	19	message	updated	c27ac646-6a2d-48d8-a699-af35b7ba1c7d	assistant reasoning tool_call:agent_dispatch
+    6.013	20	message	created	c27ac646-6a2d-48d8-a699-af35b7ba1c7d	tool tool_result:agent_dispatch finish:stop
+    6.013	21	session	created	20391f48-1017-4ee2-9dfd-fdf24033af70$$call_9034186889371240523	parent=c27ac646-6a2d-48d8-a699-af35b7ba1c7d busy=False title='Subagent: candy-late-writer'
+    6.015	22	session	updated	c27ac646-6a2d-48d8-a699-af35b7ba1c7d	parent=- busy=False title='Subagent Dispatch Task Instruction'
+    6.015	23	message	updated	c27ac646-6a2d-48d8-a699-af35b7ba1c7d	assistant reasoning tool_call:agent_dispatch finish:tool_use
+    6.016	24	message	created	20391f48-1017-4ee2-9dfd-fdf24033af70$$call_9034186889371240523	user text finish:stop
+    6.018	25	message	created	c27ac646-6a2d-48d8-a699-af35b7ba1c7d	assistant 
+    6.018	26	message	created	20391f48-1017-4ee2-9dfd-fdf24033af70$$call_9034186889371240523	assistant 
+    6.166	-	poll	busy	20391f48-1017-4ee2-9dfd-fdf24033af70$$call_9034186889371240523	True
+    6.166	-	poll	queued	20391f48-1017-4ee2-9dfd-fdf24033af70$$call_9034186889371240523	0
+    7.016	27	session	updated	20391f48-1017-4ee2-9dfd-fdf24033af70$$call_9034186889371240523	parent=c27ac646-6a2d-48d8-a699-af35b7ba1c7d busy=False title='Bash command to delay file creation'
+    8.907	28	message	updated	c27ac646-6a2d-48d8-a699-af35b7ba1c7d	assistant text
+    8.913	29	session	updated	c27ac646-6a2d-48d8-a699-af35b7ba1c7d	parent=- busy=False title='Subagent Dispatch Task Instruction'
+    8.913	30	message	updated	c27ac646-6a2d-48d8-a699-af35b7ba1c7d	assistant text finish:end_turn
+    8.913	31	run_complete	updated	c27ac646-6a2d-48d8-a699-af35b7ba1c7d	'dispatched'
+    8.914	32	agent_event	created	c27ac646-6a2d-48d8-a699-af35b7ba1c7d	agent_finished
+    9.001	33	message	updated	20391f48-1017-4ee2-9dfd-fdf24033af70$$call_9034186889371240523	assistant reasoning
+    9.187	-	poll	busy	c27ac646-6a2d-48d8-a699-af35b7ba1c7d	False
+    9.187	-	poll	ws_busy		False
+   10.998	34	message	updated	20391f48-1017-4ee2-9dfd-fdf24033af70$$call_9034186889371240523	assistant reasoning
+   10.998	35	message	updated	20391f48-1017-4ee2-9dfd-fdf24033af70$$call_9034186889371240523	assistant reasoning tool_call:bash
+   11.168	36	message	updated	20391f48-1017-4ee2-9dfd-fdf24033af70$$call_9034186889371240523	assistant reasoning tool_call:bash
+   11.168	37	permission_notification	created	20391f48-1017-4ee2-9dfd-fdf24033af70$$call_9034186889371240523	 granted=False denied=False
+   11.168	38	permission_request	created	20391f48-1017-4ee2-9dfd-fdf24033af70$$call_9034186889371240523	bash granted= denied=
+   11.169	39	permission_notification	created	20391f48-1017-4ee2-9dfd-fdf24033af70$$call_9034186889371240523	 granted=True denied=False
+   12.998	-	action	child_tool		prompt:What is 2+2? Reply with only the number.
+   13.002	-	action_done	child_tool		prompt:What is 2+2? Reply with only the number.
+   13.011	40	message	created	c27ac646-6a2d-48d8-a699-af35b7ba1c7d	user text finish:stop
+   13.012	41	message	created	c27ac646-6a2d-48d8-a699-af35b7ba1c7d	assistant 
+   13.217	-	poll	busy	c27ac646-6a2d-48d8-a699-af35b7ba1c7d	True
+   13.217	-	poll	ws_busy		True
+   16.770	42	message	updated	c27ac646-6a2d-48d8-a699-af35b7ba1c7d	assistant reasoning
+   16.822	43	message	updated	c27ac646-6a2d-48d8-a699-af35b7ba1c7d	assistant reasoning
+   16.857	44	message	updated	c27ac646-6a2d-48d8-a699-af35b7ba1c7d	assistant reasoning text
+   16.877	45	run_complete	updated	c27ac646-6a2d-48d8-a699-af35b7ba1c7d	'4'
+   16.877	46	session	updated	c27ac646-6a2d-48d8-a699-af35b7ba1c7d	parent=- busy=False title='Subagent Dispatch Task Instruction'
+   16.877	47	message	updated	c27ac646-6a2d-48d8-a699-af35b7ba1c7d	assistant reasoning text finish:end_turn
+   16.877	48	agent_event	created	c27ac646-6a2d-48d8-a699-af35b7ba1c7d	agent_finished
+   17.258	-	poll	busy	c27ac646-6a2d-48d8-a699-af35b7ba1c7d	False
+   17.258	-	poll	ws_busy		False
+   36.171	49	message	created	20391f48-1017-4ee2-9dfd-fdf24033af70$$call_9034186889371240523	tool tool_result:bash finish:stop
+   36.172	50	session	updated	20391f48-1017-4ee2-9dfd-fdf24033af70$$call_9034186889371240523	parent=c27ac646-6a2d-48d8-a699-af35b7ba1c7d busy=False title='Bash command to delay file creation'
+   36.172	51	message	updated	20391f48-1017-4ee2-9dfd-fdf24033af70$$call_9034186889371240523	assistant reasoning tool_call:bash finish:tool_use
+   36.172	52	message	created	20391f48-1017-4ee2-9dfd-fdf24033af70$$call_9034186889371240523	assistant 
+   38.885	53	message	updated	20391f48-1017-4ee2-9dfd-fdf24033af70$$call_9034186889371240523	assistant reasoning
+   38.885	54	message	updated	20391f48-1017-4ee2-9dfd-fdf24033af70$$call_9034186889371240523	assistant reasoning tool_call:write
+   38.957	55	message	updated	20391f48-1017-4ee2-9dfd-fdf24033af70$$call_9034186889371240523	assistant reasoning tool_call:write
+   38.957	56	permission_notification	created	20391f48-1017-4ee2-9dfd-fdf24033af70$$call_9034186889371240523	 granted=False denied=False
+   38.957	57	permission_request	created	20391f48-1017-4ee2-9dfd-fdf24033af70$$call_9034186889371240523	write granted= denied=
+   38.958	58	permission_notification	created	20391f48-1017-4ee2-9dfd-fdf24033af70$$call_9034186889371240523	 granted=True denied=False
+   38.959	59	file	created	20391f48-1017-4ee2-9dfd-fdf24033af70$$call_9034186889371240523	
+   38.959	60	file	created	20391f48-1017-4ee2-9dfd-fdf24033af70$$call_9034186889371240523	
+   38.963	61	message	created	20391f48-1017-4ee2-9dfd-fdf24033af70$$call_9034186889371240523	tool tool_result:write finish:stop
+   38.964	62	session	updated	20391f48-1017-4ee2-9dfd-fdf24033af70$$call_9034186889371240523	parent=c27ac646-6a2d-48d8-a699-af35b7ba1c7d busy=False title='Bash command to delay file creation'
+   38.964	63	message	updated	20391f48-1017-4ee2-9dfd-fdf24033af70$$call_9034186889371240523	assistant reasoning tool_call:write finish:tool_use
+   38.965	64	message	created	20391f48-1017-4ee2-9dfd-fdf24033af70$$call_9034186889371240523	assistant 
+   41.057	65	message	updated	20391f48-1017-4ee2-9dfd-fdf24033af70$$call_9034186889371240523	assistant text
+   41.319	66	message	updated	20391f48-1017-4ee2-9dfd-fdf24033af70$$call_9034186889371240523	assistant text
+   41.534	67	message	updated	20391f48-1017-4ee2-9dfd-fdf24033af70$$call_9034186889371240523	assistant text
+   41.670	68	session	updated	20391f48-1017-4ee2-9dfd-fdf24033af70$$call_9034186889371240523	parent=c27ac646-6a2d-48d8-a699-af35b7ba1c7d busy=False title='Bash command to delay file creation'
+   41.670	69	message	updated	20391f48-1017-4ee2-9dfd-fdf24033af70$$call_9034186889371240523	assistant text finish:end_turn
+   41.670	70	run_complete	updated	20391f48-1017-4ee2-9dfd-fdf24033af70$$call_9034186889371240523	'The bash command `sleep 25` has finished successfully, and t'
+   41.671	71	session	updated	c27ac646-6a2d-48d8-a699-af35b7ba1c7d	parent=- busy=False title='Subagent Dispatch Task Instruction'
+   41.697	72	message	created	c27ac646-6a2d-48d8-a699-af35b7ba1c7d	user sub_agent_report:candy-late-writer finish:stop
+   41.698	73	message	created	c27ac646-6a2d-48d8-a699-af35b7ba1c7d	assistant 
+   41.969	-	poll	busy	c27ac646-6a2d-48d8-a699-af35b7ba1c7d	True
+   41.969	-	poll	busy	20391f48-1017-4ee2-9dfd-fdf24033af70$$call_9034186889371240523	False
+   41.969	-	poll	ws_busy		True
+   45.460	74	message	updated	c27ac646-6a2d-48d8-a699-af35b7ba1c7d	assistant reasoning
+   46.611	75	message	updated	c27ac646-6a2d-48d8-a699-af35b7ba1c7d	assistant reasoning
+   46.644	76	message	updated	c27ac646-6a2d-48d8-a699-af35b7ba1c7d	assistant reasoning text
+   46.784	77	message	updated	c27ac646-6a2d-48d8-a699-af35b7ba1c7d	assistant reasoning text
+   46.795	78	session	updated	c27ac646-6a2d-48d8-a699-af35b7ba1c7d	parent=- busy=False title='Subagent Dispatch Task Instruction'
+   46.795	79	run_complete	updated	c27ac646-6a2d-48d8-a699-af35b7ba1c7d	'Subagent finished and created late.txt.'
+   46.795	80	message	updated	c27ac646-6a2d-48d8-a699-af35b7ba1c7d	assistant reasoning text finish:end_turn
+   46.795	81	agent_event	created	c27ac646-6a2d-48d8-a699-af35b7ba1c7d	agent_finished
+   47.014	-	poll	busy	c27ac646-6a2d-48d8-a699-af35b7ba1c7d	False
+   47.014	-	poll	ws_busy		False

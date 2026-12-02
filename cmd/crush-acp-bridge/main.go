@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/urfave/cli/v3"
 
@@ -98,6 +99,12 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 				Name:  "cwd",
 				Usage: "always open this project directory in Crush, ignoring the directory the editor sends",
 			},
+			&cli.DurationFlag{
+				Name: "subagent-hold-limit",
+				Usage: "how long a prompt waits, after its own reply, for the subagents it started before it answers " +
+					"anyway (0 waits until they finish); later subagent work then reaches the editor outside the prompt",
+				Sources: cli.EnvVars("CRUSH_ACP_SUBAGENT_HOLD_LIMIT"),
+			},
 		},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
 			if cmd.Args().Present() {
@@ -134,6 +141,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 				socket:   cmd.String("crush-socket"),
 				crushBin: cmd.String("crush-bin"),
 				listen:   cmd.String("listen"),
+				holdMax:  cmd.Duration("subagent-hold-limit"),
 				build:    b,
 				flags:    flagAttrs(cmd),
 			}, stdin, stdout)
@@ -179,6 +187,7 @@ type serveOptions struct {
 	socket   string // the shared server's socket or pipe when not Crush's default
 	crushBin string
 	listen   string
+	holdMax  time.Duration  // bounds a prompt held for its subagents; 0 for none
 	build    buildinfo.Info // advertised to the editor
 	flags    []slog.Attr    // the flags in effect, for the start-up record
 }
@@ -276,7 +285,8 @@ func serve(ctx context.Context, log *slog.Logger, opts serveOptions, stdin io.Re
 	// unknown here; the "workspace opened" record carries it once known.
 	start.End(slog.String("crush.url", crushURL), slog.String("crush.version", "unknown"))
 	serving = true
-	if err := bridge.Serve(serveCtx, open, stdin, stdout, bridge.WithLogger(log), bridge.WithBuild(opts.build)); err != nil && !errors.Is(err, context.Canceled) {
+	if err := bridge.Serve(serveCtx, open, stdin, stdout, bridge.WithLogger(log), bridge.WithBuild(opts.build),
+		bridge.WithHoldLimit(opts.holdMax)); err != nil && !errors.Is(err, context.Canceled) {
 		return err
 	}
 	return nil

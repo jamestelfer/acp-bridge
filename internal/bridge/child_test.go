@@ -3,6 +3,7 @@ package bridge_test
 import (
 	"bytes"
 	"encoding/json/v2"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -147,12 +148,17 @@ func TestDeniedChildPermissionFailsItsToolCall(t *testing.T) {
 	}, ids)
 }
 
-// withoutSessionEvents drops the session events of the given session, as a
-// client that subscribed after they were published never sees them.
-func withoutSessionEvents(tr trace, id string) trace {
+// withoutChildStart drops the session events of the child session id and the
+// tool result that started it, as a client that subscribed after they were
+// published (one that loaded the session, say) never sees them.
+func withoutChildStart(tr trace, id string) trace {
+	call, _, _ := strings.Cut(strings.SplitN(id, "$$", 2)[1], ":")
 	var out trace
 	for _, data := range tr {
 		if bytes.Contains(data, []byte(`{"type":"session",`)) && bytes.Contains(data, []byte(`"id":"`+id+`"`)) {
+			continue
+		}
+		if bytes.Contains(data, []byte(`"tool_result"`)) && bytes.Contains(data, []byte(`"tool_call_id":"`+call+`"`)) {
 			continue
 		}
 		out = append(out, data)
@@ -166,7 +172,7 @@ func withoutSessionEvents(tr trace, id string) trace {
 func TestChildOfAnUnseenParentIsFoundThroughCrush(t *testing.T) {
 	tr := loadTrace(t, "subagents/dispatch-write.sse")
 	root := tr.sessionID(t)
-	backend := newFakeCrush(root, withoutSessionEvents(tr, dispatchChild))
+	backend := newFakeCrush(root, withoutChildStart(tr, dispatchChild))
 	backend.parents = map[string]string{dispatchChild: root}
 	perms := &permissionLog{answer: allow}
 	ed := &editor{onPermisson: perms.handle}
