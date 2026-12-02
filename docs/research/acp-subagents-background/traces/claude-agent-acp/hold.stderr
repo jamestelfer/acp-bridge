@@ -1,0 +1,14 @@
+[session/create] sessionId=1bfc88d9-833c-48c9-8f44-42ba05e5847c phase=validate-cwd durationMs=7 totalMs=7
+[session/create] sessionId=1bfc88d9-833c-48c9-8f44-42ba05e5847c phase=settings durationMs=132 totalMs=139
+[session/query] sessionId=1bfc88d9-833c-48c9-8f44-42ba05e5847c resume=none apiType=native baseUrl=native
+[session/create] sessionId=1bfc88d9-833c-48c9-8f44-42ba05e5847c phase=prepare-query durationMs=52 totalMs=191
+[session/create] sessionId=1bfc88d9-833c-48c9-8f44-42ba05e5847c phase=sdk-initialize durationMs=1310 totalMs=1501
+[session/create] sessionId=1bfc88d9-833c-48c9-8f44-42ba05e5847c phase=cli-settings durationMs=21 totalMs=1522
+[session/create] sessionId=1bfc88d9-833c-48c9-8f44-42ba05e5847c phase=models durationMs=8 totalMs=1530
+[session/create] sessionId=1bfc88d9-833c-48c9-8f44-42ba05e5847c phase=modes durationMs=41 totalMs=1571
+[session/create] sessionId=1bfc88d9-833c-48c9-8f44-42ba05e5847c phase=agents durationMs=0 totalMs=1571
+[session/create] sessionId=1bfc88d9-833c-48c9-8f44-42ba05e5847c phase=ultracode durationMs=51 totalMs=1622
+[session/create] sessionId=1bfc88d9-833c-48c9-8f44-42ba05e5847c phase=register durationMs=2 totalMs=1624
+Session 1bfc88d9-833c-48c9-8f44-42ba05e5847c is busy, so Remote Control does not start with it. /remote-control starts it.
+[claude-agent-acp] Session 1bfc88d9-833c-48c9-8f44-42ba05e5847c: dropping 1 unpaid trailing-idle debt at the running transition
+[idle-compaction] skip: context 31099 tokens is below the 200000 minimum

@@ -299,6 +299,8 @@ opencode's runtime model is the closest to Crush's: children report back and wak
 `gh search code 'subagent_update'` (2026-11-28) also finds the following. None was read beyond the search hit (**Unverified**):
 
 - Agents: `Ranvier-Technologies/pixir` (`lib/pixir/acp/translate.ex`), `sudoprivacy/sudocode` (`engine-acp`), `atrium-cloud/acp-stack` (placebo agent), `kirodotdev/KiroCrew`.
+
+**Corrected 2026-12-02** (08 "Other ACP agents", read at pinned tags): KiroCrew is an ACP *client* that consumes `subagent_update`, not an agent; pixir's `subagent_update` is an internal function that emits `tool_call`/`tool_call_update`, not the ACP variant; acp-stack's placebo agent is a test double. sudocode does emit work after the prompt response.
 - Clients: `zed-industries/zed` (`crates/agent_servers/src/acp.rs`), `olimorris/codecompanion.nvim`, `open-pencil/open-pencil`.
 
 ## The spec on updates after `session/prompt` returns
@@ -329,22 +331,22 @@ Same file, opening paragraphs:
 
 > The Agent **MAY** send `session/update` notifications with content or tool call updates after receiving the `session/cancel` notification, but it **MUST** ensure that it does so before responding to the `session/prompt` request.
 
-So: out-of-turn parent updates are sanctioned for a client that advertises `subagents`, and `notice` updates for one that advertises `session.notices`. The base prompt-turn text has no general rule either way for any other client. The cancel rule only requires a cancelled turn's updates to arrive before its response.
+So: out-of-turn parent updates are sanctioned for a client that advertises `subagents`, and `notice` updates for one that advertises `session.notices`. The base prompt-turn text has no general rule either way for any other client. **Corrected 2026-12-02:** it does. The same file, L38: "Session updates are not limited to active prompt turns. For example, Agents may advertise commands after creating a session, and replay user and Agent messages when loading a session." (added by [#2214](https://github.com/agentclientprotocol/agent-client-protocol/pull/2214), 2026-09-23). Out-of-turn *requests*, such as `session/request_permission`, remain sanctioned only for a client that advertises `subagents` (08 "The ACP spec"). The cancel rule only requires a cancelled turn's updates to arrive before its response.
 
 ## Contradictions and open questions
 
 1. **Go SDK lags the spec.** acp-go-sdk v0.20.0 still labels `SessionSubagentUpdate` and `ClientCapabilities.Subagents` "**UNSTABLE** … not part of the spec yet". The v1 schema made them stable in 1.34.0. The types exist (`types_gen.go` L1035, L10642), so the bridge can emit `subagent_update` without a new dependency. Whether v0.20.0 matches the stabilised shape was not checked.
 2. **Crush's `agent` description contradicts its code.** `agent_tool.md` says "The call does not return until the subagent finishes", but in interactive mode `runSubAgentMaybeBackground` would background it after 60 s. Interactive mode strips `agent`, so in practice the text is accurate for the only mode that offers it. It does not apply to `agentic_fetch`, which shares the path.
-3. **Turn collision (open).** A report-driven Crush run and a user's ACP prompt can overlap on one parent session. Crush "folds into a turn in progress", but the bridge ends the ACP turn on the first `finish` it sees. Needs a recorded trace.
+3. **Turn collision.** A report-driven Crush run and a user's ACP prompt can overlap on one parent session. Crush "folds into a turn in progress", but the bridge ends the ACP turn on the first `finish` it sees. Recorded in 08 Q6 (2026-12-02): Crush queues or folds the prompt; `run_id` separates the turns.
 4. **Held turn or out-of-turn (decision).**
-   - claude-agent-acp holds `session/prompt` open for clients without `subagents`, citing clients that stop listening at the response (its issue #866).
+   - claude-agent-acp holds `session/prompt` open for clients without `subagents`, citing clients that stop listening at the response (its issue #866). At v0.114.0 the hold covers only subagents the turn spawned or resumed and ends at the next prompt or a cancel (08 "Prior art").
    - opencode and the spec's subagent section answer first and continue.
    - Crush's `agent_dispatch` invites the model to end its turn ("ending one here is not abandoning the task"), so holding would keep an ACP turn open for an unbounded time.
 5. **Shell completion is silent.** Crush 0.103.0 emits nothing when a detached shell exits. A bridge that wants terminal-style "running until exit" display would have to poll `job_output`, which is a model tool, not an HTTP endpoint. No HTTP endpoint for background shells was found; this is Unverified, from `server/proto.go` routes only.
 6. **Shell IDs are global and unauthenticated by session.** In a shared server, two editors' sessions share the ID space (`001`, `002`, …).
-7. **Child permissions are dropped by the bridge today.** Crush routes them to the parent's viewer; the bridge ignores them because the child session is unknown. An unanswered request leaves the child waiting. How long, and whether a turn-end cancels it, is Unverified.
+7. **Child permissions are dropped by the bridge today.** Crush routes them to the parent's viewer; the bridge ignores them because the child session is unknown. An unanswered request leaves the child waiting. How long, and whether a turn-end cancels it, is Unverified. **Answered in 08 Q5:** indefinitely (no timeout in 12 minutes; none in `permissionService.Request`); only cancelling the child resolves it.
 8. **"up to 5 at a time"** appears only in the headless `agent` description. Its enforcement inside `fantasy` was not traced (Unverified).
-9. **codex-acp v1 without a contract** and **Gemini CLI**: whether either sends any `session/update` after the prompt response is Unverified.
+9. **codex-acp v1 without a contract** and **Gemini CLI**: whether either sends any `session/update` after the prompt response is Unverified. **Answered in 08 "Prior art" (source):** codex-acp renders Codex-initiated turns to v1 clients out of turn through a baseline subscription, and a child's approval can reach the root session after the response; Gemini CLI's `acp/` sends nothing out of turn.
 
 ## References
 

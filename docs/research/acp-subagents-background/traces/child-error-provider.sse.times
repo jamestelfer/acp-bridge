@@ -1,0 +1,47 @@
+    0.486	1	update_available	updated		
+    1.063	2	mcp_event	updated		
+    1.070	3	session	created	3f4ab946-3129-4522-ab34-2e7e064b07a3	parent=- busy=False title='trace'
+    1.070	-	root		3f4ab946-3129-4522-ab34-2e7e064b07a3	
+    1.072	-	prompt		3f4ab946-3129-4522-ab34-2e7e064b07a3	run_id=- Call the agent_dispatch tool exactly once with acc
+    1.072	4	client_session	updated	3f4ab946-3129-4522-ab34-2e7e064b07a3	
+    1.080	-	poll	busy	3f4ab946-3129-4522-ab34-2e7e064b07a3	False
+    1.080	-	poll	queued	3f4ab946-3129-4522-ab34-2e7e064b07a3	0
+    1.080	-	poll	ws_busy		True
+    1.093	5	message	created	3f4ab946-3129-4522-ab34-2e7e064b07a3	user text finish:stop
+    1.097	6	message	created	3f4ab946-3129-4522-ab34-2e7e064b07a3	assistant 
+    1.586	-	poll	busy	3f4ab946-3129-4522-ab34-2e7e064b07a3	True
+    2.737	7	session	updated	3f4ab946-3129-4522-ab34-2e7e064b07a3	parent=- busy=False title='Agent dispatch test instruction'
+    5.742	8	message	updated	3f4ab946-3129-4522-ab34-2e7e064b07a3	assistant reasoning
+    6.788	9	message	updated	3f4ab946-3129-4522-ab34-2e7e064b07a3	assistant reasoning
+    6.788	10	message	updated	3f4ab946-3129-4522-ab34-2e7e064b07a3	assistant reasoning tool_call:agent_dispatch
+    7.086	11	message	updated	3f4ab946-3129-4522-ab34-2e7e064b07a3	assistant reasoning tool_call:agent_dispatch
+    7.117	12	message	created	3f4ab946-3129-4522-ab34-2e7e064b07a3	tool tool_result:agent_dispatch finish:stop
+    7.118	13	session	created	fc533c98-9118-4dc2-ad52-0a558dffcbe9$$call_17969896761739015755	parent=3f4ab946-3129-4522-ab34-2e7e064b07a3 busy=False title='Subagent: sarah-probe'
+    7.119	14	session	updated	3f4ab946-3129-4522-ab34-2e7e064b07a3	parent=- busy=False title='Agent dispatch test instruction'
+    7.119	15	message	updated	3f4ab946-3129-4522-ab34-2e7e064b07a3	assistant reasoning tool_call:agent_dispatch finish:tool_use
+    7.120	16	message	created	fc533c98-9118-4dc2-ad52-0a558dffcbe9$$call_17969896761739015755	user text finish:stop
+    7.121	17	message	created	3f4ab946-3129-4522-ab34-2e7e064b07a3	assistant 
+    7.121	18	message	created	fc533c98-9118-4dc2-ad52-0a558dffcbe9$$call_17969896761739015755	assistant 
+    7.151	19	message	updated	fc533c98-9118-4dc2-ad52-0a558dffcbe9$$call_17969896761739015755	assistant finish:error
+    7.151	20	run_complete	updated	fc533c98-9118-4dc2-ad52-0a558dffcbe9$$call_17969896761739015755	run_id=- cancelled=False error=bad request: spike: provider deliberately failing ''
+    7.624	-	poll	queued	3f4ab946-3129-4522-ab34-2e7e064b07a3	1
+    7.625	-	poll	busy	fc533c98-9118-4dc2-ad52-0a558dffcbe9$$call_17969896761739015755	False
+    7.625	-	poll	queued	fc533c98-9118-4dc2-ad52-0a558dffcbe9$$call_17969896761739015755	0
+    9.091	21	session	updated	fc533c98-9118-4dc2-ad52-0a558dffcbe9$$call_17969896761739015755	parent=3f4ab946-3129-4522-ab34-2e7e064b07a3 busy=False title='Reply with ok'
+   10.194	22	message	updated	3f4ab946-3129-4522-ab34-2e7e064b07a3	assistant text
+   10.258	23	session	updated	3f4ab946-3129-4522-ab34-2e7e064b07a3	parent=- busy=False title='Agent dispatch test instruction'
+   10.258	24	message	updated	3f4ab946-3129-4522-ab34-2e7e064b07a3	assistant text finish:end_turn
+   10.259	25	agent_event	created	3f4ab946-3129-4522-ab34-2e7e064b07a3	agent_finished
+   10.259	26	message	created	3f4ab946-3129-4522-ab34-2e7e064b07a3	user sub_agent_report:sarah-probe finish:stop
+   10.260	27	message	created	3f4ab946-3129-4522-ab34-2e7e064b07a3	assistant 
+   10.649	-	poll	queued	3f4ab946-3129-4522-ab34-2e7e064b07a3	0
+   14.080	28	message	updated	3f4ab946-3129-4522-ab34-2e7e064b07a3	assistant reasoning
+   14.685	29	message	updated	3f4ab946-3129-4522-ab34-2e7e064b07a3	assistant reasoning
+   14.720	30	message	updated	3f4ab946-3129-4522-ab34-2e7e064b07a3	assistant reasoning text
+   14.936	31	message	updated	3f4ab946-3129-4522-ab34-2e7e064b07a3	assistant reasoning text
+   14.998	32	session	updated	3f4ab946-3129-4522-ab34-2e7e064b07a3	parent=- busy=False title='Agent dispatch test instruction'
+   14.998	33	message	updated	3f4ab946-3129-4522-ab34-2e7e064b07a3	assistant reasoning text finish:end_turn
+   14.998	34	agent_event	created	3f4ab946-3129-4522-ab34-2e7e064b07a3	agent_finished
+   14.998	35	run_complete	updated	3f4ab946-3129-4522-ab34-2e7e064b07a3	run_id=- cancelled=False error=- 'The subagent failed as expected due to the deliber'
+   15.195	-	poll	busy	3f4ab946-3129-4522-ab34-2e7e064b07a3	False
+   15.195	-	poll	ws_busy		False
