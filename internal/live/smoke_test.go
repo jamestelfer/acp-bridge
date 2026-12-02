@@ -38,6 +38,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/jamestelfer/crush-acp-bridge/internal/crush"
+	"github.com/jamestelfer/crush-acp-bridge/internal/crushserver"
 )
 
 // TestSmoke runs a broad, expandable end-to-end smoke suite against the built
@@ -211,6 +212,7 @@ func TestSmoke(t *testing.T) {
 		defer cancel()
 		cwd := smokeProject(t)
 		sock := shortTempSocket(t)
+		stopSharedServer(t, sock, cwd)
 		cacheDir := t.TempDir()
 
 		env := append(os.Environ(),
@@ -1769,6 +1771,52 @@ func isolatedNoCredsEnv(home, cfgDir, dataDir, cacheDir string) []string {
 		"XDG_DATA_HOME="+dataDir,
 		"CRUSH_CACHE_DIR="+cacheDir,
 	)
+}
+
+// stopSharedServer stops, when the test ends, the shared server that the
+// test's --shared bridges started on sock. Crush runs a server started with
+// plain `crush server` until it is signalled: it ignores
+// CRUSH_SERVER_IDLE_TIMEOUT and refuses a shutdown request (#124).
+//
+// The server that hosts cwd's workspace records its PID in the data-directory
+// lock, <cwd>/.crush/crush.lock. cwd is private to the test, so that PID is
+// the server on sock. It is killed only while sock still answers, so a server
+// that has already exited is never confused with a process that reused its
+// PID. Call it after shortTempSocket and smokeProject, so that this cleanup
+// runs before they delete the socket and cwd.
+func stopSharedServer(t *testing.T, sock, cwd string) {
+	t.Helper()
+	client := crush.New(crushserver.SharedURL(sock))
+	answers := func() bool {
+		// t.Context is already cancelled when cleanups run.
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		return client.Ping(ctx) == nil
+	}
+	t.Cleanup(func() {
+		if !answers() {
+			return
+		}
+		lockFile := filepath.Join(cwd, ".crush", "crush.lock")
+		data, err := os.ReadFile(lockFile)
+		if !assert.NoError(t, err, "shared server on %s is still running; read its PID", sock) {
+			return
+		}
+		var owner struct {
+			PID int `json:"pid"`
+		}
+		if !assert.NoError(t, json.Unmarshal(data, &owner), "parse %s", lockFile) ||
+			!assert.Positive(t, owner.PID, "no PID in %s", lockFile) {
+			return
+		}
+		proc, err := os.FindProcess(owner.PID)
+		if !assert.NoError(t, err) {
+			return
+		}
+		assert.NoError(t, proc.Kill(), "stop shared server pid %d on %s", owner.PID, sock)
+		assert.Eventually(t, func() bool { return !answers() }, 10*time.Second, 100*time.Millisecond,
+			"shared server pid %d on %s is still answering", owner.PID, sock)
+	})
 }
 
 func shortTempSocket(t *testing.T) string {
