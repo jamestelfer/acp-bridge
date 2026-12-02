@@ -208,3 +208,101 @@ func TestPermissionAnswerLostToAnotherClientIsLogged(t *testing.T) {
 	assert.Equal(t, "deny", rec["action"])
 	assert.Equal(t, "write", rec["tool"])
 }
+
+// shownCall is a tool call as the editor last saw it.
+type shownCall struct {
+	ID     acp.ToolCallId     `json:"id"`
+	Title  string             `json:"title"`
+	Status acp.ToolCallStatus `json:"status"`
+}
+
+// shownCalls returns every tool call the editor was shown in sid, in the order
+// they were announced, with their last title and status.
+func shownCalls(ed *editor) []shownCall {
+	var out []shownCall
+	at := map[acp.ToolCallId]int{}
+	for _, u := range ed.snapshot() {
+		if c := u.ToolCall; c != nil {
+			at[c.ToolCallId] = len(out)
+			out = append(out, shownCall{c.ToolCallId, c.Title, c.Status})
+		}
+		if c := u.ToolCallUpdate; c != nil {
+			i, ok := at[c.ToolCallId]
+			if !ok {
+				continue
+			}
+			if title, ok := c.Title.Value(); ok {
+				out[i].Title = title
+			}
+			if status, ok := c.Status.Value(); ok {
+				out[i].Status = status
+			}
+		}
+	}
+	return out
+}
+
+// While a prompt is held for a subagent, the subagent's tool calls appear in
+// the root session titled with its label, and its report appears as a
+// finished tool call: failed for a stopped subagent, and with the child's
+// label before it for a report that lands in the child (issue #64). The
+// subagent tools have readable titles. Every tool call is finished when the
+// prompt answers.
+func TestSubagentWorkIsShownInTheRootSession(t *testing.T) {
+	for _, name := range []string{
+		"two-children.sse",     // two write children, each with a permission and a report
+		"agent-stop.sse",       // agent_status, agent_stop, and a Stopped report with no turn
+		"grandchild-fetch.sse", // a child's backgrounded fetch reports into the child
+		"agent-send.sse",       // agent_send reopens the child, which reports again
+	} {
+		t.Run(strings.TrimSuffix(name, ".sse"), func(t *testing.T) {
+			tr := loadTrace(t, "subagents/"+name)
+			backend := newFakeCrush(tr.sessionID(t), tr)
+			ed := &editor{onPermisson: allow}
+			conn := connect(t, backend, ed)
+			sid := start(t, conn)
+
+			resp := promptFor(t, conn, sid, 5*time.Second)
+
+			require.Equal(t, acp.StopReasonEndTurn, resp.StopReason)
+			calls := shownCalls(ed)
+			for _, c := range calls {
+				assert.Contains(t, []acp.ToolCallStatus{acp.ToolCallStatusCompleted, acp.ToolCallStatusFailed}, c.Status,
+					"tool call %s (%s) still %s when the prompt answered", c.ID, c.Title, c.Status)
+			}
+			out, err := json.Marshal(calls)
+			require.NoError(t, err)
+			snaps.MatchJSON(t, out)
+		})
+	}
+}
+
+// A subagent tool call the prompt showed but did not see finish, as when the
+// limit answers the prompt while the subagent waits on a permission, is failed
+// when the prompt answers, so no tool call is left pending in the editor.
+func TestUnfinishedSubagentToolCallsFailWhenThePromptAnswers(t *testing.T) {
+	tr := loadTrace(t, "subagents/child-permission-unanswered.sse")
+	backend := newFakeCrush(tr.sessionID(t), tr)
+	unanswered := make(chan struct{})
+	t.Cleanup(func() { close(unanswered) })
+	ed := &editor{onPermisson: func(r acp.RequestPermissionRequest) acp.RequestPermissionResponse {
+		<-unanswered
+		return allow(r)
+	}}
+	conn := connect(t, backend, ed, bridge.WithHoldLimit(200*time.Millisecond))
+	sid := start(t, conn)
+
+	resp := promptFor(t, conn, sid, 5*time.Second)
+
+	require.Equal(t, acp.StopReasonEndTurn, resp.StopReason)
+	var child []shownCall
+	for _, c := range shownCalls(ed) {
+		if strings.Contains(string(c.ID), "$$") {
+			child = append(child, c)
+		}
+	}
+	require.NotEmpty(t, child)
+	for _, c := range child {
+		assert.Equal(t, acp.ToolCallStatusFailed, c.Status, "tool call %s", c.ID)
+	}
+}

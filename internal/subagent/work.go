@@ -150,6 +150,19 @@ func (t *Tracker) BusyChildren(h *Hold) []string {
 	return out
 }
 
+// Label returns the label Crush gave the work that started child session id,
+// from the tool result that started it, or "".
+func (t *Tracker) Label(id string) string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for _, d := range slices.SortedFunc(maps.Keys(t.labelChild), compareDebts) {
+		if t.labelChild[d] == id {
+			return d.Label
+		}
+	}
+	return ""
+}
+
 // Busy reports whether the stream shows a run in flight in session id.
 func (t *Tracker) Busy(id string) bool {
 	t.mu.Lock()

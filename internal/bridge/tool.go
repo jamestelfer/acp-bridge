@@ -1,6 +1,7 @@
 package bridge
 
 import (
+	"cmp"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"strings"
@@ -38,6 +39,10 @@ type toolArgs struct {
 	Pattern     string `json:"pattern"`
 	URL         string `json:"url"`
 	Query       string `json:"query"`
+	// Label and Access are the subagent tools' (agent_dispatch, agent_send,
+	// agent_status, agent_stop).
+	Label  string `json:"label"`
+	Access string `json:"access"`
 }
 
 // describeTool returns a one-line title and the file locations for a tool
@@ -49,6 +54,9 @@ func describeTool(name string, input jsontext.Value) (string, []acp.ToolCallLoca
 		return capitalise(name), nil
 	}
 
+	if title, ok := subagentToolTitle(name, a); ok {
+		return title, nil
+	}
 	var locs []acp.ToolCallLocation
 	if a.FilePath != "" {
 		locs = []acp.ToolCallLocation{{Path: a.FilePath}}
@@ -63,6 +71,29 @@ func describeTool(name string, input jsontext.Value) (string, []acp.ToolCallLoca
 		}
 	}
 	return capitalise(name), locs
+}
+
+// subagentToolTitle titles Crush's subagent tools from their input, such as
+// "Dispatch create-notes (write)", and reports false for any other tool.
+func subagentToolTitle(name string, a toolArgs) (string, bool) {
+	switch name {
+	case "agent_dispatch":
+		title := "Dispatch " + cmp.Or(a.Label, "a subagent")
+		if a.Access != "" {
+			title += " (" + a.Access + ")"
+		}
+		return title, true
+	case "agent_send":
+		return "Send to " + cmp.Or(a.Label, "a subagent"), true
+	case "agent_status":
+		if a.Label == "" {
+			return "Subagent status", true
+		}
+		return "Status of " + a.Label, true
+	case "agent_stop":
+		return "Stop " + cmp.Or(a.Label, "a subagent"), true
+	}
+	return "", false
 }
 
 func capitalise(s string) string {
