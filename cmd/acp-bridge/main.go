@@ -32,6 +32,80 @@ const (
 	exitUsage   = 2
 )
 
+// envPrefix is prepended to each flag's uppercase snake-case name to form its
+// environment variable override.
+const envPrefix = "CRUSH_ACP_"
+
+// rootHelpTemplate formats --help for both humans and coding agents configuring
+// acp-bridge as an ACP server.
+const rootHelpTemplate = `NAME:
+   {{template "helpNameTemplate" .}}
+
+USAGE:
+   {{if .UsageText}}{{wrap .UsageText 3}}{{else}}{{.FullName}}{{if .VisibleFlags}} [options]{{end}}{{end}}{{if .Version}}{{if not .HideVersion}}
+
+VERSION:
+   {{.Version}}{{end}}{{end}}{{if .Description}}
+
+DESCRIPTION:
+   {{template "descriptionTemplate" .}}{{end}}{{if .VisibleFlags}}
+
+OPTIONS:{{template "visibleFlagTemplate" .}}{{end}}
+
+SERVER MODES:
+   Choose one mode. --shared and --managed are mutually exclusive, and neither
+   may be combined with an explicit --crush-url flag (CRUSH_ACP_URL in the
+   environment is ignored when --shared or --managed is active).
+
+   --shared (recommended)  Joins Crush's per-user shared server (same as
+                           CRUSH_CLIENT_SERVER=1 crush), starting it in the
+                           background if needed. Supports multiple concurrent
+                           agents and Crush TUIs in one directory.
+   --managed               Spawns a dedicated child "crush server" and stops it
+                           on exit. Crush allows only one server per directory.
+   --crush-url (default)   Connects to an already-running "crush server".
+
+ENVIRONMENT AND CREDENTIALS:
+   Every option has a CRUSH_ACP_* environment variable override shown in
+   [brackets] above. CLI flags take precedence over environment variables.
+   Boolean variables accept true/false or 1/0 (override on CLI with
+   --shared=false or --managed=false).
+
+   Crush reads LLM provider credentials from environment variables (such as
+   ANTHROPIC_API_KEY, OPENAI_API_KEY, or VERTEXAI_PROJECT and VERTEXAI_LOCATION)
+   or local auth (crush login, Google ADC, AWS profiles, crush.json). The bridge
+   forwards its environment when opening a workspace on a local server
+   (--shared, --managed, Unix socket, named pipe, or localhost/loopback
+   --crush-url), never to a remote server. On a shared server, the first client
+   to open a directory sets that directory's environment until the server
+   restarts.
+
+EXAMPLES:
+   # Recommended: shared Crush server (multi-agent, editor/Paseo config)
+   acp-bridge --shared
+
+   # Self-contained: dedicated child Crush server
+   acp-bridge --managed
+
+   # Connect to an existing Crush server
+   acp-bridge --crush-url http://127.0.0.1:8484
+
+   # Generic ACP client config (command/args/env):
+   {"command": "acp-bridge", "args": ["--shared"], "env": {"ANTHROPIC_API_KEY": "..."}}
+
+EXIT CODES:
+   0  Clean exit (editor disconnected, --help, or --version)
+   1  Runtime failure (Crush server unreachable or failed, or bridge error)
+   2  Usage or configuration error (unknown flag, invalid value, or conflict)
+
+DIAGNOSTICS:
+   Each run writes one JSONL trace file to --log-dir at --log-level. Set
+   --log-level debug (or CRUSH_ACP_LOG_LEVEL=debug) to include full ACP and
+   Crush payloads. To diagnose a stuck, failed or wrong turn, give your agent
+   this skill:
+   {{.Metadata.skillURL}}
+`
+
 func main() {
 	os.Exit(run(os.Args, os.Stdin, os.Stdout, os.Stderr))
 }
@@ -40,123 +114,8 @@ func main() {
 // streams so it can be exercised from tests without a process boundary.
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	b := build()
-
-	cmd := &cli.Command{
-		Name:      "acp-bridge",
-		Usage:     "Serve a Crush server session to an editor over ACP on stdio",
-		Version:   versionText(b),
-		ArgsUsage: " ",
-		Description: "Each run writes a diagnostic file (see --log-dir and --log-level). To find out why a turn\n" +
-			"was stuck, failed or wrong, give your agent this skill:\n" + skillURL(b),
-		Writer:    stdout,
-		ErrWriter: stderr,
-		Flags: []cli.Flag{
-			&cli.StringFlag{
-				Name:    "crush-url",
-				Usage:   "base URL of a running `crush server --host http://...`",
-				Value:   "http://127.0.0.1:8484",
-				Sources: cli.EnvVars("CRUSH_ACP_URL"),
-			},
-			&cli.BoolFlag{
-				Name:  "managed",
-				Usage: "start `crush server` as a child process and stop it on exit (no separate server needed)",
-			},
-			&cli.BoolFlag{
-				Name:  "shared",
-				Usage: "use Crush's per-user shared server, the one `CRUSH_CLIENT_SERVER=1 crush` uses, starting it if needed; it outlives the bridge",
-			},
-			&cli.StringFlag{
-				Name:    "crush-socket",
-				Usage:   "Unix socket, or named pipe on Windows, of the --shared server (default: Crush's own)",
-				Sources: cli.EnvVars("CRUSH_ACP_CRUSH_SOCKET"),
-			},
-			&cli.StringFlag{
-				Name:    "crush-bin",
-				Usage:   "crush executable for --managed and --shared",
-				Value:   "crush",
-				Sources: cli.EnvVars("CRUSH_ACP_CRUSH_BIN"),
-			},
-			&cli.StringFlag{
-				Name:  "listen",
-				Usage: "host:port for the --managed server, so other Crush clients can attach (default: a free local port)",
-			},
-			&cli.StringFlag{
-				Name:    "log-level",
-				Usage:   "diagnostic file level: debug, info, warn, error or off (off writes no file)",
-				Value:   "info",
-				Sources: cli.EnvVars("CRUSH_ACP_LOG_LEVEL"),
-			},
-			&cli.StringFlag{
-				Name:  "log-dir",
-				Usage: "directory for this run's diagnostic file",
-				Value: defaultLogDir(),
-				// Shown as it is: the usual rendering quotes a string default, which
-				// doubles the backslashes of a Windows path.
-				DefaultText: defaultLogDir(),
-				Sources:     cli.EnvVars("CRUSH_ACP_LOG_DIR"),
-			},
-			&cli.StringFlag{
-				Name:  "cwd",
-				Usage: "always open this project directory in Crush, ignoring the directory the editor sends",
-			},
-			&cli.DurationFlag{
-				Name: "subagent-hold-limit",
-				Usage: "how long a prompt waits, after its own reply, for the subagents it started before it answers " +
-					"anyway (0 waits until they finish); later subagent work then reaches the editor outside the prompt",
-				Sources: cli.EnvVars("CRUSH_ACP_SUBAGENT_HOLD_LIMIT"),
-			},
-		},
-		Action: func(ctx context.Context, cmd *cli.Command) error {
-			if cmd.Args().Present() {
-				return cli.Exit(
-					fmt.Sprintf("acp-bridge takes no arguments, got %q", cmd.Args().Slice()),
-					exitUsage)
-			}
-			if _, _, err := diag.ParseLevel(cmd.String("log-level")); err != nil {
-				return cli.Exit("--log-level: "+err.Error(), exitUsage)
-			}
-			// Only an explicit flag conflicts: CRUSH_ACP_URL may be set for
-			// unmanaged runs in the same shell.
-			if cmd.Bool("managed") && flagGiven(args, "crush-url") {
-				return cli.Exit("--managed starts its own server; remove --crush-url", exitUsage)
-			}
-			if cmd.Bool("shared") && (cmd.Bool("managed") || flagGiven(args, "crush-url")) {
-				return cli.Exit("--shared uses Crush's shared server; remove --managed and --crush-url", exitUsage)
-			}
-			if cmd.IsSet("crush-socket") && !cmd.Bool("shared") {
-				return cli.Exit("--crush-socket and CRUSH_ACP_CRUSH_SOCKET apply only to --shared", exitUsage)
-			}
-			logger, closeLog, err := openDiagnostics(cmd.String("log-dir"), cmd.String("log-level"))
-			if err != nil {
-				fmt.Fprintf(stderr, "acp-bridge: diagnostics disabled: %v\n", err) //nolint:errcheck // nothing useful to do if stderr is gone
-			}
-			defer func() { _ = closeLog.Close() }()
-			ctx = diag.WithLogger(ctx, logger)
-
-			err = serve(ctx, logger, serveOptions{
-				crushURL: cmd.String("crush-url"),
-				forceCwd: cmd.String("cwd"),
-				managed:  cmd.Bool("managed"),
-				shared:   cmd.Bool("shared"),
-				socket:   cmd.String("crush-socket"),
-				crushBin: cmd.String("crush-bin"),
-				listen:   cmd.String("listen"),
-				holdMax:  cmd.Duration("subagent-hold-limit"),
-				build:    b,
-				flags:    flagAttrs(cmd),
-			}, stdin, stdout)
-			return err
-		},
-		// A usage error is the operator's mistake, not a runtime failure, and
-		// gets its own exit code.
-		OnUsageError: func(_ context.Context, _ *cli.Command, err error, _ bool) error {
-			return cli.Exit(err.Error(), exitUsage)
-		},
-		// The default handler writes to a package-global writer and calls
-		// os.Exit, which would make run untestable without a process boundary.
-		// Reporting and exit-code mapping happen below instead.
-		ExitErrHandler: func(_ context.Context, _ *cli.Command, _ error) {},
-	}
+	ranAction := false
+	cmd := newCommand(b, args, stdin, stdout, stderr, func() { ranAction = true })
 
 	// os.Interrupt and syscall.SIGTERM are both defined on Windows, so no
 	// build-tagged signal handling is needed.
@@ -174,8 +133,192 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 		return exit.ExitCode()
 	}
+	// Errors before Action runs come from flag or environment-variable parsing.
+	if !ranAction {
+		fmt.Fprintln(stderr, err) //nolint:errcheck // nothing useful to do if stderr is gone
+		return exitUsage
+	}
 	fmt.Fprintf(stderr, "acp-bridge: %v\n", err) //nolint:errcheck // nothing useful to do if stderr is gone
 	return exitFailure
+}
+
+func newCommand(b buildinfo.Info, args []string, stdin io.Reader, stdout, stderr io.Writer, onAction func()) *cli.Command {
+	return &cli.Command{
+		Name:                          "acp-bridge",
+		Usage:                         "Agent Client Protocol (ACP) stdio bridge for Crush",
+		UsageText:                     "acp-bridge [options]",
+		Version:                       versionText(b),
+		CustomRootCommandHelpTemplate: rootHelpTemplate,
+		Metadata: map[string]any{
+			"skillURL": skillURL(b),
+		},
+		Description: "Speaks ACP (JSON-RPC 2.0) on stdin/stdout and relays sessions to a Crush\n" +
+			"server. Takes no positional arguments.\n\n" +
+			"stdout carries ACP JSON-RPC messages only; stderr carries only CLI usage\n" +
+			"errors, a one-line diagnostics warning, and a one-line fatal error on exit.",
+		Writer:    stdout,
+		ErrWriter: stderr,
+		Flags: withEnvSources([]cli.Flag{
+			&cli.BoolFlag{
+				Name:  "shared",
+				Usage: "use Crush's per-user shared server (recommended), starting it if needed; outlives the bridge and allows multiple agents per directory",
+			},
+			&cli.StringFlag{
+				Name:  "crush-socket",
+				Usage: "Unix socket `PATH`, or Windows named pipe (\\\\.\\pipe\\...), for --shared (default: Crush's own); requires --shared",
+			},
+			&cli.BoolFlag{
+				Name:  "managed",
+				Usage: "start a child \"crush server\" process and stop it on exit (one server per directory)",
+			},
+			&cli.StringFlag{
+				Name:  "listen",
+				Usage: "`ADDR` (host:port) for the --managed server so other Crush clients can attach (default: free local port); requires --managed",
+			},
+			&cli.StringFlag{
+				Name:  "crush-bin",
+				Usage: "`PATH` or name of the crush executable for --shared and --managed",
+				Value: "crush",
+			},
+			&cli.StringFlag{
+				Name:  "crush-url",
+				Usage: "base `URL` of an existing crush server: http://, unix://, or npipe:// on Windows",
+				Value: "http://127.0.0.1:8484",
+				// Keeps the established CRUSH_ACP_URL name instead of CRUSH_ACP_CRUSH_URL.
+				Sources: cli.EnvVars("CRUSH_ACP_URL"),
+			},
+			&cli.StringFlag{
+				Name:  "cwd",
+				Usage: "always open `DIR` in Crush for every session, ignoring the cwd sent by the editor",
+			},
+			&cli.DurationFlag{
+				Name: "subagent-hold-limit",
+				Usage: "max `DURATION` a prompt waits after its reply for its subagents to report before answering anyway " +
+					"(Go duration, e.g. 10m; 0 waits until finished)",
+			},
+			&cli.StringFlag{
+				Name:  "log-level",
+				Usage: "diagnostic file `LEVEL`: debug, info, warn, error, or off (debug records full payloads; off writes no file)",
+				Value: "info",
+			},
+			&cli.StringFlag{
+				Name:  "log-dir",
+				Usage: "`DIR` for per-run diagnostic JSONL files",
+				Value: defaultLogDir(),
+				// Shown as it is: the usual rendering quotes a string default, which
+				// doubles the backslashes of a Windows path.
+				DefaultText: defaultLogDir(),
+			},
+		}),
+		Action: func(ctx context.Context, cmd *cli.Command) error {
+			if onAction != nil {
+				onAction()
+			}
+			if err := validateFlags(cmd, args); err != nil {
+				return err
+			}
+			logger, closeLog, err := openDiagnostics(cmd.String("log-dir"), cmd.String("log-level"))
+			if err != nil {
+				fmt.Fprintf(stderr, "acp-bridge: diagnostics disabled: %v\n", err) //nolint:errcheck // nothing useful to do if stderr is gone
+			}
+			defer func() { _ = closeLog.Close() }()
+			ctx = diag.WithLogger(ctx, logger)
+
+			return serve(ctx, logger, serveOptions{
+				crushURL: cmd.String("crush-url"),
+				forceCwd: cmd.String("cwd"),
+				managed:  cmd.Bool("managed"),
+				shared:   cmd.Bool("shared"),
+				socket:   cmd.String("crush-socket"),
+				crushBin: cmd.String("crush-bin"),
+				listen:   cmd.String("listen"),
+				holdMax:  cmd.Duration("subagent-hold-limit"),
+				build:    b,
+				flags:    flagAttrs(cmd),
+			}, stdin, stdout)
+		},
+		// A usage error is the operator's mistake, not a runtime failure, and
+		// gets its own exit code.
+		OnUsageError: func(_ context.Context, _ *cli.Command, err error, _ bool) error {
+			return cli.Exit(err.Error(), exitUsage)
+		},
+		// The default handler writes to a package-global writer and calls
+		// os.Exit, which would make run untestable without a process boundary.
+		// Reporting and exit-code mapping happen below instead.
+		ExitErrHandler: func(_ context.Context, _ *cli.Command, _ error) {},
+	}
+}
+
+func envVarName(flagName string) string {
+	return envPrefix + strings.ToUpper(strings.ReplaceAll(flagName, "-", "_"))
+}
+
+// withEnvSources attaches the standard CRUSH_ACP_<FLAG> environment variable
+// source to every flag that does not already declare Sources, so no flag can
+// be added without an environment override.
+func withEnvSources(flags []cli.Flag) []cli.Flag {
+	for _, f := range flags {
+		env := envVarName(f.Names()[0])
+		switch fl := f.(type) {
+		case *cli.StringFlag:
+			if len(fl.Sources.Chain) == 0 {
+				fl.Sources = cli.EnvVars(env)
+			}
+		case *cli.BoolFlag:
+			if len(fl.Sources.Chain) == 0 {
+				fl.Sources = cli.EnvVars(env)
+			}
+		case *cli.DurationFlag:
+			if len(fl.Sources.Chain) == 0 {
+				fl.Sources = cli.EnvVars(env)
+			}
+		default:
+			panic(fmt.Sprintf("withEnvSources: unsupported flag type %T for %q", f, f.Names()[0]))
+		}
+	}
+	return flags
+}
+
+func validateFlags(cmd *cli.Command, args []string) error {
+	if cmd.Args().Present() {
+		return cli.Exit(
+			fmt.Sprintf("acp-bridge takes no arguments, got %q", cmd.Args().Slice()),
+			exitUsage)
+	}
+	if _, _, err := diag.ParseLevel(cmd.String("log-level")); err != nil {
+		return cli.Exit("--log-level: "+err.Error(), exitUsage)
+	}
+	if cmd.Duration("subagent-hold-limit") < 0 {
+		return cli.Exit("--subagent-hold-limit must not be negative", exitUsage)
+	}
+	return validateServerFlags(cmd, args)
+}
+
+func validateServerFlags(cmd *cli.Command, args []string) error {
+	shared := cmd.Bool("shared")
+	managed := cmd.Bool("managed")
+	if shared && managed {
+		return cli.Exit("--shared (CRUSH_ACP_SHARED) and --managed (CRUSH_ACP_MANAGED) cannot both be set", exitUsage)
+	}
+	// Only an explicit --crush-url flag conflicts: CRUSH_ACP_URL may be set
+	// in the shell for unmanaged runs.
+	if managed && flagGiven(args, "crush-url") {
+		return cli.Exit("--managed (CRUSH_ACP_MANAGED) starts its own server; remove --crush-url", exitUsage)
+	}
+	if shared && flagGiven(args, "crush-url") {
+		return cli.Exit("--shared (CRUSH_ACP_SHARED) uses Crush's shared server; remove --crush-url", exitUsage)
+	}
+	if flagActive(cmd, args, "crush-socket") && !shared {
+		return cli.Exit("--crush-socket and CRUSH_ACP_CRUSH_SOCKET apply only to --shared", exitUsage)
+	}
+	if flagActive(cmd, args, "listen") && !managed {
+		return cli.Exit("--listen and CRUSH_ACP_LISTEN apply only to --managed", exitUsage)
+	}
+	return nil
+}
+
+func flagActive(cmd *cli.Command, args []string, name string) bool {
+	return cmd.String(name) != "" || flagGiven(args, name)
 }
 
 // serveOptions selects where Crush runs and how the bridge reaches it.
@@ -338,10 +481,18 @@ func defaultLogDir() string {
 	return filepath.Join(dir, "acp-bridge", "diagnostics")
 }
 
-// flagGiven reports whether args contains --name or --name=value.
+// flagGiven reports whether args sets flag name on the command line
+// (--name, --name=value, -name or -name=value) before any "--".
 func flagGiven(args []string, name string) bool {
-	for _, a := range args {
-		if a == "--"+name || strings.HasPrefix(a, "--"+name+"=") {
+	if len(args) == 0 {
+		return false
+	}
+	for _, a := range args[1:] {
+		if a == "--" {
+			return false
+		}
+		if a == "--"+name || strings.HasPrefix(a, "--"+name+"=") ||
+			a == "-"+name || strings.HasPrefix(a, "-"+name+"=") {
 			return true
 		}
 	}

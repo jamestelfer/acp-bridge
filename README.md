@@ -254,15 +254,17 @@ that a provider rejects, for example for an invalid key, fails with Crush's acco
 
 ### Flags
 
+Every flag has a `CRUSH_ACP_*` environment variable override; CLI flags take precedence over environment variables. Boolean variables accept `true`/`false` or `1`/`0`.
+
 | Flag | Environment | Description |
 |---|---|---|
-| `--shared` | | Use Crush's per-user shared server, starting it if needed. Conflicts with `--managed` and an explicit `--crush-url`. |
+| `--shared` | `CRUSH_ACP_SHARED` | Use Crush's per-user shared server, starting it if needed. Conflicts with `--managed` and an explicit `--crush-url`. |
 | `--crush-socket` | `CRUSH_ACP_CRUSH_SOCKET` | The `--shared` server's Unix socket, or named pipe on Windows. Defaults to Crush's own. Rejected without `--shared`. |
-| `--managed` | | Run `crush server` as a child process. Conflicts with an explicit `--crush-url`. |
+| `--managed` | `CRUSH_ACP_MANAGED` | Run `crush server` as a child process. Conflicts with `--shared` and an explicit `--crush-url`. |
+| `--listen` | `CRUSH_ACP_LISTEN` | `host:port` for the `--managed` server. Defaults to a free local port. Rejected without `--managed`. |
 | `--crush-bin` | `CRUSH_ACP_CRUSH_BIN` | The `crush` executable for `--shared` and `--managed`. Defaults to `crush`. |
-| `--listen` | | `host:port` for the `--managed` server. Defaults to a free local port. |
 | `--crush-url` | `CRUSH_ACP_URL` | Base URL of the Crush server: `http://`, `unix://`, or `npipe://` on Windows. Defaults to `http://127.0.0.1:8484`. |
-| `--cwd` | | Open this directory in Crush for every session, ignoring the directory the editor sends. |
+| `--cwd` | `CRUSH_ACP_CWD` | Open this directory in Crush for every session, ignoring the directory the editor sends. |
 | `--subagent-hold-limit` | `CRUSH_ACP_SUBAGENT_HOLD_LIMIT` | How long a prompt, after its own reply, waits for the subagents it started before answering anyway, such as `10m`. Their later work then reaches the editor outside the prompt, where some editors drop it. Defaults to `0`: wait until they finish. |
 | `--log-level` | `CRUSH_ACP_LOG_LEVEL` | Level of the diagnostic file: `debug`, `info`, `warn`, `error` or `off`. `off` writes no file. Defaults to `info`. |
 | `--log-dir` | `CRUSH_ACP_LOG_DIR` | Directory for this run's diagnostic file, one new file per run. Defaults to `acp-bridge/diagnostics` in the user cache directory; `--help` shows the resolved path. |
