@@ -115,7 +115,7 @@ func main() {
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	b := build()
 	ranAction := false
-	cmd := newCommand(b, args, stdin, stdout, stderr, func() { ranAction = true })
+	cmd := newCommand(b, stdin, stdout, stderr, func() { ranAction = true })
 
 	// os.Interrupt and syscall.SIGTERM are both defined on Windows, so no
 	// build-tagged signal handling is needed.
@@ -142,7 +142,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	return exitFailure
 }
 
-func newCommand(b buildinfo.Info, args []string, stdin io.Reader, stdout, stderr io.Writer, onAction func()) *cli.Command {
+func newCommand(b buildinfo.Info, stdin io.Reader, stdout, stderr io.Writer, onAction func()) *cli.Command {
+	fromEnv := make(map[string]bool)
 	return &cli.Command{
 		Name:                          "acp-bridge",
 		Usage:                         "Agent Client Protocol (ACP) stdio bridge for Crush",
@@ -209,12 +210,12 @@ func newCommand(b buildinfo.Info, args []string, stdin io.Reader, stdout, stderr
 				// doubles the backslashes of a Windows path.
 				DefaultText: defaultLogDir(),
 			},
-		}),
+		}, fromEnv),
 		Action: func(ctx context.Context, cmd *cli.Command) error {
 			if onAction != nil {
 				onAction()
 			}
-			if err := validateFlags(cmd, args); err != nil {
+			if err := validateFlags(cmd, fromEnv); err != nil {
 				return err
 			}
 			logger, closeLog, err := openDiagnostics(cmd.String("log-dir"), cmd.String("log-level"))
@@ -253,33 +254,69 @@ func envVarName(flagName string) string {
 	return envPrefix + strings.ToUpper(strings.ReplaceAll(flagName, "-", "_"))
 }
 
-// withEnvSources attaches the standard CRUSH_ACP_<FLAG> environment variable
-// source to every flag that does not already declare Sources, so no flag can
-// be added without an environment override.
-func withEnvSources(flags []cli.Flag) []cli.Flag {
+// trackedEnvSource wraps a cli.EnvVar source so validation can tell whether a
+// flag was populated from the environment or passed explicitly on the command
+// line. urfave/cli v3 only calls Lookup during PostParse when the flag was not
+// set on the command line.
+type trackedEnvSource struct {
+	inner   cli.ValueSource
+	key     string
+	flag    string
+	fromEnv map[string]bool
+}
+
+func (s *trackedEnvSource) Lookup() (string, bool) {
+	v, ok := s.inner.Lookup()
+	if ok {
+		s.fromEnv[s.flag] = true
+	}
+	return v, ok
+}
+
+func (s *trackedEnvSource) IsFromEnv() bool  { return true }
+func (s *trackedEnvSource) Key() string      { return s.key }
+func (s *trackedEnvSource) String() string   { return s.inner.String() }
+func (s *trackedEnvSource) GoString() string { return s.inner.GoString() }
+
+func trackedEnvChain(flagName string, existing cli.ValueSourceChain, fromEnv map[string]bool) cli.ValueSourceChain {
+	keys := existing.EnvKeys()
+	if len(keys) == 0 {
+		keys = []string{envVarName(flagName)}
+	}
+	sources := make([]cli.ValueSource, 0, len(keys))
+	for _, key := range keys {
+		sources = append(sources, &trackedEnvSource{
+			inner:   cli.EnvVar(key),
+			key:     key,
+			flag:    flagName,
+			fromEnv: fromEnv,
+		})
+	}
+	return cli.NewValueSourceChain(sources...)
+}
+
+// withEnvSources attaches a tracked CRUSH_ACP_<FLAG> environment variable
+// source to every flag (preserving any custom env key already declared), so no
+// flag can be added without an environment override and validation knows which
+// flags came from the environment.
+func withEnvSources(flags []cli.Flag, fromEnv map[string]bool) []cli.Flag {
 	for _, f := range flags {
-		env := envVarName(f.Names()[0])
+		name := f.Names()[0]
 		switch fl := f.(type) {
 		case *cli.StringFlag:
-			if len(fl.Sources.Chain) == 0 {
-				fl.Sources = cli.EnvVars(env)
-			}
+			fl.Sources = trackedEnvChain(name, fl.Sources, fromEnv)
 		case *cli.BoolFlag:
-			if len(fl.Sources.Chain) == 0 {
-				fl.Sources = cli.EnvVars(env)
-			}
+			fl.Sources = trackedEnvChain(name, fl.Sources, fromEnv)
 		case *cli.DurationFlag:
-			if len(fl.Sources.Chain) == 0 {
-				fl.Sources = cli.EnvVars(env)
-			}
+			fl.Sources = trackedEnvChain(name, fl.Sources, fromEnv)
 		default:
-			panic(fmt.Sprintf("withEnvSources: unsupported flag type %T for %q", f, f.Names()[0]))
+			panic(fmt.Sprintf("withEnvSources: unsupported flag type %T for %q", f, name))
 		}
 	}
 	return flags
 }
 
-func validateFlags(cmd *cli.Command, args []string) error {
+func validateFlags(cmd *cli.Command, fromEnv map[string]bool) error {
 	if cmd.Args().Present() {
 		return cli.Exit(
 			fmt.Sprintf("acp-bridge takes no arguments, got %q", cmd.Args().Slice()),
@@ -291,10 +328,10 @@ func validateFlags(cmd *cli.Command, args []string) error {
 	if cmd.Duration("subagent-hold-limit") < 0 {
 		return cli.Exit("--subagent-hold-limit must not be negative", exitUsage)
 	}
-	return validateServerFlags(cmd, args)
+	return validateServerFlags(cmd, fromEnv)
 }
 
-func validateServerFlags(cmd *cli.Command, args []string) error {
+func validateServerFlags(cmd *cli.Command, fromEnv map[string]bool) error {
 	shared := cmd.Bool("shared")
 	managed := cmd.Bool("managed")
 	if shared && managed {
@@ -302,23 +339,27 @@ func validateServerFlags(cmd *cli.Command, args []string) error {
 	}
 	// Only an explicit --crush-url flag conflicts: CRUSH_ACP_URL may be set
 	// in the shell for unmanaged runs.
-	if managed && flagGiven(args, "crush-url") {
+	if managed && setOnCLI(cmd, fromEnv, "crush-url") {
 		return cli.Exit("--managed (CRUSH_ACP_MANAGED) starts its own server; remove --crush-url", exitUsage)
 	}
-	if shared && flagGiven(args, "crush-url") {
+	if shared && setOnCLI(cmd, fromEnv, "crush-url") {
 		return cli.Exit("--shared (CRUSH_ACP_SHARED) uses Crush's shared server; remove --crush-url", exitUsage)
 	}
-	if flagActive(cmd, args, "crush-socket") && !shared {
+	if flagActive(cmd, fromEnv, "crush-socket") && !shared {
 		return cli.Exit("--crush-socket and CRUSH_ACP_CRUSH_SOCKET apply only to --shared", exitUsage)
 	}
-	if flagActive(cmd, args, "listen") && !managed {
+	if flagActive(cmd, fromEnv, "listen") && !managed {
 		return cli.Exit("--listen and CRUSH_ACP_LISTEN apply only to --managed", exitUsage)
 	}
 	return nil
 }
 
-func flagActive(cmd *cli.Command, args []string, name string) bool {
-	return cmd.String(name) != "" || flagGiven(args, name)
+func setOnCLI(cmd *cli.Command, fromEnv map[string]bool, name string) bool {
+	return cmd.IsSet(name) && !fromEnv[name]
+}
+
+func flagActive(cmd *cli.Command, fromEnv map[string]bool, name string) bool {
+	return cmd.String(name) != "" || setOnCLI(cmd, fromEnv, name)
 }
 
 // serveOptions selects where Crush runs and how the bridge reaches it.
@@ -479,22 +520,4 @@ func defaultLogDir() string {
 		return ""
 	}
 	return filepath.Join(dir, "acp-bridge", "diagnostics")
-}
-
-// flagGiven reports whether args sets flag name on the command line
-// (--name, --name=value, -name or -name=value) before any "--".
-func flagGiven(args []string, name string) bool {
-	if len(args) == 0 {
-		return false
-	}
-	for _, a := range args[1:] {
-		if a == "--" {
-			return false
-		}
-		if a == "--"+name || strings.HasPrefix(a, "--"+name+"=") ||
-			a == "-"+name || strings.HasPrefix(a, "-"+name+"=") {
-			return true
-		}
-	}
-	return false
 }

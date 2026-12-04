@@ -728,7 +728,7 @@ func TestRunSubagentHoldLimitComesFromFlagOrEnvironment(t *testing.T) {
 }
 
 func TestEveryFlagHasAUniqueEnvVarSourceAndValidHelpFormatting(t *testing.T) {
-	cmd := newCommand(build(), []string{"acp-bridge"}, strings.NewReader(""), io.Discard, io.Discard, nil)
+	cmd := newCommand(build(), strings.NewReader(""), io.Discard, io.Discard, nil)
 	seen := map[string]string{}
 	for _, f := range cmd.Flags {
 		name := f.Names()[0]
@@ -761,7 +761,7 @@ func TestRunHelpIncludesAgentConfigurationInfo(t *testing.T) {
 	require.Equal(t, exitOK, code, "stderr: %s", stderr.String())
 	out := stdout.String()
 
-	cmd := newCommand(build(), []string{"acp-bridge"}, strings.NewReader(""), io.Discard, io.Discard, nil)
+	cmd := newCommand(build(), strings.NewReader(""), io.Discard, io.Discard, nil)
 	for _, f := range cmd.Flags {
 		df, ok := f.(cli.DocGenerationFlag)
 		require.True(t, ok)
@@ -904,6 +904,16 @@ func TestRunEnvAndFlagValidationErrors(t *testing.T) {
 			wantErr: "CRUSH_ACP_LISTEN",
 		},
 		{
+			name:    "empty crush-socket flag without shared",
+			args:    []string{"--crush-socket", ""},
+			wantErr: "--shared",
+		},
+		{
+			name:    "empty listen flag without managed",
+			args:    []string{"--listen", ""},
+			wantErr: "--managed",
+		},
+		{
 			name:    "negative subagent hold limit",
 			args:    []string{"--subagent-hold-limit", "-1s"},
 			wantErr: "--subagent-hold-limit",
@@ -951,5 +961,59 @@ func TestRunEmptySocketOrListenEnvDoesNotConflictWithOtherModes(t *testing.T) {
 		code, stderr := runEditor(t, srv, "/editor/project")
 
 		require.Equal(t, exitOK, code, "stderr: %s", stderr)
+	})
+}
+
+func TestRunFlagLikeOptionValuesDoNotTriggerFalseConflicts(t *testing.T) {
+	sharedEnv(t)
+	sock := explicitAddress(t)
+	t.Setenv("CRUSH_ACP_URL", "http://127.0.0.1:1")
+	for _, tc := range []struct {
+		name string
+		args []string
+	}{
+		{
+			name: "cwd value looks like -crush-url with managed",
+			args: []string{"--managed", "--crush-bin", "/no/such/crush", "--cwd", "-crush-url"},
+		},
+		{
+			name: "cwd value looks like --crush-url with shared",
+			args: []string{"--shared", "--crush-socket", sock, "--crush-bin", "/no/such/crush", "--cwd", "--crush-url"},
+		},
+		{
+			name: "cwd value looks like --crush-socket with managed",
+			args: []string{"--managed", "--crush-bin", "/no/such/crush", "--cwd", "--crush-socket"},
+		},
+		{
+			name: "cwd value looks like --listen with shared",
+			args: []string{"--shared", "--crush-socket", sock, "--crush-bin", "/no/such/crush", "--cwd", "--listen"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+
+			code := run(append([]string{"acp-bridge"}, tc.args...), strings.NewReader(""), &stdout, &stderr)
+
+			assert.Equal(t, exitFailure, code, "flag-like value for --cwd must not cause a usage conflict; stderr: %s", stderr.String())
+		})
+	}
+}
+
+func TestRunSwitchingModeFromEnvWithFalseBoolFlag(t *testing.T) {
+	t.Run("shared env overridden to false allows managed", func(t *testing.T) {
+		t.Setenv("CRUSH_ACP_SHARED", "true")
+		var stdout, stderr bytes.Buffer
+
+		code := run([]string{"acp-bridge", "--shared=false", "--managed", "--crush-bin", "/no/such/crush"}, strings.NewReader(""), &stdout, &stderr)
+
+		assert.Equal(t, exitFailure, code, "should enter managed mode instead of failing validation; stderr: %s", stderr.String())
+	})
+	t.Run("shared env false allows managed", func(t *testing.T) {
+		t.Setenv("CRUSH_ACP_SHARED", "false")
+		var stdout, stderr bytes.Buffer
+
+		code := run([]string{"acp-bridge", "--managed", "--crush-bin", "/no/such/crush"}, strings.NewReader(""), &stdout, &stderr)
+
+		assert.Equal(t, exitFailure, code, "should enter managed mode instead of failing validation; stderr: %s", stderr.String())
 	})
 }
