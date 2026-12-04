@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.3.0](https://github.com/jamestelfer/acp-bridge/compare/v0.2.0...v0.3.0) (2026-12-04)
+
+
+### Features
+
+* standardize env overrides for all flags and improve CLI help ([#140](https://github.com/jamestelfer/acp-bridge/issues/140)) ([370edc0](https://github.com/jamestelfer/acp-bridge/commit/370edc0367ebf5dfd28860b2ba4a722a8978603f))
+
+
+### Bug Fixes
+
+* keep the shared crush server alive when a bridge's process tree is killed ([#141](https://github.com/jamestelfer/acp-bridge/issues/141)) ([62b06f1](https://github.com/jamestelfer/acp-bridge/commit/62b06f1cf586eed8ea5bfd96cc77214d1696dc5b))
+
 ## [0.2.0](https://github.com/jamestelfer/acp-bridge/compare/v0.1.1...v0.2.0) (2026-12-02)
 
 
