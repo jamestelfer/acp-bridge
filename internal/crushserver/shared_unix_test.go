@@ -6,11 +6,13 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/jamestelfer/acp-bridge/internal/crushserver"
@@ -59,6 +61,58 @@ func TestEnsureSharedHonoursAnExplicitSocket(t *testing.T) {
 	require.NotEmpty(t, fakeCall(t, sock, http.MethodGet, "/_fake/pid"))
 	_, err := os.Stat(crushserver.DefaultSocket())
 	require.ErrorIs(t, err, os.ErrNotExist)
+}
+
+// TestEnsureSharedServerSurvivesTreeKill verifies that walking every descendant
+// of the calling process by parent pid (as Paseo's tree-kill does on Unix) does
+// not include the shared server started by EnsureShared.
+func TestEnsureSharedServerSurvivesTreeKill(t *testing.T) {
+	opts, addr := sharedTarget(t)
+	stopShared(t, addr)
+
+	require.NoError(t, crushserver.EnsureShared(t.Context(), opts))
+
+	pidText := fakeCall(t, addr, http.MethodGet, "/_fake/pid")
+	serverPID, err := strconv.Atoi(strings.TrimSpace(pidText))
+	require.NoError(t, err)
+	require.Positive(t, serverPID)
+
+	descendants := descendantPIDs(t, os.Getpid())
+	assert.NotContains(t, descendants, serverPID, "shared server must not be a descendant of the bridge")
+	require.Equal(t, pidText, fakeCall(t, addr, http.MethodGet, "/_fake/pid"))
+	fakeCall(t, addr, http.MethodGet, "/v1/health")
+}
+
+// descendantPIDs walks the process table by parent pid (as npm tree-kill does
+// on Unix) and returns every descendant of rootPID.
+func descendantPIDs(t *testing.T, rootPID int) []int {
+	t.Helper()
+	out, err := exec.CommandContext(t.Context(), "ps", "-eo", "pid=,ppid=").Output()
+	require.NoError(t, err)
+
+	children := make(map[int][]int)
+	for line := range strings.Lines(string(out)) {
+		fields := strings.Fields(line)
+		if len(fields) != 2 {
+			continue
+		}
+		pid, err1 := strconv.Atoi(fields[0])
+		ppid, err2 := strconv.Atoi(fields[1])
+		if err1 != nil || err2 != nil {
+			continue
+		}
+		children[ppid] = append(children[ppid], pid)
+	}
+
+	var result []int
+	queue := append([]int(nil), children[rootPID]...)
+	for len(queue) > 0 {
+		pid := queue[0]
+		queue = queue[1:]
+		result = append(result, pid)
+		queue = append(queue, children[pid]...)
+	}
+	return result
 }
 
 // shortDir returns a fresh directory whose paths fit in a Unix socket address.

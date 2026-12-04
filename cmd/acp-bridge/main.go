@@ -113,16 +113,22 @@ func main() {
 // run is the whole program, parameterised on its arguments and standard
 // streams so it can be exercised from tests without a process boundary.
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	b := build()
-	ranAction := false
-	cmd := newCommand(b, stdin, stdout, stderr, func() { ranAction = true })
-
 	// os.Interrupt and syscall.SIGTERM are both defined on Windows, so no
 	// build-tagged signal handling is needed.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	err := cmd.Run(ctx, args)
+	if len(args) > 1 && args[1] == "spawn-detached" {
+		return finishRun(crushserver.SpawnDetachedCommand(stdout, stderr, exitUsage).Run(ctx, args[1:]), true, stderr)
+	}
+
+	b := build()
+	ranAction := false
+	cmd := newCommand(b, stdin, stdout, stderr, func() { ranAction = true })
+	return finishRun(cmd.Run(ctx, args), ranAction, stderr)
+}
+
+func finishRun(err error, ranAction bool, stderr io.Writer) int {
 	if err == nil {
 		return exitOK
 	}

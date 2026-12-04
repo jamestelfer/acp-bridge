@@ -18,5 +18,11 @@ func startProcess(newCmd func() *exec.Cmd) (*exec.Cmd, error) {
 	return cmd, nil
 }
 
+// runIntermediate runs the short-lived spawn-detached helper and waits for it
+// to exit.
+func runIntermediate(newCmd func() *exec.Cmd) error {
+	return newCmd().Run()
+}
+
 // currentSID is Windows-only: Unix users are identified by uid.
 func currentSID() string { return "" }

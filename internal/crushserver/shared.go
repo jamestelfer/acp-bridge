@@ -1,17 +1,22 @@
 package crushserver
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"strings"
 	"time"
+
+	"github.com/urfave/cli/v3"
 
 	"github.com/jamestelfer/acp-bridge/internal/crush"
 )
@@ -30,6 +35,9 @@ type SharedOptions struct {
 	// StartTimeout bounds the wait for a started server to answer. Defaults
 	// to 30 seconds.
 	StartTimeout time.Duration
+	// Spawner is the executable invoked with the spawn-detached subcommand to
+	// start the server outside this process's tree. Defaults to os.Executable().
+	Spawner string
 	// Logger receives lifecycle records.
 	Logger *slog.Logger
 }
@@ -87,9 +95,12 @@ func SharedURL(socket string) string {
 }
 
 // EnsureShared makes sure a Crush server answers on the shared address,
-// starting a detached one when none does. A started server outlives this
-// process and exits on Crush's own idle timeout once its last client leaves.
-//
+// starting a detached one when none does. A started server is launched through
+// a short-lived intermediate (`spawn-detached`) so that once the intermediate
+// exits it is no longer a descendant of this process; it survives both the
+// bridge exiting and a supervisor killing the bridge's process tree by parent
+// pid (except where a PID namespace or non-breakaway Windows job constrains it),
+// and exits on Crush's own idle timeout once its last client leaves.
 // Several bridges may call it at once. Each may start a server; Crush lets one
 // bind the address and the rest exit, so EnsureShared waits for the address to
 // answer rather than for its own server. On Unix, Crush's <socket>.lock guards
@@ -116,7 +127,7 @@ func EnsureShared(ctx context.Context, opts SharedOptions) error {
 	if socket != DefaultSocket() {
 		args = append(args, "--host", SharedURL(socket))
 	}
-	pid, err := startDetached(ctx, binary, args, logFile)
+	pid, err := startDetached(ctx, opts.Spawner, binary, args, logFile)
 	if err != nil {
 		return err
 	}
@@ -145,9 +156,12 @@ func sharedLogFile(path string) (string, error) {
 	return path, nil
 }
 
-// startDetached starts binary detached from this process, so it survives it,
-// with output appended to logFile. It returns the child's pid.
-func startDetached(ctx context.Context, binary string, args []string, logFile string) (int, error) {
+// SpawnDetached starts binary detached from this process, with stdout and
+// stderr appended to logFile and dir as its working directory, returning the
+// child's pid without waiting for it to exit. It is meant to be run from a
+// short-lived intermediate process (`acp-bridge spawn-detached`) that exits
+// immediately after, breaking the parent-pid chain from the caller.
+func SpawnDetached(ctx context.Context, binary string, args []string, logFile, dir string) (int, error) {
 	out, err := os.OpenFile(logFile, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600) //nolint:gosec // path chosen by the operator or the user cache dir
 	if err != nil {
 		return 0, fmt.Errorf("open the shared server log: %w", err)
@@ -158,13 +172,107 @@ func startDetached(ctx context.Context, binary string, args []string, logFile st
 		// The server must not stop with this process, so its context is detached.
 		cmd := exec.CommandContext(context.WithoutCancel(ctx), binary, args...) //nolint:gosec // the crush binary is chosen by the operator
 		cmd.Stdout, cmd.Stderr = out, out
-		cmd.Dir = filepath.Dir(logFile) // not the project, which the server may outlive
+		cmd.Dir = dir
 		return cmd
 	})
 	if err != nil {
 		return 0, fmt.Errorf("start %s: %w", binary, err)
 	}
-	pid := cmd.Process.Pid
-	go func() { _ = cmd.Wait() }() // reap it if it exits while this process runs
+	return cmd.Process.Pid, nil
+}
+
+// SpawnDetachedCommand builds the standalone urfave/cli command for the hidden
+// `spawn-detached` helper. Keeping it separate from the root bridge command
+// prevents bridge environment flags (such as CRUSH_ACP_*) from being parsed
+// during re-exec.
+func SpawnDetachedCommand(stdout, stderr io.Writer, exitUsage int) *cli.Command {
+	return &cli.Command{
+		Name:            "spawn-detached",
+		Hidden:          true,
+		HideHelpCommand: true,
+		Usage:           "Start a process detached from the caller and print its pid",
+		ArgsUsage:       "-- <binary> [args...]",
+		Writer:          stdout,
+		ErrWriter:       stderr,
+		Flags: []cli.Flag{
+			&cli.StringFlag{
+				Name:     "log-file",
+				Usage:    "file to append the child's stdout and stderr to",
+				Required: true,
+			},
+			&cli.StringFlag{
+				Name:     "dir",
+				Usage:    "working directory for the child process",
+				Required: true,
+			},
+		},
+		OnUsageError: func(_ context.Context, _ *cli.Command, err error, _ bool) error {
+			return cli.Exit(err.Error(), exitUsage)
+		},
+		ExitErrHandler: func(_ context.Context, _ *cli.Command, _ error) {},
+		Action: func(ctx context.Context, cmd *cli.Command) error {
+			logFile := cmd.String("log-file")
+			if logFile == "" {
+				return cli.Exit("--log-file must not be empty", exitUsage)
+			}
+			dir := cmd.String("dir")
+			if dir == "" {
+				return cli.Exit("--dir must not be empty", exitUsage)
+			}
+			rest := cmd.Args().Slice()
+			if len(rest) == 0 || rest[0] == "" {
+				return cli.Exit("spawn-detached requires a binary to run", exitUsage)
+			}
+			pid, err := SpawnDetached(ctx, rest[0], rest[1:], logFile, dir)
+			if err != nil {
+				return err
+			}
+			if _, err := fmt.Fprintf(stdout, "%d\n", pid); err != nil {
+				return fmt.Errorf("write pid: %w", err)
+			}
+			return nil
+		},
+	}
+}
+
+// startDetached re-executes spawner (or the current executable when empty) as
+// a short-lived `spawn-detached` intermediate, waits for it to exit, and
+// returns the started child's pid.
+func startDetached(ctx context.Context, spawner, binary string, args []string, logFile string) (int, error) {
+	if spawner == "" {
+		var err error
+		spawner, err = os.Executable()
+		if err != nil {
+			return 0, fmt.Errorf("locate acp-bridge executable: %w", err)
+		}
+	}
+	cmdArgs := make([]string, 0, 7+len(args))
+	cmdArgs = append(cmdArgs, "spawn-detached", "--log-file", logFile, "--dir", filepath.Dir(logFile), "--", binary)
+	cmdArgs = append(cmdArgs, args...)
+
+	var stdout, stderr bytes.Buffer
+	err := runIntermediate(func() *exec.Cmd {
+		stdout.Reset()
+		stderr.Reset()
+		cmd := exec.CommandContext(ctx, spawner, cmdArgs...) //nolint:gosec // spawner is this executable (or a test double)
+		cmd.Stdout = &stdout
+		cmd.Stderr = &stderr
+		return cmd
+	})
+	if err != nil {
+		msg := strings.TrimSpace(stderr.String())
+		if msg != "" {
+			return 0, fmt.Errorf("start %s via spawn-detached: %s: %w", binary, msg, err)
+		}
+		return 0, fmt.Errorf("start %s via spawn-detached: %w", binary, err)
+	}
+	rawPID := strings.TrimSpace(stdout.String())
+	pid, err := strconv.Atoi(rawPID)
+	if err != nil {
+		return 0, fmt.Errorf("parse pid from spawn-detached (%q): %w", rawPID, err)
+	}
+	if pid <= 0 {
+		return 0, fmt.Errorf("spawn-detached returned non-positive pid %d", pid)
+	}
 	return pid, nil
 }

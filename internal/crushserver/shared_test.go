@@ -2,6 +2,8 @@ package crushserver_test
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -12,10 +14,36 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/urfave/cli/v3"
 
 	"github.com/jamestelfer/acp-bridge/internal/crushserver"
 	"github.com/jamestelfer/acp-bridge/internal/fakecrush"
 )
+
+// envFakeSpawnerOutput, when set in a re-exec'd spawn-detached test process,
+// makes the helper print that string to stdout and exit 0 instead of spawning.
+const envFakeSpawnerOutput = "ACP_BRIDGE_TEST_SPAWNER_OUTPUT"
+
+// runSpawnDetachedForTest runs the real SpawnDetachedCommand in the crushserver
+// test binary so EnsureShared exercises the production urfave/cli subcommand.
+func runSpawnDetachedForTest() {
+	if out, ok := os.LookupEnv(envFakeSpawnerOutput); ok {
+		_, _ = fmt.Fprintln(os.Stdout, out)
+		os.Exit(0)
+	}
+	err := crushserver.SpawnDetachedCommand(os.Stdout, os.Stderr, 2).Run(context.Background(), os.Args[1:])
+	if err == nil {
+		os.Exit(0)
+	}
+	if exit, ok := errors.AsType[cli.ExitCoder](err); ok {
+		if msg := exit.Error(); msg != "" {
+			fmt.Fprintln(os.Stderr, msg)
+		}
+		os.Exit(exit.ExitCode())
+	}
+	fmt.Fprintln(os.Stderr, err)
+	os.Exit(1)
+}
 
 // The shared server tests run on every platform: against Crush's default
 // Unix socket, or a named pipe of their own on Windows (see sharedTarget).
@@ -112,4 +140,28 @@ func TestEnsureSharedFailsWhenNoServerComesUp(t *testing.T) {
 	logged, readErr := os.ReadFile(opts.LogFile)
 	require.NoError(t, readErr)
 	require.Contains(t, string(logged), "refusing to start")
+}
+
+func TestEnsureSharedRejectsMalformedSpawnerPIDOutput(t *testing.T) {
+	cases := []struct {
+		name    string
+		output  string
+		wantErr string
+	}{
+		{name: "empty", output: "", wantErr: "parse pid"},
+		{name: "non-numeric", output: "not-a-pid", wantErr: "parse pid"},
+		{name: "zero", output: "0", wantErr: "non-positive pid 0"},
+		{name: "negative", output: "-42", wantErr: "non-positive pid -42"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			opts, _ := sharedTarget(t)
+			opts.Spawner = os.Args[0]
+			t.Setenv(envFakeSpawnerOutput, tc.output)
+
+			err := crushserver.EnsureShared(t.Context(), opts)
+			require.ErrorContains(t, err, tc.wantErr)
+			assert.NotContains(t, err.Error(), "%!w(<nil>)")
+		})
+	}
 }

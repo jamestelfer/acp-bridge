@@ -40,6 +40,26 @@ func startProcess(newCmd func() *exec.Cmd) (*exec.Cmd, error) {
 	return cmd, nil
 }
 
+// runIntermediate runs the short-lived spawn-detached helper with the same
+// no-window and job-breakaway policy as the server itself, so a console-less
+// bridge does not flash a window and a job at its active-process limit that
+// allows breakaway can still launch the helper.
+func runIntermediate(newCmd func() *exec.Cmd) error {
+	const flags = windows.CREATE_NO_WINDOW
+	cmd := newCmd()
+	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: flags | windows.CREATE_BREAKAWAY_FROM_JOB}
+	err := cmd.Start()
+	if errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+		cmd = newCmd()
+		cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: flags}
+		err = cmd.Start()
+	}
+	if err != nil {
+		return err
+	}
+	return cmd.Wait()
+}
+
 // currentSID returns the SID of the user that owns this process, or "" if it
 // cannot be read. Crush names its default pipe from the same value (Crush
 // 0.102.0, internal/server/user_windows.go).

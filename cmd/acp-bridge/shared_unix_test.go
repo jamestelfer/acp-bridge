@@ -18,7 +18,9 @@ import (
 func sharedEnv(t *testing.T) {
 	t.Helper()
 	t.Setenv("XDG_RUNTIME_DIR", shortDir(t))
-	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, "xdg"))
 	t.Setenv(fakecrush.EnvMode, "serve")
 }
 
