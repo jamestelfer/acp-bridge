@@ -19,6 +19,7 @@ Each record states one decision, its context and its consequences. Records are n
 | [0013](0013-questions-via-elicitation-or-chat-fallback.md) | Ask Crush's questions via form elicitation, with a chat fallback | Accepted |
 | [0014](0014-diagnostic-traces-through-meta-traceparent.md) | Record diagnostics as traces, carried through `_meta.traceparent` | Accepted |
 | [0015](0015-hold-prompt-until-dispatched-subagents-report.md) | Hold the prompt until the subagent work it started has reported | Proposed |
+| [0016](0016-launch-shared-server-via-reexec-intermediate.md) | Launch the shared server through a re-exec'd intermediate | Accepted |
 
 Template:
 

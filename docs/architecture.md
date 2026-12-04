@@ -17,7 +17,7 @@ Decisions behind this design are in [adr/](adr/README.md). The Crush API it reli
 | `internal/translate` | Converts Crush SSE events and stored messages into ACP-shaped `Update` values. No ACP or HTTP dependency. |
 | `internal/subagent` | Follows the Crush sessions subagents run in: which session each descends from, which runs are in flight and which reports a held prompt is owed. No ACP or HTTP dependency. |
 | `internal/crush` | HTTP client for the Crush server API, over TCP or a Unix socket. `*crush.Workspace` satisfies `bridge.Backend`. |
-| `internal/crushserver` | Runs Crush: `Start` supervises a child server for `--managed`; `EnsureShared` finds or starts the detached shared server for `--shared`. |
+| `internal/crushserver` | Runs Crush: `Start` supervises a child server for `--managed`; `EnsureShared` finds or starts the detached shared server for `--shared` (through a short-lived `spawn-detached` intermediate, [ADR 16](adr/0016-launch-shared-server-via-reexec-intermediate.md)). |
 | `internal/fakecrush` | A stand-in Crush server for tests, including a mode in which the test binary acts as the `crush` executable. |
 | `internal/live` | Tests behind the `live` build tag that drive the built binary against a real server. |
 
@@ -27,7 +27,7 @@ Decisions behind this design are in [adr/](adr/README.md). The Crush API it reli
 
 - `--crush-url` connects to a server the user runs.
 - `--managed` starts `crush server --host http://<free port>` as a child, with `CRUSH_SERVER_IDLE_TIMEOUT` raised to a day unless already set, and stops it on exit. The child's output goes to the bridge's log, never to stdout.
-- `--shared` runs `EnsureShared` at start-up and before every workspace open, so a reconnect replaces a server that has gone.
+- `--shared` runs `EnsureShared` at start-up and before every workspace open, so a reconnect replaces a server that has gone. When it starts a server, it re-executes `acp-bridge spawn-detached`, which starts `crush server` detached and exits at once so the server is not in the bridge's process tree ([ADR 16](adr/0016-launch-shared-server-via-reexec-intermediate.md)).
 
 Every mode pings `/v1/health` at start-up and fails with a clear message when the server is unreachable.
 

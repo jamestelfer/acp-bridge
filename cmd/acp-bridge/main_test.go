@@ -483,8 +483,12 @@ func TestRunHelpShowsTheResolvedDefaultLogDirectory(t *testing.T) {
 	assert.NotContains(t, stdout.String(), "log-format")
 }
 
-// TestMain lets the test binary stand in for the crush executable in managed mode.
+// TestMain lets the test binary stand in for `acp-bridge spawn-detached` and
+// for the `crush` executable in managed and shared modes.
 func TestMain(m *testing.M) {
+	if len(os.Args) > 1 && os.Args[1] == "spawn-detached" {
+		os.Exit(run(os.Args, os.Stdin, os.Stdout, os.Stderr))
+	}
 	fakecrush.MaybeRunAsServer()
 	// Tests that want a diagnostic file set their own level and directory;
 	// the rest must not write into the developer's cache directory.

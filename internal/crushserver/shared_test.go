@@ -2,6 +2,7 @@ package crushserver_test
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -16,6 +17,48 @@ import (
 	"github.com/jamestelfer/acp-bridge/internal/crushserver"
 	"github.com/jamestelfer/acp-bridge/internal/fakecrush"
 )
+
+// runSpawnDetachedForTest implements the `spawn-detached` subcommand contract
+// for the crushserver test binary so EnsureShared exercises the real re-exec
+// path without depending on package main.
+func runSpawnDetachedForTest() {
+	var logFile, dir string
+	args := os.Args[2:]
+	for len(args) > 0 {
+		switch args[0] {
+		case "--log-file":
+			if len(args) < 2 {
+				fmt.Fprintln(os.Stderr, "missing --log-file value")
+				os.Exit(2)
+			}
+			logFile, args = args[1], args[2:]
+		case "--dir":
+			if len(args) < 2 {
+				fmt.Fprintln(os.Stderr, "missing --dir value")
+				os.Exit(2)
+			}
+			dir, args = args[1], args[2:]
+		case "--":
+			args = args[1:]
+			goto spawn
+		default:
+			fmt.Fprintf(os.Stderr, "unexpected argument %q\n", args[0])
+			os.Exit(2)
+		}
+	}
+spawn:
+	if logFile == "" || dir == "" || len(args) == 0 {
+		fmt.Fprintln(os.Stderr, "usage: spawn-detached --log-file <path> --dir <dir> -- <binary> [args...]")
+		os.Exit(2)
+	}
+	pid, err := crushserver.SpawnDetached(context.Background(), args[0], args[1:], logFile, dir)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	_, _ = fmt.Fprintf(os.Stdout, "%d\n", pid)
+	os.Exit(0)
+}
 
 // The shared server tests run on every platform: against Crush's default
 // Unix socket, or a named pipe of their own on Windows (see sharedTarget).

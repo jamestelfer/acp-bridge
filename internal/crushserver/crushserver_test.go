@@ -22,8 +22,12 @@ import (
 	"github.com/jamestelfer/acp-bridge/internal/fakecrush"
 )
 
-// TestMain lets the test binary stand in for the crush executable.
+// TestMain lets the test binary stand in for `acp-bridge spawn-detached` and
+// for the crush executable.
 func TestMain(m *testing.M) {
+	if len(os.Args) > 1 && os.Args[1] == "spawn-detached" {
+		runSpawnDetachedForTest()
+	}
 	fakecrush.MaybeRunAsServer()
 	os.Exit(m.Run())
 }

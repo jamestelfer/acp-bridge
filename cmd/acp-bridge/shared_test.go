@@ -2,17 +2,21 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json/v2"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/jamestelfer/acp-bridge/internal/crushserver"
 	"github.com/jamestelfer/acp-bridge/internal/fakecrush"
 )
 
@@ -119,4 +123,87 @@ func TestSharedModeConflictsWithOtherServerChoices(t *testing.T) {
 		_, code, stderr := openSession(t, args...)
 		require.Equal(t, exitUsage, code, "%v: stderr: %s", args, stderr)
 	}
+}
+
+func TestSpawnDetachedIsHiddenFromHelp(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+
+	code := run([]string{"acp-bridge", "--help"}, strings.NewReader(""), &stdout, &stderr)
+
+	require.Equal(t, exitOK, code, "stderr: %s", stderr.String())
+	assert.NotContains(t, stdout.String(), "spawn-detached")
+}
+
+func TestSpawnDetachedUsageErrorsExitWithUsageCode(t *testing.T) {
+	dir := t.TempDir()
+	logFile := filepath.Join(dir, "srv.log")
+	cases := []struct {
+		name string
+		args []string
+	}{
+		{name: "no flags or binary", args: []string{"acp-bridge", "spawn-detached"}},
+		{name: "missing dir", args: []string{"acp-bridge", "spawn-detached", "--log-file", logFile, "--", os.Args[0]}},
+		{name: "missing log-file", args: []string{"acp-bridge", "spawn-detached", "--dir", dir, "--", os.Args[0]}},
+		{name: "missing binary", args: []string{"acp-bridge", "spawn-detached", "--log-file", logFile, "--dir", dir}},
+		{name: "unknown flag", args: []string{"acp-bridge", "spawn-detached", "--no-such-flag"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			code := run(tc.args, strings.NewReader(""), &stdout, &stderr)
+			assert.Equal(t, exitUsage, code, "stderr: %s", stderr.String())
+			assert.Empty(t, stdout.String())
+			assert.NotEmpty(t, stderr.String())
+		})
+	}
+}
+
+func TestSpawnDetachedStartsProcessAndPrintsPID(t *testing.T) {
+	sharedEnv(t)
+	addr := explicitAddress(t)
+	stopShared(t, addr)
+	dir := t.TempDir()
+	logFile := filepath.Join(dir, "srv.log")
+
+	var stdout, stderr bytes.Buffer
+	code := run([]string{
+		"acp-bridge", "spawn-detached",
+		"--log-file", logFile,
+		"--dir", dir,
+		"--", os.Args[0], "server", "--host", crushserver.SharedURL(addr),
+	}, strings.NewReader(""), &stdout, &stderr)
+
+	require.Equal(t, exitOK, code, "stderr: %s", stderr.String())
+	assert.Empty(t, stderr.String())
+	printedPID, err := strconv.Atoi(strings.TrimSpace(stdout.String()))
+	require.NoError(t, err, "stdout: %q", stdout.String())
+	require.Positive(t, printedPID)
+
+	var reportedPID string
+	require.Eventually(t, func() bool {
+		body, callErr := fakecrush.Call(t.Context(), addr, http.MethodGet, "/_fake/pid")
+		if callErr != nil {
+			return false
+		}
+		reportedPID = strings.TrimSpace(body)
+		return true
+	}, 5*time.Second, 20*time.Millisecond)
+	assert.Equal(t, strconv.Itoa(printedPID), reportedPID)
+}
+
+func TestSpawnDetachedReportsStartFailureAsRuntimeError(t *testing.T) {
+	dir := t.TempDir()
+	logFile := filepath.Join(dir, "srv.log")
+	var stdout, stderr bytes.Buffer
+
+	code := run([]string{
+		"acp-bridge", "spawn-detached",
+		"--log-file", logFile,
+		"--dir", dir,
+		"--", filepath.Join(dir, "no-such-binary"),
+	}, strings.NewReader(""), &stdout, &stderr)
+
+	assert.Equal(t, exitFailure, code)
+	assert.Empty(t, stdout.String())
+	assert.NotEmpty(t, stderr.String())
 }
