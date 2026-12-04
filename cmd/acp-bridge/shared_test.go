@@ -1,10 +1,7 @@
 package main
 
 import (
-	"bufio"
 	"bytes"
-	"encoding/json/v2"
-	"io"
 	"net/http"
 	"os"
 	"os/exec"
@@ -36,51 +33,8 @@ func stopShared(t *testing.T, addr string) {
 // and returns the session ID and exit code.
 func openSession(t *testing.T, args ...string) (string, int, string) {
 	t.Helper()
-	stdinR, stdinW := io.Pipe()
-	stdoutR, stdoutW := io.Pipe()
-	var stderr syncBuffer
-	done := make(chan int, 1)
-	go func() {
-		done <- run(append([]string{"acp-bridge"}, args...), stdinR, stdoutW, &stderr)
-		_ = stdoutW.Close()
-	}()
-	go func() {
-		_, _ = io.WriteString(stdinW, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}`+"\n")
-		_, _ = io.WriteString(stdinW, `{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/editor/project","mcpServers":[]}}`+"\n")
-	}()
-
-	ids := make(chan string, 1)
-	go func() {
-		sc := bufio.NewScanner(stdoutR)
-		for sc.Scan() {
-			var msg struct {
-				ID     int `json:"id"`
-				Result struct {
-					SessionID string `json:"sessionId"`
-				} `json:"result"`
-			}
-			if json.Unmarshal(sc.Bytes(), &msg) == nil && msg.ID == 2 {
-				ids <- msg.Result.SessionID
-			}
-		}
-	}()
-
-	var sid string
-	select {
-	case sid = <-ids:
-	case code := <-done:
-		return "", code, stderr.String()
-	case <-time.After(10 * time.Second):
-		require.FailNow(t, "no session created", "stderr: %s", stderr.String())
-	}
-	require.NoError(t, stdinW.Close())
-	select {
-	case code := <-done:
-		return sid, code, stderr.String()
-	case <-time.After(10 * time.Second):
-		require.FailNow(t, "run did not return after the editor disconnected")
-	}
-	return "", 0, ""
+	sid, code, _, stderr := runSession(t, "/editor/project", args...)
+	return sid, code, stderr
 }
 
 func TestSharedModeStartsCrushsServerAndLeavesItForOtherClients(t *testing.T) {

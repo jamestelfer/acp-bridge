@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json/v2"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -81,8 +82,8 @@ func (f *fakeCrush) deletedSessions() []string {
 }
 
 // runEditor runs the bridge, sends an initialize and a session/new for
-// editorCwd, waits for Crush to be asked to open a directory, then
-// disconnects the editor.
+// editorCwd, waits for the session/new response on stdout, then disconnects
+// the editor.
 func runEditor(t *testing.T, srv *fakeCrush, editorCwd string, extraArgs ...string) (code int, stderr string) {
 	t.Helper()
 	code, _, stderr = runEditorOutput(t, srv, editorCwd, extraArgs...)
@@ -93,14 +94,33 @@ func runEditor(t *testing.T, srv *fakeCrush, editorCwd string, extraArgs ...stri
 // wrote to stdout.
 func runEditorOutput(t *testing.T, srv *fakeCrush, editorCwd string, extraArgs ...string) (code int, stdout, stderr string) {
 	t.Helper()
+	args := append([]string{"--crush-url", srv.URL}, extraArgs...)
+	_, code, stdout, stderr = runSession(t, editorCwd, args...)
+	return code, stdout, stderr
+}
+
+// runSession runs the bridge with args, sends an initialize and a session/new
+// for editorCwd, waits for the session/new response on stdout (or for run to
+// exit early, for example on a usage or start-up error), then disconnects the
+// editor and waits for run to return.
+func runSession(t *testing.T, editorCwd string, args ...string) (sessionID string, code int, stdout, stderr string) {
+	t.Helper()
 
 	stdinR, stdinW := io.Pipe()
+	stdoutR, stdoutW := io.Pipe()
+	t.Cleanup(func() {
+		_ = stdinR.Close()
+		_ = stdinW.Close()
+		_ = stdoutR.Close()
+		_ = stdoutW.Close()
+	})
 	// The bridge's goroutines may still log after run returns.
-	var out, errBuf syncBuffer
+	var errBuf syncBuffer
 	done := make(chan int, 1)
 	go func() {
-		args := append([]string{"acp-bridge", "--crush-url", srv.URL}, extraArgs...)
-		done <- run(args, stdinR, &out, &errBuf)
+		exitCode := run(append([]string{"acp-bridge"}, args...), stdinR, stdoutW, &errBuf)
+		_ = stdoutW.Close()
+		done <- exitCode
 	}()
 
 	// run may exit without reading stdin (a usage error), so write from a
@@ -110,25 +130,50 @@ func runEditorOutput(t *testing.T, srv *fakeCrush, editorCwd string, extraArgs .
 		_, _ = io.WriteString(stdinW, `{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":`+strconv.Quote(editorCwd)+`,"mcpServers":[]}}`+"\n")
 	}()
 
-	deadline := time.After(3 * time.Second)
-	for len(srv.openedDirs()) == 0 {
-		select {
-		case code = <-done: // exited early, for example on a usage error
-			_ = stdinR.Close()
-			return code, out.String(), errBuf.String()
-		case <-deadline:
-			require.FailNow(t, "Crush was never asked to open a directory")
-		case <-time.After(10 * time.Millisecond):
+	var out strings.Builder
+	outDone := make(chan struct{})
+	sessionResp := make(chan string, 1)
+	go func() {
+		defer close(outDone)
+		sc := bufio.NewScanner(stdoutR)
+		for sc.Scan() {
+			line := sc.Text()
+			out.WriteString(line)
+			out.WriteByte('\n')
+			var msg struct {
+				ID     int `json:"id"`
+				Result struct {
+					SessionID string `json:"sessionId"`
+				} `json:"result"`
+			}
+			if json.Unmarshal([]byte(line), &msg) == nil && msg.ID == 2 {
+				select {
+				case sessionResp <- msg.Result.SessionID:
+				default:
+				}
+			}
 		}
+	}()
+
+	select {
+	case sessionID = <-sessionResp:
+	case code = <-done: // exited early, for example on a usage error
+		_ = stdinR.Close()
+		<-outDone
+		return "", code, out.String(), errBuf.String()
+	case <-time.After(10 * time.Second):
+		_ = stdinR.Close()
+		require.FailNow(t, "no session/new response from bridge", "stderr: %s", errBuf.String())
 	}
 	require.NoError(t, stdinW.Close())
 
 	select {
 	case code = <-done:
-	case <-time.After(5 * time.Second):
-		require.FailNow(t, "run did not return after the editor disconnected")
+	case <-time.After(10 * time.Second):
+		require.FailNow(t, "run did not return after the editor disconnected", "stderr: %s", errBuf.String())
 	}
-	return code, out.String(), errBuf.String()
+	<-outDone
+	return sessionID, code, out.String(), errBuf.String()
 }
 
 // The editor sees the injected build version in the initialize response.
@@ -295,6 +340,14 @@ func findRecord(recs []map[string]any, msg string) map[string]any {
 	return nil
 }
 
+// unsetEnv removes key from the environment for the duration of t and
+// restores its original state when t ends.
+func unsetEnv(t *testing.T, key string) {
+	t.Helper()
+	t.Setenv(key, "")
+	require.NoError(t, os.Unsetenv(key))
+}
+
 // isolateCacheDir points os.UserCacheDir at a temporary directory on every
 // platform and turns diagnostics on, as a user's defaults would.
 func isolateCacheDir(t *testing.T) string {
@@ -303,6 +356,7 @@ func isolateCacheDir(t *testing.T) string {
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, "xdg"))
 	t.Setenv("LocalAppData", filepath.Join(home, "local"))
+	unsetEnv(t, "CRUSH_ACP_LOG_DIR")
 	t.Setenv("CRUSH_ACP_LOG_LEVEL", "info")
 	cache, err := os.UserCacheDir()
 	require.NoError(t, err)
@@ -419,6 +473,7 @@ func TestRunWithNoUserCacheDirectoryTellsTheUserToSetLogDir(t *testing.T) {
 	for _, env := range []string{"HOME", "XDG_CACHE_HOME", "LocalAppData"} {
 		t.Setenv(env, "")
 	}
+	unsetEnv(t, "CRUSH_ACP_LOG_DIR")
 	t.Setenv("CRUSH_ACP_LOG_LEVEL", "info")
 	srv := newFakeCrush(t)
 
@@ -483,6 +538,13 @@ func TestRunHelpShowsTheResolvedDefaultLogDirectory(t *testing.T) {
 	assert.NotContains(t, stdout.String(), "log-format")
 }
 
+func TestTestMainDirectsDiagnosticsToATemporaryDirectory(t *testing.T) {
+	dir := os.Getenv("CRUSH_ACP_LOG_DIR")
+	require.NotEmpty(t, dir, "tests must default CRUSH_ACP_LOG_DIR to a temporary directory")
+	assert.DirExists(t, dir)
+	assert.NotEqual(t, defaultLogDir(), dir, "tests must not default to the user's real diagnostics directory")
+}
+
 // TestMain lets the test binary stand in for `acp-bridge spawn-detached` and
 // for the `crush` executable in managed and shared modes.
 func TestMain(m *testing.M) {
@@ -491,9 +553,19 @@ func TestMain(m *testing.M) {
 	}
 	fakecrush.MaybeRunAsServer()
 	// Tests that want a diagnostic file set their own level and directory;
-	// the rest must not write into the developer's cache directory.
+	// keep both the default log dir and fake Crush cache out of the
+	// developer's real cache directories.
+	diagDir, err := os.MkdirTemp("", "acp-bridge-test-diag-*")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "create temp diagnostics dir:", err)
+		os.Exit(1)
+	}
+	_ = os.Setenv("CRUSH_ACP_LOG_DIR", diagDir)
 	_ = os.Setenv("CRUSH_ACP_LOG_LEVEL", "off")
-	os.Exit(m.Run())
+	_ = os.Unsetenv("CRUSH_CACHE_DIR")
+	code := m.Run()
+	_ = os.RemoveAll(diagDir)
+	os.Exit(code)
 }
 
 func healthyAt(url string) bool {
