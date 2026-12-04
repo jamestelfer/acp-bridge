@@ -102,6 +102,21 @@ func (a *Agent) knowTitle(cwd, sid, title string) {
 	w.tr.KnowTitle(sid, title)
 }
 
+// showTitleSinceAttach sends the session's title when the translator learned a
+// new one after the stored title was read: the event came before the session
+// was attached, so it was not forwarded.
+func (a *Agent) showTitleSinceAttach(cwd, sid, listed string) {
+	w := a.dir(cwd)
+	if w == nil {
+		return
+	}
+	w.trMu.Lock()
+	defer w.trMu.Unlock()
+	if title := w.tr.Title(sid); title != listed {
+		a.forward(&translate.Update{Kind: translate.SessionInfoChanged, SessionID: sid, Title: title})
+	}
+}
+
 // sessionInfo is the session_info_update for a session's new title.
 func sessionInfo(u *translate.Update) acp.SessionUpdate {
 	info := &acp.SessionSessionInfoUpdate{Title: acp.PatchSet(u.Title)}
@@ -157,6 +172,7 @@ func (a *Agent) reopen(ctx context.Context, cwd, sid string, before func(Backend
 	if err != nil {
 		return reopened{}, err
 	}
+	a.showTitleSinceAttach(cwd, sid, stored.Title)
 	return reopened{config: a.sessionConfig(ctx, backend, sid, cwd), modes: modes, stored: stored}, nil
 }
 

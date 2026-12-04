@@ -181,7 +181,8 @@ type fakeCrush struct {
 	agents       []string
 	agentErr     error
 	currents     []string
-	currentErr   error // returned by SetCurrentSession when set
+	currentErr   error           // returned by SetCurrentSession when set
+	onCurrent    func(id string) // called by SetCurrentSession, as Crush records the client's view
 	deleted      []string
 	deleteErr    error
 	stored       []crush.Session // returned by Sessions
@@ -305,11 +306,16 @@ func (f *fakeCrush) NewSession(context.Context, string) (string, error) {
 }
 func (f *fakeCrush) SetCurrentSession(_ context.Context, id string) error {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	if f.currentErr != nil {
+		defer f.mu.Unlock()
 		return f.currentErr
 	}
 	f.currents = append(f.currents, id)
+	hook := f.onCurrent
+	f.mu.Unlock()
+	if hook != nil {
+		hook(id)
+	}
 	return nil
 }
 

@@ -45,6 +45,11 @@ func (t *Translator) KnowTitle(sessionID, title string) {
 	t.titles[sessionID] = title
 }
 
+// Title returns the session's title as the translator last saw or was told it.
+func (t *Translator) Title(sessionID string) string {
+	return t.titles[sessionID]
+}
+
 // title reads a session event's title. A created session's title is the one
 // its creator chose, such as the bridge's placeholder, and a subagent's
 // session is not an ACP session.

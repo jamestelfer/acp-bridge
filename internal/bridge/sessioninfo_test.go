@@ -186,3 +186,31 @@ func TestResubscribeCatchesUpATitleThatChangedWhileTheStreamWasDown(t *testing.T
 	assert.Equal(t, []string{"Fix the build", "Fix the tests", "Fix the docs"}, titlesOf(titlesSent(t, ed, "Fix the docs")[sid]),
 		"an unchanged stored title is not sent again")
 }
+
+// A rename Crush publishes while the bridge reopens a session, before it is
+// attached, reaches the editor once the session is attached.
+func TestRenameBeforeAReopenedSessionIsAttachedIsSent(t *testing.T) {
+	backend := newFakeCrush("s1", nil)
+	backend.ids = []string{"s0"}
+	backend.stored = []crush.Session{{ID: "s1", Title: "Fix the build", MessageCount: 4}}
+	ed := &editor{}
+	conn := connect(t, backend, ed)
+	start(t, conn)
+	backend.onCurrent = func(id string) {
+		if id != "s1" {
+			return
+		}
+		// s0 is attached, so its title arriving means the rename before it
+		// has been translated.
+		backend.push(trace{
+			titleEvent(t, "updated", "s1", "", "Fix the tests", 1795436900),
+			titleEvent(t, "updated", "s0", "", "Marker", 1795436901),
+		})
+		titlesSent(t, ed, "Marker")
+	}
+
+	_, err := conn.ResumeSession(t.Context(), acp.ResumeSessionRequest{SessionId: "s1", Cwd: "/work/proj"})
+	require.NoError(t, err)
+
+	assert.Equal(t, []string{"Fix the tests"}, titlesOf(titlesSent(t, ed, "Fix the tests")["s1"]))
+}
