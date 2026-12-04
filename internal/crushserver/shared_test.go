@@ -2,6 +2,7 @@ package crushserver_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -13,51 +14,35 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/urfave/cli/v3"
 
 	"github.com/jamestelfer/acp-bridge/internal/crushserver"
 	"github.com/jamestelfer/acp-bridge/internal/fakecrush"
 )
 
-// runSpawnDetachedForTest implements the `spawn-detached` subcommand contract
-// for the crushserver test binary so EnsureShared exercises the real re-exec
-// path without depending on package main.
+// envFakeSpawnerOutput, when set in a re-exec'd spawn-detached test process,
+// makes the helper print that string to stdout and exit 0 instead of spawning.
+const envFakeSpawnerOutput = "ACP_BRIDGE_TEST_SPAWNER_OUTPUT"
+
+// runSpawnDetachedForTest runs the real SpawnDetachedCommand in the crushserver
+// test binary so EnsureShared exercises the production urfave/cli subcommand.
 func runSpawnDetachedForTest() {
-	var logFile, dir string
-	args := os.Args[2:]
-	for len(args) > 0 {
-		switch args[0] {
-		case "--log-file":
-			if len(args) < 2 {
-				fmt.Fprintln(os.Stderr, "missing --log-file value")
-				os.Exit(2)
-			}
-			logFile, args = args[1], args[2:]
-		case "--dir":
-			if len(args) < 2 {
-				fmt.Fprintln(os.Stderr, "missing --dir value")
-				os.Exit(2)
-			}
-			dir, args = args[1], args[2:]
-		case "--":
-			args = args[1:]
-			goto spawn
-		default:
-			fmt.Fprintf(os.Stderr, "unexpected argument %q\n", args[0])
-			os.Exit(2)
+	if out, ok := os.LookupEnv(envFakeSpawnerOutput); ok {
+		_, _ = fmt.Fprintln(os.Stdout, out)
+		os.Exit(0)
+	}
+	err := crushserver.SpawnDetachedCommand(os.Stdout, os.Stderr, 2).Run(context.Background(), os.Args[1:])
+	if err == nil {
+		os.Exit(0)
+	}
+	if exit, ok := errors.AsType[cli.ExitCoder](err); ok {
+		if msg := exit.Error(); msg != "" {
+			fmt.Fprintln(os.Stderr, msg)
 		}
+		os.Exit(exit.ExitCode())
 	}
-spawn:
-	if logFile == "" || dir == "" || len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: spawn-detached --log-file <path> --dir <dir> -- <binary> [args...]")
-		os.Exit(2)
-	}
-	pid, err := crushserver.SpawnDetached(context.Background(), args[0], args[1:], logFile, dir)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
-	}
-	_, _ = fmt.Fprintf(os.Stdout, "%d\n", pid)
-	os.Exit(0)
+	fmt.Fprintln(os.Stderr, err)
+	os.Exit(1)
 }
 
 // The shared server tests run on every platform: against Crush's default
@@ -155,4 +140,28 @@ func TestEnsureSharedFailsWhenNoServerComesUp(t *testing.T) {
 	logged, readErr := os.ReadFile(opts.LogFile)
 	require.NoError(t, readErr)
 	require.Contains(t, string(logged), "refusing to start")
+}
+
+func TestEnsureSharedRejectsMalformedSpawnerPIDOutput(t *testing.T) {
+	cases := []struct {
+		name    string
+		output  string
+		wantErr string
+	}{
+		{name: "empty", output: "", wantErr: "parse pid"},
+		{name: "non-numeric", output: "not-a-pid", wantErr: "parse pid"},
+		{name: "zero", output: "0", wantErr: "non-positive pid 0"},
+		{name: "negative", output: "-42", wantErr: "non-positive pid -42"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			opts, _ := sharedTarget(t)
+			opts.Spawner = os.Args[0]
+			t.Setenv(envFakeSpawnerOutput, tc.output)
+
+			err := crushserver.EnsureShared(t.Context(), opts)
+			require.ErrorContains(t, err, tc.wantErr)
+			assert.NotContains(t, err.Error(), "%!w(<nil>)")
+		})
+	}
 }

@@ -12,5 +12,5 @@ Rules for reviewing changes that lint cannot check. The rules lint does check ar
 - **Trace scope changes only in `internal/diag`'s policy table**. Call sites name an `Op`; none starts or avoids a trace by other means.
 - **New Crush calls go through `Client.do`**, and new messages to the editor go through the `editorConn` wrapper in `internal/bridge/editor.go`, so each is a span with its payload recorded and its trace context stamped.
 - **No redaction is added**. The diagnostic file is local and private; do not filter, truncate or mask what is recorded.
-- **Stderr carries only three things:** CLI usage errors, the one warning when the diagnostic file cannot be created, and one line when the bridge exits on a fatal error. Everything else is a diagnostic record. Stdout carries ACP only.
+- **Stderr carries only three things:** CLI usage errors, the one warning when the diagnostic file cannot be created, and one line when the bridge exits on a fatal error. Everything else is a diagnostic record. Stdout carries ACP only while serving (the hidden `spawn-detached` helper writes only the started child's PID to stdout for its caller).
 - **A new record kind, op or domain identifier is documented** in `internal/diag/doc.go`, which the diagnosis skill reads.

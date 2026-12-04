@@ -113,16 +113,22 @@ func main() {
 // run is the whole program, parameterised on its arguments and standard
 // streams so it can be exercised from tests without a process boundary.
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	b := build()
-	ranAction := false
-	cmd := newCommand(b, stdin, stdout, stderr, func() { ranAction = true })
-
 	// os.Interrupt and syscall.SIGTERM are both defined on Windows, so no
 	// build-tagged signal handling is needed.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	err := cmd.Run(ctx, args)
+	if len(args) > 1 && args[1] == "spawn-detached" {
+		return finishRun(crushserver.SpawnDetachedCommand(stdout, stderr, exitUsage).Run(ctx, args[1:]), true, stderr)
+	}
+
+	b := build()
+	ranAction := false
+	cmd := newCommand(b, stdin, stdout, stderr, func() { ranAction = true })
+	return finishRun(cmd.Run(ctx, args), ranAction, stderr)
+}
+
+func finishRun(err error, ranAction bool, stderr io.Writer) int {
 	if err == nil {
 		return exitOK
 	}
@@ -157,12 +163,8 @@ func newCommand(b buildinfo.Info, stdin io.Reader, stdout, stderr io.Writer, onA
 			"server. Takes no positional arguments.\n\n" +
 			"stdout carries ACP JSON-RPC messages only; stderr carries only CLI usage\n" +
 			"errors, a one-line diagnostics warning, and a one-line fatal error on exit.",
-		Writer:          stdout,
-		ErrWriter:       stderr,
-		HideHelpCommand: true,
-		Commands: []*cli.Command{
-			spawnDetachedCommand(stdout, onAction),
-		},
+		Writer:    stdout,
+		ErrWriter: stderr,
 		Flags: withEnvSources([]cli.Flag{
 			&cli.BoolFlag{
 				Name:  "shared",
@@ -364,47 +366,6 @@ func setOnCLI(cmd *cli.Command, fromEnv map[string]bool, name string) bool {
 
 func flagActive(cmd *cli.Command, fromEnv map[string]bool, name string) bool {
 	return cmd.String(name) != "" || setOnCLI(cmd, fromEnv, name)
-}
-
-func spawnDetachedCommand(stdout io.Writer, onAction func()) *cli.Command {
-	return &cli.Command{
-		Name:      "spawn-detached",
-		Hidden:    true,
-		Usage:     "Start a process detached from the caller and print its pid",
-		ArgsUsage: "-- <binary> [args...]",
-		Flags: []cli.Flag{
-			&cli.StringFlag{
-				Name:     "log-file",
-				Usage:    "file to append the child's stdout and stderr to",
-				Required: true,
-			},
-			&cli.StringFlag{
-				Name:     "dir",
-				Usage:    "working directory for the child process",
-				Required: true,
-			},
-		},
-		OnUsageError: func(_ context.Context, _ *cli.Command, err error, _ bool) error {
-			return cli.Exit(err.Error(), exitUsage)
-		},
-		Action: func(ctx context.Context, cmd *cli.Command) error {
-			if onAction != nil {
-				onAction()
-			}
-			rest := cmd.Args().Slice()
-			if len(rest) == 0 {
-				return cli.Exit("spawn-detached requires a binary to run", exitUsage)
-			}
-			pid, err := crushserver.SpawnDetached(ctx, rest[0], rest[1:], cmd.String("log-file"), cmd.String("dir"))
-			if err != nil {
-				return err
-			}
-			if _, err := fmt.Fprintf(stdout, "%d\n", pid); err != nil {
-				return fmt.Errorf("write pid: %w", err)
-			}
-			return nil
-		},
-	}
 }
 
 // serveOptions selects where Crush runs and how the bridge reaches it.

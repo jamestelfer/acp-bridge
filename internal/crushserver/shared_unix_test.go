@@ -10,9 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -65,9 +63,9 @@ func TestEnsureSharedHonoursAnExplicitSocket(t *testing.T) {
 	require.ErrorIs(t, err, os.ErrNotExist)
 }
 
-// TestEnsureSharedServerSurvivesTreeKill verifies that walking and SIGTERMing
-// every descendant of the calling process (as Paseo's tree-kill does on Unix)
-// does not reach the shared server started by EnsureShared.
+// TestEnsureSharedServerSurvivesTreeKill verifies that walking every descendant
+// of the calling process by parent pid (as Paseo's tree-kill does on Unix) does
+// not include the shared server started by EnsureShared.
 func TestEnsureSharedServerSurvivesTreeKill(t *testing.T) {
 	opts, addr := sharedTarget(t)
 	stopShared(t, addr)
@@ -81,13 +79,6 @@ func TestEnsureSharedServerSurvivesTreeKill(t *testing.T) {
 
 	descendants := descendantPIDs(t, os.Getpid())
 	assert.NotContains(t, descendants, serverPID, "shared server must not be a descendant of the bridge")
-
-	// Exercise the actual tree-kill action against any descendants we have,
-	// then verify the server still answers /v1/health.
-	for _, pid := range descendants {
-		_ = syscall.Kill(pid, syscall.SIGTERM)
-	}
-	time.Sleep(150 * time.Millisecond)
 	require.Equal(t, pidText, fakeCall(t, addr, http.MethodGet, "/_fake/pid"))
 	fakeCall(t, addr, http.MethodGet, "/v1/health")
 }

@@ -27,7 +27,7 @@ Decisions behind this design are in [adr/](adr/README.md). The Crush API it reli
 
 - `--crush-url` connects to a server the user runs.
 - `--managed` starts `crush server --host http://<free port>` as a child, with `CRUSH_SERVER_IDLE_TIMEOUT` raised to a day unless already set, and stops it on exit. The child's output goes to the bridge's log, never to stdout.
-- `--shared` runs `EnsureShared` at start-up and before every workspace open, so a reconnect replaces a server that has gone. When it starts a server, it re-executes `acp-bridge spawn-detached`, which starts `crush server` detached and exits at once so the server is not in the bridge's process tree ([ADR 16](adr/0016-launch-shared-server-via-reexec-intermediate.md)).
+- `--shared` runs `EnsureShared` at start-up and before every workspace open, so a reconnect replaces a server that has gone. When it starts a server, it re-executes `acp-bridge spawn-detached`, which starts `crush server` detached and exits at once so that once the intermediate exits the server is no longer a descendant of the bridge ([ADR 16](adr/0016-launch-shared-server-via-reexec-intermediate.md)).
 
 Every mode pings `/v1/health` at start-up and fails with a clear message when the server is unreachable.
 

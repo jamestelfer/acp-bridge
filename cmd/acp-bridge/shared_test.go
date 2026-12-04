@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -126,12 +127,33 @@ func TestSharedModeConflictsWithOtherServerChoices(t *testing.T) {
 }
 
 func TestSpawnDetachedIsHiddenFromHelp(t *testing.T) {
-	var stdout, stderr bytes.Buffer
+	for _, args := range [][]string{
+		{"acp-bridge", "--help"},
+		{"acp-bridge", "help"},
+	} {
+		var stdout, stderr bytes.Buffer
+		code := run(args, strings.NewReader(""), &stdout, &stderr)
+		require.Equal(t, exitOK, code, "%v stderr: %s", args, stderr.String())
+		assert.NotContains(t, stdout.String(), "spawn-detached")
+	}
+}
 
-	code := run([]string{"acp-bridge", "--help"}, strings.NewReader(""), &stdout, &stderr)
+func TestSharedModeColdStartIgnoresOverriddenInvalidBridgeEnv(t *testing.T) {
+	sharedEnv(t)
+	addr := explicitAddress(t)
+	stopShared(t, addr)
+	// The bridge overrides the invalid env var via flag, while the re-exec'd
+	// spawn-detached helper inherits the environment without the override.
+	t.Setenv("CRUSH_ACP_SUBAGENT_HOLD_LIMIT", "not-a-duration")
 
-	require.Equal(t, exitOK, code, "stderr: %s", stderr.String())
-	assert.NotContains(t, stdout.String(), "spawn-detached")
+	sid, code, stderr := openSession(t,
+		"--shared",
+		"--crush-bin", os.Args[0],
+		"--crush-socket", addr,
+		"--subagent-hold-limit", "5s",
+	)
+	require.Equal(t, exitOK, code, "stderr: %s", stderr)
+	assert.Equal(t, "sess-1", sid)
 }
 
 func TestSpawnDetachedUsageErrorsExitWithUsageCode(t *testing.T) {
@@ -144,7 +166,10 @@ func TestSpawnDetachedUsageErrorsExitWithUsageCode(t *testing.T) {
 		{name: "no flags or binary", args: []string{"acp-bridge", "spawn-detached"}},
 		{name: "missing dir", args: []string{"acp-bridge", "spawn-detached", "--log-file", logFile, "--", os.Args[0]}},
 		{name: "missing log-file", args: []string{"acp-bridge", "spawn-detached", "--dir", dir, "--", os.Args[0]}},
+		{name: "empty dir", args: []string{"acp-bridge", "spawn-detached", "--log-file", logFile, "--dir", "", "--", os.Args[0]}},
+		{name: "empty log-file", args: []string{"acp-bridge", "spawn-detached", "--log-file", "", "--dir", dir, "--", os.Args[0]}},
 		{name: "missing binary", args: []string{"acp-bridge", "spawn-detached", "--log-file", logFile, "--dir", dir}},
+		{name: "empty binary", args: []string{"acp-bridge", "spawn-detached", "--log-file", logFile, "--dir", dir, "--", ""}},
 		{name: "unknown flag", args: []string{"acp-bridge", "spawn-detached", "--no-such-flag"}},
 	}
 	for _, tc := range cases {
@@ -166,14 +191,15 @@ func TestSpawnDetachedStartsProcessAndPrintsPID(t *testing.T) {
 	logFile := filepath.Join(dir, "srv.log")
 
 	var stdout, stderr bytes.Buffer
-	code := run([]string{
-		"acp-bridge", "spawn-detached",
+	cmd := exec.CommandContext(t.Context(), os.Args[0],
+		"spawn-detached",
 		"--log-file", logFile,
 		"--dir", dir,
 		"--", os.Args[0], "server", "--host", crushserver.SharedURL(addr),
-	}, strings.NewReader(""), &stdout, &stderr)
-
-	require.Equal(t, exitOK, code, "stderr: %s", stderr.String())
+	)
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	require.NoError(t, cmd.Run(), "stderr: %s", stderr.String())
 	assert.Empty(t, stderr.String())
 	printedPID, err := strconv.Atoi(strings.TrimSpace(stdout.String()))
 	require.NoError(t, err, "stdout: %q", stdout.String())
@@ -190,7 +216,6 @@ func TestSpawnDetachedStartsProcessAndPrintsPID(t *testing.T) {
 	}, 5*time.Second, 20*time.Millisecond)
 	assert.Equal(t, strconv.Itoa(printedPID), reportedPID)
 }
-
 func TestSpawnDetachedReportsStartFailureAsRuntimeError(t *testing.T) {
 	dir := t.TempDir()
 	logFile := filepath.Join(dir, "srv.log")

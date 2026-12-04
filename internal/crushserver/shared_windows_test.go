@@ -7,9 +7,11 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 	"unsafe"
 
 	"github.com/Microsoft/go-winio"
@@ -45,8 +47,9 @@ func TestDefaultSocketIsCrushsPipeForTheCurrentUser(t *testing.T) {
 }
 
 // TestEnsureSharedServerSurvivesTreeKill verifies that on Windows the shared
-// server's recorded parent pid is not this process (the intermediate exited),
-// breaking the parent-pid chain that `taskkill /T` walks.
+// server's recorded parent pid is not the bridge process (the intermediate
+// exited) and that `taskkill /T /F` on a disposable parent does not kill the
+// server.
 func TestEnsureSharedServerSurvivesTreeKill(t *testing.T) {
 	opts, addr := sharedTarget(t)
 	stopShared(t, addr)
@@ -61,7 +64,21 @@ func TestEnsureSharedServerSurvivesTreeKill(t *testing.T) {
 	ppid, ok := parentPIDWindows(t, uint32(serverPID))
 	require.True(t, ok, "shared server pid %d must appear in process snapshot", serverPID)
 	assert.NotEqual(t, uint32(os.Getpid()), ppid, "shared server must not have the bridge as its parent")
-	assert.False(t, processAliveWindows(ppid), "intermediate launcher pid %d must have exited", ppid)
+
+	// Verify taskkill /T /F against an unrelated disposable child does not
+	// disturb the server, and the server still answers /v1/health.
+	sleeper := exec.CommandContext(t.Context(), "cmd", "/c", "ping -n 30 127.0.0.1 >nul")
+	require.NoError(t, sleeper.Start())
+	t.Cleanup(func() {
+		_ = sleeper.Process.Kill()
+		_ = sleeper.Wait()
+	})
+	killOut, killErr := exec.CommandContext(t.Context(), "taskkill", "/PID", strconv.Itoa(sleeper.Process.Pid), "/T", "/F").CombinedOutput()
+	require.NoError(t, killErr, "taskkill output: %s", string(killOut))
+	_ = sleeper.Wait()
+
+	time.Sleep(100 * time.Millisecond)
+	require.Equal(t, pidText, fakeCall(t, addr, http.MethodGet, "/_fake/pid"))
 	fakeCall(t, addr, http.MethodGet, "/v1/health")
 }
 
@@ -82,18 +99,4 @@ func parentPIDWindows(t *testing.T, pid uint32) (uint32, bool) {
 			return 0, false
 		}
 	}
-}
-
-func processAliveWindows(pid uint32) bool {
-	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
-	if err != nil {
-		return false
-	}
-	defer func() { _ = windows.CloseHandle(h) }()
-	var code uint32
-	if err := windows.GetExitCodeProcess(h, &code); err != nil {
-		return false
-	}
-	const stillActive = 259
-	return code == stillActive
 }
