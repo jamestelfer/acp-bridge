@@ -26,6 +26,7 @@
 | `http-bash-allow.sse` | A `bash` call allowed, recorded by `just record-trace` over `http://` |
 | `unix-bash-deny.sse` | A denied `bash` call, then a second prompt, recorded over `unix://` |
 | `question-batch.sse` | A `question` call asking a `single_choice`, a `yes_no` and a `free_text` question, recorded by `just record-trace` over `unix://` |
+| `todos-plan.sse` | Crush 0.104.0. A `todos` call that plans three steps, then `todos` and `write` calls that move each step through `in_progress` to `completed`; a second prompt clears the list. Recorded by `just record-trace` over `http://` with `RECORD_INIT=interactive` |
 | `collide-report-turn-runid.sse` | Crush 0.103.0. A prompt dispatches a subagent; a second prompt, with a `run_id`, is sent 0.3 s into the one-step report turn its report starts, is queued behind it and runs as its own turn. From the turn-policy spike (#113, Q6) |
 | `collide-report-fold-runid.sse` | Crush 0.103.0. As above, with a multi-step report turn that runs `bash`; the prompt, carrying a `run_id`, is not folded into it |
 

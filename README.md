@@ -366,6 +366,9 @@ Supported:
   model asks in chat. A batch that looks like it asks for a password, key, token or other credential is
   never shown as a form; it goes to chat even for a form-capable editor. Questions are never sent as
   permission requests, so an editor that auto-approves permissions cannot answer them by accident.
+- Plans. The todo list Crush's `todos` tool keeps is sent as the session's plan each time it changes,
+  including when it is cleared. `session/load` sends the stored plan after the history, and
+  `session/resume` sends it on its own. A subagent's todo list is not shown.
 - Subagents. A prompt that dispatches subagents, or whose `agentic_fetch` moves to the background, stays
   open until they have reported and the turns their reports start have replied, so everything they do,
   their permission requests included, arrives inside the prompt
@@ -389,7 +392,7 @@ Supported:
 - Model selection (`session/set_config_option`) and the `coder` and `plan` modes (`session/set_mode`).
 - Re-subscribing when the event stream drops (keeping turns in flight alive while the server stays up),
   and reconnecting if the server restarts.
-- `session/load`, `session/resume` and `session/list`. Loading replays the stored conversation: user messages, reasoning, tool calls and replies. The list covers one directory's conversations, newest first, and leaves out sub-agent and empty sessions. Without a `cwd`, it covers only the directories the bridge already has open.
+- `session/load`, `session/resume` and `session/list`. Loading replays the stored conversation: user messages, reasoning, tool calls and replies, then the plan. The list covers one directory's conversations, newest first, and leaves out sub-agent and empty sessions. Without a `cwd`, it covers only the directories the bridge already has open.
 
 Not supported:
 

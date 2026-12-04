@@ -50,6 +50,9 @@ const (
 	// UsageUpdated is a session's new context occupancy, Used, in tokens,
 	// or its new cumulative Cost in USD. Unchanged values are not repeated.
 	UsageUpdated
+	// PlanUpdated is a session's todo list after it changed: Todos holds the
+	// whole list, empty when it was cleared.
+	PlanUpdated
 )
 
 var kindNames = map[Kind]string{
@@ -66,6 +69,7 @@ var kindNames = map[Kind]string{
 	SubagentReported:    "subagent_reported",
 	RunCompleted:        "run_completed",
 	UsageUpdated:        "usage_updated",
+	PlanUpdated:         "plan_updated",
 }
 
 // String returns the kind's name, for logs and snapshots.
@@ -142,6 +146,9 @@ type Update struct {
 	// Used and Cost are set for UsageUpdated.
 	Used int64
 	Cost float64
+
+	// Todos is the session's whole todo list, set for PlanUpdated.
+	Todos []Todo
 }
 
 // QuestionType is the kind of answer a Question expects.
@@ -187,8 +194,9 @@ type Translator struct {
 	input    map[string]jsontext.Value
 	params   map[string]jsontext.Value
 	ended    map[string]bool
-	reported map[string]bool  // messages whose report was emitted
-	usage    map[string]usage // the last usage emitted, by session
+	reported map[string]bool   // messages whose report was emitted
+	usage    map[string]usage  // the last usage emitted, by session
+	plans    map[string][]Todo // each session's last non-empty todo list
 }
 
 type usage struct {
@@ -210,12 +218,16 @@ func New() *Translator {
 		ended:       map[string]bool{},
 		reported:    map[string]bool{},
 		usage:       map[string]usage{},
+		plans:       map[string][]Todo{},
 	}
 }
 
+// envelope is the shape every Crush event shares: the outer type names the
+// stream, the inner type the change (created, updated or deleted).
 type envelope struct {
 	Type    string `json:"type"`
 	Payload struct {
+		Type    string         `json:"type"`
 		Payload jsontext.Value `json:"payload"`
 	} `json:"payload"`
 }
@@ -253,7 +265,7 @@ func (t *Translator) Feed(data []byte) ([]Update, error) {
 	case "run_complete":
 		return runComplete(env.Payload.Payload)
 	case "session":
-		return t.session(env.Payload.Payload)
+		return t.session(env.Payload.Type, env.Payload.Payload)
 	default:
 		return nil, nil
 	}
@@ -526,20 +538,6 @@ func runComplete(raw jsontext.Value) ([]Update, error) {
 		Kind: RunCompleted, SessionID: d.SessionID, RunID: d.RunID, MessageID: d.MessageID,
 		Cancelled: d.Cancelled, RunError: d.Error,
 	}}, nil
-}
-
-// session reads a session record's usage.
-func (t *Translator) session(raw jsontext.Value) ([]Update, error) {
-	var d struct {
-		ID               string  `json:"id"`
-		PromptTokens     int64   `json:"prompt_tokens"`
-		CompletionTokens int64   `json:"completion_tokens"`
-		Cost             float64 `json:"cost"`
-	}
-	if err := json.Unmarshal(raw, &d); err != nil {
-		return nil, fmt.Errorf("decode session: %w", err)
-	}
-	return t.Usage(d.ID, d.PromptTokens, d.CompletionTokens, d.Cost), nil
 }
 
 // Usage returns a UsageUpdated update for a session record's token counts and

@@ -958,6 +958,29 @@ var modelChecks = []struct {
 		assert.Equal(t, acp.StopReasonEndTurn, resp.StopReason)
 		assert.Contains(t, replay.resetText(), "LOADED_77", "a loaded session keeps its history")
 	}},
+	{"todos_plan", func(t *testing.T, ctx context.Context, r *modelRun) {
+		ed := newSmokeEditor(acp.ClientCapabilities{})
+		b, sid, cwd := r.start(t, ctx, ed)
+		resp := prompt(t, ctx, b, sid, acp.TextBlock(
+			"Use your todos tool to track two steps, marking each in_progress before you start it and completed when it is done: "+
+				"1) reply with the word ONE, 2) reply with the word TWO. Do not use any other tool."))
+		assert.Equal(t, acp.StopReasonEndTurn, resp.StopReason)
+		live := ed.planUpdates()
+		require.NotEmpty(t, live, "the todos tool should send the session's plan")
+		final := live[len(live)-1]
+		require.NotEmpty(t, final)
+		for _, entry := range final {
+			assert.NotEmpty(t, entry.Content)
+			assert.Equal(t, acp.PlanEntryStatusCompleted, entry.Status, "every step should end completed")
+		}
+		b.close(t)
+
+		replay := newSmokeEditor(acp.ClientCapabilities{})
+		b2 := r.launch(t, ctx, replay)
+		_, err := b2.load(ctx, acp.LoadSessionRequest{SessionId: sid, Cwd: cwd, McpServers: []acp.McpServer{}})
+		require.NoError(t, err)
+		assert.Equal(t, [][]acp.PlanEntry{final}, replay.planUpdates(), "the load should send the stored plan once")
+	}},
 	{"switch_model_mid_conversation", func(t *testing.T, ctx context.Context, r *modelRun) {
 		if r.partner == "" {
 			t.Skip("SMOKE_MODELS names one model; nothing to switch to")
@@ -1198,6 +1221,7 @@ type smokeEditor struct {
 	maxOpen     int
 	violations  []string
 	updateCount int
+	plans       [][]acp.PlanEntry
 	chunks      int
 	interrupted map[acp.SessionId]bool
 	usage       []acp.SessionUsageUpdate
@@ -1207,6 +1231,12 @@ type smokeEditor struct {
 type trackedCall struct {
 	session acp.SessionId
 	status  acp.ToolCallStatus
+}
+
+func (e *smokeEditor) planUpdates() [][]acp.PlanEntry {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return slices.Clone(e.plans)
 }
 
 func newSmokeEditor(caps acp.ClientCapabilities) *smokeEditor {
@@ -1267,6 +1297,9 @@ func (e *smokeEditor) SessionUpdate(_ context.Context, n acp.SessionNotification
 		e.texts[n.SessionId].WriteString(c.Content.Text.Text)
 		e.chunks++
 		e.outputOnce.Do(func() { close(e.output) })
+	}
+	if u.Plan != nil {
+		e.plans = append(e.plans, u.Plan.Entries)
 	}
 	if u.AgentThoughtChunk != nil {
 		e.thoughts++

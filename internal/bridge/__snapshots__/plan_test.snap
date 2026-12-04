@@ -1,0 +1,374 @@
+
+[TestEditorViewOfTodosTurn - 1]
+[
+ {
+  "content": {
+   "text": "Use the todos tool to track this three-step task, marking each todo in_progress before you start it and completed when it is done: 1) write a.txt containing 'a', 2) write b.txt containing 'b', 3) say done.",
+   "type": "text"
+  },
+  "sessionUpdate": "user_message_chunk"
+ },
+ {
+  "content": {
+   "text": "**Understanding Task Requirements**\n\nI'm currently dissecting the prompt's instructions, focusing on the sequential nature of the three outlined tasks and the specific states—`in_progress` and `completed`—I need to use with the `todos` tool for each. My immediate goal is to ensure I fully grasp the dependencies and the precise format for tool interactions before proceeding.\n\n**Executing Step One**\n\nI'm moving forward with the execution plan. My next action involves invoking the `todos` tool to establish the initial three-item list, with the first item marked as `in_progress` and the others as `pending`. This sets the stage for the subsequent file creation and status updates.\n\n",
+   "type": "text"
+  },
+  "sessionUpdate": "agent_thought_chunk"
+ },
+ {
+  "kind": "other",
+  "sessionUpdate": "tool_call",
+  "status": "in_progress",
+  "title": "todos",
+  "toolCallId": "call_9414413996640195959"
+ },
+ {
+  "rawInput": {
+   "todos": [
+    {
+     "active_form": "Writing a.txt containing 'a'",
+     "content": "Write a.txt containing 'a'",
+     "status": "in_progress"
+    },
+    {
+     "active_form": "Writing b.txt containing 'b'",
+     "content": "Write b.txt containing 'b'",
+     "status": "pending"
+    },
+    {
+     "active_form": "Saying done",
+     "content": "Say done",
+     "status": "pending"
+    }
+   ]
+  },
+  "sessionUpdate": "tool_call_update",
+  "title": "Todos",
+  "toolCallId": "call_9414413996640195959"
+ },
+ {
+  "entries": [
+   {
+    "content": "Write a.txt containing 'a'",
+    "priority": "medium",
+    "status": "in_progress"
+   },
+   {
+    "content": "Write b.txt containing 'b'",
+    "priority": "medium",
+    "status": "pending"
+   },
+   {
+    "content": "Say done",
+    "priority": "medium",
+    "status": "pending"
+   }
+  ],
+  "sessionUpdate": "plan"
+ },
+ {
+  "content": [
+   {
+    "content": {
+     "text": "Todo list updated successfully.\n\nStatus: 2 pending, 1 in progress, 0 completed\nTodos have been modified successfully. Ensure that you continue to use the todo list to track your progress. Please proceed with the current tasks if applicable.",
+     "type": "text"
+    },
+    "type": "content"
+   }
+  ],
+  "sessionUpdate": "tool_call_update",
+  "status": "completed",
+  "toolCallId": "call_9414413996640195959"
+ },
+ {
+  "kind": "edit",
+  "sessionUpdate": "tool_call",
+  "status": "in_progress",
+  "title": "write",
+  "toolCallId": "call_16928311604970984057"
+ },
+ {
+  "locations": [
+   {
+    "path": "/tmp/crushtrace/todos/a.txt"
+   }
+  ],
+  "rawInput": {
+   "content": "a",
+   "file_path": "/tmp/crushtrace/todos/a.txt"
+  },
+  "sessionUpdate": "tool_call_update",
+  "title": "Write /tmp/crushtrace/todos/a.txt",
+  "toolCallId": "call_16928311604970984057"
+ },
+ {
+  "content": [
+   {
+    "newText": "a",
+    "path": "/tmp/crushtrace/todos/a.txt",
+    "type": "diff"
+   }
+  ],
+  "sessionUpdate": "tool_call_update",
+  "toolCallId": "call_16928311604970984057"
+ },
+ {
+  "content": [
+   {
+    "newText": "a",
+    "path": "/tmp/crushtrace/todos/a.txt",
+    "type": "diff"
+   }
+  ],
+  "sessionUpdate": "tool_call_update",
+  "status": "completed",
+  "toolCallId": "call_16928311604970984057"
+ },
+ {
+  "kind": "other",
+  "sessionUpdate": "tool_call",
+  "status": "in_progress",
+  "title": "todos",
+  "toolCallId": "call_15329942191813866037"
+ },
+ {
+  "rawInput": {
+   "todos": [
+    {
+     "active_form": "Writing a.txt containing 'a'",
+     "content": "Write a.txt containing 'a'",
+     "status": "completed"
+    },
+    {
+     "active_form": "Writing b.txt containing 'b'",
+     "content": "Write b.txt containing 'b'",
+     "status": "in_progress"
+    },
+    {
+     "active_form": "Saying done",
+     "content": "Say done",
+     "status": "pending"
+    }
+   ]
+  },
+  "sessionUpdate": "tool_call_update",
+  "title": "Todos",
+  "toolCallId": "call_15329942191813866037"
+ },
+ {
+  "entries": [
+   {
+    "content": "Write a.txt containing 'a'",
+    "priority": "medium",
+    "status": "completed"
+   },
+   {
+    "content": "Write b.txt containing 'b'",
+    "priority": "medium",
+    "status": "in_progress"
+   },
+   {
+    "content": "Say done",
+    "priority": "medium",
+    "status": "pending"
+   }
+  ],
+  "sessionUpdate": "plan"
+ },
+ {
+  "content": [
+   {
+    "content": {
+     "text": "Todo list updated successfully.\n\nStatus: 1 pending, 1 in progress, 1 completed\nTodos have been modified successfully. Ensure that you continue to use the todo list to track your progress. Please proceed with the current tasks if applicable.",
+     "type": "text"
+    },
+    "type": "content"
+   }
+  ],
+  "sessionUpdate": "tool_call_update",
+  "status": "completed",
+  "toolCallId": "call_15329942191813866037"
+ },
+ {
+  "kind": "edit",
+  "sessionUpdate": "tool_call",
+  "status": "in_progress",
+  "title": "write",
+  "toolCallId": "call_15572189854213632666"
+ },
+ {
+  "locations": [
+   {
+    "path": "/tmp/crushtrace/todos/b.txt"
+   }
+  ],
+  "rawInput": {
+   "content": "b",
+   "file_path": "/tmp/crushtrace/todos/b.txt"
+  },
+  "sessionUpdate": "tool_call_update",
+  "title": "Write /tmp/crushtrace/todos/b.txt",
+  "toolCallId": "call_15572189854213632666"
+ },
+ {
+  "content": [
+   {
+    "newText": "b",
+    "path": "/tmp/crushtrace/todos/b.txt",
+    "type": "diff"
+   }
+  ],
+  "sessionUpdate": "tool_call_update",
+  "toolCallId": "call_15572189854213632666"
+ },
+ {
+  "content": [
+   {
+    "newText": "b",
+    "path": "/tmp/crushtrace/todos/b.txt",
+    "type": "diff"
+   }
+  ],
+  "sessionUpdate": "tool_call_update",
+  "status": "completed",
+  "toolCallId": "call_15572189854213632666"
+ },
+ {
+  "kind": "other",
+  "sessionUpdate": "tool_call",
+  "status": "in_progress",
+  "title": "todos",
+  "toolCallId": "call_9791238028662852629"
+ },
+ {
+  "rawInput": {
+   "todos": [
+    {
+     "active_form": "Writing a.txt containing 'a'",
+     "content": "Write a.txt containing 'a'",
+     "status": "completed"
+    },
+    {
+     "active_form": "Writing b.txt containing 'b'",
+     "content": "Write b.txt containing 'b'",
+     "status": "completed"
+    },
+    {
+     "active_form": "Saying done",
+     "content": "Say done",
+     "status": "in_progress"
+    }
+   ]
+  },
+  "sessionUpdate": "tool_call_update",
+  "title": "Todos",
+  "toolCallId": "call_9791238028662852629"
+ },
+ {
+  "entries": [
+   {
+    "content": "Write a.txt containing 'a'",
+    "priority": "medium",
+    "status": "completed"
+   },
+   {
+    "content": "Write b.txt containing 'b'",
+    "priority": "medium",
+    "status": "completed"
+   },
+   {
+    "content": "Say done",
+    "priority": "medium",
+    "status": "in_progress"
+   }
+  ],
+  "sessionUpdate": "plan"
+ },
+ {
+  "content": [
+   {
+    "content": {
+     "text": "Todo list updated successfully.\n\nStatus: 0 pending, 1 in progress, 2 completed\nTodos have been modified successfully. Ensure that you continue to use the todo list to track your progress. Please proceed with the current tasks if applicable.",
+     "type": "text"
+    },
+    "type": "content"
+   }
+  ],
+  "sessionUpdate": "tool_call_update",
+  "status": "completed",
+  "toolCallId": "call_9791238028662852629"
+ },
+ {
+  "kind": "other",
+  "sessionUpdate": "tool_call",
+  "status": "in_progress",
+  "title": "todos",
+  "toolCallId": "call_4267639101860805151"
+ },
+ {
+  "rawInput": {
+   "todos": [
+    {
+     "active_form": "Writing a.txt containing 'a'",
+     "content": "Write a.txt containing 'a'",
+     "status": "completed"
+    },
+    {
+     "active_form": "Writing b.txt containing 'b'",
+     "content": "Write b.txt containing 'b'",
+     "status": "completed"
+    },
+    {
+     "active_form": "Saying done",
+     "content": "Say done",
+     "status": "completed"
+    }
+   ]
+  },
+  "sessionUpdate": "tool_call_update",
+  "title": "Todos",
+  "toolCallId": "call_4267639101860805151"
+ },
+ {
+  "entries": [
+   {
+    "content": "Write a.txt containing 'a'",
+    "priority": "medium",
+    "status": "completed"
+   },
+   {
+    "content": "Write b.txt containing 'b'",
+    "priority": "medium",
+    "status": "completed"
+   },
+   {
+    "content": "Say done",
+    "priority": "medium",
+    "status": "completed"
+   }
+  ],
+  "sessionUpdate": "plan"
+ },
+ {
+  "content": [
+   {
+    "content": {
+     "text": "Todo list updated successfully.\n\nStatus: 0 pending, 0 in progress, 3 completed\nTodos have been modified successfully. Ensure that you continue to use the todo list to track your progress. Please proceed with the current tasks if applicable.",
+     "type": "text"
+    },
+    "type": "content"
+   }
+  ],
+  "sessionUpdate": "tool_call_update",
+  "status": "completed",
+  "toolCallId": "call_4267639101860805151"
+ },
+ {
+  "content": {
+   "text": "done",
+   "type": "text"
+  },
+  "sessionUpdate": "agent_message_chunk"
+ }
+]
+---

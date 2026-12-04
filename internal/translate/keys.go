@@ -76,14 +76,11 @@ func KeysOf(data []byte) (Keys, error) {
 		}
 		k.SessionID, k.BatchID = d.SessionID, d.BatchID
 	case "session":
-		var d struct {
-			ID     string `json:"id"`
-			Parent string `json:"parent_session_id"`
-		}
+		var d sessionPayload
 		if err := json.Unmarshal(raw, &d); err != nil {
 			return k, fmt.Errorf("decode session: %w", err)
 		}
-		k.SessionID, k.ParentSessionID = d.ID, d.Parent
+		k.SessionID, k.ParentSessionID = d.ID, d.ParentID
 	default:
 		var d struct {
 			SessionID string `json:"session_id"`
