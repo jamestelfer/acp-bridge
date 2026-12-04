@@ -219,6 +219,9 @@ type workspace struct {
 
 	// stream is the span of the directory's current event stream.
 	stream atomic.Pointer[diag.SpanContext]
+	// window is the context window of the directory's current model, in
+	// tokens; zero when unknown.
+	window atomic.Int64
 
 	// tr records what the editor has been sent for the directory's messages,
 	// across reconnects and session loads. trMu is held while an update is
@@ -272,6 +275,10 @@ type session struct {
 	// notification for in this session, keyed by the ID as sent to the editor.
 	announcedMu sync.Mutex
 	announced   map[acp.ToolCallId]bool
+
+	// lastUsage is the usage last reported, so a model change can report it again
+	// against the new context window.
+	lastUsage atomic.Pointer[usage]
 }
 
 // turnEnd is how a turn finished: a stop reason from Crush, or an error when
@@ -429,7 +436,7 @@ func (a *Agent) NewSession(ctx context.Context, req acp.NewSessionRequest) (acp.
 	a.tap.addEndAttrs(ctx, slog.String("session_id", id))
 	return acp.NewSessionResponse{
 		SessionId:     acp.SessionId(id),
-		ConfigOptions: a.sessionConfig(ctx, backend, id),
+		ConfigOptions: a.sessionConfig(ctx, backend, id, req.Cwd),
 		Modes:         modes,
 	}, nil
 }
@@ -594,6 +601,13 @@ func (a *Agent) lookup(id acp.SessionId) (*session, error) {
 		return s, nil
 	}
 	return nil, fmt.Errorf("unknown session %q", id)
+}
+
+// dir returns the workspace for cwd, or nil when the bridge has not opened it.
+func (a *Agent) dir(cwd string) *workspace {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.workspaces[cwd]
 }
 
 // backend returns the current backend for cwd, or nil while it is not open.
@@ -1159,6 +1173,8 @@ func (a *Agent) forward(u *translate.Update) {
 		s.runCompleted(u)
 	case translate.SubagentReported:
 		a.showReport(s, sid, u)
+	case translate.UsageUpdated:
+		a.sendUsage(turn, s, sid, usage{u.Used, u.Cost})
 	}
 }
 

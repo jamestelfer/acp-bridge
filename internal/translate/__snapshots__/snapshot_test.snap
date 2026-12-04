@@ -37,6 +37,17 @@
   "tool_name": "view"
  },
  {
+  "kind": "usage_updated",
+  "session_id": "9401071c-a891-49ec-88b1-eb081056b733",
+  "used": 21377
+ },
+ {
+  "cost": 0.000795,
+  "kind": "usage_updated",
+  "session_id": "9401071c-a891-49ec-88b1-eb081056b733",
+  "used": 21812
+ },
+ {
   "kind": "tool_call_started",
   "session_id": "9401071c-a891-49ec-88b1-eb081056b733",
   "tool_call_id": "call_16713861530277631741",
@@ -102,6 +113,12 @@
   "session_id": "9401071c-a891-49ec-88b1-eb081056b733",
   "tool_call_id": "call_16713861530277631741",
   "tool_name": "edit"
+ },
+ {
+  "cost": 0.000795,
+  "kind": "usage_updated",
+  "session_id": "9401071c-a891-49ec-88b1-eb081056b733",
+  "used": 40791
  },
  {
   "kind": "thought_chunk",
@@ -194,10 +211,22 @@
   "tool_name": "multiedit"
  },
  {
+  "cost": 0.000795,
+  "kind": "usage_updated",
+  "session_id": "9401071c-a891-49ec-88b1-eb081056b733",
+  "used": 41289
+ },
+ {
   "kind": "message_chunk",
   "message_id": "5127e61d-da19-410a-84ef-30ebf33aaad2",
   "session_id": "9401071c-a891-49ec-88b1-eb081056b733",
   "text": "Done."
+ },
+ {
+  "cost": 0.000795,
+  "kind": "usage_updated",
+  "session_id": "9401071c-a891-49ec-88b1-eb081056b733",
+  "used": 41486
  },
  {
   "kind": "turn_ended",
@@ -220,6 +249,12 @@
   "message_id": "d32695c1-088e-421c-b87f-ddf704c16be4",
   "session_id": "004550f1-d3a1-4e48-b039-6549d3b6c864",
   "text": "Write a 300 word explanation of how TCP congestion control works. No tools."
+ },
+ {
+  "cost": 0.0008675,
+  "kind": "usage_updated",
+  "session_id": "004550f1-d3a1-4e48-b039-6549d3b6c864",
+  "used": 425
  },
  {
   "kind": "thought_chunk",
@@ -408,6 +443,12 @@
   "text": "distance networks, while **BBR** estimates bottleneck bandwidth and minimum RTT directly to avoid filling router queues and causing excessive queueing delay."
  },
  {
+  "cost": 0.0008675,
+  "kind": "usage_updated",
+  "session_id": "004550f1-d3a1-4e48-b039-6549d3b6c864",
+  "used": 27033
+ },
+ {
   "kind": "turn_ended",
   "message_id": "13020c87-03fb-42b2-bb20-93adec203034",
   "session_id": "004550f1-d3a1-4e48-b039-6549d3b6c864",
@@ -516,6 +557,12 @@
   "text": "ok"
  },
  {
+  "cost": 0.0008675,
+  "kind": "usage_updated",
+  "session_id": "004550f1-d3a1-4e48-b039-6549d3b6c864",
+  "used": 41599
+ },
+ {
   "kind": "turn_ended",
   "message_id": "9aa28378-d552-453e-8fa2-c7e6101548dc",
   "session_id": "004550f1-d3a1-4e48-b039-6549d3b6c864",
@@ -536,6 +583,12 @@
   "message_id": "c52b1c48-2f07-4080-8d35-ba57116cfcfd",
   "session_id": "8ab86d06-37c1-4cda-9223-f7ec4b294ff4",
   "text": "Run the shell command 'echo hello > out.txt' and then say done."
+ },
+ {
+  "cost": 0.000099,
+  "kind": "usage_updated",
+  "session_id": "8ab86d06-37c1-4cda-9223-f7ec4b294ff4",
+  "used": 168
  },
  {
   "kind": "thought_chunk",
@@ -616,10 +669,22 @@
   "tool_name": "bash"
  },
  {
+  "cost": 0.041841,
+  "kind": "usage_updated",
+  "session_id": "8ab86d06-37c1-4cda-9223-f7ec4b294ff4",
+  "used": 20196
+ },
+ {
   "kind": "message_chunk",
   "message_id": "522c5823-1aae-4727-96cb-d324cb8e0069",
   "session_id": "8ab86d06-37c1-4cda-9223-f7ec4b294ff4",
   "text": "done"
+ },
+ {
+  "cost": 0.0860834,
+  "kind": "usage_updated",
+  "session_id": "8ab86d06-37c1-4cda-9223-f7ec4b294ff4",
+  "used": 38354
  },
  {
   "kind": "turn_ended",
@@ -642,6 +707,12 @@
   "message_id": "6ab47633-5664-479b-bb58-07346f549f6a",
   "session_id": "585b6c15-5efa-4d8e-8344-cfe7c6a3b26d",
   "text": "Use the write tool to create a new file notes.txt containing the two lines 'one' and 'two'. Then read greek.txt and use the write tool to overwrite it with the single line 'omega'. Then say done."
+ },
+ {
+  "cost": 0.000111,
+  "kind": "usage_updated",
+  "session_id": "585b6c15-5efa-4d8e-8344-cfe7c6a3b26d",
+  "used": 197
  },
  {
   "kind": "tool_call_started",
@@ -734,6 +805,12 @@
   "tool_name": "view"
  },
  {
+  "cost": 0.000111,
+  "kind": "usage_updated",
+  "session_id": "585b6c15-5efa-4d8e-8344-cfe7c6a3b26d",
+  "used": 21504
+ },
+ {
   "kind": "tool_call_started",
   "session_id": "585b6c15-5efa-4d8e-8344-cfe7c6a3b26d",
   "tool_call_id": "call_9574960797699994523",
@@ -766,10 +843,22 @@
   "tool_name": "write"
  },
  {
+  "cost": 0.000111,
+  "kind": "usage_updated",
+  "session_id": "585b6c15-5efa-4d8e-8344-cfe7c6a3b26d",
+  "used": 40916
+ },
+ {
   "kind": "message_chunk",
   "message_id": "31cb37f4-147c-43ec-94cf-8ad9e01e76be",
   "session_id": "585b6c15-5efa-4d8e-8344-cfe7c6a3b26d",
   "text": "done"
+ },
+ {
+  "cost": 0.000111,
+  "kind": "usage_updated",
+  "session_id": "585b6c15-5efa-4d8e-8344-cfe7c6a3b26d",
+  "used": 41257
  },
  {
   "kind": "turn_ended",

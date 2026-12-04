@@ -38,6 +38,9 @@ type updateView struct {
 	RunID     string `json:"run_id,omitzero"`
 	Cancelled bool   `json:"cancelled,omitzero"`
 	RunError  string `json:"run_error,omitzero"`
+
+	Used int64   `json:"used,omitzero"`
+	Cost float64 `json:"cost,omitzero"`
 }
 
 // streamOf replays a recorded trace and returns every update as snapshot JSON.
@@ -59,6 +62,7 @@ func streamOf(t *testing.T, name string) []byte {
 				StopReason: u.StopReason, BatchID: u.BatchID, Questions: u.Questions,
 				ConfirmTitle: u.ConfirmTitle, ConfirmDescription: u.ConfirmDescription,
 				RunID: u.RunID, Cancelled: u.Cancelled, RunError: u.RunError,
+				Used: u.Used, Cost: u.Cost,
 			})
 		}
 	}

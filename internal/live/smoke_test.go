@@ -1200,6 +1200,7 @@ type smokeEditor struct {
 	updateCount int
 	chunks      int
 	interrupted map[acp.SessionId]bool
+	usage       []acp.SessionUsageUpdate
 }
 
 // trackedCall is a tool call the editor has been told about, and its latest status.
@@ -1250,6 +1251,12 @@ func (e *smokeEditor) SessionUpdate(_ context.Context, n acp.SessionNotification
 		e.updateCount++
 		if !e.active[n.SessionId] {
 			e.violate("session %s: %s arrived outside a prompt or load", n.SessionId, updateKind(u))
+		}
+	}
+	if v := u.UsageUpdate; v != nil {
+		e.usage = append(e.usage, *v)
+		if v.Size <= 0 || v.Used < 0 || (v.Cost != nil && v.Cost.Currency != "USD") {
+			e.violate("session %s: usage_update with used %d, size %d, cost %v", n.SessionId, v.Used, v.Size, v.Cost)
 		}
 	}
 	if c := u.AgentMessageChunk; c != nil && c.Content.Text != nil {
@@ -1539,8 +1546,13 @@ func (e *smokeEditor) outputStarted() <-chan struct{} { return e.output }
 func (e *smokeEditor) stats() string {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	return fmt.Sprintf("updates=%d message chunks=%d thought chunks=%d tool calls=%d (failed %d, max open %d, open now %d) kinds=%v permissions=%d elicitations=%d",
-		e.updateCount, e.chunks, e.thoughts, e.toolCalls, e.failedCalls, e.maxOpen, e.openCalls(), e.kinds, len(e.permReqs), e.elicitCount)
+	usage := "none"
+	if n := len(e.usage); n > 0 {
+		last := e.usage[n-1]
+		usage = fmt.Sprintf("%d (last %d/%d tokens, cost %v)", n, last.Used, last.Size, last.Cost)
+	}
+	return fmt.Sprintf("updates=%d message chunks=%d thought chunks=%d tool calls=%d (failed %d, max open %d, open now %d) kinds=%v permissions=%d elicitations=%d usage=%s",
+		e.updateCount, e.chunks, e.thoughts, e.toolCalls, e.failedCalls, e.maxOpen, e.openCalls(), e.kinds, len(e.permReqs), e.elicitCount, usage)
 }
 
 // smokeModels is the comma- or space-separated provider/model list in

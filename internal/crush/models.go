@@ -22,7 +22,8 @@ type Model struct {
 	ProviderName string
 	ID           string
 	Name         string
-	Vision       bool // the model accepts images
+	Vision       bool  // the model accepts images
+	Window       int64 // context window in tokens; 0 when Crush does not know it
 }
 
 // Models is the workspace's current large model and the models it may switch
@@ -30,6 +31,18 @@ type Model struct {
 type Models struct {
 	Current   ModelRef
 	Available []Model
+}
+
+// CurrentModel returns the offered model that is the current one, and false
+// when Crush does not offer it.
+func (m Models) CurrentModel() (Model, bool) {
+	i := slices.IndexFunc(m.Available, func(a Model) bool {
+		return a.Provider == m.Current.Provider && a.ID == m.Current.Model
+	})
+	if i < 0 {
+		return Model{}, false
+	}
+	return m.Available[i], true
 }
 
 // workspaceConfig is the part of GET /config the bridge reads. The full
@@ -40,9 +53,10 @@ type workspaceConfig struct {
 		Name    string `json:"name"`
 		Disable bool   `json:"disable"`
 		Models  []struct {
-			ID           string `json:"id"`
-			Name         string `json:"name"`
-			Capabilities struct {
+			ID            string `json:"id"`
+			Name          string `json:"name"`
+			ContextWindow int64  `json:"context_window"`
+			Capabilities  struct {
 				Vision bool `json:"vision"`
 			} `json:"capabilities"`
 		} `json:"models"`
@@ -75,7 +89,7 @@ func (w *Workspace) Models(ctx context.Context) (Models, error) {
 	for _, id := range ids {
 		p := cfg.Providers[id]
 		for _, m := range p.Models {
-			out.Available = append(out.Available, Model{Provider: id, ProviderName: p.Name, ID: m.ID, Name: m.Name, Vision: m.Capabilities.Vision})
+			out.Available = append(out.Available, Model{Provider: id, ProviderName: p.Name, ID: m.ID, Name: m.Name, Vision: m.Capabilities.Vision, Window: m.ContextWindow})
 		}
 	}
 	return out, nil

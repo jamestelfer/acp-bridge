@@ -66,14 +66,16 @@ func configOptions(models crush.Models) []acp.SessionConfigOption {
 	return []acp.SessionConfigOption{opt}
 }
 
-// sessionConfig reads the backend's models for a new session. A failure is
-// logged and leaves the session without a model selector.
-func (a *Agent) sessionConfig(ctx context.Context, backend Backend, sessionID string) []acp.SessionConfigOption {
+// sessionConfig reads the backend's models for a session the editor attaches
+// to, and records the current model's context window. A failure is logged and
+// leaves the session without a model selector.
+func (a *Agent) sessionConfig(ctx context.Context, backend Backend, sessionID, cwd string) []acp.SessionConfigOption {
 	models, err := backend.Models(ctx)
 	if err != nil {
 		a.log.WarnContext(ctx, "crush models not listed", "session_id", sessionID, "error", err)
 		return nil
 	}
+	a.noteModels(cwd, models)
 	a.warnUnusableModel(ctx, sessionID, models)
 	return configOptions(models)
 }
@@ -119,6 +121,9 @@ func (a *Agent) SetSessionConfigOption(ctx context.Context, req acp.SetSessionCo
 		return acp.SetSessionConfigOptionResponse{}, err
 	}
 	opts := configOptions(models)
+	if a.noteModels(s.cwd, models) {
+		a.resendUsage(ctx, s.cwd)
+	}
 	for id := range a.sessionsIn(s.cwd) {
 		if id == string(set.SessionId) {
 			continue

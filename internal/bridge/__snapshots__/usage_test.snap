@@ -1,0 +1,32 @@
+
+[TestTurnReportsContextUsageAndCost - 1]
+[
+ {
+  "cost": {
+   "amount": 0.000099,
+   "currency": "USD"
+  },
+  "sessionUpdate": "usage_update",
+  "size": 1000000,
+  "used": 168
+ },
+ {
+  "cost": {
+   "amount": 0.041841,
+   "currency": "USD"
+  },
+  "sessionUpdate": "usage_update",
+  "size": 1000000,
+  "used": 20196
+ },
+ {
+  "cost": {
+   "amount": 0.0860834,
+   "currency": "USD"
+  },
+  "sessionUpdate": "usage_update",
+  "size": 1000000,
+  "used": 38354
+ }
+]
+---

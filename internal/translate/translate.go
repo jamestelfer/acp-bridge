@@ -47,6 +47,9 @@ const (
 	// whose queue has drained, or a run started by a prompt that carried a
 	// run ID. RunID, MessageID, Cancelled and RunError describe it.
 	RunCompleted
+	// UsageUpdated is a session's new context occupancy, Used, in tokens,
+	// or its new cumulative Cost in USD. Unchanged values are not repeated.
+	UsageUpdated
 )
 
 var kindNames = map[Kind]string{
@@ -62,6 +65,7 @@ var kindNames = map[Kind]string{
 	TurnEnded:           "turn_ended",
 	SubagentReported:    "subagent_reported",
 	RunCompleted:        "run_completed",
+	UsageUpdated:        "usage_updated",
 }
 
 // String returns the kind's name, for logs and snapshots.
@@ -134,6 +138,10 @@ type Update struct {
 	Cancelled bool
 	// RunError is the error a RunCompleted run ended with, if any.
 	RunError string
+
+	// Used and Cost are set for UsageUpdated.
+	Used int64
+	Cost float64
 }
 
 // QuestionType is the kind of answer a Question expects.
@@ -179,7 +187,13 @@ type Translator struct {
 	input    map[string]jsontext.Value
 	params   map[string]jsontext.Value
 	ended    map[string]bool
-	reported map[string]bool // messages whose report was emitted
+	reported map[string]bool  // messages whose report was emitted
+	usage    map[string]usage // the last usage emitted, by session
+}
+
+type usage struct {
+	used int64
+	cost float64
 }
 
 // New returns a Translator with no history.
@@ -195,6 +209,7 @@ func New() *Translator {
 		params:      map[string]jsontext.Value{},
 		ended:       map[string]bool{},
 		reported:    map[string]bool{},
+		usage:       map[string]usage{},
 	}
 }
 
@@ -237,6 +252,8 @@ func (t *Translator) Feed(data []byte) ([]Update, error) {
 		return questionResolved(env.Payload.Payload)
 	case "run_complete":
 		return runComplete(env.Payload.Payload)
+	case "session":
+		return t.session(env.Payload.Payload)
 	default:
 		return nil, nil
 	}
@@ -509,6 +526,35 @@ func runComplete(raw jsontext.Value) ([]Update, error) {
 		Kind: RunCompleted, SessionID: d.SessionID, RunID: d.RunID, MessageID: d.MessageID,
 		Cancelled: d.Cancelled, RunError: d.Error,
 	}}, nil
+}
+
+// session reads a session record's usage.
+func (t *Translator) session(raw jsontext.Value) ([]Update, error) {
+	var d struct {
+		ID               string  `json:"id"`
+		PromptTokens     int64   `json:"prompt_tokens"`
+		CompletionTokens int64   `json:"completion_tokens"`
+		Cost             float64 `json:"cost"`
+	}
+	if err := json.Unmarshal(raw, &d); err != nil {
+		return nil, fmt.Errorf("decode session: %w", err)
+	}
+	return t.Usage(d.ID, d.PromptTokens, d.CompletionTokens, d.Cost), nil
+}
+
+// Usage returns a UsageUpdated update for a session record's token counts and
+// cost, unless they give the usage last returned for the session. A session
+// starts with none, so zero usage is never returned. Crush's prompt_tokens and
+// completion_tokens are the latest step's, so their sum is what the context
+// window holds, as Crush counts it to auto-summarise.
+func (t *Translator) Usage(sessionID string, promptTokens, completionTokens int64, cost float64) []Update {
+	used := promptTokens + completionTokens
+	u := usage{used, cost}
+	if t.usage[sessionID] == u {
+		return nil
+	}
+	t.usage[sessionID] = u
+	return []Update{{Kind: UsageUpdated, SessionID: sessionID, Used: used, Cost: cost}}
 }
 
 // delta returns the part of full not yet emitted for id, and records it as sent.
