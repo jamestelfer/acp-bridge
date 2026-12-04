@@ -54,8 +54,15 @@ func (a *Agent) sendUsage(ctx context.Context, s *session, sid acp.SessionId, u 
 }
 
 // resendUsage reports again the usage of the directory's sessions, after the
-// context window changed.
+// context window changed. It holds trMu so a live update cannot land between
+// reading a session's usage and sending it.
 func (a *Agent) resendUsage(ctx context.Context, cwd string) {
+	w := a.dir(cwd)
+	if w == nil {
+		return
+	}
+	w.trMu.Lock()
+	defer w.trMu.Unlock()
 	for id, s := range a.sessionsIn(cwd) {
 		if u := s.lastUsage.Load(); u != nil {
 			a.sendUsage(ctx, s, acp.SessionId(id), *u)
