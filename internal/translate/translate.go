@@ -9,6 +9,7 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"regexp"
+	"time"
 )
 
 // Kind identifies the type of an Update.
@@ -53,6 +54,9 @@ const (
 	// PlanUpdated is a session's todo list after it changed: Todos holds the
 	// whole list, empty when it was cleared.
 	PlanUpdated
+	// SessionInfoChanged reports a new title for a top-level session: Title
+	// holds it, and UpdatedAt when Crush recorded the session's last activity.
+	SessionInfoChanged
 )
 
 var kindNames = map[Kind]string{
@@ -70,6 +74,7 @@ var kindNames = map[Kind]string{
 	RunCompleted:        "run_completed",
 	UsageUpdated:        "usage_updated",
 	PlanUpdated:         "plan_updated",
+	SessionInfoChanged:  "session_info_changed",
 }
 
 // String returns the kind's name, for logs and snapshots.
@@ -149,6 +154,11 @@ type Update struct {
 
 	// Todos is the session's whole todo list, set for PlanUpdated.
 	Todos []Todo
+
+	// Title and UpdatedAt are set for SessionInfoChanged. UpdatedAt is zero
+	// when Crush recorded no time.
+	Title     string
+	UpdatedAt time.Time
 }
 
 // QuestionType is the kind of answer a Question expects.
@@ -197,6 +207,7 @@ type Translator struct {
 	reported map[string]bool   // messages whose report was emitted
 	usage    map[string]usage  // the last usage emitted, by session
 	plans    map[string][]Todo // each session's last non-empty todo list
+	titles   map[string]string // the title the editor has, by session
 }
 
 type usage struct {
@@ -219,6 +230,7 @@ func New() *Translator {
 		reported:    map[string]bool{},
 		usage:       map[string]usage{},
 		plans:       map[string][]Todo{},
+		titles:      map[string]string{},
 	}
 }
 

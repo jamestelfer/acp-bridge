@@ -34,10 +34,15 @@ func load(t *testing.T, conn *acp.ClientSideConnection, sid acp.SessionId) (acp.
 }
 
 // conversation merges consecutive text chunks of one kind, so a streamed turn
-// and its replay compare equal when they say the same thing.
+// and its replay compare equal when they say the same thing. Session info is
+// left out: Crush stores no title changes in the history, and the editor
+// lists the stored title.
 func conversation(updates []acp.SessionUpdate) []acp.SessionUpdate {
 	out := make([]acp.SessionUpdate, 0, len(updates))
 	for _, u := range updates {
+		if u.SessionInfoUpdate != nil {
+			continue
+		}
 		if n := len(out); n > 0 {
 			prev := &out[n-1]
 			switch {

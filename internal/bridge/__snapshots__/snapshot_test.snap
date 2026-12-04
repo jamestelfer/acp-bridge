@@ -2,6 +2,11 @@
 [TestEditorViewOfStreamedTurn - 1]
 [
  {
+  "sessionUpdate": "session_info_update",
+  "title": "TCP Congestion Control Explained",
+  "updatedAt": "2026-11-23T12:32:31Z"
+ },
+ {
   "content": {
    "text": "**Refining explanation details**\n\nI'm currently focusing on ensuring the explanation of TCP congestion control is precisely around the 300-word mark. My efforts are concentrated on the clarity and accuracy of the technical concepts, specifically how algorithms like slow start and congestion avoidance dynamically adjust window sizes to maintain network stability and efficiency without relying on external tools for content generation.\n\n",
    "type": "text"
@@ -223,6 +228,11 @@
 
 [TestEditorViewOfToolAndPermissionTurn - 1]
 [
+ {
+  "sessionUpdate": "session_info_update",
+  "title": "Execute shell command and confirm completion",
+  "updatedAt": "2026-11-23T12:27:45Z"
+ },
  {
   "content": {
    "text": "**Executing Shell Command**\n\nI've initiated the process to execute the `echo hello > out.txt` command. The operation is underway.\n\n",

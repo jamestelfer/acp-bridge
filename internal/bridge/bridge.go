@@ -394,6 +394,10 @@ func (a *Agent) Initialize(ctx context.Context, req acp.InitializeRequest) (acp.
 	}, nil
 }
 
+// newSessionTitle is the title a session gets until Crush names it after its
+// first prompt.
+const newSessionTitle = "ACP"
+
 // NewSession creates a Crush session and starts following its events.
 func (a *Agent) NewSession(ctx context.Context, req acp.NewSessionRequest) (acp.NewSessionResponse, error) {
 	ctx = a.adopt(ctx, req.Meta)
@@ -410,10 +414,11 @@ func (a *Agent) NewSession(ctx context.Context, req acp.NewSessionRequest) (acp.
 	if err != nil {
 		return acp.NewSessionResponse{}, err
 	}
-	id, err := backend.NewSession(ctx, "ACP")
+	id, err := backend.NewSession(ctx, newSessionTitle)
 	if err != nil {
 		return acp.NewSessionResponse{}, err
 	}
+	a.knowTitle(req.Cwd, id, newSessionTitle)
 	modes, err := a.attach(ctx, backend, id, req.Cwd)
 	if err != nil {
 		// The editor never learns the ID, so nothing can use the session.
@@ -852,7 +857,7 @@ func (a *Agent) resubscribe(cwd string, w *workspace) <-chan []byte {
 	a.linkTurnsToStream(cwd, stream)
 	a.reportSessions(ctx, b, cwd)
 	a.catchUp(ctx, b, cwd, w)
-	a.catchUpPlans(ctx, b, cwd, w)
+	a.catchUpSessions(ctx, b, cwd, w)
 	a.log.InfoContext(sctx, "crush event stream resumed", "cwd", cwd)
 	span.End()
 	return events
@@ -1110,7 +1115,7 @@ func (a *Agent) reconnect(cwd string, w *workspace) <-chan []byte {
 		}
 		a.mu.Unlock()
 		a.reportSessions(rctx, b, cwd)
-		a.catchUpPlans(rctx, b, cwd, w)
+		a.catchUpSessions(rctx, b, cwd, w)
 		a.log.InfoContext(rctx, "crush reconnected", "cwd", cwd, "attempt", attempt)
 		span.End(slog.Int("attempts", attempt))
 		return events
@@ -1172,10 +1177,21 @@ func (a *Agent) forward(u *translate.Update) {
 		s.runCompleted(u)
 	case translate.SubagentReported:
 		a.showReport(s, sid, u)
+	case translate.UsageUpdated, translate.PlanUpdated, translate.SessionInfoChanged:
+		a.showSessionRecord(turn, s, sid, u)
+	}
+}
+
+// showSessionRecord shows what changed in a session's Crush record: its usage,
+// plan or title.
+func (a *Agent) showSessionRecord(ctx context.Context, s *session, sid acp.SessionId, u *translate.Update) {
+	switch u.Kind {
 	case translate.UsageUpdated:
-		a.sendUsage(turn, s, sid, usage{u.Used, u.Cost})
+		a.sendUsage(ctx, s, sid, usage{u.Used, u.Cost})
 	case translate.PlanUpdated:
 		a.showPlan(s, sid, u)
+	case translate.SessionInfoChanged:
+		a.send(ctx, sid, sessionInfo(u))
 	}
 }
 

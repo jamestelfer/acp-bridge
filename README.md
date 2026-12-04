@@ -392,6 +392,7 @@ Supported:
 - Model selection (`session/set_config_option`) and the `coder` and `plan` modes (`session/set_mode`).
 - Re-subscribing when the event stream drops (keeping turns in flight alive while the server stays up),
   and reconnecting if the server restarts.
+- Session titles: when Crush names a session after its first prompt, or another client renames it, the editor receives a `session_info_update` with the new title and the time of the session's last activity. The bridge's placeholder title, `ACP`, is never sent, and subagent sessions' titles are not.
 - `session/load`, `session/resume` and `session/list`. Loading replays the stored conversation: user messages, reasoning, tool calls and replies, then the plan. The list covers one directory's conversations, newest first, and leaves out sub-agent and empty sessions. Without a `cwd`, it covers only the directories the bridge already has open.
 
 Not supported:

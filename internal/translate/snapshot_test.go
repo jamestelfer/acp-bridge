@@ -4,6 +4,7 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"testing"
+	"time"
 
 	"github.com/gkampitakis/go-snaps/snaps"
 	"github.com/stretchr/testify/require"
@@ -39,9 +40,11 @@ type updateView struct {
 	Cancelled bool   `json:"cancelled,omitzero"`
 	RunError  string `json:"run_error,omitzero"`
 
-	Used  int64            `json:"used,omitzero"`
-	Cost  float64          `json:"cost,omitzero"`
-	Todos []translate.Todo `json:"todos,omitzero"`
+	Used      int64            `json:"used,omitzero"`
+	Cost      float64          `json:"cost,omitzero"`
+	Todos     []translate.Todo `json:"todos,omitzero"`
+	Title     string           `json:"title,omitzero"`
+	UpdatedAt time.Time        `json:"updated_at,omitzero"`
 }
 
 // streamOf replays a recorded trace and returns every update as snapshot JSON.
@@ -63,9 +66,11 @@ func streamOf(t *testing.T, name string) []byte {
 				StopReason: u.StopReason, BatchID: u.BatchID, Questions: u.Questions,
 				ConfirmTitle: u.ConfirmTitle, ConfirmDescription: u.ConfirmDescription,
 				RunID: u.RunID, Cancelled: u.Cancelled, RunError: u.RunError,
-				Used:  u.Used,
-				Cost:  u.Cost,
-				Todos: u.Todos,
+				Used:      u.Used,
+				Cost:      u.Cost,
+				Todos:     u.Todos,
+				Title:     u.Title,
+				UpdatedAt: u.UpdatedAt,
 			})
 		}
 	}

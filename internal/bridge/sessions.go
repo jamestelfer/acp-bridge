@@ -89,6 +89,33 @@ func (a *Agent) stored(ctx context.Context, cwd, sid string) (Backend, crush.Ses
 	return backend, sessions[i], nil
 }
 
+// knowTitle tells cwd's translator the title the editor has for the session:
+// the placeholder for a new session, or the stored title, which the editor
+// lists, for one it reopens. Only a later change is sent as session info.
+func (a *Agent) knowTitle(cwd, sid, title string) {
+	w := a.dir(cwd)
+	if w == nil {
+		return
+	}
+	w.trMu.Lock()
+	defer w.trMu.Unlock()
+	w.tr.KnowTitle(sid, title)
+}
+
+// sessionInfo is the session_info_update for a session's new title.
+func sessionInfo(u *translate.Update) acp.SessionUpdate {
+	info := &acp.SessionSessionInfoUpdate{Title: acp.PatchSet(u.Title)}
+	if !u.UpdatedAt.IsZero() {
+		info.UpdatedAt = acp.PatchSet(timestamp(u.UpdatedAt))
+	}
+	return acp.SessionUpdate{SessionInfoUpdate: info}
+}
+
+// timestamp formats t as ACP's ISO 8601 timestamps.
+func timestamp(t time.Time) string {
+	return t.UTC().Format(time.RFC3339)
+}
+
 // ResumeSession attaches to a stored Crush session without replaying it.
 func (a *Agent) ResumeSession(ctx context.Context, req acp.ResumeSessionRequest) (acp.ResumeSessionResponse, error) {
 	ctx = a.adopt(ctx, req.Meta)
@@ -120,6 +147,7 @@ func (a *Agent) reopen(ctx context.Context, cwd, sid string, before func(Backend
 	if err != nil {
 		return reopened{}, err
 	}
+	a.knowTitle(cwd, sid, stored.Title)
 	if before != nil {
 		if err := before(backend); err != nil {
 			return reopened{}, err
@@ -175,7 +203,7 @@ func (a *Agent) ListSessions(ctx context.Context, req acp.ListSessionsRequest) (
 				info.Title = &s.Title
 			}
 			if !s.UpdatedAt.IsZero() {
-				updated := s.UpdatedAt.UTC().Format(time.RFC3339)
+				updated := timestamp(s.UpdatedAt)
 				info.UpdatedAt = &updated
 			}
 			all = append(all, listed{info, s.UpdatedAt})

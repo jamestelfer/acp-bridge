@@ -28,7 +28,8 @@ func TestSessionEventsReportChangedUsageOnly(t *testing.T) {
 	assert.Empty(t, feed(sessionEvent("created", "s1", 0, 0, 0, "")), "a new session has no usage to report")
 	assert.Equal(t, []translate.Update{{Kind: translate.UsageUpdated, SessionID: "s1", Used: 168, Cost: 0.000099}},
 		feed(sessionEvent("updated", "s1", 162, 6, 0.000099, "")), "used is prompt plus completion tokens")
-	assert.Empty(t, feed(sessionEvent("updated", "s1", 162, 6, 0.000099, "a new title")), "a title change leaves usage as it was")
+	assert.Equal(t, []translate.Update{{Kind: translate.SessionInfoChanged, SessionID: "s1", Title: "a new title"}},
+		feed(sessionEvent("updated", "s1", 162, 6, 0.000099, "a new title")), "a title change leaves usage as it was")
 	assert.Equal(t, []translate.Update{{Kind: translate.UsageUpdated, SessionID: "s1", Used: 168, Cost: 0.0002}},
 		feed(sessionEvent("updated", "s1", 162, 6, 0.0002, "")), "a cost change alone is reported")
 	assert.Equal(t, []translate.Update{{Kind: translate.UsageUpdated, SessionID: "s2", Used: 10}},
