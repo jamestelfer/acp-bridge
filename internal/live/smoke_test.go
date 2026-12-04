@@ -217,6 +217,7 @@ func TestSmoke(t *testing.T) {
 		cacheDir := t.TempDir()
 
 		env := append(os.Environ(),
+			"XDG_CACHE_HOME="+cacheDir,
 			"CRUSH_CACHE_DIR="+cacheDir,
 			"CRUSH_SERVER_IDLE_TIMEOUT=2",
 		)
@@ -1102,13 +1103,26 @@ func (b *smokeBridge) load(ctx context.Context, req acp.LoadSessionRequest) (acp
 	return resp, err
 }
 
+func hasFlag(args []string, name string) bool {
+	for _, a := range args {
+		if a == "--"+name || strings.HasPrefix(a, "--"+name+"=") {
+			return true
+		}
+	}
+	return false
+}
+
 func startSmokeBridge(t *testing.T, ctx context.Context, cfg smokeConfig) *smokeBridge {
 	t.Helper()
 	bin, err := filepath.Abs(filepath.Join("..", "..", "dist", "acp-bridge"))
 	require.NoError(t, err)
 
+	args := cfg.args
+	if !hasFlag(args, "log-dir") {
+		args = append([]string{"--log-dir", t.TempDir()}, args...)
+	}
 	ed := cmp.Or(cfg.editor, newSmokeEditor(acp.ClientCapabilities{}))
-	cmd := exec.CommandContext(t.Context(), bin, cfg.args...)
+	cmd := exec.CommandContext(t.Context(), bin, args...)
 	if cfg.env != nil {
 		cmd.Env = cfg.env
 	}
@@ -1882,7 +1896,7 @@ func tinyRedPNG(t *testing.T) string {
 // data, and cache directories and no provider credentials.
 func isolatedNoCredsEnv(home, cfgDir, dataDir, cacheDir string) []string {
 	keep := []string{"PATH", "USER", "LOGNAME", "TMPDIR", "TEMP", "TMP", "TERM", "LANG", "LC_ALL", "SystemRoot", "COMSPEC"}
-	env := make([]string, 0, len(keep)+5)
+	env := make([]string, 0, len(keep)+7)
 	for _, k := range keep {
 		if v, ok := os.LookupEnv(k); ok {
 			env = append(env, k+"="+v)
@@ -1893,6 +1907,8 @@ func isolatedNoCredsEnv(home, cfgDir, dataDir, cacheDir string) []string {
 		"USERPROFILE="+home,
 		"XDG_CONFIG_HOME="+cfgDir,
 		"XDG_DATA_HOME="+dataDir,
+		"XDG_CACHE_HOME="+cacheDir,
+		"LocalAppData="+cacheDir,
 		"CRUSH_CACHE_DIR="+cacheDir,
 	)
 }

@@ -119,7 +119,7 @@ func dial(t *testing.T, ctx context.Context, ed *editor) (*acp.ClientSideConnect
 
 	bin, err := filepath.Abs(filepath.Join("..", "..", "dist", "acp-bridge"))
 	require.NoError(t, err)
-	cmd := exec.CommandContext(t.Context(), bin, "--crush-url", url, "--cwd", cwd)
+	cmd := exec.CommandContext(t.Context(), bin, "--crush-url", url, "--cwd", cwd, "--log-dir", t.TempDir())
 	cmd.Stderr = os.Stderr
 	stdin, err := cmd.StdinPipe()
 	require.NoError(t, err)

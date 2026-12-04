@@ -29,6 +29,9 @@ func TestMain(m *testing.M) {
 		runSpawnDetachedForTest()
 	}
 	fakecrush.MaybeRunAsServer()
+	// Prevent fake servers from writing into a developer's CRUSH_CACHE_DIR;
+	// tests that exercise Crush's cache set their own temporary directory.
+	_ = os.Unsetenv("CRUSH_CACHE_DIR")
 	os.Exit(m.Run())
 }
 
