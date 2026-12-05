@@ -172,7 +172,7 @@ None of options A–C changes the number of parses: they move who calls `diag`, 
 ## Open questions
 
 1. **Teardown reason.** Decided 2026-12-05: session close gets a new `session closed` reason, added to `doc.go` and the skill when #145 or #147 ships; shutdown keeps "the bridge is stopping". Reusing `turn ended` would hide why the turn ended.
-2. **`StreamSpan()` on `Backend`.** Moved to change 4's issue (not yet created): whether it replaces the type assertion (`bridge.go:734-740`), touching `Backend`, `crush.Workspace` and both fakes, is decided there with the other `Backend` changes.
+2. **`StreamSpan()` on `Backend`.** Moved to [#186](https://github.com/jamestelfer/acp-bridge/issues/186), which keeps the type assertion (`bridge.go:734-740`) because it changes no other `Backend` method. Folding it into `Backend` would fit [#182](https://github.com/jamestelfer/acp-bridge/issues/182)'s contract test; neither issue commits to it.
 3. **`settleRecorder`'s end attributes.** Implementer's choice in #179: keep `outcome`, `resolved` and `reply: lost` as they are, which needs a return value from `questionHandler.Handle` (`questions.go:23-25`), or drop them.
 4. **`Keys.Role`.** Implementer's choice in #179: it has no production reader; drop it or keep it for tests.
 
