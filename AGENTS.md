@@ -7,6 +7,7 @@ A Go command line project, shipped as a single static executable.
 - Design: `docs/architecture.md`; decisions: `docs/adr/` (numbered, never renumbered; a changed decision gets a new record that supersedes the old one, and `docs/adr/README.md` lists them all).
 - Requirements and status live in GitHub Issues on `jamestelfer/acp-bridge`. When a team of agents (OpenRig `sdlc-v1`) works here, its missions and slices track execution of those issues, and each slice's PR closes or references its issue. `plans/next-steps.md` is the historical spike tracker; don't add new work to it.
 - Knowledge graduates into the repository: decisions to `docs/adr/`, Crush and editor behaviour findings to `docs/crush-server.md`, `docs/paseo.md` or `docs/testing.md`, user-facing behaviour to `README.md`.
+- Documentation: read `.agents/skills/docs/SKILL.md` before writing or editing `README.md` or anything in `docs/`.
 - Verification: `just verify` before every commit; `just live -run TestSmoke` against a running `crush server` before calling bridge behaviour done.
 
 ## Decisions for the owner
