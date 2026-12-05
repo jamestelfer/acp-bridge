@@ -1,0 +1,45 @@
+# Share with Crush TUI
+
+This guide attaches the interactive Crush TUI to the same live session your ACP editor uses.
+
+## Prerequisites
+
+- `acp-bridge` running in `--shared` mode (recommended), `--managed --listen <host:port>`, or against an external `crush server`.
+- Crush `v0.105.0` or later installed on your `PATH`.
+- The same provider environment variables exported in your terminal if the TUI may be the first client to open the project directory (see [Configure provider credentials](provider-credentials.md)).
+
+## Shared server
+
+Every ACP session ID is the Crush session ID.
+
+1. Start a session in your ACP editor and note the session ID, or list sessions in Crush.
+2. Open a terminal and launch the Crush TUI with `CRUSH_CLIENT_SERVER=1`:
+
+   ```sh
+   CRUSH_CLIENT_SERVER=1 crush --cwd /path/to/project --session <session-id>
+   ```
+
+   To open the project without picking a specific session ID, omit `--session <session-id>` and choose the session from Crush's session picker.
+
+The TUI connects to the per-user shared server automatically and displays turns initiated from your editor as they stream. When you send a prompt from the TUI, `acp-bridge` forwards `user_message_chunk`, assistant, and tool `session/update` notifications to the editor. Whether the editor renders those out-of-turn updates live depends on the client: Paseo renders them immediately, whereas clients that only process message and tool updates during an active `session/prompt` or `session/load` (such as CodeCompanion.nvim v20.3.0) display TUI-initiated turns only when the session is reloaded.
+
+## Managed or external servers
+
+1. Pass `--host` alongside `CRUSH_CLIENT_SERVER=1` matching the address of the running server:
+
+   ```sh
+   CRUSH_CLIENT_SERVER=1 crush --host http://127.0.0.1:8484 --cwd /path/to/project --session <session-id>
+   ```
+
+   For a custom Unix socket, pass `--host unix:///path/to/crush.sock`.
+
+2. Confirm live sharing by sending a prompt from your editor. The TUI displays the turn as it streams. Sending a prompt from the TUI forwards `session/update` notifications to the editor; editors that render out-of-turn updates display that turn live as well.
+
+Without `CRUSH_CLIENT_SERVER=1`, `crush` ignores `--host` and runs its own in-process agent against SQLite. Sessions still appear in history, though turns are not shared live between the TUI and the editor until a restart.
+
+## Session clean-up and permissions
+
+- **Empty sessions:** When `acp-bridge` exits cleanly (including on `SIGINT` or `SIGTERM`), it deletes sessions it created that never received a prompt from any client ([ADR 9](../adr/0009-delete-empty-sessions-on-exit.md)). Any session prompted from either the editor or the TUI is kept.
+- **Permissions:** Crush delivers permission requests to the clients viewing the session and accepts the first answer it receives. Answering a permission request in the TUI settles the server-side request immediately; because the bridge ignores `permission_notification`, the editor's approval prompt may remain visible until dismissed, and any later answer from the editor is discarded.
+- **Questions:** When the editor advertises `elicitation.form`, answering a question batch in the TUI resolves it and withdraws the editor's open form via `$/cancel_request`. When the editor lacks `elicitation.form`, `acp-bridge` immediately resolves question batches with skipped answers and a chat-fallback note before the TUI user can answer them ([ADR 13](../adr/0013-questions-via-elicitation-or-chat-fallback.md)).
+- **Modes and models:** Switching models in the editor pins only that session. Switching mode (`coder` or `plan`) changes the main agent for every client open in that directory, though each bridge tracks only the mode it set. Changes made in the TUI or another bridge are invisible to other editors, so an editor can still display `plan` after the workspace switches to `coder` ([ADR 3](../adr/0003-bridge-tracks-mode.md)).
