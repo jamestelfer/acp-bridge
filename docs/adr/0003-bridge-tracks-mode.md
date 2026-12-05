@@ -1,6 +1,6 @@
 # 3. The bridge tracks the mode it set
 
-- **Status**: Accepted
+- **Status**: Accepted; its model decision and consequence are superseded by [ADR 17](0017-models-per-session.md)
 - **Date**: 2026-11-24
 
 ## Context

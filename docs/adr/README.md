@@ -6,7 +6,7 @@ Each record states one decision, its context and its consequences. Records are n
 |---|---|---|
 | [0001](0001-join-crush-shared-server.md) | Join Crush's per-user shared server | Accepted |
 | [0002](0002-environment-only-to-local-servers.md) | Send the environment only to local servers | Accepted |
-| [0003](0003-bridge-tracks-mode.md) | The bridge tracks the mode it set | Accepted |
+| [0003](0003-bridge-tracks-mode.md) | The bridge tracks the mode it set | Accepted; model decision superseded by [0017](0017-models-per-session.md) |
 | [0004](0004-models-as-config-option.md) | Offer models as a session config option | Superseded by [0017](0017-models-per-session.md) |
 | [0005](0005-session-close-not-advertised.md) | Do not advertise `session/close` | Accepted |
 | [0006](0006-session-load-and-list.md) | Session load, resume and list semantics | Accepted |
