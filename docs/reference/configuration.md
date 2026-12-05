@@ -151,8 +151,10 @@ Prints the build version to stdout and exits with code `0`.
 | Code | Meaning |
 | --- | --- |
 | `0` | Clean exit after the editor disconnects, `--help`, or `--version` |
-| `1` | Runtime failure, such as an unreachable Crush server, an unsupported Crush version, or a bridge error |
+| `1` | Runtime failure, such as an unreachable Crush server or a bridge error |
 | `2` | Usage or configuration error, such as an unknown flag, an invalid value, a flag conflict, or a positional argument |
+
+Version checks run when opening a workspace. A server older than `v0.105.0` fails the ACP request (such as `session/new`) and releases the workspace hold while the bridge continues serving ACP.
 
 ## Default paths
 
@@ -160,7 +162,11 @@ Prints the build version to stdout and exits with code `0`.
 | --- | --- | --- | --- |
 | Diagnostic files | `${XDG_CACHE_HOME:-~/.cache}/acp-bridge/diagnostics` | `~/Library/Caches/acp-bridge/diagnostics` | `%LocalAppData%\acp-bridge\diagnostics` |
 | Shared server log | `${XDG_CACHE_HOME:-~/.cache}/acp-bridge/shared-server.log` | `~/Library/Caches/acp-bridge/shared-server.log` | `%LocalAppData%\acp-bridge\shared-server.log` |
-| Default shared socket or pipe | `$XDG_RUNTIME_DIR/crush-<uid>.sock` (or `/tmp/crush-<uid>.sock`) | `$TMPDIR/crush-<uid>.sock` (or `/tmp/crush-<uid>.sock` if longer than 104 bytes) | `\\.\pipe\crush-<sid>.sock` |
+
+Default shared server address:
+
+- **Linux and macOS:** `crush-<uid>.sock` in `$XDG_RUNTIME_DIR`, otherwise in `os.TempDir()` (`$TMPDIR`, or `/tmp` when unset), falling back to `/tmp/crush-<uid>.sock` when the full path exceeds 104 bytes.
+- **Windows:** Named pipe `\\.\pipe\crush-<sid>.sock` (written as `//./pipe/crush-<sid>.sock` in `npipe://` URLs).
 
 ## Related environment variables
 

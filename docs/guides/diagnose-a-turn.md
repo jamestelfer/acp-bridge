@@ -35,7 +35,7 @@ At the default `info` level, the diagnostic file records span boundaries, durati
 > [!WARNING]
 > Diagnostic files at `debug` level contain **unredacted** prompts, file contents, tool output, and forwarded environment variables. Keep them private and delete them when done.
 
-## Inspect a turn with `jq`
+## Inspect with `jq`
 
 Set `F` to the diagnostic file for the run you want to inspect.
 
@@ -96,7 +96,7 @@ Set `F` to the diagnostic file for the run you want to inspect.
      | with_entries(select(.value != null))' "$F"
    ```
 
-## Diagnose with an AI agent
+## Diagnose with an agent
 
 This repository ships an agent skill at [`.agents/skills/diagnose-acp-bridge/SKILL.md`](../../.agents/skills/diagnose-acp-bridge/SKILL.md) with `jq` and PowerShell recipes for reading diagnostic files. Point your coding agent at that skill (its raw GitHub URL is also printed by `acp-bridge --help`) and tell it which session or symptom to investigate.
 

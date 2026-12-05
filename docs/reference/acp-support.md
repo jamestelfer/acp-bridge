@@ -42,11 +42,11 @@ Methods the editor sends to `acp-bridge`.
 | `initialize` | Negotiates protocol version and capabilities, selects the question strategy (`elicitation.form` or chat fallback), and records client info in diagnostics. |
 | `session/new` | Opens or reuses the Crush workspace for `cwd` (or `--cwd`), creates a Crush session titled `ACP`, marks it as this client's current session, and returns `sessionId`, `configOptions` (model selector), and `modes` (`coder`, `plan`). Empty sessions that never receive a prompt are deleted on bridge exit ([ADR 9](../adr/0009-delete-empty-sessions-on-exit.md)). |
 | `session/prompt` | Translates prompt blocks, checks model vision support for images, sends `POST /v1/workspaces/{id}/agent` with a fresh `run_id`, streams updates, and holds the prompt open until the prompt's own run and any subagent work it started have finished ([ADR 15](../adr/0015-hold-prompt-until-dispatched-subagents-report.md)). |
-| `session/cancel` | Cancels the root session and every held subagent with a run in flight, cancels active question batches, and returns the `cancelled` stop reason. |
+| `session/cancel` | Notification (returns no response). Cancels the root session and every held subagent with a run in flight and cancels active question batches; the pending `session/prompt` request returns `stopReason: "cancelled"`. |
 | `session/load` | Attaches to a stored Crush session in `cwd`, replays stored user messages, reasoning, tool calls, and assistant replies, sends stored usage and plan, and returns `configOptions` and `modes` ([ADR 6](../adr/0006-session-load-and-list.md)). |
 | `session/resume` | Attaches to a stored Crush session without replaying message history, sends stored usage and plan, and returns `configOptions` and `modes` ([ADR 6](../adr/0006-session-load-and-list.md)). |
 | `session/list` | Lists non-empty, top-level Crush sessions newest first. With `cwd`, lists that directory; without `cwd`, lists directories already open in this bridge. Returns all matching sessions on one page without cursor pagination ([ADR 6](../adr/0006-session-load-and-list.md)). |
-| `session/set_mode` | Switches the workspace's main agent in Crush (`coder` or `plan`) and sends `current_mode_update` to every other session open in that directory. Fails while a turn is running in that directory ([ADR 3](../adr/0003-bridge-tracks-mode.md)). |
+| `session/set_mode` | Switches the workspace's main agent in Crush (`coder` or `plan`) and sends `current_mode_update` to other sessions open in that directory on the same bridge. Fails while a turn is running in that directory. Mode changes from another bridge or Crush client are invisible to this bridge, so another editor can still display `plan` after the workspace switches to `coder` ([ADR 3](../adr/0003-bridge-tracks-mode.md)). |
 | `session/set_config_option` | Supports `configId: "model"` (`value` formatted as `provider/model`). Pins only that session's model in Crush from its next turn on without modifying `.crush/crush.json` ([ADR 4](../adr/0004-models-as-config-option.md), [ADR 17](../adr/0017-models-per-session.md)). |
 
 ### Unsupported methods
@@ -70,7 +70,7 @@ Methods `acp-bridge` calls on the editor.
 | Method | Used | Behaviour |
 | --- | --- | --- |
 | `session/update` | Yes | Streams all conversation, tool, plan, mode, title, and usage updates. |
-| `session/request_permission` | Yes | Prompts for tool approval with three options: allow once (`allow`), allow for the session (`allow_session`), and reject (`deny`). Subagent permission requests are forwarded on the root ACP session. |
+| `session/request_permission` | Yes | Prompts for tool approval with three ACP option IDs: `allow_once` (mapped to Crush `allow`), `allow_always` (mapped to Crush `allow_session`), and `reject_once` (mapped to Crush `deny`). Any other outcome or error falls through to denial. Subagent permission requests are forwarded on the root ACP session. |
 | `elicitation/create` | Conditional | Used in `form` mode for Crush's `question` tool only when the editor advertises `elicitation.form` and the batch does not ask for credentials. |
 | `$/cancel_request` | Yes | Sent by the ACP SDK when the bridge cancels a pending `elicitation/create` request (on `session/cancel`, remote resolution, tool completion, or turn end). |
 | `fs/read_text_file`, `fs/write_text_file` | No | Crush accesses the filesystem directly ([ADR 12](../adr/0012-no-editor-fs-terminal-delegation.md)). |
@@ -90,7 +90,7 @@ Methods `acp-bridge` calls on the editor.
 | `plan` | Sent whenever Crush's `todos` list on the root session changes or is cleared, and after history on `session/load` and `session/resume`. Entries use imperative `content`, mapped status, and `medium` priority. Subagent todo lists are omitted. |
 | `usage_update` | Context tokens (`prompt_tokens + completion_tokens`), the session model's `context_window` as `size`, and cumulative session cost in USD (including subagent cost, omitted when `0`). Omitted when the model's context window is unknown. Sent on change, model switch (if window changes), `session/load`, and `session/resume`. |
 | `session_info_update` | Sent when Crush names a session after its first prompt or another client renames it. Carries `title` and ISO 8601 `updatedAt`. The initial `ACP` placeholder and subagent titles are suppressed. |
-| `current_mode_update` | Sent to sibling sessions in the same directory when `session/set_mode` changes the workspace mode. |
+| `current_mode_update` | Sent to other sessions in the same directory attached to the same bridge when `session/set_mode` changes the workspace mode. Other bridges and Crush clients are not notified, and changes they make emit no update ([ADR 3](../adr/0003-bridge-tracks-mode.md)). |
 
 ### Not emitted
 

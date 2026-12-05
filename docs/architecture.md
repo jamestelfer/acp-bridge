@@ -2,8 +2,11 @@
 
 The bridge is an ACP agent on stdio that relays each ACP session to a Crush session on a `crush server`. Crush runs the model and every tool; the bridge translates and relays.
 
-```
-editor ──ACP/stdio──▶ acp-bridge ──HTTP + SSE──▶ crush server ──▶ model, tools, SQLite
+```mermaid
+flowchart LR
+    editor["ACP editor"] <-->|"ACP / stdio"| bridge["acp-bridge"]
+    bridge <-->|"HTTP + SSE"| crush["crush server"]
+    crush --> runtime["Models, tools, SQLite"]
 ```
 
 Decisions behind this design are in [adr/](adr/README.md). The Crush API it relies on is in [reference/crush-server.md](reference/crush-server.md).
@@ -37,13 +40,29 @@ The bridge opens one Crush workspace per directory the editor names (or per `--c
 
 Each workspace has its own client ID and event stream. Each ACP session ID is the Crush session ID. On `session/new`, `session/load` and `session/resume` the bridge reports the session as this client's current session, because Crush delivers permission requests only to the client viewing the session.
 
-Crush keeps one main agent per directory, so a mode change applies to the directory and the bridge notifies the directory's other sessions. Each session has its own model: the model option shows the model `GET …/agent/sessions/{id}` reports for the session, and a change pins only that session with `POST …/agent/sessions/{id}/model`, leaving the directory's default and the other sessions alone ([ADR 17](adr/0017-models-per-session.md)).
+Crush keeps one main agent per directory, so a mode change applies to the directory and the bridge notifies the other sessions it holds in that directory; mode changes made by another client or bridge are invisible ([ADR 3](adr/0003-bridge-tracks-mode.md)). Each session has its own model: the model option shows the model `GET …/agent/sessions/{id}` reports for the session, and a change pins only that session with `POST …/agent/sessions/{id}/model`, leaving the directory's default and the other sessions alone ([ADR 17](adr/0017-models-per-session.md)).
 
 Opening a workspace fails when Crush reports a release older than v0.105.0, the first with per-session models; the bridge then releases its hold on the workspace. A version that is not a release number is accepted.
 
 Before `Serve` returns, the bridge deletes the sessions it created and the editor never prompted, when Crush still lists them as idle with no messages. Editors such as Paseo open such sessions to probe the agent. See [ADR 9](adr/0009-delete-empty-sessions-on-exit.md).
 
 ## Event flow
+
+```mermaid
+flowchart LR
+    sse["Workspace.Events SSE"] --> follow["follow goroutine"]
+    follow --> translator["translate.Translator"]
+    follow --> tracker["subagent.Tracker"]
+    translator --> forward["forward"]
+    tracker --> forward
+    forward -->|"session/update"| editor["ACP editor"]
+    forward --> perms["askPermission goroutine"]
+    forward --> questions["questionHandler goroutine"]
+    perms -->|"session/request_permission"| editor
+    questions -->|"elicitation/create"| editor
+    perms -.->|"permissions/grant"| crush["crush server"]
+    questions -.->|"questions/answer or cancel"| crush
+```
 
 1. `Workspace.Events` opens `GET /v1/workspaces/{id}/events` and sends each SSE `data:` line on a channel.
 2. One `follow` goroutine per directory reads the channel and feeds each event to the directory's `translate.Translator`.

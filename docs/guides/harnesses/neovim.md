@@ -7,7 +7,7 @@ This guide connects [Neovim][neovim] to `acp-bridge` through [CodeCompanion.nvim
 
 ## Prerequisites
 
-- `acp-bridge` installed on your `PATH` (see [Installation](../../../README.md#installation)).
+- `acp-bridge` installed on your `PATH` (see [Install acp-bridge](../install.md)).
 - Crush `v0.105.0` or later installed on your `PATH`.
 - Provider credentials exported in your shell or set in the plugin's `env` table (see [Configure provider credentials](../provider-credentials.md)).
 

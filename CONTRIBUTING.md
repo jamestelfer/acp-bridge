@@ -124,7 +124,7 @@ CI runs `go test -race ./...` on Linux. Run `go test -race ./...` locally on sup
 3. Run the tests:
 
    ```sh
-   just live -run 'TestLiveSession|TestLiveModelSwitch'
+   just live -run TestLive
    ```
 
    `TestLiveModelSwitch` requires a second model from the default provider.
@@ -140,7 +140,7 @@ CI runs `go test -race ./...` on Linux. Run `go test -race ./...` locally on sup
 
 Every check also asserts ACP protocol invariants (no turn content or permissions outside a prompt or load, no unannounced tool updates, non-empty tool titles, no status changes after completion, no pending tool calls at normal turn end, and streamed assistant text matching Crush's stored text). When `CRUSH_ACP_URL` is unset, `TestSmoke` starts and tears down its own temporary `crush server --debug`; on failure, server logs are copied to `dist/smoke-logs/<time>/`.
 
-### Configure `TestSmoke` for your providers
+### Configure `TestSmoke`
 
 `TestSmoke` reads your global Crush config plus three optional settings kept in `.envrc.private` (gitignored; copy from `.envrc.private.example`):
 
@@ -166,27 +166,27 @@ Every check also asserts ACP protocol invariants (no turn content or permissions
    CRUSH_SERVER_IDLE_TIMEOUT=86400 crush server --host http://127.0.0.1:8484
    ```
 
-2. Create a short, disposable working directory and run `just record-trace`:
+2. Create a short, disposable working directory and run `just record-trace` with `RECORD_INIT=interactive`:
 
    ```sh
    mkdir -p /tmp/crushtrace/edit
    export CRUSH_ACP_URL=http://127.0.0.1:8484 LIVE_CWD=/tmp/crushtrace/edit
-   just record-trace edit-permission allow "Edit hello.txt to say goodbye"
+   RECORD_INIT=interactive just record-trace edit-permission allow "Edit hello.txt to say goodbye"
    ```
 
-   The action argument is `allow`, `allow_session`, or `deny`. Pass multiple prompt arguments for a multi-turn trace. `CRUSH_ACP_URL` also accepts `unix://` URLs; keep Unix socket paths under 100 bytes.
+   Crush `v0.105.0` and later (after `v0.104.0`) build no agent on a fresh workspace until a client calls `POST …/agent/init`, so `RECORD_INIT=interactive` (or `RECORD_INIT=headless` to record a headless agent) is required on fresh workspaces. The action argument is `allow`, `allow_session`, or `deny`. Pass multiple prompt arguments for a multi-turn trace. `CRUSH_ACP_URL` also accepts `unix://` URLs; keep Unix socket paths under 100 bytes.
 
-3. For subagent or timed scenarios, set the script's optional environment variables (full syntax in `scripts/record-trace`):
+3. For subagent, headless, or timed scenarios, set additional environment variables (full syntax in `scripts/record-trace`):
 
    | Variable | Effect |
    | --- | --- |
+   | `RECORD_INIT` | Call `POST …/agent/init` as `interactive` or `headless` after workspace open (required on fresh workspaces with Crush after `v0.104.0`) |
    | `RECORD_SETTLE=1` | Keep recording until all descendant sessions are idle and quiet for `RECORD_QUIET` seconds (default `10`) |
    | `RECORD_TIMES=1` | Write `<out>.times` with per-event timestamps, prompts, and poll rows |
    | `RECORD_POLL=SECS` | Poll `is_busy` and queued counts across the session tree every `SECS` seconds |
    | `RECORD_CHILD_ACTION` | Permission answer for subagent requests (`none` leaves them unanswered) |
    | `RECORD_ON` | Event-triggered actions such as `report+0.3=prompt:Say hi` or `child_tool+4=cancel_child` |
    | `RECORD_RUN_ID=1` | Send each prompt with a fresh `run_id` |
-   | `RECORD_INIT` | Call `POST …/agent/init` as `interactive` or `headless` after workspace open |
 
 4. Review the recorded file to remove any secrets or personal paths, add a replay or snapshot test, and run `just snapshots`.
 

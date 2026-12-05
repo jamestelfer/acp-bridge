@@ -7,7 +7,7 @@ This guide configures LLM provider credentials so Crush can run models for sessi
 - Crush `v0.105.0` or later configured with at least one model provider.
 - Credentials for your chosen provider (an API key, Google Application Default Credentials, an AWS profile, or a `crush login` sign-in).
 
-## Choose where to set credentials
+## Credential location
 
 Crush resolves environment-variable credentials (such as `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, or `VERTEXAI_PROJECT` and `VERTEXAI_LOCATION`) when a client first opens a project directory. `acp-bridge` forwards its own environment only to local servers: a Unix socket, a named pipe, or a loopback HTTP URL (`localhost`, `127.0.0.1`, `::1`). Remote servers never receive the bridge's environment ([ADR 2](../adr/0002-environment-only-to-local-servers.md)).
 
@@ -20,7 +20,7 @@ Crush resolves environment-variable credentials (such as `ANTHROPIC_API_KEY`, `O
 
 The first client to open a project directory sets that directory's environment on the server. Later clients opening the same directory with different variables do not replace it until the server restarts.
 
-## Set environment variables in your editor
+## Editor environment variables
 
 1. Add the variables your provider reads to the `env` block of your editor's `acp-bridge` entry:
 
@@ -47,10 +47,13 @@ The first client to open a project directory sets that directory's environment o
    }
    ```
 
-2. Reload or restart the agent in your editor.
+2. Apply the updated environment according to your server mode (see [Credential location](#credential-location)):
+   - **`--shared`:** Stop every client using the shared server (all editor agents and Crush TUIs), wait 60 seconds for its idle timeout, and reopen the agent in your editor.
+   - **`--managed`:** Restart the agent in your editor so the bridge starts a new child server.
+   - **External server:** Restart `crush server`, and reload the agent in your editor if you changed its `env`.
 3. Open a new session and check the model selector in your editor. Models from every enabled provider appear when credentials resolve successfully.
 
-## Use local host authentication
+## Local host authentication
 
 Credentials stored on disk live on the machine running `crush server` and do not need to be copied into editor `env` blocks:
 

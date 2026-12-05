@@ -11,7 +11,7 @@ All paths are under `/v1`. Workspace paths are under `/v1/workspaces/{id}`, wher
 | Method and path | Body or query | Use |
 | --- | --- | --- |
 | `GET /v1/health` | — | Liveness check with empty body. Pinged at start-up and polled while starting a server. |
-| `POST /v1/workspaces` | `path`, `client_id`, `env` | Opens a project directory. Returns workspace `id` and server `version` (such as `v0.105.0`). `client_id` must be a version 4 UUID. |
+| `POST /v1/workspaces` | `path`, `client_id`, `env` (`[]string` of `KEY=value`) | Opens a project directory. Returns workspace `id` and server `version` (such as `v0.105.0`). `client_id` must be a version 4 UUID. |
 | `DELETE /v1/workspaces/{id}` | `?client_id=` | Releases this client's hold on the workspace while keeping other clients' holds. Called when refusing an unsupported server version. |
 | `POST …/agent/init` | `interactive` | Builds the workspace's coder agent when absent (interactive or headless), or refreshes the existing agent's models. Returns `200` with empty body. Called with `interactive: true` after every open and reopen. |
 | `GET …/events` | `?client_id=` | Workspace SSE event stream. |
@@ -118,18 +118,18 @@ The server holds one main agent (`coder` or `plan`) per workspace in memory, sta
 
 ## Environment and agent initialisation
 
-The first client to open a workspace supplies the `env` map Crush uses to resolve provider credentials. Crush drops every provider whose credentials are missing:
+The first client to open a workspace supplies `env` as a JSON array of `KEY=value` strings (populated from `os.Environ()`; a JSON object is incompatible with the API). Crush resolves provider credentials from those entries and drops every provider whose credentials are missing:
 
 - With no usable provider left, `POST …/agent/init` returns `500 coder agent configuration is missing` and prompts fail with `400 agent coordinator not initialized`.
 - When another provider still has credentials, Crush replaces a dropped model with that provider's default and saves it as the global preferred model.
 
 After `v0.104.0` ([charmbracelet/crush#4390][crush-4390]), opening a workspace does not build the agent until a client calls `POST …/agent/init`. The first client to call `agent/init` decides whether the workspace agent is interactive (with `question`, `agent_dispatch`, and background-job reports) or headless. The bridge always calls `agent/init` with `interactive: true` after every workspace open and reopen, ignoring `404` and the `500` missing-credentials error so credential diagnostics happen at prompt time.
 
-## Server lifetime, locks, and caches
+## Lifetime, locks, and caches
 
 - **Idle timeout:** `crush server` exits after `CRUSH_SERVER_IDLE_TIMEOUT` seconds (default `60`) with no workspace held. Setting `0` exits immediately on idle.
 - **Data-directory lock:** Only `crush server` takes the `.crush/` database lock (`db.WithDataDirLock`). One server per project directory can run at a time. A plain `crush` TUI without `CRUSH_CLIENT_SERVER=1` takes no lock and runs in-process without live event sharing.
-- **Shared server socket:** Defaults to `crush-<uid>.sock` in `$XDG_RUNTIME_DIR`, else `$TMPDIR`, else `/tmp` when the path exceeds 104 bytes. On Windows, uses named pipe `npipe:////./pipe/crush-<sid>.sock` with an owner-and-SYSTEM security descriptor. Both Crush and `acp-bridge` verify the peer user ID or SID before sending requests.
+- **Shared server socket:** Defaults to `crush-<uid>.sock` in `$XDG_RUNTIME_DIR`, else `os.TempDir()` (`$TMPDIR`, or `/tmp` when unset), falling back to `/tmp/crush-<uid>.sock` when the full path exceeds 104 bytes. On Windows, uses named pipe `npipe:////./pipe/crush-<sid>.sock` with an owner-and-SYSTEM security descriptor. Both Crush and `acp-bridge` verify the peer user ID or SID before sending requests.
 - **Detached launch:** In `--shared` mode, `acp-bridge` starts `crush server` through a short-lived `acp-bridge spawn-detached` intermediate so a parent-PID tree kill of the bridge cannot terminate the shared server ([ADR 16](../adr/0016-launch-shared-server-via-reexec-intermediate.md)).
 - **Per-host cache directories:** `crush server` writes logs under `$CRUSH_CACHE_DIR`, else `$XDG_CACHE_HOME/crush`, else `%LOCALAPPDATA%\crush\cache` (or `%USERPROFILE%\AppData\Local\crush\cache`) on Windows, else `~/.cache/crush`, inside `server-<encoded-host>/`. In `--managed` mode without `--listen`, the bridge deletes the temporary log files and cache directory on exit.
 

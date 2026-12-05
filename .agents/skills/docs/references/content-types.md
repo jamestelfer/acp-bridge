@@ -120,11 +120,11 @@ ADRs live in `docs/adr/` and follow the template in `docs/adr/README.md`.
 ### Directory structure
 
 ```text
-README.md                         # Landing page, TOC, Getting started, install, and verify
+README.md                         # Landing page, quick start, and direct doc links
 CONTRIBUTING.md                   # Contributor toolchain, tests, live smoke suite, and trace recording
 docs/
 ├── introduction.md               # Overview, Mermaid diagrams, mental model, and limitations
-├── architecture.md               # Internal components, event flow, locking, and reconnect
+├── architecture.md               # Internal components, Mermaid diagrams, event flow, locking, and reconnect
 ├── guides/                       # Task-oriented how-to guides
 │   ├── harnesses/                # ACP client configuration guides
 │   │   ├── paseo.md
@@ -133,6 +133,8 @@ docs/
 │   │   ├── jetbrains.md
 │   │   ├── neovim.md
 │   │   └── other-clients.md
+│   ├── install.md
+│   ├── verify-releases.md
 │   ├── server-modes.md
 │   ├── provider-credentials.md
 │   ├── share-with-crush-tui.md
@@ -141,7 +143,8 @@ docs/
 │   ├── configuration.md
 │   ├── acp-support.md
 │   ├── crush-server.md
-│   └── diagnostics.md
+│   ├── diagnostics.md
+│   └── paseo.md
 ├── adr/                          # Architecture decision records (point-in-time)
 │   └── README.md
 └── research/                     # Historical spikes and raw traces (point-in-time)

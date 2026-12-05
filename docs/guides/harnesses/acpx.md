@@ -6,9 +6,9 @@ Verified live with `acpx` `0.22.0`.
 
 ## Prerequisites
 
-- `acp-bridge` installed on your `PATH` (see [Installation](../../../README.md#installation)).
+- `acp-bridge` installed on your `PATH` (see [Install acp-bridge](../install.md)).
 - Crush `v0.105.0` or later installed on your `PATH`.
-- Node.js installed (for `npx`).
+- Node.js `22.13.0` or later installed (for `npx`).
 - Provider credentials exported in your shell (see [Configure provider credentials](../provider-credentials.md)).
 
 ## Send a one-shot prompt
@@ -28,7 +28,7 @@ Verified live with `acpx` `0.22.0`.
 
 Because `acp-bridge` holds `session/prompt` open until dispatched subagents and backgrounded fetches finish reporting ([ADR 15](../../adr/0015-hold-prompt-until-dispatched-subagents-report.md)), `acpx` receives the full final answer before disconnecting.
 
-## Run against an external server
+## External server
 
 To target a `crush server` you started yourself instead of `--shared`:
 

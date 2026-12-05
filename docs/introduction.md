@@ -28,7 +28,7 @@ architecture-beta
     crush:R <--> L:llm
 ```
 
-Because ACP session IDs match Crush session IDs, a conversation started in an editor appears in Crush immediately. Attaching a Crush TUI with `CRUSH_CLIENT_SERVER=1` connects to the same server, so both clients see streamed output, tool calls, and prompts from the other client in real time.
+Because ACP session IDs match Crush session IDs, a conversation started in an editor appears in Crush immediately. Attaching a Crush TUI with `CRUSH_CLIENT_SERVER=1` connects to the same server: the TUI streams editor-initiated turns live, and `acp-bridge` forwards TUI-initiated turns to the editor as `session/update` notifications. Whether the editor displays those out-of-turn updates live depends on the client (for example, Paseo renders them live, while clients that only process message and tool updates during an active prompt or `session/load` show them after reloading the session).
 
 ## Server modes
 
@@ -79,7 +79,7 @@ sequenceDiagram
     Crush-->>Bridge: SSE message + permission_request (edit)
     Bridge->>Editor: session/update (tool_call + diff)
     Bridge->>Editor: session/request_permission
-    Editor-->>Bridge: allow
+    Editor-->>Bridge: allow_once
     Bridge->>Crush: POST /permissions/grant
 
     Crush-->>Bridge: SSE tool_call (agent_dispatch)
@@ -95,14 +95,14 @@ When Crush dispatches a subagent or moves `agentic_fetch` to the background, the
 
 ## Models, modes, and credentials
 
-Each ACP session exposes Crush's enabled models as a session config option (`model`) and Crush's two main agents (`coder` and `plan`) as ACP modes. Switching models pins only that session in memory without modifying `.crush/crush.json` ([ADR 17](adr/0017-models-per-session.md)). Switching modes updates the workspace's main agent in Crush and notifies sibling sessions in the same directory ([ADR 3](adr/0003-bridge-tracks-mode.md)).
+Each ACP session exposes Crush's enabled models as a session config option (`model`) and Crush's two main agents (`coder` and `plan`) as ACP modes. Switching models pins only that session in memory without modifying `.crush/crush.json` ([ADR 17](adr/0017-models-per-session.md)). Switching modes updates the workspace's main agent in Crush and notifies other sessions in that directory attached to the same bridge ([ADR 3](adr/0003-bridge-tracks-mode.md)). Mode changes made by another bridge or Crush client are invisible to this bridge, so another editor can still display `plan` after the workspace switches to `coder`.
 
 When opening a workspace on a local server (Unix socket, named pipe, or loopback HTTP), `acp-bridge` forwards its environment so Crush can resolve provider credentials. Remote servers receive no environment ([ADR 2](adr/0002-environment-only-to-local-servers.md)). The first client to open a directory sets that directory's environment on the server until the server restarts.
 
 ## Limitations
 
 - **No editor filesystem or terminal delegation.** Crush reads files directly from disk and runs shell commands in its own environment. Unsaved editor buffers are invisible to the agent, and commands do not run in the editor's integrated terminals ([ADR 12](adr/0012-no-editor-fs-terminal-delegation.md)).
-- **Workspace-wide mode.** Crush keeps one main agent (`coder` or `plan`) per project directory. Switching mode in one session changes it for every Crush client in that directory and is refused while a turn is running.
+- **Workspace-wide mode.** Crush keeps one main agent (`coder` or `plan`) per project directory. Switching mode in one session changes it for every Crush client in that directory and is refused while a turn is running. Each bridge tracks only the mode it set, so another editor can still display `plan` after the workspace switches to `coder` ([ADR 3](adr/0003-bridge-tracks-mode.md)).
 - **Minimum Crush version.** `acp-bridge` requires Crush `v0.105.0` or later and refuses older servers when opening a workspace.
 - **Windows `--shared` verification.** Windows binaries are cross-compiled and tested against `fakecrush` in CI, not verified live on Windows. Use `--managed` as the fallback if `--shared` misbehaves on Windows.
 - **Unadvertised ACP features.** Audio prompts, non-image binary attachments, client-supplied MCP servers, `authenticate`, `session/close`, `session/delete`, and `session/fork` are not implemented. See [ACP support](reference/acp-support.md) for the full matrix.

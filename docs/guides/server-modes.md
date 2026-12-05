@@ -4,7 +4,7 @@ This guide helps you select and run `acp-bridge` in shared, managed, or external
 
 ## Prerequisites
 
-- `acp-bridge` installed on your `PATH` (see [Installation](../../README.md#installation)).
+- `acp-bridge` installed on your `PATH` (see [Install acp-bridge](install.md)).
 - Crush `v0.105.0` or later installed on your `PATH`, or its path ready for `--crush-bin`.
 - Provider credentials configured (see [Configure provider credentials](provider-credentials.md)).
 

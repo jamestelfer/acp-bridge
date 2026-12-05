@@ -4,7 +4,7 @@ This guide wires `acp-bridge` into any [Agent Client Protocol][acp] client that 
 
 ## Prerequisites
 
-- `acp-bridge` installed (see [Installation](../../../README.md#installation)).
+- `acp-bridge` installed (see [Install acp-bridge](../install.md)).
 - Crush `v0.105.0` or later installed.
 - Provider credentials ready (see [Configure provider credentials](../provider-credentials.md)).
 

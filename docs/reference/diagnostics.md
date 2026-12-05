@@ -107,11 +107,10 @@ A trace represents one request-like unit of work, never an entire session. Root 
 
 | `op` | Scope | Notable fields |
 | --- | --- | --- |
-| `acp.out` | One outbound request from the bridge to the editor | Start: `rpc.method`, `rpc.id`. Abandoned with `reason: "withdrawn by the bridge"` on `$/cancel_request` |
+| `acp.out` | One outbound request from the bridge to the editor (including `session/request_permission` under `permission` and `elicitation/create` under `question`) | Start: `rpc.method`, `rpc.id`. Abandoned with `reason: "withdrawn by the bridge"` on `$/cancel_request` |
 | `tool_call` | One tool call inside a turn | Start: `tool_call_id`, `tool_name`. End: `outcome` (`completed` or `failed`) |
 | `permission` | One permission exchange under a `tool_call` | Start: `permission_id`, `tool_name`, optional `child_session_id`. End: `action`, `resolved` |
-| `question` | One question batch under a `tool_call` | Start: `batch_id`, `questions`. End: `outcome` (`answered` or `cancelled`), `resolved` or `reply: "lost"` |
-| `elicitation` | One `elicitation/create` exchange | Child of `question` |
+| `question` | One question batch under a `tool_call` (form elicitations appear as child `acp.out` spans with `rpc.method: "elicitation/create"`) | Start: `batch_id`, `questions`. End: `outcome` (`answered` or `cancelled`), `resolved` or `reply: "lost"` |
 | `crush.http` | One HTTP call to Crush | Start: `http.method`, `http.path`. End: `http.status`, optional `read_error` |
 | `crush.stream` | One open SSE stream under `crush.subscribe` or `crush.reconnect` | End: `stream_end` (`eof` or `cancelled`) |
 
