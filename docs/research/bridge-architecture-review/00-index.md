@@ -1,6 +1,6 @@
 # Research: architecture review of `internal/bridge`
 
-Status: research notes for the owner's restructuring decision. Decisions taken on 2026-12-05 are listed under [Open questions](#open-questions). Accessed 2026-12-05. Bridge state: `origin/main` after PR [#176](https://github.com/jamestelfer/acp-bridge/pull/176), acp-go-sdk v0.20.0, Crush v0.105.0 minimum (`crush.MinVersion`).
+Status: research notes for the owner's restructuring decision. Every question raised is decided or moved to a feature issue; decisions taken on 2026-12-05 and 2026-12-06 are listed under [Open questions](#open-questions). Accessed 2026-12-05. Bridge state: `origin/main` after PR [#176](https://github.com/jamestelfer/acp-bridge/pull/176), acp-go-sdk v0.20.0, Crush v0.105.0 minimum (`crush.MinVersion`).
 
 The review asked one question: what in the bridge's structure makes the ACP features tracked in [#177](https://github.com/jamestelfer/acp-bridge/issues/177) hard to add, and what should change first.
 
@@ -63,6 +63,7 @@ Collected from each document; see each for detail.
 - 2026-12-05: the first `initialize` wins; a repeat keeps the first caps and logs a warning, because rejecting it would change the ACP surface ([05](05-design-capabilities-and-directory-routing.md#open-questions)).
 - 2026-12-05: directory values reach a loaded or resumed session before its response, matching `restorePlan`; a new session gets them after its response ([05](05-design-capabilities-and-directory-routing.md#open-questions)).
 - 2026-12-05: 05's PR 3 (translator workspace scope) ships as the first PR of #157, because alone its only consumer would be a log line ([05](05-design-capabilities-and-directory-routing.md#open-questions)).
+- 2026-12-06: the bridge does not ask Crush for part deltas for now. The snapshot cost is under 1% of a core and shows only in debug diagnostic files and remote `--crush-url` bandwidth; asking Crush, or recording deltas in the debug file, would each change a contract the bridge depends on. Revisit if either becomes a reported problem ([03](03-event-parsing.md#open-questions)).
 - Moved to change 4's issue (not yet created): `StreamSpan()` on `Backend`, and whether `Backend.Messages` and `Backend.Events` carry parsed events ([02](02-telemetry-abstraction.md#open-questions), [03](03-event-parsing.md#open-questions)).
 - Implementer's choice in #179: `settleRecorder`'s end attributes, `Keys.Role`, and whether the Translator and Tracker ignore unattached sessions ([02](02-telemetry-abstraction.md#open-questions), [04](04-design-session-ownership.md#open-questions)).
 - Implementer's choice in change 4: typed tool `input`/`params`/`metadata`, a pre-validated `diag.Wire` payload, and a field-order trace check ([03](03-event-parsing.md#open-questions)).
@@ -74,10 +75,6 @@ Collected from each document; see each for detail.
 - #147: whether Crush's current-session record is one per client or a set ([04](04-design-session-ownership.md#open-questions)).
 - #149: splitting `a.sessions`, `running` for a held root, and directory values for restricted child sessions ([01](01-review-findings.md#open-questions), [04](04-design-session-ownership.md#open-questions), [05](05-design-capabilities-and-directory-routing.md#open-questions)).
 - #161: seeding the permission-mode slot from Crush's `permission_mode` at workspace open ([05](05-design-capabilities-and-directory-routing.md#open-questions)).
-
-### Open
-
-- Asking Crush for part deltas to remove the quadratic snapshot cost; owner decision pending ([03](03-event-parsing.md#open-questions)).
 
 ## References
 

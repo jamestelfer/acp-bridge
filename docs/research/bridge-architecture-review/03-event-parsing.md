@@ -240,7 +240,7 @@ In `long-text-cancel.sse`, assistant message `13020c87` ends at 9,249 bytes afte
 2. **Parse in `follow` or in `pump`?** Moved to change 4's issue (not yet created). Parsing in `follow` before `trMu` keeps `Backend.Events` as `<-chan []byte`; parsing in `pump` pipelines it onto the stream goroutine, but changes `Backend.Events` and every fake.
 3. **Typed tool `input`, permission `params` and result `metadata`.** Implementer's choice in change 4: decoding them once in `translate` removes up to 3 decodes of `input` and 2 of `params` per tool call in `diff.go` and `tool.go`. These scale with tool calls, not snapshots.
 4. **A pre-validated `diag.Wire` payload.** Implementer's choice in change 4: skipping `IsValid` gives 1 debug pass instead of 2 ([02](02-telemetry-abstraction.md)'s area).
-5. **Removing the *S*² growth needs a Crush-side change** (part deltas, or the bridge subscribing to finished messages only). Open: owner decision pending. Nothing above depends on it.
+5. **Removing the *S*² growth needs a Crush-side change** (part deltas, or the bridge subscribing to finished messages only). Decided 2026-12-06: not now. The cost is under 1% of a core at recorded rates and shows only in debug diagnostic files and remote `--crush-url` bandwidth; revisit if either becomes a reported problem. Nothing above depends on it.
 6. **Field order.** Implementer's choice in change 4: the single pass relies on `type` preceding `payload` and `data`, which holds in all recorded traces, and the fallback is correct but slower. A trace check in `recorded_test.go` could flag a Crush release that reorders them.
 
 ## References
