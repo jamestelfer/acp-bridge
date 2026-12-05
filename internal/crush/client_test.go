@@ -565,3 +565,52 @@ func TestFailedRequestCarriesCrushsMessage(t *testing.T) {
 	assert.Contains(t, err.Error(), "session sess-9 not found")
 	assert.NotErrorIs(t, err, crush.ErrNoProvider)
 }
+
+// openVersion opens a workspace against a fake that reports Crush version v.
+func openVersion(t *testing.T, v string) (*crush.Workspace, *fakeServer, error) {
+	t.Helper()
+
+	srv := newFakeServer(t, map[string]http.HandlerFunc{
+		"POST /v1/workspaces": func(w http.ResponseWriter, _ *http.Request) {
+			writeJSON(w, map[string]any{"id": "ws-1", "version": v})
+		},
+		"POST /v1/workspaces/ws-1/agent/init": func(http.ResponseWriter, *http.Request) {},
+		"DELETE /v1/workspaces/ws-1":          func(http.ResponseWriter, *http.Request) {},
+	})
+	ws, err := crush.New(srv.URL).OpenWorkspace(t.Context(), "/work/proj")
+	return ws, srv, err
+}
+
+func TestOpenWorkspaceAcceptsSupportedOrUnknownVersions(t *testing.T) {
+	for _, v := range []string{
+		"v0.105.0", "0.105.0", "v0.105.3", "v0.106.0", "v1.0.0",
+		"v0.105.0-rc.1",               // a prerelease of the first supported release
+		"v0.105.1-0.20261204-abcdef0", // a pseudo-version after it
+		"devel", "",                   // a plain go build of Crush, or no version reported
+		"v9.9.9-fake",
+	} {
+		t.Run(v, func(t *testing.T) {
+			ws, srv, err := openVersion(t, v)
+			require.NoError(t, err)
+			assert.Equal(t, v, ws.CrushVersion())
+			assert.Equal(t, []string{"POST /v1/workspaces", "POST /v1/workspaces/ws-1/agent/init"}, calls(srv.all()))
+		})
+	}
+}
+
+func TestOpenWorkspaceRefusesCrushOlderThanTheMinimum(t *testing.T) {
+	for _, v := range []string{"v0.104.0", "v0.102.0", "0.104.9", "v0.104.1-0.20261201-abcdef0"} {
+		t.Run(v, func(t *testing.T) {
+			ws, srv, err := openVersion(t, v)
+
+			require.ErrorIs(t, err, crush.ErrUnsupportedVersion)
+			assert.Nil(t, ws)
+			require.ErrorContains(t, err, v)
+			require.ErrorContains(t, err, crush.MinVersion)
+			reqs := srv.all()
+			assert.Equal(t, []string{"POST /v1/workspaces", "DELETE /v1/workspaces/ws-1"}, calls(reqs),
+				"no agent is built, and the bridge's hold on the workspace is given up")
+			assert.Equal(t, reqs[0].Body["client_id"], reqs[1].Query["client_id"], "only this client's hold")
+		})
+	}
+}

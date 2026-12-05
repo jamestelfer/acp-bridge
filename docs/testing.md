@@ -69,7 +69,9 @@ No external binary is needed, so these tests run on every CI platform.
 
 `just live` builds the binary and runs `go test -tags live ./internal/live/`. Extra `go test` arguments can be passed through, for example `just live -run TestSmoke`.
 
-- `TestLiveSession` and `TestLiveModelSwitch` need `CRUSH_ACP_URL` (the server's base URL), `LIVE_CWD` (an empty project directory the agent may write to), and a provider configured in Crush with its credentials in the environment.
+Live tests need Crush v0.105.0 or later, the version `mise.toml` pins; the bridge refuses an older server.
+
+- `TestLiveSession` and `TestLiveModelSwitch` need `CRUSH_ACP_URL` (the server's base URL), `LIVE_CWD` (an empty project directory the agent may write to), and a provider configured in Crush with its credentials in the environment. `TestLiveModelSwitch` switches a session's model after its first reply, checks from the stored messages that the next reply used the new model, and checks that a new session in the directory still shows the default; it needs a second model from the default's provider.
 - `TestSmoke` (`internal/live/smoke_test.go`) is an expandable end-to-end smoke suite in two parts. Bridge behaviour runs once: session lifecycle and probe clean-up, SSE drop resubscription, `--managed` cache clean-up and missing-credential errors, and `--shared` isolation. `TestSmoke/models` then runs the checks whose outcome depends on the model, once per model and in parallel:
   - replies: an exact multi-byte reply, 300 numbered lines streamed in order, a needle in a 40 KB prompt, multi-turn memory;
   - tools: an edit with its diff, several files in one turn, a shell command behind a permission prompt, recovery from a failed tool call, a 1,500-line tool output, tool output full of quoting and Unicode reaching the editor byte for byte, four reads issued at once;

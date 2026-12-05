@@ -157,40 +157,42 @@ type fakeCrush struct {
 	cancelDelay, cancelLatency time.Duration
 	events                     chan []byte
 
-	mu           sync.Mutex
-	prompts      []string
-	attachments  [][]crush.Attachment // each prompt's attachments, in order
-	cancels      []string
-	grants       []grant
-	grantErr     error
-	grantLost    bool              // Crush took another client's answer first
-	parents      map[string]string // subagent sessions' parents, for Session
-	sessionReads []string          // Session calls, in order
-	busy         map[string]bool   // sessions SessionBusy reports busy
-	busyReads    []string          // SessionBusy calls, in order
-	answered     []answered        // question batches answered, in order
-	cancelledQ   []string          // question batches cancelled, in order
-	answerErr    error             // returned once by AnswerQuestions when set
-	cancelErr    error             // returned by CancelQuestions when set
-	onAnswer     trace             // events Crush emits once a question batch is answered
-	onCancelQ    trace             // events Crush emits once a question batch is cancelled
-	notResolved  bool              // Crush replies that the answer did not resolve the batch (another client did)
-	models       crush.Models
-	modelsErr    error
-	setModels    []crush.ModelRef
-	agents       []string
-	agentErr     error
-	currents     []string
-	currentErr   error           // returned by SetCurrentSession when set
-	onCurrent    func(id string) // called by SetCurrentSession, as Crush records the client's view
-	deleted      []string
-	deleteErr    error
-	stored       []crush.Session // returned by Sessions
-	history      trace           // the stored messages' source when set; else script
-	down         atomic.Bool
-	stale        atomic.Bool  // the server restarted and no longer knows the workspace
-	gone         atomic.Bool  // nothing answers: Ping fails
-	subscribes   atomic.Int32 // Events calls that succeeded
+	mu              sync.Mutex
+	prompts         []string
+	attachments     [][]crush.Attachment // each prompt's attachments, in order
+	cancels         []string
+	grants          []grant
+	grantErr        error
+	grantLost       bool              // Crush took another client's answer first
+	parents         map[string]string // subagent sessions' parents, for Session
+	sessionReads    []string          // Session calls, in order
+	busy            map[string]bool   // sessions SessionBusy reports busy
+	busyReads       []string          // SessionBusy calls, in order
+	answered        []answered        // question batches answered, in order
+	cancelledQ      []string          // question batches cancelled, in order
+	answerErr       error             // returned once by AnswerQuestions when set
+	cancelErr       error             // returned by CancelQuestions when set
+	onAnswer        trace             // events Crush emits once a question batch is answered
+	onCancelQ       trace             // events Crush emits once a question batch is cancelled
+	notResolved     bool              // Crush replies that the answer did not resolve the batch (another client did)
+	models          crush.Models
+	modelsErr       error
+	setModels       []crush.ModelRef          // SetSessionModel calls' models, in order
+	pins            map[string]crush.ModelRef // the model each session is pinned to
+	sessionModelErr error                     // returned by SessionModel when set
+	agents          []string
+	agentErr        error
+	currents        []string
+	currentErr      error           // returned by SetCurrentSession when set
+	onCurrent       func(id string) // called by SetCurrentSession, as Crush records the client's view
+	deleted         []string
+	deleteErr       error
+	stored          []crush.Session // returned by Sessions
+	history         trace           // the stored messages' source when set; else script
+	down            atomic.Bool
+	stale           atomic.Bool  // the server restarted and no longer knows the workspace
+	gone            atomic.Bool  // nothing answers: Ping fails
+	subscribes      atomic.Int32 // Events calls that succeeded
 
 	// runs are the run IDs of the prompts sent, in order. The run_complete
 	// events of the prompted session that a prompt replays or push sends
@@ -277,11 +279,38 @@ func (f *fakeCrush) Models(context.Context) (crush.Models, error) {
 	return f.models, f.modelsErr
 }
 
-func (f *fakeCrush) SetModel(_ context.Context, m crush.ModelRef) error {
+// SessionModel reports the model a session runs on as Crush v0.105.0 does: its
+// pin, else the directory's default, with what the configuration says of it.
+func (f *fakeCrush) SessionModel(_ context.Context, id string) (crush.Model, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.sessionModelErr != nil {
+		return crush.Model{}, f.sessionModelErr
+	}
+	ref, ok := f.pins[id]
+	if !ok {
+		ref = f.models.Current
+	}
+	if ref.Model == "" {
+		return crush.Model{}, nil
+	}
+	for _, m := range f.models.Available {
+		if m.Provider == ref.Provider && m.ID == ref.Model {
+			m.ProviderName = ""
+			return m, nil
+		}
+	}
+	return crush.Model{Provider: ref.Provider, ID: ref.Model}, nil
+}
+
+func (f *fakeCrush) SetSessionModel(_ context.Context, id string, m crush.ModelRef) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.setModels = append(f.setModels, m)
-	f.models.Current = m
+	if f.pins == nil {
+		f.pins = map[string]crush.ModelRef{}
+	}
+	f.pins[id] = m
 	return nil
 }
 

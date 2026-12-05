@@ -1,6 +1,6 @@
 # 4. Offer models as a session config option
 
-- **Status**: Accepted
+- **Status**: Superseded by [ADR 17](0017-models-per-session.md)
 - **Date**: 2026-11-24
 
 ## Context

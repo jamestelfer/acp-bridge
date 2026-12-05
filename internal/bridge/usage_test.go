@@ -182,24 +182,32 @@ func TestModelChangeReportsUsageAgainstTheNewWindow(t *testing.T) {
 	assert.Len(t, ed.usageUpdates(), 4, "the same window is not reported again")
 }
 
-// Another Crush client can change the directory's model; the bridge learns of
-// it when a session is next opened there.
-func TestModelChangedElsewhereReportsUsageWhenASessionOpens(t *testing.T) {
+// Each session has its own model, so its usage is reported against its own
+// window: another session's model change, or a session opening on a new
+// default, leaves it alone.
+func TestModelChangeElsewhereLeavesASessionsWindow(t *testing.T) {
 	tr := loadTrace(t, "bash-permission.sse")
 	sid := acp.SessionId(tr.sessionID(t))
 	backend := withWindows(newFakeCrush("", tr))
-	backend.ids = []string{string(sid), "sess-2"}
+	backend.ids = []string{string(sid), "sess-2", "sess-3"}
 	ed := &editor{onPermisson: allow}
 	conn := connect(t, backend, ed)
 	require.Equal(t, sid, start(t, conn))
 	prompt(t, conn, sid, bashPrompt)
 	awaitUsage(t, ed, 3)
 
+	second := newSession(t, conn, "/work/proj")
+	_, err := setModel(t, conn, second, "anthropic/claude-sonnet-4-6")
+	require.NoError(t, err)
 	backend.mu.Lock()
+	backend.pins[string(sid)] = crush.ModelRef{Provider: "vertexai", Model: "gemini-4-hydrogen"} // Crush pinned it at its turn
 	backend.models.Current = crush.ModelRef{Provider: "anthropic", Model: "claude-sonnet-4-6"}
 	backend.mu.Unlock()
 	newSession(t, conn, "/work/proj")
 
-	got := awaitUsage(t, ed, 4)
-	assert.Equal(t, usageUpdate{Session: sid, Used: 38354, Size: 200_000, Cost: usd(0.0860834)}, got[len(got)-1])
+	got := ed.usageUpdates()
+	assert.Len(t, got, 3, "no usage is reported again")
+	for _, u := range got {
+		assert.Equal(t, int64(1_000_000), u.Size)
+	}
 }

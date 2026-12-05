@@ -151,10 +151,10 @@ func localPath(uri string) (string, bool) {
 	return filepath.FromSlash(p), true
 }
 
-// checkVision fails when p carries an image and the workspace's current model
-// is known not to accept one: Crush would drop the image without telling the
-// model. When the model cannot be identified, Crush decides.
-func (a *Agent) checkVision(ctx context.Context, backend Backend, p crush.Prompt) error {
+// checkVision fails when p carries an image and the session's model is known
+// not to accept one: Crush would drop the image without telling the model.
+// When the model cannot be identified, Crush decides.
+func (a *Agent) checkVision(ctx context.Context, backend Backend, sid string, p crush.Prompt) error {
 	if !slices.ContainsFunc(p.Attachments, func(att crush.Attachment) bool { return isImage(att.MimeType) }) {
 		return nil
 	}
@@ -163,7 +163,7 @@ func (a *Agent) checkVision(ctx context.Context, backend Backend, p crush.Prompt
 		a.log.WarnContext(ctx, "model capabilities unknown; sending the image", "error", err)
 		return nil
 	}
-	m, ok := models.CurrentModel()
+	_, m, ok := a.withSessionModel(ctx, backend, sid, models)
 	if !ok {
 		return nil
 	}

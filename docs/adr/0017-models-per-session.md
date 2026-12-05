@@ -1,0 +1,31 @@
+# 17. Switch models per session
+
+- **Status**: Accepted
+- **Date**: 2026-12-05
+
+## Context
+
+[ADR 4](0004-models-as-config-option.md) offered Crush's models as a session config option whose value was the workspace's large model, and switched it by writing that model at workspace scope (`POST …/config/model`, `.crush/crush.json`) and reloading the agent.
+
+Crush v0.105.0 ([charmbracelet/crush#4345](https://github.com/charmbracelet/crush/pull/4345)) runs each session on its own model. A session's next turn runs on the model `POST …/agent/sessions/{sid}/model` pinned it to; else on its last reply's model while Crush still offers it; else on the workspace's large model, which a session with no replies follows until its first turn pins it (`sessionSelection` in `internal/agent/shared_models.go`). `GET …/agent/sessions/{sid}` reports that model as `model_cfg`, with its `catwalk.Model` as `model`. On v0.105.0, changing the workspace's large model no longer changes the model of a session that has replied, so the bridge's model switch stopped working mid-conversation.
+
+Crush's TUI pins the session's model, then also saves the pick as the global preferred model (`saveModelPick` in `internal/ui/model/model_selection.go`).
+
+## Decision
+
+The config option keeps ADR 4's shape: one select option, ID `model`, category `model`, values `provider/model`, every model of every enabled provider, no `models` field. Its current value is now the session's model as `GET …/agent/sessions/{sid}` reports it, else the workspace's large model, else the first model offered. A model Crush does not offer is still appended.
+
+Selecting a model pins that session to it, and nothing else. The bridge does not write the workspace or global preferred model and does not reload the agent, so it writes no configuration file, and changes no other session's model. Other sessions get no `config_option_update`.
+
+The bridge reads each session's context window and vision capability from that session's model.
+
+The bridge supports Crush v0.105.0 and later, and refuses an older server when it opens a workspace.
+
+## Consequences
+
+- A model change applies to the session's next turn, mid-conversation included, and every session in a directory keeps its own model.
+- A new session starts on the workspace default, not the model last picked in another session. An editor that remembers a pick has to apply it to each new session.
+- No file in the user's project or Crush configuration changes when the editor switches models, unlike `crush run --model`.
+- Crush holds a pin in memory. After a server restart, a session that has replied runs on its last reply's model, which is the pinned one; a pinned session with no replies falls back to the default, and the editor sees that at the next `session/load` or `session/resume`.
+- A session's model changed by another client, such as a Crush TUI viewing the same session, is seen at the next `session/new`, `session/load`, `session/resume` or model change, as before.
+- Crush before v0.105.0 cannot be used. A version that is not a release number, such as a Crush built with plain `go build`, is accepted.

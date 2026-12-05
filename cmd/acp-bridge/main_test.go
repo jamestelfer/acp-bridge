@@ -23,6 +23,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/urfave/cli/v3"
 
+	"github.com/jamestelfer/acp-bridge/internal/crush"
 	"github.com/jamestelfer/acp-bridge/internal/diag"
 	"github.com/jamestelfer/acp-bridge/internal/fakecrush"
 )
@@ -40,8 +41,16 @@ type fakeCrush struct {
 
 func newFakeCrush(t *testing.T) *fakeCrush {
 	t.Helper()
+	return newFakeCrushAt(t, "")
+}
+
+// newFakeCrushAt is newFakeCrush reporting Crush version, or the fake's own
+// when it is empty.
+func newFakeCrushAt(t *testing.T, version string) *fakeCrush {
+	t.Helper()
 	f := &fakeCrush{}
 	inner := fakecrush.Handler(fakecrush.Hooks{
+		Version: version,
 		OnOpen: func(path string) {
 			f.mu.Lock()
 			defer f.mu.Unlock()
@@ -1092,4 +1101,30 @@ func TestRunSwitchingModeFromEnvWithFalseBoolFlag(t *testing.T) {
 
 		assert.Equal(t, exitFailure, code, "should enter managed mode instead of failing validation; stderr: %s", stderr.String())
 	})
+}
+
+func TestSessionOnCrushOlderThanTheMinimumFailsClearly(t *testing.T) {
+	srv := newFakeCrushAt(t, "v0.104.0")
+
+	code, stdout, _ := runEditorOutput(t, srv, "/editor/project")
+
+	require.Equal(t, exitOK, code, "the editor may still use another server")
+	var resp struct {
+		ID    int `json:"id"`
+		Error struct {
+			Message string `json:"message"`
+			Data    any    `json:"data"`
+		} `json:"error"`
+	}
+	for line := range strings.Lines(stdout) {
+		require.NoError(t, json.Unmarshal([]byte(line), &resp))
+		if resp.ID == 2 {
+			break
+		}
+	}
+	require.Equal(t, 2, resp.ID, "session/new was answered: %s", stdout)
+	assert.Contains(t, fmt.Sprint(resp.Error), "v0.104.0")
+	assert.Contains(t, fmt.Sprint(resp.Error), crush.MinVersion)
+	assert.Contains(t, srv.requestPaths(), "DELETE /v1/workspaces/ws-1", "the bridge gives up its hold")
+	assert.NotContains(t, srv.requestPaths(), "POST /v1/workspaces/ws-1/agent/init")
 }

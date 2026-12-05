@@ -3,12 +3,11 @@ package bridge_test
 import (
 	"encoding/json/v2"
 	"errors"
-	"fmt"
 	"testing"
-	"time"
 
 	"github.com/coder/acp-go-sdk"
 	"github.com/gkampitakis/go-snaps/snaps"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/jamestelfer/acp-bridge/internal/bridge"
@@ -81,6 +80,10 @@ func TestSelectingAModelSwitchesCrush(t *testing.T) {
 
 	require.Equal(t, []crush.ModelRef{{Provider: "openrouter", Model: "qwen/qwen3-coder"}}, backend.setModels,
 		"model IDs may contain slashes; provider IDs do not")
+	require.Equal(t, map[string]crush.ModelRef{"sess-1": {Provider: "openrouter", Model: "qwen/qwen3-coder"}}, backend.pins,
+		"the session's own model is switched")
+	require.Equal(t, crush.ModelRef{Provider: "vertexai", Model: "gemini-4-hydrogen"}, backend.models.Current,
+		"the directory's default is left alone")
 	require.Equal(t, acp.SessionConfigValueId("openrouter/qwen/qwen3-coder"),
 		modelOption(t, resp.ConfigOptions).CurrentValue, "the response reflects Crush's new state")
 }
@@ -177,9 +180,9 @@ func (e *editor) configUpdates() map[acp.SessionId][]acp.SessionConfigValueId {
 	return out
 }
 
-func TestSelectingAModelTellsTheDirectorysOtherSessions(t *testing.T) {
+func TestSelectingAModelLeavesTheDirectorysOtherSessionsAlone(t *testing.T) {
 	backend := withModels(newFakeCrush("", nil))
-	backend.ids = []string{"sess-1", "sess-2"}
+	backend.ids = []string{"sess-1", "sess-2", "sess-3"}
 	ed := &editor{}
 	conn := connect(t, backend, ed)
 	first := openSession(t, conn).SessionId
@@ -187,9 +190,62 @@ func TestSelectingAModelTellsTheDirectorysOtherSessions(t *testing.T) {
 
 	_, err := setModel(t, conn, first, "anthropic/claude-sonnet-4-6")
 	require.NoError(t, err)
+	third, err := conn.NewSession(t.Context(), acp.NewSessionRequest{Cwd: "/work/proj", McpServers: []acp.McpServer{}})
+	require.NoError(t, err)
 
-	require.Eventually(t, func() bool {
-		return fmt.Sprint(ed.configUpdates()[second]) == "[anthropic/claude-sonnet-4-6]"
-	}, 2*time.Second, 10*time.Millisecond, "Crush has one model per directory, so the other session changed too")
-	require.Empty(t, ed.configUpdates()[first], "the requesting session has the response")
+	assert.Equal(t, acp.SessionConfigValueId("vertexai/gemini-4-hydrogen"), modelOption(t, third.ConfigOptions).CurrentValue,
+		"a new session starts on the directory's default")
+	_, err = setModel(t, conn, second, "openrouter/qwen/qwen3-coder")
+	require.NoError(t, err)
+	assert.Equal(t, map[string]crush.ModelRef{
+		"sess-1": {Provider: "anthropic", Model: "claude-sonnet-4-6"},
+		"sess-2": {Provider: "openrouter", Model: "qwen/qwen3-coder"},
+	}, backend.pins, "each session has its own model")
+	assert.Empty(t, ed.configUpdates(), "no other session's model changed, so none is told")
+}
+
+// A session already on another model, such as one pinned by an earlier
+// bridge or whose last reply used it, is shown that model when reopened.
+func TestReopenedSessionShowsItsOwnModel(t *testing.T) {
+	pinned := crush.ModelRef{Provider: "anthropic", Model: "claude-sonnet-4-6"}
+	for name, reopen := range map[string]func(*acp.ClientSideConnection) ([]acp.SessionConfigOption, error){
+		"load": func(conn *acp.ClientSideConnection) ([]acp.SessionConfigOption, error) {
+			resp, err := load(t, conn, "s1")
+			return resp.ConfigOptions, err
+		},
+		"resume": func(conn *acp.ClientSideConnection) ([]acp.SessionConfigOption, error) {
+			resp, err := conn.ResumeSession(t.Context(), acp.ResumeSessionRequest{SessionId: "s1", Cwd: "/work/proj"})
+			return resp.ConfigOptions, err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			backend := withModels(newFakeCrush("s1", nil))
+			backend.stored = []crush.Session{{ID: "s1", MessageCount: 2}}
+			backend.pins = map[string]crush.ModelRef{"s1": pinned}
+			conn := connect(t, backend, &editor{})
+			initialize(t, conn)
+
+			opts, err := reopen(conn)
+			require.NoError(t, err)
+
+			assert.Equal(t, modelValueOf(pinned), modelOption(t, opts).CurrentValue, "not the directory's default")
+		})
+	}
+}
+
+func TestSessionWhoseModelCannotBeReadShowsTheDefault(t *testing.T) {
+	backend := withModels(newFakeCrush("sess-1", nil))
+	backend.sessionModelErr = errors.New("GET /agent/sessions/sess-1: 500 Internal Server Error")
+	logs := &logCapture{}
+	conn := connect(t, backend, &editor{}, bridge.WithLogger(logs.logger()))
+
+	sel := modelOption(t, openSession(t, conn).ConfigOptions)
+
+	assert.Equal(t, acp.SessionConfigValueId("vertexai/gemini-4-hydrogen"), sel.CurrentValue)
+	rec := logs.await(t, "session model not read; showing the directory's default")
+	assert.Equal(t, "WARN", rec["level"])
+}
+
+func modelValueOf(m crush.ModelRef) acp.SessionConfigValueId {
+	return acp.SessionConfigValueId(m.Provider + "/" + m.Model)
 }

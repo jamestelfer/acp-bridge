@@ -13,7 +13,7 @@ An [Agent Client Protocol](https://agentclientprotocol.com) (ACP) bridge for
 [Crush](https://github.com/charmbracelet/crush). The bridge speaks ACP over stdio and talks to a
 running `crush server`, so an ACP editor and the Crush TUI work in the same sessions.
 
-Built and tested against Crush 0.102.0.
+Requires Crush 0.105.0 or later; the bridge refuses an older server when a session opens.
 
 ## Installation
 
@@ -303,9 +303,12 @@ TUI that needs a provider must have the same provider variables set.
 Each session offers Crush's models, from every enabled provider, and two modes: `coder` and `plan`. Plan
 analyses and prepares plans without modifying files.
 
-Crush keeps one model and one mode per directory, not per session. Changing either affects every Crush
-client in that directory. A model change is written to the project's `.crush/crush.json`, as
-`crush run --model` does. A mode change is refused while a turn runs.
+Each session has its own model. Changing it switches only that session, from its next turn, including
+mid-conversation; other sessions, new sessions and Crush's configuration keep the default, so nothing is
+written to the project's `.crush/crush.json`.
+
+Crush keeps one mode per directory, not per session. Changing it affects every Crush client in that
+directory, and is refused while a turn runs.
 
 ### Use with Paseo
 
@@ -382,10 +385,10 @@ Supported:
 - Turn failures. A turn Crush ends with an error fails the prompt with Crush's account of it. A prompt that
   fails for want of provider credentials names the provider and its variables.
 - Image and embedded-resource prompts, sent to Crush as attachments. Text resources are inlined into the
-  prompt; an image is refused when Crush's current model cannot see it. Resource links appear in the prompt
+  prompt; an image is refused when the session's model cannot see it. Resource links appear in the prompt
   text for Crush to read itself. A prompt needs text or a text attachment.
 - User messages typed in other Crush clients, shown in the editor as they arrive.
-- Context usage and cost (`usage_update`): how many tokens the context window holds, out of the current
+- Context usage and cost (`usage_update`): how many tokens the context window holds, out of the session's
   model's window, and the session's cost in USD, subagents' included. Sent as they change, and on
   `session/load` and `session/resume`. Nothing is sent for a model whose context window Crush does not
   know, and the cost is left out where Crush records none, such as flat-rate providers.

@@ -74,74 +74,78 @@ func TestModelsListsConfiguredProvidersAndTheCurrentModel(t *testing.T) {
 	require.Equal(t, int64(1_000_000), current.Window)
 }
 
-func TestSetModelWithinTheProviderKeepsTheSmallModel(t *testing.T) {
+func TestSetSessionModelPinsOnlyThatSession(t *testing.T) {
 	ws, srv := openFake(t, map[string]http.HandlerFunc{
-		"GET /v1/workspaces/ws-1/config": func(w http.ResponseWriter, _ *http.Request) {
-			writeJSON(w, workspaceConfig)
-		},
-		"POST /v1/workspaces/ws-1/config/model": func(http.ResponseWriter, *http.Request) {},
-		"POST /v1/workspaces/ws-1/agent/update": func(http.ResponseWriter, *http.Request) {},
+		"POST /v1/workspaces/ws-1/agent/sessions/{sid}/model": func(http.ResponseWriter, *http.Request) {},
 	})
 
-	require.NoError(t, ws.SetModel(t.Context(), crush.ModelRef{Provider: "vertexai", Model: "gemini-3-flash-preview"}))
-
-	require.Equal(t, []string{
-		"GET /v1/workspaces/ws-1/config",
-		"POST /v1/workspaces/ws-1/config/model",
-		"POST /v1/workspaces/ws-1/agent/update",
-	}, calls(srv.all()[2:]), "the first two requests opened the workspace and its agent")
-
-	set := srv.all()[3].Body
-	require.Equal(t, map[string]any{
-		"scope":      float64(1), // the workspace's .crush/crush.json, as crush run --model does
-		"model_type": "large",
-		"model":      map[string]any{"provider": "vertexai", "model": "gemini-3-flash-preview"},
-	}, set)
-}
-
-func TestSetModelOnAnotherProviderAlsoSwitchesTheSmallModel(t *testing.T) {
-	small := map[string]any{"provider": "anthropic", "model": "claude-haiku-4-5", "max_tokens": 4096}
-	ws, srv := openFake(t, map[string]http.HandlerFunc{
-		"GET /v1/workspaces/ws-1/config": func(w http.ResponseWriter, _ *http.Request) {
-			writeJSON(w, workspaceConfig)
-		},
-		"GET /v1/workspaces/ws-1/agent/default-small-model": func(w http.ResponseWriter, _ *http.Request) {
-			writeJSON(w, small)
-		},
-		"POST /v1/workspaces/ws-1/config/model": func(http.ResponseWriter, *http.Request) {},
-		"POST /v1/workspaces/ws-1/agent/update": func(http.ResponseWriter, *http.Request) {},
-	})
-
-	require.NoError(t, ws.SetModel(t.Context(), crush.ModelRef{Provider: "anthropic", Model: "claude-sonnet-4-6"}))
+	require.NoError(t, ws.SetSessionModel(t.Context(), "sess-1", crush.ModelRef{Provider: "openrouter", Model: "qwen/qwen3-coder"}))
 
 	reqs := srv.all()[2:] // after opening the workspace and its agent
-	require.Equal(t, []string{
-		"GET /v1/workspaces/ws-1/config",
-		"POST /v1/workspaces/ws-1/config/model",
-		"GET /v1/workspaces/ws-1/agent/default-small-model",
-		"POST /v1/workspaces/ws-1/config/model",
-		"POST /v1/workspaces/ws-1/agent/update",
-	}, calls(reqs), "a small model from the old provider would fail on the new one")
-
-	require.Equal(t, "anthropic", reqs[2].Query["provider_id"])
-	require.Equal(t, "small", reqs[3].Body["model_type"])
-	require.Equal(t, map[string]any{"provider": "anthropic", "model": "claude-haiku-4-5", "max_tokens": float64(4096)},
-		reqs[3].Body["model"], "the server's default is passed through unchanged")
+	require.Equal(t, []string{"POST /v1/workspaces/ws-1/agent/sessions/sess-1/model"}, calls(reqs),
+		"the workspace config and agent are left alone, so other sessions keep their models")
+	require.Equal(t, map[string]any{
+		"model": map[string]any{"provider": "openrouter", "model": "qwen/qwen3-coder"},
+	}, reqs[0].Body)
 }
 
-func TestSetModelReportsAFailedUpdate(t *testing.T) {
+func TestSetSessionModelReportsARefusal(t *testing.T) {
 	ws, _ := openFake(t, map[string]http.HandlerFunc{
-		"GET /v1/workspaces/ws-1/config": func(w http.ResponseWriter, _ *http.Request) {
-			writeJSON(w, workspaceConfig)
-		},
-		"POST /v1/workspaces/ws-1/config/model": func(w http.ResponseWriter, _ *http.Request) {
-			http.Error(w, `{"error":"bad model"}`, http.StatusBadRequest)
+		"POST /v1/workspaces/ws-1/agent/sessions/{sid}/model": func(w http.ResponseWriter, _ *http.Request) {
+			http.Error(w, `{"message":"model not found"}`, http.StatusInternalServerError)
 		},
 	})
 
-	err := ws.SetModel(t.Context(), crush.ModelRef{Provider: "vertexai", Model: "nope"})
+	err := ws.SetSessionModel(t.Context(), "sess-1", crush.ModelRef{Provider: "vertexai", Model: "nope"})
 
-	require.ErrorContains(t, err, "set model")
+	require.ErrorContains(t, err, "set session model")
+	require.ErrorContains(t, err, "model not found")
+}
+
+func TestSessionModelReadsTheAgentSession(t *testing.T) {
+	ws, _ := openFake(t, map[string]http.HandlerFunc{
+		// Crush v0.105.0 proto.AgentSession, trimmed.
+		"GET /v1/workspaces/ws-1/agent/sessions/{sid}": func(w http.ResponseWriter, r *http.Request) {
+			writeJSON(w, map[string]any{
+				"id": r.PathValue("sid"), "is_busy": false,
+				"model": map[string]any{
+					"id": "claude-sonnet-4-6", "name": "Claude Sonnet 4.6", "context_window": 200000,
+					"capabilities": map[string]any{"vision": true},
+				},
+				"model_cfg": map[string]any{"provider": "anthropic", "model": "claude-sonnet-4-6", "max_tokens": 64000},
+			})
+		},
+	})
+
+	m, err := ws.SessionModel(t.Context(), "sess-1")
+	require.NoError(t, err)
+
+	require.Equal(t, crush.Model{Provider: "anthropic", ID: "claude-sonnet-4-6", Name: "Claude Sonnet 4.6", Vision: true, Window: 200_000}, m)
+}
+
+// Crush reports a zero model for a workspace without an agent, or one whose
+// model fails to build, rather than fail the request.
+func TestSessionModelIsZeroWhenCrushCannotSay(t *testing.T) {
+	ws, _ := openFake(t, map[string]http.HandlerFunc{
+		"GET /v1/workspaces/ws-1/agent/sessions/{sid}": func(w http.ResponseWriter, r *http.Request) {
+			writeJSON(w, map[string]any{"id": r.PathValue("sid"), "is_busy": false, "model": map[string]any{}, "model_cfg": map[string]any{}})
+		},
+	})
+
+	m, err := ws.SessionModel(t.Context(), "sess-1")
+	require.NoError(t, err)
+	require.Equal(t, crush.Model{}, m)
+}
+
+func TestSessionModelOfAnUnknownSessionIsNotFound(t *testing.T) {
+	ws, _ := openFake(t, map[string]http.HandlerFunc{
+		"GET /v1/workspaces/ws-1/agent/sessions/{sid}": func(w http.ResponseWriter, _ *http.Request) {
+			http.Error(w, `{"message":"session not found"}`, http.StatusNotFound)
+		},
+	})
+
+	_, err := ws.SessionModel(t.Context(), "nope")
+	require.ErrorIs(t, err, crush.ErrNotFound)
 }
 
 func TestSetMainAgentSwitchesCrushsAgent(t *testing.T) {

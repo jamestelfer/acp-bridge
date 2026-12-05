@@ -15,24 +15,14 @@ type usage struct {
 	cost float64
 }
 
-// windowOf returns the context window of the directory's current model, or
-// zero when it is unknown.
-func (a *Agent) windowOf(cwd string) int64 {
-	if w := a.dir(cwd); w != nil {
-		return w.window.Load()
+// noteWindow records the context window of the session's model, and reports
+// the session's usage again when it changed.
+func (a *Agent) noteWindow(ctx context.Context, sid string, window int64) {
+	s := a.session(sid)
+	if s == nil || s.window.Swap(window) == window {
+		return
 	}
-	return 0
-}
-
-// noteModels records the context window of the directory's current model, and
-// reports whether it changed.
-func (a *Agent) noteModels(cwd string, models crush.Models) bool {
-	w := a.dir(cwd)
-	if w == nil {
-		return false
-	}
-	m, _ := models.CurrentModel()
-	return w.window.Swap(m.Window) != m.Window
+	a.resendUsage(ctx, s, acp.SessionId(sid))
 }
 
 // sendUsage reports a session's usage to the editor. ACP requires the context
@@ -40,7 +30,7 @@ func (a *Agent) noteModels(cwd string, models crush.Models) bool {
 // size of zero would show the window as overfull.
 func (a *Agent) sendUsage(ctx context.Context, s *session, sid acp.SessionId, u usage) {
 	s.lastUsage.Store(&u)
-	size := a.windowOf(s.cwd)
+	size := s.window.Load()
 	if size == 0 {
 		a.log.DebugContext(ctx, "usage not reported: context window unknown", "session_id", string(sid), "used", u.used, "cost", u.cost)
 		return
@@ -53,20 +43,18 @@ func (a *Agent) sendUsage(ctx context.Context, s *session, sid acp.SessionId, u 
 	a.send(ctx, sid, acp.SessionUpdate{UsageUpdate: update})
 }
 
-// resendUsage reports again the usage of the directory's sessions, after the
-// context window changed. It holds trMu so a live update cannot land between
-// reading a session's usage and sending it.
-func (a *Agent) resendUsage(ctx context.Context, cwd string) {
-	w := a.dir(cwd)
+// resendUsage reports a session's last usage again, after its context window
+// changed. It holds trMu so a live update cannot land between reading the
+// usage and sending it.
+func (a *Agent) resendUsage(ctx context.Context, s *session, sid acp.SessionId) {
+	w := a.dir(s.cwd)
 	if w == nil {
 		return
 	}
 	w.trMu.Lock()
 	defer w.trMu.Unlock()
-	for id, s := range a.sessionsIn(cwd) {
-		if u := s.lastUsage.Load(); u != nil {
-			a.sendUsage(ctx, s, acp.SessionId(id), *u)
-		}
+	if u := s.lastUsage.Load(); u != nil {
+		a.sendUsage(ctx, s, sid, *u)
 	}
 }
 
