@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.4.0](https://github.com/jamestelfer/acp-bridge/compare/v0.3.0...v0.4.0) (2026-12-05)
+
+
+### Features
+
+* emit ACP session_info_update when Crush retitles a session ([#171](https://github.com/jamestelfer/acp-bridge/issues/171)) ([4884b9a](https://github.com/jamestelfer/acp-bridge/commit/4884b9af62ce366baed078cc764f58a52ff83e67))
+* report context usage and session cost to the editor ([#169](https://github.com/jamestelfer/acp-bridge/issues/169)) ([3452adc](https://github.com/jamestelfer/acp-bridge/commit/3452adc24e4653859a941c8809407c769394f985))
+* send Crush session todos to the editor as ACP plan updates ([#170](https://github.com/jamestelfer/acp-bridge/issues/170)) ([4a81548](https://github.com/jamestelfer/acp-bridge/commit/4a81548ab9c283004e7749f3e24dfecc7f931f99))
+
+
+### Bug Fixes
+
+* switch the model of each session on Crush v0.105.0 ([#173](https://github.com/jamestelfer/acp-bridge/issues/173)) ([57cc99d](https://github.com/jamestelfer/acp-bridge/commit/57cc99d3d5189440b06f0345db35c2dacc3af9e7))
+
 ## [0.3.0](https://github.com/jamestelfer/acp-bridge/compare/v0.2.0...v0.3.0) (2026-12-04)
 
 
