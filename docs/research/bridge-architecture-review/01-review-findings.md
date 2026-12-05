@@ -218,7 +218,7 @@ In order. Each change lists what it unblocks; [04](04-design-session-ownership.m
 5. **Reliability.** Supervise the managed child through a `Done` channel and restart it from `ensure`; give `crush.Client.do` a default deadline and the SSE pump an idle watchdog; time-box `Grant` and the post-reconnect calls; treat `ErrUnsupportedVersion` as permanent and report it; cancel prompted Crush runs on editor disconnect; withdraw permission requests that Crush resolves elsewhere. Fixes failure rows 1–6. Files: `crushserver/crushserver.go`, `cmd/acp-bridge/main.go`, `crush/client.go`, `bridge/bridge.go`, `bridge/hold.go`, `translate/translate.go`.
 6. **Tests.** A `timing` option (or clock) covering every constant in [4](#4-testability-and-coverage), then `t.Parallel()`; per-method error knobs on `fakeCrush`; `DeleteSession` that removes from `stored`; per-session scripts; one contract test run through `fakeCrush` and through `crush.Workspace` against `fakecrush.Handler`; the Crush version stamped in every trace; a scheduled `just live -run TestSmoke` job. Removes about 12 s of fixed waits, covers the recovery error paths, and lowers the test cost of #145, #147, #149, #156, #158 and #159. Files: `bridge/bridge.go`, `bridge/hold.go`, `bridge/run.go`, `bridge/export_test.go`, `bridge/bridge_test.go`, `fakecrush/fakecrush.go`, `scripts/record-trace`, `.github/workflows/ci.yml`.
 
-Cause 6 (config state in ad hoc maps) has no change of its own. A per-session config record on `session`, re-applied in `reconnect`, would fit inside change 1; see [Open questions](#open-questions).
+Cause 6 (config state in ad hoc maps) is not a refactor: it is #159's bug (pins lost on a Crush restart) and #160's feature. Decided 2026-12-05: #159 records each session's pin on `session` and re-applies it after a reconnect, as `a.modes` already does for mode; #160 extends the same record with reasoning settings. Change 1 only drops the record at teardown.
 
 ## Verification
 
@@ -249,7 +249,7 @@ The reviews were run on a checkout of the same tree, so unchecked references are
 
 ## Open questions
 
-- **Config state.** Should change 1 absorb a per-session config record (model ref with reasoning fields, the mode it was told) so #159 and #160 have an owner, or should that be a seventh change?
+- **Config state.** Decided 2026-12-05: #159 owns the per-session config record and re-applies recorded pins after a Crush restart (see the note under [7](#7-recommended-changes)). Unverified: whether Crush emits an event when another client changes a session's pin; without one, a recorded pin can be stale.
 - **#149's session model.** Native child sessions want `a.sessions` split into editor-visible, root and reported-as-current sets. Changes 1 and 2 make that possible; the split itself depends on the owner's #149 design.
 - **#133 steering path.** `Workspace.Prompt` always sends a `run_id`, so mid-turn steering needs Crush's `hidden_user_message` on a new `Backend` method. That is a new Crush API dependency and needs an owner decision.
 - **Telemetry seam.** About 22% of `internal/bridge` is span bookkeeping interleaved with behaviour. Whether to move it behind an observer is examined in [02](02-telemetry-abstraction.md).

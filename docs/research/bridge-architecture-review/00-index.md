@@ -53,7 +53,7 @@ Each document marks claims **Confirmed** / **Inferred** / **Unverified** and end
 
 Collected from each document; see each for detail.
 
-- Whether a per-session config record (model pins, reasoning fields, told mode) belongs inside the session-ownership change or is a seventh change ([01](01-review-findings.md#open-questions)).
+- Decided 2026-12-05: the per-session config record (model pin, later reasoning settings) is owned by #159, which re-applies recorded pins after a Crush restart; it is not part of change 1 ([01](01-review-findings.md#open-questions)).
 - #133 steering needs a new Crush API dependency (`hidden_user_message`), which needs an owner decision ([01](01-review-findings.md#open-questions)); 04 adds whether steering may inject into another client's turn, and what `hidden_user_message` does on an idle root.
 - Telemetry: a new `session closed` teardown reason (a `doc.go` and skill change) versus reusing `turn ended`; `StreamSpan()` on `Backend` instead of a type assertion ([02](02-telemetry-abstraction.md#open-questions)).
 - Parsing: whether `Backend.Messages` and `Backend.Events` should carry parsed events (interface changes), and whether to ask Crush for part deltas to remove the quadratic cost ([03](03-event-parsing.md#open-questions)).
