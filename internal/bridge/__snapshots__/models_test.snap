@@ -4,7 +4,7 @@
  {
   "category": "model",
   "currentValue": "vertexai/gemini-4-hydrogen",
-  "description": "The model Crush uses in this directory. Changing it affects every Crush client of the directory.",
+  "description": "The model Crush uses for this session. Changing it affects only this session, from its next turn.",
   "id": "model",
   "name": "Model",
   "options": [

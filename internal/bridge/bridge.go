@@ -39,7 +39,8 @@ type Backend interface {
 	Events(ctx context.Context) (<-chan []byte, error)
 	Ping(ctx context.Context) error
 	Models(ctx context.Context) (crush.Models, error)
-	SetModel(ctx context.Context, m crush.ModelRef) error
+	SessionModel(ctx context.Context, sessionID string) (crush.Model, error)
+	SetSessionModel(ctx context.Context, sessionID string, m crush.ModelRef) error
 	SetMainAgent(ctx context.Context, agentID string) error
 	Sessions(ctx context.Context) ([]crush.Session, error)
 	Messages(ctx context.Context, sessionID string) ([]jsontext.Value, error)
@@ -219,9 +220,6 @@ type workspace struct {
 
 	// stream is the span of the directory's current event stream.
 	stream atomic.Pointer[diag.SpanContext]
-	// window is the context window of the directory's current model, in
-	// tokens; zero when unknown.
-	window atomic.Int64
 
 	// tr records what the editor has been sent for the directory's messages,
 	// across reconnects and session loads. trMu is held while an update is
@@ -276,8 +274,10 @@ type session struct {
 	announcedMu sync.Mutex
 	announced   map[acp.ToolCallId]bool
 
-	// lastUsage is the usage last reported, so a model change can report it again
-	// against the new context window.
+	// window is the context window of the session's model, in tokens; zero
+	// when unknown. lastUsage is the usage last reported, so a model change
+	// can report it again against the new window.
+	window    atomic.Int64
 	lastUsage atomic.Pointer[usage]
 }
 
@@ -441,7 +441,7 @@ func (a *Agent) NewSession(ctx context.Context, req acp.NewSessionRequest) (acp.
 	a.tap.addEndAttrs(ctx, slog.String("session_id", id))
 	return acp.NewSessionResponse{
 		SessionId:     acp.SessionId(id),
-		ConfigOptions: a.sessionConfig(ctx, backend, id, req.Cwd),
+		ConfigOptions: a.sessionConfig(ctx, backend, id),
 		Modes:         modes,
 	}, nil
 }
@@ -476,7 +476,7 @@ func (a *Agent) Prompt(ctx context.Context, req acp.PromptRequest) (acp.PromptRe
 	if err := a.awaitConnected(ctx, s.cwd); err != nil {
 		return acp.PromptResponse{}, err
 	}
-	if err := a.checkVision(ctx, a.backend(s.cwd), p); err != nil {
+	if err := a.checkVision(ctx, a.backend(s.cwd), string(req.SessionId), p); err != nil {
 		return acp.PromptResponse{}, a.refuseContent(ctx, req.SessionId, err)
 	}
 	// A prompt sent while another is held answers the held one first.

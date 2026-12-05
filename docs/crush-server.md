@@ -1,6 +1,6 @@
 # Crush server reference
 
-Facts about the Crush 0.102.0 `crush server` API and behaviour that the bridge relies on. They were established from Crush's source, recorded traces and live runs. Re-check them when moving to a new Crush version.
+Facts about the `crush server` API and behaviour that the bridge relies on. They were established from Crush's source (0.102.0 to 0.105.0), recorded traces and live runs; a fact that holds only from a later version names it. The bridge supports Crush v0.105.0 and later (`crush.MinVersion`). Re-check them when moving to a new Crush version.
 
 ## Endpoints
 
@@ -9,26 +9,25 @@ All paths are under `/v1`. Workspace paths are under `/workspaces/{id}`, where `
 | Method and path | Body or query | Use |
 |---|---|---|
 | `GET /health` | | Liveness. The body is empty. The bridge pings it at start-up and polls it while a server starts. |
-| `POST /workspaces` | `path`, `client_id`, `env` | Opens a project. Returns `id`, and `version`, the server's Crush version (such as `v0.103.0`); it is the only response the bridge uses that carries the version. `client_id` must be a version 4 UUID. |
+| `POST /workspaces` | `path`, `client_id`, `env` | Opens a project. Returns `id`, and `version`, the server's Crush version (such as `v0.105.0`); it is the only response the bridge uses that carries the version. `client_id` must be a version 4 UUID. See [Version](#version). |
+| `DELETE /workspaces/{id}` | `?client_id=` | Releases this client's hold on the workspace; other clients' holds are kept. The bridge calls it only when it refuses the server's version. |
 | `POST …/agent/init` | `interactive` | Builds the workspace's coder agent when it has none, interactive or headless as asked; otherwise refreshes the existing agent's models. Returns `200` with an empty body. The bridge calls it with `interactive: true` after every workspace open and reopen. See [Agent initialisation](#agent-initialisation). |
 | `GET …/events` | `?client_id=` | The workspace's SSE stream. |
 | `POST …/current-session` | `?client_id=`; `session_id` | Reports which session the client views. Permission requests reach only the client viewing the session. |
 | `POST …/sessions` | `title` | Creates a session. Returns `id`. |
 | `GET …/sessions` | | Lists sessions, including sub-agent sessions. |
-| `GET …/sessions/{sid}` | | One stored session, with `parent_session_id`. The bridge reads it for a subagent's session it meets before any `session` event named the parent. `GET …/agent/sessions/{sid}` cannot serve: it fills in only `id`, `title` and `is_busy` (Crush v0.103.0 `internal/backend/session.go` `GetAgentSession`). |
+| `GET …/sessions/{sid}` | | One stored session, with `parent_session_id`. The bridge reads it for a subagent's session it meets before any `session` event named the parent. `GET …/agent/sessions/{sid}` cannot serve: of the session record it fills in only `id` and `title` (`internal/backend/session.go` `GetAgentSession`). |
 | `DELETE …/sessions/{sid}` | | Deletes a session and its messages. |
 | `GET …/sessions/{sid}/messages` | | A session's messages, in order, in the shape of the event stream's `message` payloads. |
 | `POST …/agent` | `session_id`, `prompt`, `attachments`, `run_id` | Starts a turn. Returns at once; the turn runs on the server. A prompt sent while the session is busy is queued; one without a `run_id` is folded into the running turn at its next step, one with a `run_id` runs as its own turn and its `run_complete` echoes the `run_id` (`drainQueueForStep` in Crush v0.103.0 `internal/agent/agent.go`). Each attachment has `file_path`, `file_name`, `mime_type` and base64 `content`. Crush inlines `text/*` attachments into the prompt, passes `image/*` and `audio/*` ones to a model with that capability, and drops them silently otherwise. A prompt needs text or a text attachment. |
 | `POST …/agent/sessions/{sid}/cancel` | | Cancels the running turn. Cancelling a session leaves the subagents it dispatched running (`coordinator.go` L1670–1681 at v0.103.0); each is cancelled by its own session ID. A cancelled subagent still reports, `Stopped:`, without starting a turn. |
-| `GET …/agent/sessions/{sid}` | | `id`, `title` and `is_busy`. `is_busy` is true while the session has a run in flight, a subagent's and a backgrounded `agentic_fetch`'s included, unlike the `is_busy` of `session` events, which is always false. It leaves `parent_session_id` empty. The workspace-wide `GET …/agent` `is_busy` does not count detached subagents. |
+| `GET …/agent/sessions/{sid}` | | `id`, `title`, `is_busy`, and, from v0.105.0, `model` and `model_cfg`. `is_busy` is true while the session has a run in flight, a subagent's and a backgrounded `agentic_fetch`'s included, unlike the `is_busy` of `session` events, which is always false. It leaves `parent_session_id` empty. The workspace-wide `GET …/agent` `is_busy` does not count detached subagents. `model_cfg` (`provider`, `model`) is the model the session's next turn runs on and `model` its `catwalk.Model`, with `context_window` and `capabilities.vision`; both are zero when the workspace has no agent or the model fails to build. See [Models](#models). |
+| `POST …/agent/sessions/{sid}/model` | `model` (`provider`, `model`) | From v0.105.0. Pins the session to a model from its next turn on, leaving the workspace's models unchanged. Fails when the model does not build. |
 | `POST …/permissions/grant` | `action`, `permission` | Answers a permission request. `permission` is the request payload as received; `action` is `allow`, `allow_session` or `deny`. Returns `resolved`: Crush takes the first answer and ignores the rest, so it is false when another client viewing the session answered first (`internal/permission/permission.go` L236–266 at v0.103.0). |
 | `POST …/questions/answer` | `batch_request_id`, `responses` | Answers a question batch. Each response has `request_id` (the question's `id`) and one of `selected_ids`, `yes` or `fill_in_text`; a response with none skips the question. A response may also carry `notes`, a map of free text by choice ID; the key `_question` holds a note on the question as a whole, which Crush prints to the model with the answer (`formatAnswer` in Crush's `internal/agent/tools/question.go`). Returns `resolved`, false when the batch was no longer pending. |
 | `POST …/questions/cancel` | `batch_request_id` | Cancels a question batch. The question tool fails with `User cancelled this question` and the turn ends. Returns `resolved`. |
 | `POST …/agent/main` | `agent_id` | Sets the main agent, `coder` or `plan`. |
 | `GET …/config` | | The workspace's configuration: `models` (`large`, `small`) and `providers`, each with `name`, `disable` and `models`. A model's `capabilities.vision` says whether it accepts images, and its `context_window` (from `catwalk.Model`) how many tokens its context holds; `0` or absent means unknown, as for many custom and local models. |
-| `POST …/config/model` | `scope`, `model_type`, `model` | Sets the `large` or `small` model. Scope `1` (`config.ScopeWorkspace`) writes `.crush/crush.json` in the project, as `crush run --model` does. |
-| `GET …/agent/default-small-model` | `?provider_id=` | A provider's default small model. |
-| `POST …/agent/update` | | Reloads the agent after a model change. |
 
 ## Status codes
 
@@ -68,9 +67,23 @@ The outer `type` names the stream; the inner `type` is `created` or `updated`; t
 
 `GET …/sessions` returns objects with `id`, `parent_session_id` (set for a sub-agent's session), `title`, `message_count`, `prompt_tokens`, `completion_tokens`, `cost`, `created_at`, `updated_at` and `is_busy`, among others. `created_at` and `updated_at` are Unix seconds; `0` means unset.
 
-## Main agent and model
+## Main agent
 
-The server holds the main agent per workspace, in memory, starting on `coder`. No endpoint reads it back. The model is also per workspace, and persists through `.crush/crush.json` when set at workspace scope.
+The server holds the main agent per workspace, in memory, starting on `coder`. No endpoint reads it back.
+
+## Models
+
+From v0.105.0 ([charmbracelet/crush#4345](https://github.com/charmbracelet/crush/pull/4345)) each session runs on its own model (`sessionSelection` in `internal/agent/shared_models.go`):
+
+- A session pinned with `POST …/agent/sessions/{sid}/model` runs on that model.
+- Otherwise a session that has replied runs on its last reply's model while Crush still offers it, and is pinned to it.
+- Otherwise it follows the workspace's large model (`GET …/config` `models.large`) until its first turn pins it.
+
+Pins live in memory, so a restarted server falls back to each session's last reply's model. Changing the workspace's large model (`POST …/config/model`, which writes `.crush/crush.json` at scope `1`, or the global preference at scope `0`) moves only sessions with no pin and no reply. Crush's TUI pins the session it views and also saves the pick as the global preferred model. The bridge pins only ([ADR 17](adr/0017-models-per-session.md)).
+
+## Version
+
+The bridge reads the version from `POST /workspaces` and refuses a release older than v0.105.0 before it asks for an agent, then releases its hold with `DELETE /workspaces/{id}`. Only the release number is compared: `v0.105.0-rc.1` is accepted, and a Go pseudo-version of a commit before v0.105.0, such as `v0.104.1-0.20261201…`, is not. A version that is not a release number, such as `devel` from a plain `go build` of Crush, or none at all, is accepted.
 
 ## Environment
 

@@ -137,10 +137,22 @@ func (c *Client) OpenWorkspace(ctx context.Context, path string) (*Workspace, er
 		return nil, fmt.Errorf("open workspace: %w", err)
 	}
 	ws := &Workspace{c: c, id: out.ID, clientID: clientID, crushVersion: out.Version}
+	if err := checkVersion(out.Version); err != nil {
+		ws.release(ctx)
+		return nil, fmt.Errorf("open workspace: %w", err)
+	}
 	if err := ws.initAgent(ctx); err != nil {
 		return nil, fmt.Errorf("open workspace: %w", err)
 	}
 	return ws, nil
+}
+
+// release gives up this client's hold on the workspace, so a server the
+// bridge will not use can still go idle. Other clients' holds are kept. A
+// failure only leaves the hold until the server exits.
+func (w *Workspace) release(ctx context.Context) {
+	p := w.path("") + "?client_id=" + url.QueryEscape(w.clientID)
+	_ = w.c.do(ctx, http.MethodDelete, p, nil, nil)
 }
 
 // initAgent asks Crush to build the workspace's coder agent, as an

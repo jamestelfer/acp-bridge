@@ -7,6 +7,7 @@
 package fakecrush
 
 import (
+	"cmp"
 	"encoding/json/v2"
 	"fmt"
 	"net/http"
@@ -16,6 +17,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -27,9 +29,12 @@ import (
 // never listen).
 const EnvMode = "CRUSH_FAKE_SERVER"
 
-// Hooks report what a client asks the fake server to do. Nil hooks are
-// skipped.
+// Hooks configure the fake server and report what a client asks it to do.
+// Nil hooks are skipped.
 type Hooks struct {
+	// Version is the Crush version reported when a workspace opens;
+	// FakeVersion when empty.
+	Version string
 	// OnOpen is called with the path of each workspace the client opens.
 	OnOpen func(path string)
 	// OnInitAgent is called with the interactivity a client asks for each
@@ -41,14 +46,31 @@ type Hooks struct {
 	Forgotten func() bool
 	// OnDelete is called with the ID of each session the client deletes.
 	OnDelete func(sessionID string)
+	// OnRelease is called with the client ID of each client that gives up
+	// its hold on the workspace.
+	OnRelease func(clientID string)
+	// OnSessionModel is called with each model a client pins a session to.
+	OnSessionModel func(sessionID string, model Model)
 	// OnSubscribe is called with the client ID of each event-stream
 	// subscription. The stream ends when the returned channel closes, as a
 	// server that drops a slow client ends it; a nil channel never closes.
 	OnSubscribe func(clientID string) <-chan struct{}
 }
 
+// Model names a model as Crush's config.SelectedModel does.
+type Model struct {
+	Provider string `json:"provider"`
+	Model    string `json:"model"`
+}
+
+// FakeVersion is the Crush version the fake reports by default.
+const FakeVersion = "v9.9.9-fake"
+
 // Handler returns an http.Handler for the fake server.
 func Handler(hooks Hooks) http.Handler {
+	reported := cmp.Or(hooks.Version, FakeVersion)
+	var mu sync.Mutex
+	pins := map[string]Model{}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/health", func(http.ResponseWriter, *http.Request) {})
 	mux.HandleFunc("GET /_fake/env", func(w http.ResponseWriter, r *http.Request) {
@@ -63,7 +85,12 @@ func Handler(hooks Hooks) http.Handler {
 		if hooks.OnOpen != nil {
 			hooks.OnOpen(body.Path)
 		}
-		_, _ = w.Write([]byte(`{"id":"ws-1","version":"v9.9.9-fake"}`))
+		_ = json.MarshalWrite(w, map[string]string{"id": "ws-1", "version": reported})
+	})
+	mux.HandleFunc("DELETE /v1/workspaces/ws-1", func(_ http.ResponseWriter, r *http.Request) {
+		if hooks.OnRelease != nil {
+			hooks.OnRelease(r.URL.Query().Get("client_id"))
+		}
 	})
 	// Crush after v0.104.0 builds the agent only when a client asks; earlier
 	// versions answer the same way with the agent already built.
@@ -90,6 +117,32 @@ func Handler(hooks Hooks) http.Handler {
 		select {
 		case <-r.Context().Done():
 		case <-drop:
+		}
+	})
+	// The fake has no models of its own, so a session it has not pinned runs
+	// on none, as one in a workspace without an agent does.
+	mux.HandleFunc("GET /v1/workspaces/ws-1/agent/sessions/{sid}", func(w http.ResponseWriter, r *http.Request) {
+		sid := r.PathValue("sid")
+		mu.Lock()
+		pin := pins[sid]
+		mu.Unlock()
+		_ = json.MarshalWrite(w, map[string]any{
+			"id": sid, "is_busy": false, "model": map[string]string{"id": pin.Model}, "model_cfg": pin,
+		})
+	})
+	mux.HandleFunc("POST /v1/workspaces/ws-1/agent/sessions/{sid}/model", func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Model Model `json:"model"`
+		}
+		if err := json.UnmarshalRead(r.Body, &body); err != nil || body.Model.Model == "" {
+			http.Error(w, `{"message":"failed to decode request"}`, http.StatusBadRequest)
+			return
+		}
+		mu.Lock()
+		pins[r.PathValue("sid")] = body.Model
+		mu.Unlock()
+		if hooks.OnSessionModel != nil {
+			hooks.OnSessionModel(r.PathValue("sid"), body.Model)
 		}
 	})
 	mux.HandleFunc("POST /v1/workspaces/ws-1/sessions", func(w http.ResponseWriter, _ *http.Request) {

@@ -24,8 +24,9 @@ func modelSelector(t *testing.T, opts []acp.SessionConfigOption) *acp.SessionCon
 	return nil
 }
 
-// TestLiveModelSwitch changes Crush's model through the bridge, checks the
-// next reply used it, and restores the original model.
+// TestLiveModelSwitch switches a session's model after its first reply,
+// checks the next reply used it, and checks that the directory's other
+// sessions keep the default.
 func TestLiveModelSwitch(t *testing.T) {
 	ed := &editor{}
 	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Minute)
@@ -48,30 +49,34 @@ func TestLiveModelSwitch(t *testing.T) {
 	}
 	require.NotEmpty(t, target, "needs a second model from the current provider")
 
-	set := func(ctx context.Context, v acp.SessionConfigValueId) acp.SetSessionConfigOptionResponse {
-		resp, err := conn.SetSessionConfigOption(ctx, acp.SetSessionConfigOptionRequest{
-			ValueId: &acp.SetSessionConfigOptionValueId{SessionId: sess.SessionId, ConfigId: sel.Id, Value: v},
-		})
+	ask := func(text string) {
+		reply, err := conn.Prompt(ctx, acp.PromptRequest{SessionId: sess.SessionId, Prompt: []acp.ContentBlock{acp.TextBlock(text)}})
 		require.NoError(t, err)
-		return resp
+		require.Equal(t, acp.StopReasonEndTurn, reply.StopReason)
 	}
-	// A deferred restore runs while the bridge is alive; t.Cleanup runs after
-	// t.Context() has stopped it.
-	defer func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		set(ctx, original)
-	}()
+	// Crush keeps a session that has replied on its last reply's model, so a
+	// switch must reach the session itself, not only the directory's default.
+	ask("Reply with exactly: first")
+	require.Equal(t, string(original), lastReplyModel(t, url, cwd, sess.SessionId))
 
-	resp := set(ctx, target)
-	require.Equal(t, target, modelSelector(t, resp.ConfigOptions).CurrentValue)
-
-	reply, err := conn.Prompt(ctx, acp.PromptRequest{
-		SessionId: sess.SessionId, Prompt: []acp.ContentBlock{acp.TextBlock("Reply with exactly: switched")},
+	resp, err := conn.SetSessionConfigOption(ctx, acp.SetSessionConfigOptionRequest{
+		ValueId: &acp.SetSessionConfigOptionValueId{SessionId: sess.SessionId, ConfigId: sel.Id, Value: target},
 	})
 	require.NoError(t, err)
-	require.Equal(t, acp.StopReasonEndTurn, reply.StopReason)
+	require.Equal(t, target, modelSelector(t, resp.ConfigOptions).CurrentValue)
 
+	ask("Reply with exactly: switched")
+	require.Equal(t, string(target), lastReplyModel(t, url, cwd, sess.SessionId), "Crush answered with the selected model")
+
+	other, err := conn.NewSession(ctx, acp.NewSessionRequest{Cwd: cwd, McpServers: []acp.McpServer{}})
+	require.NoError(t, err)
+	require.Equal(t, original, modelSelector(t, other.ConfigOptions).CurrentValue, "the directory's default is unchanged")
+}
+
+// lastReplyModel is the provider/model of the session's last assistant
+// message, as Crush stored it.
+func lastReplyModel(t *testing.T, url, cwd string, sid acp.SessionId) string {
+	t.Helper()
 	var workspaces []struct {
 		ID   string `json:"id"`
 		Path string `json:"path"`
@@ -90,12 +95,12 @@ func TestLiveModelSwitch(t *testing.T) {
 		Provider string `json:"provider"`
 		Model    string `json:"model"`
 	}
-	get(t, fmt.Sprintf("%s/v1/workspaces/%s/sessions/%s/messages", url, wsID, sess.SessionId), &msgs)
+	get(t, fmt.Sprintf("%s/v1/workspaces/%s/sessions/%s/messages", url, wsID, sid), &msgs)
 	var used string
 	for _, m := range msgs {
 		if m.Role == "assistant" {
 			used = m.Provider + "/" + m.Model
 		}
 	}
-	require.Equal(t, string(target), used, "Crush answered with the selected model")
+	return used
 }

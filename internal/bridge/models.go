@@ -29,8 +29,9 @@ func parseModelValue(v acp.SessionConfigValueId) (crush.ModelRef, bool) {
 	return crush.ModelRef{Provider: provider, Model: model}, true
 }
 
-// configOptions describes Crush's model choice as ACP config options. It
-// returns none when Crush offers no models.
+// configOptions describes a session's model choice as ACP config options, with
+// models.Current as the session's model. It returns none when Crush offers no
+// models.
 func configOptions(models crush.Models) []acp.SessionConfigOption {
 	if len(models.Available) == 0 {
 		return nil
@@ -58,7 +59,7 @@ func configOptions(models crush.Models) []acp.SessionConfigOption {
 
 	opt := acp.NewSessionConfigOptionSelect(current, acp.SessionConfigSelectOptions{Ungrouped: &choices})
 	category := acp.SessionConfigOptionCategoryModel
-	description := "The model Crush uses in this directory. Changing it affects every Crush client of the directory."
+	description := "The model Crush uses for this session. Changing it affects only this session, from its next turn."
 	opt.Select.Id = modelConfigID
 	opt.Select.Name = "Model"
 	opt.Select.Category = &category
@@ -66,26 +67,39 @@ func configOptions(models crush.Models) []acp.SessionConfigOption {
 	return []acp.SessionConfigOption{opt}
 }
 
-// sessionConfig reads the backend's models for a session the editor attaches
-// to, and records the current model's context window, reporting usage again
-// when another client changed it. A failure is logged and leaves the session
-// without a model selector.
-func (a *Agent) sessionConfig(ctx context.Context, backend Backend, sessionID, cwd string) []acp.SessionConfigOption {
+// withSessionModel returns models with the session's model as Current, and
+// that model when Crush offers it. A session whose model cannot be read is
+// shown the directory's default, which a session with no replies follows.
+func (a *Agent) withSessionModel(ctx context.Context, backend Backend, sid string, models crush.Models) (crush.Models, crush.Model, bool) {
+	running, err := backend.SessionModel(ctx, sid)
+	if err != nil {
+		a.log.WarnContext(ctx, "session model not read; showing the directory's default", "session_id", sid, "error", err)
+	}
+	if running.ID != "" {
+		models.Current = crush.ModelRef{Provider: running.Provider, Model: running.ID}
+	}
+	m, ok := models.CurrentModel()
+	return models, m, ok
+}
+
+// sessionConfig reads the models for a session the editor attaches to, and
+// records the session's context window, reporting usage again when it changed.
+// A failure to list the models is logged and leaves the session without a
+// model selector.
+func (a *Agent) sessionConfig(ctx context.Context, backend Backend, sid string) []acp.SessionConfigOption {
 	models, err := backend.Models(ctx)
 	if err != nil {
-		a.log.WarnContext(ctx, "crush models not listed", "session_id", sessionID, "error", err)
+		a.log.WarnContext(ctx, "crush models not listed", "session_id", sid, "error", err)
 		return nil
 	}
-	if a.noteModels(cwd, models) {
-		a.resendUsage(ctx, cwd)
-	}
-	a.warnUnusableModel(ctx, sessionID, models)
+	models, current, _ := a.withSessionModel(ctx, backend, sid, models)
+	a.noteWindow(ctx, sid, current.Window)
+	a.warnUnusableModel(ctx, sid, models)
 	return configOptions(models)
 }
 
-// SetSessionConfigOption switches Crush's model. Crush keeps one model per
-// directory, so the change applies to every session there, and the others
-// are told.
+// SetSessionConfigOption switches the session's model in Crush from its next
+// turn on. Other sessions and the directory's default model are unchanged.
 func (a *Agent) SetSessionConfigOption(ctx context.Context, req acp.SetSessionConfigOptionRequest) (acp.SetSessionConfigOptionResponse, error) {
 	set := req.ValueId
 	if set != nil {
@@ -96,6 +110,7 @@ func (a *Agent) SetSessionConfigOption(ctx context.Context, req acp.SetSessionCo
 	if set == nil || set.ConfigId != modelConfigID {
 		return acp.SetSessionConfigOptionResponse{}, acp.NewInvalidParams(map[string]string{"error": "only the model option can be set"})
 	}
+	sid := string(set.SessionId)
 	s, err := a.lookup(set.SessionId)
 	if err != nil {
 		return acp.SetSessionConfigOptionResponse{}, err
@@ -113,29 +128,15 @@ func (a *Agent) SetSessionConfigOption(ctx context.Context, req acp.SetSessionCo
 		})
 	}
 
-	if err := be.SetModel(ctx, ref); err != nil {
-		a.log.ErrorContext(ctx, "model change failed", "session_id", string(set.SessionId), "model", string(set.Value), "error", err)
+	if err := be.SetSessionModel(ctx, sid, ref); err != nil {
+		a.log.ErrorContext(ctx, "model change failed", "session_id", sid, "model", string(set.Value), "error", err)
 		return acp.SetSessionConfigOptionResponse{}, err
 	}
-	a.log.InfoContext(ctx, "model changed", "session_id", string(set.SessionId), "model", string(set.Value))
+	a.log.InfoContext(ctx, "model changed", "session_id", sid, "model", string(set.Value))
 
-	models, err = be.Models(ctx)
-	if err != nil {
-		return acp.SetSessionConfigOptionResponse{}, err
-	}
-	opts := configOptions(models)
-	if a.noteModels(s.cwd, models) {
-		a.resendUsage(ctx, s.cwd)
-	}
-	for id := range a.sessionsIn(s.cwd) {
-		if id == string(set.SessionId) {
-			continue
-		}
-		a.send(ctx, acp.SessionId(id), acp.SessionUpdate{ConfigOptionUpdate: &acp.SessionConfigOptionUpdate{
-			ConfigOptions: opts, SessionUpdate: "config_option_update",
-		}})
-	}
-	return acp.SetSessionConfigOptionResponse{ConfigOptions: opts}, nil
+	models, current, _ := a.withSessionModel(ctx, be, sid, models)
+	a.noteWindow(ctx, sid, current.Window)
+	return acp.SetSessionConfigOptionResponse{ConfigOptions: configOptions(models)}, nil
 }
 
 func offered(models crush.Models, ref crush.ModelRef) bool {

@@ -45,7 +45,7 @@ func TestEveryCrushCallIsASpanUnderItsCallers(t *testing.T) {
 	srv := newFakeServer(t, map[string]http.HandlerFunc{
 		"GET /v1/health": func(http.ResponseWriter, *http.Request) {},
 		"POST /v1/workspaces": func(w http.ResponseWriter, _ *http.Request) {
-			writeJSON(w, map[string]any{"id": "ws-1", "version": "v0.103.0"})
+			writeJSON(w, map[string]any{"id": "ws-1", "version": "v0.105.0"})
 		},
 		"POST /v1/workspaces/ws-1/sessions": func(w http.ResponseWriter, _ *http.Request) {
 			writeJSON(w, map[string]any{"id": "sess-9"})
@@ -78,7 +78,7 @@ func TestEveryCrushCallIsASpanUnderItsCallers(t *testing.T) {
 		assert.Equal(t, "ok", e.String("status"))
 		assert.InDelta(t, 200, e["http.status"], 0)
 	}
-	assert.Equal(t, "v0.103.0", ws.CrushVersion())
+	assert.Equal(t, "v0.105.0", ws.CrushVersion())
 	assert.Empty(t, rec.OpenChildrenAtParentEnd())
 }
 

@@ -3,7 +3,6 @@ package crush
 import (
 	"cmp"
 	"context"
-	"encoding/json/jsontext"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -26,8 +25,8 @@ type Model struct {
 	Window       int64 // context window in tokens; 0 when Crush does not know it
 }
 
-// Models is the workspace's current large model and the models it may switch
-// to.
+// Models is the workspace's large model, the default a session follows, and
+// the models a session may switch to.
 type Models struct {
 	Current   ModelRef
 	Available []Model
@@ -95,47 +94,42 @@ func (w *Workspace) Models(ctx context.Context) (Models, error) {
 	return out, nil
 }
 
-// SetModel makes m the workspace's large model and reloads the agent. Like
-// `crush run --model`, it writes the workspace config (.crush/crush.json), so
-// every client of the workspace uses the new model. When the provider changes,
-// the small model moves to the new provider's default, since the old one may
-// not be usable there.
-func (w *Workspace) SetModel(ctx context.Context, m ModelRef) error {
-	cfg, err := w.config(ctx)
-	if err != nil {
-		return fmt.Errorf("set model: %w", err)
+// SessionModel returns the model a session's next turn runs on: its pin, else
+// its last reply's model, else the workspace's large model. It is zero when
+// Crush has no agent or cannot build the model. ProviderName is not reported.
+func (w *Workspace) SessionModel(ctx context.Context, sessionID string) (Model, error) {
+	var out struct {
+		Model struct {
+			ID            string `json:"id"`
+			Name          string `json:"name"`
+			ContextWindow int64  `json:"context_window"`
+			Capabilities  struct {
+				Vision bool `json:"vision"`
+			} `json:"capabilities"`
+		} `json:"model"`
+		Selected ModelRef `json:"model_cfg"`
 	}
-	if err := w.setPreferred(ctx, "large", m); err != nil {
-		return fmt.Errorf("set model: %w", err)
+	if err := w.c.do(ctx, http.MethodGet, w.path("/agent/sessions/"+url.PathEscape(sessionID)), nil, &out); err != nil {
+		return Model{}, fmt.Errorf("session model: %w", err)
 	}
-
-	if cfg.Models["small"].Provider != m.Provider {
-		var small jsontext.Value
-		p := w.path("/agent/default-small-model") + "?provider_id=" + url.QueryEscape(m.Provider)
-		if err := w.c.do(ctx, http.MethodGet, p, nil, &small); err != nil {
-			return fmt.Errorf("set model: default small model: %w", err)
-		}
-		if err := w.setPreferred(ctx, "small", small); err != nil {
-			return fmt.Errorf("set model: small model: %w", err)
-		}
+	if out.Selected.Model == "" {
+		return Model{}, nil
 	}
-
-	if err := w.c.do(ctx, http.MethodPost, w.path("/agent/update"), nil, nil); err != nil {
-		return fmt.Errorf("set model: reload agent: %w", err)
-	}
-	return nil
+	m := out.Model
+	return Model{Provider: out.Selected.Provider, ID: out.Selected.Model, Name: m.Name, Vision: m.Capabilities.Vision, Window: m.ContextWindow}, nil
 }
 
-// workspaceScope is config.ScopeWorkspace in Crush.
-const workspaceScope = 1
-
-func (w *Workspace) setPreferred(ctx context.Context, modelType string, model any) error {
+// SetSessionModel pins a session to m from its next turn on, leaving the
+// workspace's models, which other sessions follow, unchanged. Crush holds the
+// pin in memory; a restarted server falls back to the last reply's model.
+func (w *Workspace) SetSessionModel(ctx context.Context, sessionID string, m ModelRef) error {
 	body := struct {
-		Scope     int    `json:"scope"`
-		ModelType string `json:"model_type"`
-		Model     any    `json:"model"`
-	}{workspaceScope, modelType, model}
-	return w.c.do(ctx, http.MethodPost, w.path("/config/model"), body, nil)
+		Model ModelRef `json:"model"`
+	}{m}
+	if err := w.c.do(ctx, http.MethodPost, w.path("/agent/sessions/"+url.PathEscape(sessionID)+"/model"), body, nil); err != nil {
+		return fmt.Errorf("set session model: %w", err)
+	}
+	return nil
 }
 
 // SetMainAgent switches the workspace's active agent, "coder" or "plan". The

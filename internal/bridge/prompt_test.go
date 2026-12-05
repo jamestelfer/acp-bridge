@@ -275,3 +275,15 @@ func TestImageIsSentWhenTheModelIsUnknown(t *testing.T) {
 	require.NoError(t, err, "Crush decides when the bridge cannot tell")
 	assert.Len(t, backend.attachments, 1)
 }
+
+func TestImageIsCheckedAgainstTheSessionsOwnModel(t *testing.T) {
+	backend := attachmentBackend(t)
+	backend.pins = map[string]crush.ModelRef{backend.sessionID: {Provider: "vertexai", Model: "text-only"}}
+	conn := connect(t, backend, &editor{})
+	sid := start(t, conn)
+
+	_, err := promptBlocks(t, conn, sid, acp.TextBlock("hi"), acp.ImageBlock(b64("PNG"), "image/png"))
+
+	requireInvalidParams(t, err, "Text Only")
+	assert.Empty(t, backend.prompts, "the directory's default sees images, but this session's model does not")
+}
