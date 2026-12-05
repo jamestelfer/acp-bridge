@@ -20,7 +20,7 @@ var workspaceConfig = map[string]any{
 			"id": "vertexai", "name": "Google Vertex AI", "api_key": "secret",
 			"models": []any{
 				map[string]any{
-					"id": "gemini-4-hydrogen", "name": "Gemini 4 Hydrogen",
+					"id": "gemini-4-hydrogen", "name": "Gemini 4 Hydrogen", "context_window": 1000000,
 					"capabilities": map[string]any{"vision": true, "audio": true},
 				},
 				map[string]any{"id": "gemini-3-flash-preview", "name": "Gemini 3 Flash"},
@@ -65,9 +65,13 @@ func TestModelsListsConfiguredProvidersAndTheCurrentModel(t *testing.T) {
 	require.Equal(t, crush.ModelRef{Provider: "vertexai", Model: "gemini-4-hydrogen"}, models.Current)
 	require.Equal(t, []crush.Model{
 		{Provider: "anthropic", ProviderName: "Anthropic", ID: "claude-sonnet-4-6", Name: "Claude Sonnet 4.6"},
-		{Provider: "vertexai", ProviderName: "Google Vertex AI", ID: "gemini-4-hydrogen", Name: "Gemini 4 Hydrogen", Vision: true},
+		{Provider: "vertexai", ProviderName: "Google Vertex AI", ID: "gemini-4-hydrogen", Name: "Gemini 4 Hydrogen", Vision: true, Window: 1_000_000},
 		{Provider: "vertexai", ProviderName: "Google Vertex AI", ID: "gemini-3-flash-preview", Name: "Gemini 3 Flash"},
 	}, models.Available, "providers sorted by ID, disabled ones left out, model order kept")
+
+	current, ok := models.CurrentModel()
+	require.True(t, ok)
+	require.Equal(t, int64(1_000_000), current.Window)
 }
 
 func TestSetModelWithinTheProviderKeepsTheSmallModel(t *testing.T) {

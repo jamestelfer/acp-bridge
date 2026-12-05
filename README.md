@@ -382,6 +382,10 @@ Supported:
   prompt; an image is refused when Crush's current model cannot see it. Resource links appear in the prompt
   text for Crush to read itself. A prompt needs text or a text attachment.
 - User messages typed in other Crush clients, shown in the editor as they arrive.
+- Context usage and cost (`usage_update`): how many tokens the context window holds, out of the current
+  model's window, and the session's cost in USD, subagents' included. Sent as they change, and on
+  `session/load` and `session/resume`. Nothing is sent for a model whose context window Crush does not
+  know, and the cost is left out where Crush records none, such as flat-rate providers.
 - Model selection (`session/set_config_option`) and the `coder` and `plan` modes (`session/set_mode`).
 - Re-subscribing when the event stream drops (keeping turns in flight alive while the server stays up),
   and reconnecting if the server restarts.

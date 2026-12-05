@@ -25,7 +25,7 @@ All paths are under `/v1`. Workspace paths are under `/workspaces/{id}`, where `
 | `POST …/questions/answer` | `batch_request_id`, `responses` | Answers a question batch. Each response has `request_id` (the question's `id`) and one of `selected_ids`, `yes` or `fill_in_text`; a response with none skips the question. A response may also carry `notes`, a map of free text by choice ID; the key `_question` holds a note on the question as a whole, which Crush prints to the model with the answer (`formatAnswer` in Crush's `internal/agent/tools/question.go`). Returns `resolved`, false when the batch was no longer pending. |
 | `POST …/questions/cancel` | `batch_request_id` | Cancels a question batch. The question tool fails with `User cancelled this question` and the turn ends. Returns `resolved`. |
 | `POST …/agent/main` | `agent_id` | Sets the main agent, `coder` or `plan`. |
-| `GET …/config` | | The workspace's configuration: `models` (`large`, `small`) and `providers`, each with `name`, `disable` and `models`. A model's `capabilities.vision` says whether it accepts images. |
+| `GET …/config` | | The workspace's configuration: `models` (`large`, `small`) and `providers`, each with `name`, `disable` and `models`. A model's `capabilities.vision` says whether it accepts images, and its `context_window` (from `catwalk.Model`) how many tokens its context holds; `0` or absent means unknown, as for many custom and local models. |
 | `POST …/config/model` | `scope`, `model_type`, `model` | Sets the `large` or `small` model. Scope `1` (`config.ScopeWorkspace`) writes `.crush/crush.json` in the project, as `crush run --model` does. |
 | `GET …/agent/default-small-model` | `?provider_id=` | A provider's default small model. |
 | `POST …/agent/update` | | Reloads the agent after a model change. |
@@ -48,7 +48,9 @@ Each SSE `data:` line is a JSON envelope:
 {"type": "message", "payload": {"type": "updated", "payload": { … }}}
 ```
 
-The outer `type` names the stream; the inner `type` is `created` or `updated`; the inner `payload` is the object. Types seen in traces: `session`, `client_session`, `message`, `permission_request`, `permission_notification`, `question_batch_request`, `question_batch_notification`, `agent_event`, `file` and `run_complete`. The bridge reads `message`, `permission_request`, `question_batch_request`, `question_batch_notification` and `run_complete`.
+The outer `type` names the stream; the inner `type` is `created` or `updated`; the inner `payload` is the object. Types seen in traces: `session`, `client_session`, `message`, `permission_request`, `permission_notification`, `question_batch_request`, `question_batch_notification`, `agent_event`, `file` and `run_complete`. The bridge reads `session`, `message`, `permission_request`, `question_batch_request`, `question_batch_notification` and `run_complete`.
+
+- `session` payloads are whole session records, the shape `GET …/sessions` returns, sent on creation and on every save: a title change, a step's usage, a subagent's cost rolling up. `prompt_tokens` is the latest step's input, cache reads and cache writes, and `completion_tokens` its output; each step overwrites both, so their sum is what the context window holds, the figure Crush compares with `context_window` to auto-summarise (`internal/agent/agent.go`), not a total across turns. `cost` is the session's cumulative cost in USD, `0` for flat-rate providers and estimated usage (`estimated_usage`). Crush adds a subagent's cost to its parent's as the subagent's grows (`agent_dispatch.go`, `rollUpDispatchCost` at v0.103.0), so the root's `cost` already includes its subagents; in `subagents/dispatch-write.sse` the root's cost rises after the subagent's `run_complete` with its tokens unchanged.
 
 - `message` payloads are whole-message snapshots, resent as the message grows. Each carries `id`, `session_id`, `role` and `parts`. Part types include `text`, `reasoning`, `tool_call`, `tool_result` and `finish`.
 - An assistant `finish` part's `reason` is `end_turn`, `canceled`, `max_tokens`, `error`, `content_filter` or `unknown`, or a value for a tool round trip that does not end the turn. An `error` finish carries `message`, a title such as `Provider Error` or `Unauthorized`, and `details`. An assistant message also carries the `provider` and `model` that ran it.
@@ -62,7 +64,7 @@ The outer `type` names the stream; the inner `type` is `created` or `updated`; t
 
 ## Sessions
 
-`GET …/sessions` returns objects with `id`, `parent_session_id` (set for a sub-agent's session), `title`, `message_count`, `created_at`, `updated_at` and `is_busy`, among others. `created_at` and `updated_at` are Unix seconds; `0` means unset.
+`GET …/sessions` returns objects with `id`, `parent_session_id` (set for a sub-agent's session), `title`, `message_count`, `prompt_tokens`, `completion_tokens`, `cost`, `created_at`, `updated_at` and `is_busy`, among others. `created_at` and `updated_at` are Unix seconds; `0` means unset.
 
 ## Main agent and model
 

@@ -101,6 +101,9 @@ const maxParentWalk = 4
 // text and reasoning are not: its report carries its result. A tool call shown
 // this way is completed when the child's result arrives.
 func (a *Agent) forwardChild(u *translate.Update) {
+	if u.Kind == translate.UsageUpdated {
+		return // Crush rolls a subagent's cost up into its parent's
+	}
 	root, s := a.rootOf(u.SessionID)
 	if s == nil {
 		return

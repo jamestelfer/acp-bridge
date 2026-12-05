@@ -163,13 +163,11 @@ func (a *Agent) checkVision(ctx context.Context, backend Backend, p crush.Prompt
 		a.log.WarnContext(ctx, "model capabilities unknown; sending the image", "error", err)
 		return nil
 	}
-	i := slices.IndexFunc(models.Available, func(m crush.Model) bool {
-		return m.Provider == models.Current.Provider && m.ID == models.Current.Model
-	})
-	if i < 0 {
+	m, ok := models.CurrentModel()
+	if !ok {
 		return nil
 	}
-	if m := models.Available[i]; !m.Vision {
+	if !m.Vision {
 		return fmt.Errorf("%w: the current model, %s, does not accept images", errContent, cmp.Or(m.Name, m.ID))
 	}
 	return nil

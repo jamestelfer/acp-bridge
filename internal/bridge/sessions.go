@@ -31,19 +31,18 @@ func (a *Agent) LoadSession(ctx context.Context, req acp.LoadSessionRequest) (ac
 		return acp.LoadSessionResponse{}, err
 	}
 
-	a.replay(ctx, req.Cwd, sid, messages)
+	a.replay(ctx, req.Cwd, reopened.stored, messages)
 	a.log.InfoContext(ctx, "session loaded", "session_id", sid, "cwd", req.Cwd, "messages", len(messages))
 	return acp.LoadSessionResponse{ConfigOptions: reopened.config, Modes: reopened.modes}, nil
 }
 
-// replay sends a stored session's messages to the editor in full. The
-// directory's live translator also records them, so when a turn still in
-// progress sends a later snapshot of a replayed message, the editor receives
-// only the new part. The live stream waits while the replay runs.
-func (a *Agent) replay(ctx context.Context, cwd, sid string, messages []jsontext.Value) {
-	a.mu.Lock()
-	w := a.workspaces[cwd]
-	a.mu.Unlock()
+// replay sends a stored session's messages to the editor in full, then its
+// usage. The directory's live translator also records them, so when a turn
+// still in progress sends a later snapshot of a replayed message, the editor
+// receives only the new part. The live stream waits while the replay runs.
+func (a *Agent) replay(ctx context.Context, cwd string, stored crush.Session, messages []jsontext.Value) {
+	sid := stored.ID
+	w := a.dir(cwd)
 	w.trMu.Lock()
 	defer w.trMu.Unlock()
 
@@ -66,6 +65,7 @@ func (a *Agent) replay(ctx context.Context, cwd, sid string, messages []jsontext
 			a.forward(&updates[i])
 		}
 	}
+	a.restoreUsage(ctx, w, stored)
 }
 
 // ResumeSession attaches to a stored Crush session without replaying it.
@@ -75,6 +75,10 @@ func (a *Agent) ResumeSession(ctx context.Context, req acp.ResumeSessionRequest)
 	if err != nil {
 		return acp.ResumeSessionResponse{}, err
 	}
+	w := a.dir(req.Cwd)
+	w.trMu.Lock()
+	a.restoreUsage(ctx, w, reopened.stored)
+	w.trMu.Unlock()
 	a.log.InfoContext(ctx, "session resumed", "session_id", string(req.SessionId), "cwd", req.Cwd)
 	return acp.ResumeSessionResponse{ConfigOptions: reopened.config, Modes: reopened.modes}, nil
 }
@@ -84,12 +88,13 @@ func (a *Agent) ResumeSession(ctx context.Context, req acp.ResumeSessionRequest)
 type reopened struct {
 	config []acp.SessionConfigOption
 	modes  *acp.SessionModeState
+	stored crush.Session
 }
 
 // reopen checks that Crush has the stored session, runs before (when set)
 // against its backend, and then attaches to it.
 func (a *Agent) reopen(ctx context.Context, cwd, sid string, before func(Backend) error) (reopened, error) {
-	backend, err := a.stored(ctx, cwd, sid)
+	backend, stored, err := a.stored(ctx, cwd, sid)
 	if err != nil {
 		return reopened{}, err
 	}
@@ -102,26 +107,26 @@ func (a *Agent) reopen(ctx context.Context, cwd, sid string, before func(Backend
 	if err != nil {
 		return reopened{}, err
 	}
-	return reopened{config: a.sessionConfig(ctx, backend, sid), modes: modes}, nil
+	return reopened{config: a.sessionConfig(ctx, backend, sid, cwd), modes: modes, stored: stored}, nil
 }
 
-// stored returns the backend for cwd after checking that Crush has the
-// session there.
-func (a *Agent) stored(ctx context.Context, cwd, sid string) (Backend, error) {
+// stored returns the backend for cwd and the session Crush stores there.
+func (a *Agent) stored(ctx context.Context, cwd, sid string) (Backend, crush.Session, error) {
 	backend, err := a.workspace(ctx, cwd)
 	if err != nil {
-		return nil, err
+		return nil, crush.Session{}, err
 	}
 	sessions, err := backend.Sessions(ctx)
 	if err != nil {
-		return nil, err
+		return nil, crush.Session{}, err
 	}
-	if !slices.ContainsFunc(sessions, func(s crush.Session) bool { return s.ID == sid }) {
-		return nil, acp.NewInvalidParams(map[string]string{
+	i := slices.IndexFunc(sessions, func(s crush.Session) bool { return s.ID == sid })
+	if i < 0 {
+		return nil, crush.Session{}, acp.NewInvalidParams(map[string]string{
 			"error": fmt.Sprintf("crush has no session %q in %s", sid, cwd),
 		})
 	}
-	return backend, nil
+	return backend, sessions[i], nil
 }
 
 // ListSessions lists the conversations Crush holds for a directory, newest

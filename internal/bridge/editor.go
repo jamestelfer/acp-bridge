@@ -113,10 +113,7 @@ func (a *Agent) turnLinks(method, sessionID string) []diag.SpanContext {
 			return []diag.SpanContext{sc}
 		}
 	case "session/prompt":
-		a.mu.Lock()
-		w := a.workspaces[s.cwd]
-		a.mu.Unlock()
-		if w != nil {
+		if w := a.dir(s.cwd); w != nil {
 			if sc := w.stream.Load(); sc != nil {
 				return []diag.SpanContext{*sc}
 			}

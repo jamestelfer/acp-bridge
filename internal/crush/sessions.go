@@ -17,6 +17,11 @@ type Session struct {
 	MessageCount int64
 	UpdatedAt    time.Time
 	Busy         bool // a turn is running
+	// PromptTokens and CompletionTokens are the latest step's: together they
+	// are the tokens in the context window, not a total across turns.
+	PromptTokens     int64
+	CompletionTokens int64
+	Cost             float64 // cumulative, in USD, subagents' costs included
 }
 
 // storedSession is a session as Crush's session endpoints return it.
@@ -27,10 +32,16 @@ type storedSession struct {
 	MessageCount int64  `json:"message_count"`
 	UpdatedAt    int64  `json:"updated_at"` // Unix seconds
 	Busy         bool   `json:"is_busy"`
+
+	PromptTokens     int64   `json:"prompt_tokens"`
+	CompletionTokens int64   `json:"completion_tokens"`
+	Cost             float64 `json:"cost"`
 }
 
 func (s storedSession) session() Session {
-	out := Session{ID: s.ID, ParentID: s.ParentID, Title: s.Title, MessageCount: s.MessageCount, Busy: s.Busy}
+	out := Session{ID: s.ID, ParentID: s.ParentID, Title: s.Title, MessageCount: s.MessageCount, Busy: s.Busy,
+		PromptTokens: s.PromptTokens, CompletionTokens: s.CompletionTokens, Cost: s.Cost,
+	}
 	if s.UpdatedAt != 0 { // unset, not 1970
 		out.UpdatedAt = time.Unix(s.UpdatedAt, 0)
 	}

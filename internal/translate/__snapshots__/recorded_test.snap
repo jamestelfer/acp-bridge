@@ -8,6 +8,12 @@
   "text": "Run the shell command 'echo hello > out.txt' and then say done."
  },
  {
+  "cost": 0.000099,
+  "kind": "usage_updated",
+  "session_id": "c38ab493-fa44-4d8c-9cf2-081dde7ab647",
+  "used": 168
+ },
+ {
   "kind": "thought_chunk",
   "message_id": "c8b8c72c-5b7e-4b5c-b86e-927c0573492c",
   "session_id": "c38ab493-fa44-4d8c-9cf2-081dde7ab647",
@@ -86,10 +92,22 @@
   "tool_name": "bash"
  },
  {
+  "cost": 0.042083,
+  "kind": "usage_updated",
+  "session_id": "c38ab493-fa44-4d8c-9cf2-081dde7ab647",
+  "used": 20217
+ },
+ {
   "kind": "message_chunk",
   "message_id": "4a86d4eb-5fd9-44fe-86cf-9d4afd91a29b",
   "session_id": "c38ab493-fa44-4d8c-9cf2-081dde7ab647",
   "text": "done."
+ },
+ {
+  "cost": 0.0857036,
+  "kind": "usage_updated",
+  "session_id": "c38ab493-fa44-4d8c-9cf2-081dde7ab647",
+  "used": 35410
  },
  {
   "kind": "run_completed",
@@ -112,6 +130,12 @@
   "message_id": "466ef854-e9e9-4d5e-883a-e46e14b0fac8",
   "session_id": "a8cd137c-4786-4409-b86d-c64711797633",
   "text": "Use the question tool once, with a single batch of three questions: a single_choice question asking whether a greeting should be in English or French, a yes_no question asking whether to end it with an exclamation mark, and a free_text question asking whose name to greet. Do not create or edit any file. After I answer, reply with one sentence that states my three answers."
+ },
+ {
+  "cost": 0.000127,
+  "kind": "usage_updated",
+  "session_id": "a8cd137c-4786-4409-b86d-c64711797633",
+  "used": 229
  },
  {
   "kind": "thought_chunk",
@@ -310,6 +334,12 @@
   "tool_name": "question"
  },
  {
+  "cost": 0.048171,
+  "kind": "usage_updated",
+  "session_id": "a8cd137c-4786-4409-b86d-c64711797633",
+  "used": 20772
+ },
+ {
   "kind": "message_chunk",
   "message_id": "135c6b1f-431c-48bc-a809-9c5aad5d63a8",
   "session_id": "a8cd137c-4786-4409-b86d-c64711797633",
@@ -320,6 +350,12 @@
   "message_id": "135c6b1f-431c-48bc-a809-9c5aad5d63a8",
   "session_id": "a8cd137c-4786-4409-b86d-c64711797633",
   "text": " and specified \"Recorded answer\" as the name to greet."
+ },
+ {
+  "cost": 0.09469079999999999,
+  "kind": "usage_updated",
+  "session_id": "a8cd137c-4786-4409-b86d-c64711797633",
+  "used": 39046
  },
  {
   "kind": "run_completed",
@@ -342,6 +378,12 @@
   "message_id": "6762f79c-d1f9-4da1-a4a2-496457f6f0a9",
   "session_id": "f3602434-50d2-4972-9b00-4762e2fb7c4b",
   "text": "Run the shell command 'echo hello > out.txt'. If it is refused, say refused and stop."
+ },
+ {
+  "cost": 0.0000985,
+  "kind": "usage_updated",
+  "session_id": "f3602434-50d2-4972-9b00-4762e2fb7c4b",
+  "used": 172
  },
  {
   "kind": "thought_chunk",
@@ -416,6 +458,12 @@
   "tool_name": "bash"
  },
  {
+  "cost": 0.0421765,
+  "kind": "usage_updated",
+  "session_id": "f3602434-50d2-4972-9b00-4762e2fb7c4b",
+  "used": 20229
+ },
+ {
   "kind": "turn_ended",
   "message_id": "c4cd84a7-ff9a-4d95-8c46-47a1bdba3df9",
   "session_id": "f3602434-50d2-4972-9b00-4762e2fb7c4b",
@@ -443,6 +491,12 @@
   "message_id": "b73b0744-a61b-498a-a3a2-c50e02b72938",
   "session_id": "f3602434-50d2-4972-9b00-4762e2fb7c4b",
   "text": "Refused. Bye."
+ },
+ {
+  "cost": 0.0887577,
+  "kind": "usage_updated",
+  "session_id": "f3602434-50d2-4972-9b00-4762e2fb7c4b",
+  "used": 38463
  },
  {
   "kind": "turn_ended",

@@ -16,7 +16,10 @@ func TestSessionsListsTheWorkspaceSessions(t *testing.T) {
 		"POST /v1/workspaces": func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, map[string]string{"id": "ws1"}) },
 		"GET /v1/workspaces/ws1/sessions": func(w http.ResponseWriter, _ *http.Request) {
 			writeJSON(w, []map[string]any{
-				{"id": "s1", "parent_session_id": "", "title": "Fix the build", "message_count": 4, "updated_at": 1795436863, "api_key": "x"},
+				{
+					"id": "s1", "parent_session_id": "", "title": "Fix the build", "message_count": 4, "updated_at": 1795436863, "api_key": "x",
+					"prompt_tokens": 20061, "completion_tokens": 135, "cost": 0.041841,
+				},
 				{"id": "s2", "parent_session_id": "s1", "title": "sub", "message_count": 2, "updated_at": 1795436900, "is_busy": true},
 			})
 		},
@@ -28,7 +31,10 @@ func TestSessionsListsTheWorkspaceSessions(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Equal(t, []crush.Session{
-		{ID: "s1", Title: "Fix the build", MessageCount: 4, UpdatedAt: time.Unix(1795436863, 0)},
+		{
+			ID: "s1", Title: "Fix the build", MessageCount: 4, UpdatedAt: time.Unix(1795436863, 0),
+			PromptTokens: 20061, CompletionTokens: 135, Cost: 0.041841,
+		},
 		{ID: "s2", ParentID: "s1", Title: "sub", MessageCount: 2, UpdatedAt: time.Unix(1795436900, 0), Busy: true},
 	}, got)
 }
