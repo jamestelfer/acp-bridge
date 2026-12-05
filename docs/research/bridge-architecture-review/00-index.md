@@ -1,6 +1,6 @@
 # Research: architecture review of `internal/bridge`
 
-Status: research notes for the owner's restructuring decision; nothing here is decided. Accessed 2026-12-05. Bridge state: `origin/main` after PR [#176](https://github.com/jamestelfer/acp-bridge/pull/176), acp-go-sdk v0.20.0, Crush v0.105.0 minimum (`crush.MinVersion`).
+Status: research notes for the owner's restructuring decision. Decisions taken on 2026-12-05 are listed under [Open questions](#open-questions). Accessed 2026-12-05. Bridge state: `origin/main` after PR [#176](https://github.com/jamestelfer/acp-bridge/pull/176), acp-go-sdk v0.20.0, Crush v0.105.0 minimum (`crush.MinVersion`).
 
 The review asked one question: what in the bridge's structure makes the ACP features tracked in [#177](https://github.com/jamestelfer/acp-bridge/issues/177) hard to add, and what should change first.
 
@@ -25,7 +25,7 @@ Each document marks claims **Confirmed** / **Inferred** / **Unverified** and end
 - **Friction.** Of 15 #177 sub-issues examined, #145, #147, #149, #156 and #157 are high friction and #160 is medium–high ([01 §1.2](01-review-findings.md#12-friction-per-177-sub-issue)). PRs #169, #170 and #171 each touched 20–23 files to add one update kind ([01 §1.3](01-review-findings.md#13-change-amplification)).
 - **Performance is adequate; the lock is the limit.** About 200 µs per update and 0.6% of one core during a streamed answer. The per-directory `trMu` is held across the editor write and up to 4 parent-lookup GETs: a 1 ms slower editor write took a 2000-update turn from 0.37 s to 3.91 s ([01 §5](01-review-findings.md#5-performance)).
 - **Reliability.** Three high-severity gaps: a crashed `--managed` Crush is never restarted, Crush HTTP calls have no deadline, and a hung `Grant` blocks re-delivery of a permission ([01 §6](01-review-findings.md#6-reliability)).
-- **Six recommended changes, in order:** one owner per session; retained client capabilities and a directory-wide route; one table entry per update kind; network calls and editor writes out of `trMu` with one parse per event; reliability fixes; test timing and fake fidelity ([01 §7](01-review-findings.md#7-recommended-changes)). The first two unblock 9 of the #177 sub-issues examined.
+- **Six recommended changes, in order:** one owner per session; retained client capabilities and a directory-wide route; one table entry per update kind; network calls and editor writes out of `trMu` with one parse per event; reliability fixes; test timing, fake fidelity and version-stamped traces ([01 §7](01-review-findings.md#7-recommended-changes)). The first two unblock 9 of the #177 sub-issues examined.
 
 ### Telemetry abstraction (02)
 
@@ -47,18 +47,37 @@ Each document marks claims **Confirmed** / **Inferred** / **Unverified** and end
 ### Design: capabilities and directory routing (05)
 
 - **Capabilities kept once.** `Initialize` stores an immutable `clientCaps` (elicitation form, compaction, boolean config, subagents) in an `atomic.Pointer`; the first `initialize` wins. Each gate is checked where the choice is made, not by a filter in `forward` ([05](05-design-capabilities-and-directory-routing.md)).
-- **Directory route.** Scope is a column of the per-kind table (change 3), so `Update` gains no routing field. `forwardWorkspace` keeps the last value per directory under `trMu` and sends it to root sessions in ID order, and to a new session only after its `session/new` response is written. The existing mode fan-out in `modes.go` is the first consumer, which fixes an inferred ordering race. Three PRs.
+- **Directory route.** Scope is a column of the per-kind table (change 3), so `Update` gains no routing field. `forwardWorkspace` keeps the last value per directory under `trMu` and sends it to root sessions in ID order, to a loaded or resumed session before its response, and to a new session only after its `session/new` response is written. The existing mode fan-out in `modes.go` is the first consumer, which fixes an inferred ordering race. Three PRs; the third (translator scope) ships as the first PR of #157.
 
 ## Open questions
 
 Collected from each document; see each for detail.
 
-- Decided 2026-12-05: the per-session config record (model pin, later reasoning settings) is owned by #159, which re-applies recorded pins after a Crush restart; it is not part of change 1 ([01](01-review-findings.md#open-questions)).
-- #133 steering needs a new Crush API dependency (`hidden_user_message`), which needs an owner decision ([01](01-review-findings.md#open-questions)); 04 adds whether steering may inject into another client's turn, and what `hidden_user_message` does on an idle root.
-- Telemetry: a new `session closed` teardown reason (a `doc.go` and skill change) versus reusing `turn ended`; `StreamSpan()` on `Backend` instead of a type assertion ([02](02-telemetry-abstraction.md#open-questions)).
-- Parsing: whether `Backend.Messages` and `Backend.Events` should carry parsed events (interface changes), and whether to ask Crush for part deltas to remove the quadratic cost ([03](03-event-parsing.md#open-questions)).
-- Session ownership: whether `session/load` may ever drive turn state, whether Crush's current-session record is one per client or a set (needed before #147), and whether another client's `session deleted` event drops the bridge's session ([04](04-design-session-ownership.md#open-questions)).
-- Capabilities and routing: first `initialize` wins versus latest versus reject (reject changes the ACP surface); whether directory-wide values reach a loaded session before or after its response ([05](05-design-capabilities-and-directory-routing.md#open-questions)).
+### Decided
+
+- 2026-12-05: #159 owns the per-session config record (model pin, later reasoning settings) and re-applies recorded pins after a Crush restart; it is not part of change 1 ([01](01-review-findings.md#open-questions)).
+- 2026-12-05: no live-smoke CI job for now. `scripts/record-trace` stamps each trace with the Crush version that produced it, and the unit tests fail on a trace older than `crush.MinVersion`: no provider credential or token spend in CI. It catches stale traces, not Crush behaviour changes; revisit later ([01](01-review-findings.md#open-questions)).
+- 2026-12-05: span ownership follows 02's option B, carried by #179 ([01](01-review-findings.md#open-questions), [02](02-telemetry-abstraction.md)).
+- 2026-12-05: `session/load` replay only renders and never drives turn state (#179 step 7) ([04](04-design-session-ownership.md#open-questions), [01](01-review-findings.md#open-questions)).
+- 2026-12-05: the `session closed` teardown reason is added when #145 or #147 ships; shutdown keeps "the bridge is stopping" ([02](02-telemetry-abstraction.md#open-questions)).
+- 2026-12-05: the first `initialize` wins; a repeat keeps the first caps and logs a warning, because rejecting it would change the ACP surface ([05](05-design-capabilities-and-directory-routing.md#open-questions)).
+- 2026-12-05: directory values reach a loaded or resumed session before its response, matching `restorePlan`; a new session gets them after its response ([05](05-design-capabilities-and-directory-routing.md#open-questions)).
+- 2026-12-05: 05's PR 3 (translator workspace scope) ships as the first PR of #157, because alone its only consumer would be a log line ([05](05-design-capabilities-and-directory-routing.md#open-questions)).
+- Moved to change 4's issue (not yet created): `StreamSpan()` on `Backend`, and whether `Backend.Messages` and `Backend.Events` carry parsed events ([02](02-telemetry-abstraction.md#open-questions), [03](03-event-parsing.md#open-questions)).
+- Implementer's choice in #179: `settleRecorder`'s end attributes, `Keys.Role`, and whether the Translator and Tracker ignore unattached sessions ([02](02-telemetry-abstraction.md#open-questions), [04](04-design-session-ownership.md#open-questions)).
+- Implementer's choice in change 4: typed tool `input`/`params`/`metadata`, a pre-validated `diag.Wire` payload, and a field-order trace check ([03](03-event-parsing.md#open-questions)).
+
+### Moved to feature issues
+
+- #133: steering through `hidden_user_message` (#133's own proposal), into another client's turn, and on an idle root with children working. #133's premise that the bridge folds a mid-turn prompt into the running turn is out of date: every prompt carries a `run_id` ([01](01-review-findings.md#open-questions), [04](04-design-session-ownership.md#open-questions)).
+- #145: whether another client's `session deleted` event drops the bridge's session ([04](04-design-session-ownership.md#open-questions)).
+- #147: whether Crush's current-session record is one per client or a set ([04](04-design-session-ownership.md#open-questions)).
+- #149: splitting `a.sessions`, `running` for a held root, and directory values for restricted child sessions ([01](01-review-findings.md#open-questions), [04](04-design-session-ownership.md#open-questions), [05](05-design-capabilities-and-directory-routing.md#open-questions)).
+- #161: seeding the permission-mode slot from Crush's `permission_mode` at workspace open ([05](05-design-capabilities-and-directory-routing.md#open-questions)).
+
+### Open
+
+- Asking Crush for part deltas to remove the quadratic snapshot cost; owner decision pending ([03](03-event-parsing.md#open-questions)).
 
 ## References
 

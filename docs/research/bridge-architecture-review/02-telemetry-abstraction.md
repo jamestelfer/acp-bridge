@@ -1,6 +1,6 @@
 # Telemetry abstraction in `internal/bridge`
 
-Status: findings and a recommendation for the owner, 2026-12-05, against `origin/main` at PR #176. Read-only study: no production code changed, no tests run. Line counts come from a throwaway `go/parser` walk of the package's non-test files (deleted afterwards) and from `grep`.
+Status: findings and a recommendation for the owner, 2026-12-05, against `origin/main` at PR #176. #179 adopts the recommendation (option B); decisions on the open questions are recorded under [Open questions](#open-questions). Read-only study: no production code changed, no tests run. Line counts come from a throwaway `go/parser` walk of the package's non-test files (deleted afterwards) and from `grep`.
 
 Marks, as in `docs/research/acp-subagents-background/`: **Confirmed** means read in the code at the cited lines or counted. **Inferred** means it follows from confirmed code but nothing ran it. **Unverified** means not checked.
 
@@ -142,7 +142,7 @@ func (t *turnTrace) route(w *workspace, s *session, keys translate.Keys, keysErr
 What changes for callers:
 
 - `ctxFor` + send (10 sites) becomes: `forward` resolves the target span once per update (ask > tool > turn > last turn) and passes the context to the renderer. `ToolCallStarted` uses the context `toolStarted` returns.
-- `startAsk` returns the `askSpan`. The ask's `settling` is a field of 04's `ask` and is set by the ask's own `settle()` method. `settleRecorder` keeps only the end attributes (`outcome`, `resolved`/`reply`), and keeps them only if the owner wants them unchanged.
+- `startAsk` returns the `askSpan`. The ask's `settling` is a field of 04's `ask` and is set by the ask's own `settle()` method. `settleRecorder` keeps only the end attributes (`outcome`, `resolved`/`reply`); whether they stay unchanged is the implementer's choice in #179 (open question 3).
 - `closeChildCalls` calls `tc.fail(reason)` on 04's `toolCall`. No synthetic `Update`.
 - `abandonAllTurns`, `abandonAll` and `abandonOpen` become 04's `session.close(reason)` and the stream-loss transition, with `takeOpen(force)` semantics kept (`turns.go:226-267`).
 
@@ -156,7 +156,7 @@ Each PR must leave the 8 `event_routing_test.snap` trees, the `WireDuplicates` c
 2. **Remove synthetic inputs.** `endTool(id, failed)` replaces the `Update` parameter (`child.go:293`). `startAsk` returns an `askSpan` handle with `settle()` instead of a bare `*atomic.Bool` (`turns.go:349-361`, `bridge.go:1392`, `questions.go:70`). Delete `OpElicitation` from `span.go:37` and `doc.go:210`. It is never emitted and the skill already omits it, so the file does not change.
 3. **Land with 04's turn phases.** `phase=external` replaces `trace.turn`/`external`. `turn.asks` with `ask.obs` replaces `trace.asks`. `settling` becomes ask state. `turnTrace` is called with 04's `transition` after `s.mu` is released. The race guarded by `TestExternalTurnNeverSurvivesUnderAPromptsTurn` (`turns_internal_test.go:40`) is now decided by the phase change under `s.mu`.
 4. **One lookup per update.** `forward` resolves the target context once. All 10 `ctxFor` render sites go.
-5. **Teardown.** 04's `session.close(reason)` ends open spans through `turnTrace.closed`. The new reason `session closed` goes into `doc.go`, and skill recipe C's reason notes if the owner wants them listed there. This is the only file-contract addition, and it ships with #145/#147.
+5. **Teardown.** 04's `session.close(reason)` ends open spans through `turnTrace.closed`. The new reason `session closed` goes into `doc.go` and skill recipe C's reason notes; shutdown keeps `the bridge is stopping`. This is the only file-contract addition, and it ships with #145 or #147 (open question 1).
 
 After step 5 the shadow state machine is gone. `turnTrace` owns only `turn.last`, the trailing-turn data that exists purely for attribution. Business code no longer starts, ends or looks up spans directly. **Inferred** size: `turns.go` drops from 440 lines to about 250 of `turnTrace`, because lifecycle bookkeeping (`takeOpenWhere`, map management) moves to 04's types, where the behaviour needs it anyway.
 
@@ -171,10 +171,10 @@ None of options A–C changes the number of parses: they move who calls `diag`, 
 
 ## Open questions
 
-1. Should the new teardown reason be `session closed` (04's choice), or should session close reuse `turn ended`? A new reason is a `doc.go` and skill change; reusing one hides why the turn ended.
-2. Should `StreamSpan()` become a `Backend` method instead of a type assertion (`bridge.go:734-740`)? That touches `Backend`, `crush.Workspace` and both fakes. It is internal, but it is an interface change the owner may want to batch with item 8 of the review.
-3. Should `settleRecorder`'s end attributes (`outcome`, `resolved`, `reply: lost`) stay as they are? Without the wrapper they need a return value from `questionHandler.Handle`, which changes that interface's shape (`questions.go:23-25`).
-4. `Keys.Role` has no production reader. Drop it with 03's change, or keep it for tests?
+1. **Teardown reason.** Decided 2026-12-05: session close gets a new `session closed` reason, added to `doc.go` and the skill when #145 or #147 ships; shutdown keeps "the bridge is stopping". Reusing `turn ended` would hide why the turn ended.
+2. **`StreamSpan()` on `Backend`.** Moved to change 4's issue (not yet created): whether it replaces the type assertion (`bridge.go:734-740`), touching `Backend`, `crush.Workspace` and both fakes, is decided there with the other `Backend` changes.
+3. **`settleRecorder`'s end attributes.** Implementer's choice in #179: keep `outcome`, `resolved` and `reply: lost` as they are, which needs a return value from `questionHandler.Handle` (`questions.go:23-25`), or drop them.
+4. **`Keys.Role`.** Implementer's choice in #179: it has no production reader; drop it or keep it for tests.
 
 ## References
 

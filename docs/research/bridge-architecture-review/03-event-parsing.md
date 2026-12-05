@@ -236,12 +236,12 @@ In `long-text-cancel.sse`, assistant message `13020c87` ends at 9,249 bytes afte
 
 ## Open questions
 
-1. **Should `Backend.Messages` return parsed messages?** That would decode the HTTP body straight into `[]crushevent.Message`, saving the list pass on replay: 2 → 1 per stored message. It changes `Backend`, `crush.Workspace` and the bridge's `fakeCrush`, but no Crush endpoint.
-2. **Parse in `follow` or in `pump`?** Parsing in `follow` before `trMu` keeps `Backend.Events` as `<-chan []byte`. Parsing in `pump` pipelines it onto the stream goroutine, but changes `Backend.Events` and every fake.
-3. **Should `translate` decode tool `input`, permission `params` and result `metadata` once into typed fields?** That would remove up to 3 decodes of `input` and 2 of `params` per tool call in `diff.go` and `tool.go`. These scale with tool calls, not snapshots, and fit change 3's per-kind table better than change 4.
-4. **Should `diag.Wire` take a payload already known to be valid,** skipping `IsValid`: 1 debug pass instead of 2? That is [02](02-telemetry-abstraction.md)'s area.
-5. **Removing the *S*² growth needs a Crush-side change** (part deltas, or the bridge subscribing to finished messages only). That is an owner decision; nothing above depends on it.
-6. **Field order.** The single pass relies on `type` preceding `payload` and `data`. That holds in all recorded traces, and the fallback is correct but slower. Should a trace check (in `recorded_test.go`) flag a Crush release that reorders them?
+1. **Should `Backend.Messages` return parsed messages?** Moved to change 4's issue (not yet created). It would decode the HTTP body straight into `[]crushevent.Message`, saving the list pass on replay (2 → 1 per stored message), and changes `Backend`, `crush.Workspace` and the bridge's `fakeCrush`, but no Crush endpoint.
+2. **Parse in `follow` or in `pump`?** Moved to change 4's issue (not yet created). Parsing in `follow` before `trMu` keeps `Backend.Events` as `<-chan []byte`; parsing in `pump` pipelines it onto the stream goroutine, but changes `Backend.Events` and every fake.
+3. **Typed tool `input`, permission `params` and result `metadata`.** Implementer's choice in change 4: decoding them once in `translate` removes up to 3 decodes of `input` and 2 of `params` per tool call in `diff.go` and `tool.go`. These scale with tool calls, not snapshots.
+4. **A pre-validated `diag.Wire` payload.** Implementer's choice in change 4: skipping `IsValid` gives 1 debug pass instead of 2 ([02](02-telemetry-abstraction.md)'s area).
+5. **Removing the *S*² growth needs a Crush-side change** (part deltas, or the bridge subscribing to finished messages only). Open: owner decision pending. Nothing above depends on it.
+6. **Field order.** Implementer's choice in change 4: the single pass relies on `type` preceding `payload` and `data`, which holds in all recorded traces, and the fallback is correct but slower. A trace check in `recorded_test.go` could flag a Crush release that reorders them.
 
 ## References
 

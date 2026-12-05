@@ -1,6 +1,6 @@
 # Design: one owner per session
 
-Status: design proposal for recommended change 1 of the architecture review ([01](01-review-findings.md)); nothing here is decided or built. Written 2026-12-05 against `origin/main` at PR #176. Line numbers refer to that tree. It is an internal refactor: it changes neither the ACP surface the bridge advertises nor the Crush API calls it makes. Where a later feature needs such a change, it is listed under [Open questions](#open-questions).
+Status: design proposal for recommended change 1 of the architecture review ([01](01-review-findings.md)), tracked by [#179](https://github.com/jamestelfer/acp-bridge/issues/179); not built. Decisions taken on 2026-12-05 are recorded under [Open questions](#open-questions). Written 2026-12-05 against `origin/main` at PR #176. Line numbers refer to that tree. It is an internal refactor: it changes neither the ACP surface the bridge advertises nor the Crush API calls it makes. Where a later feature needs such a change, it is listed under [Open questions](#open-questions) with the feature issue that owns it.
 
 Marks: **Confirmed** means read in the source at PR #176 or in the pinned SDK. **Inferred** means it follows from that source, but no test or run showed it. **Unverified** means it was not checked.
 
@@ -480,13 +480,13 @@ Each PR passes `just verify` on its own. Behaviour is unchanged except in step 7
 
 ## Open questions
 
-1. **#133, other clients' turns.** Should steering inject into another client's running turn (`phaseExternal` with `RootBusy`)? Crush appends `hidden_user_message` to the session's running turn whoever started it (#133, **Unverified** for external turns). The design answers `promptRequired` until the owner decides.
-2. **#133, held with the root idle.** What does `hidden_user_message` do on an idle root while children work? If it starts a run, steering in `held` with `!RootBusy` is a prompt in disguise. **Unverified**.
-3. **Replay side effects.** Should `session/load` ever drive turn state? Step 7 says no. It is a behaviour change, though only on a path no surveyed client takes.
-4. **Current session in Crush.** Does `POST …/current-session` keep one session per client or a set (`docs/reference/crush-server.md` L18: "which session this client views")? If one, `reportSessions` (`bridge.go:1128-1134`) leaves only the last session in a directory receiving permission requests. Closing a session also leaves Crush routing its permission requests to this client, which no longer shows them. Crush has no "stop viewing" call (**Unverified**). Both need a Crush API decision before #147.
-5. **`deleted` session events.** Should a `session` `deleted` event from another client drop the bridge's session too? It is an internal caller of `dropSession`, but it changes the error a later prompt gets.
-6. **Unattached sessions.** Should the Translator and Tracker ignore sessions no editor views and that descend from no root? Today they record every session in the workspace. This interacts with [03](03-event-parsing.md).
-7. **#149 `running` in `held`.** Should `running` include a held root that is idle while its children work? With native child sessions, the children report `running` themselves.
+1. **#133, other clients' turns.** Moved to #133: whether steering may inject into another client's running turn (`phaseExternal` with `RootBusy`). Crush appends `hidden_user_message` to the session's running turn whoever started it (#133, **Unverified** for external turns). The design answers `promptRequired` until #133 decides.
+2. **#133, held with the root idle.** Moved to #133: what `hidden_user_message` does on an idle root while children work. If it starts a run, steering in `held` with `!RootBusy` is a prompt in disguise. **Unverified**.
+3. **Replay side effects.** Decided 2026-12-05: `session/load` replay only renders and never drives turn state (step 7). It is a behaviour change, but only on a path no surveyed client takes, and it removes the inferred overwrite of a held prompt's stop reason.
+4. **Current session in Crush.** Moved to #147: whether `POST …/current-session` keeps one session per client or a set (`docs/reference/crush-server.md` L18: "which session this client views"). If one, `reportSessions` (`bridge.go:1128-1134`) leaves only the last session in a directory receiving permission requests, and a closed session leaves Crush routing its permission requests to this client. Crush has no "stop viewing" call (**Unverified**).
+5. **`deleted` session events.** Moved to #145: whether a `session` `deleted` event from another client drops the bridge's session too. It is an internal caller of `dropSession`, but it changes the error a later prompt gets.
+6. **Unattached sessions.** Implementer's choice in #179: whether the Translator and Tracker ignore sessions no editor views and that descend from no root. Today they record every session in the workspace; this interacts with [03](03-event-parsing.md).
+7. **#149 `running` in `held`.** Moved to #149: whether `running` includes a held root that is idle while its children work. With native child sessions, the children report `running` themselves.
 
 ## References
 

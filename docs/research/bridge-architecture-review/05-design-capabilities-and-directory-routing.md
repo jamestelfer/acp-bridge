@@ -1,6 +1,6 @@
 # Design: retained client capabilities and directory-wide routing
 
-Status: design proposal for recommended change 2 of [01](01-review-findings.md#7-recommended-changes); nothing here is decided or implemented. Accessed 2026-12-05. Bridge state: `origin/main` after PR [#176](https://github.com/jamestelfer/acp-bridge/pull/176), acp-go-sdk v0.20.0, Crush v0.105.0 minimum. Crush source was read at v0.103.0, the only version in the local module cache. Tracking issue: [#177](https://github.com/jamestelfer/acp-bridge/issues/177).
+Status: design proposal for recommended change 2 of [01](01-review-findings.md#7-recommended-changes); not implemented. Decisions taken on 2026-12-05 are recorded under [Open questions](#open-questions). Accessed 2026-12-05. Bridge state: `origin/main` after PR [#176](https://github.com/jamestelfer/acp-bridge/pull/176), acp-go-sdk v0.20.0, Crush v0.105.0 minimum. Crush source was read at v0.103.0, the only version in the local module cache. Tracking issue: [#177](https://github.com/jamestelfer/acp-bridge/issues/177).
 
 Marks, as in [`../acp-subagents-background/`](../acp-subagents-background/00-index.md): **Confirmed** means the source at the cited line or a recorded trace shows it. **Inferred** means it follows from confirmed behaviour, but no run showed it. **Unverified** means it was not checked. Nothing in this document was run; line numbers refer to the tree above.
 
@@ -12,7 +12,7 @@ Marks, as in [`../acp-subagents-background/`](../acp-subagents-background/00-ind
 - **One route for directory-wide updates.** `follow` sends workspace-scoped updates to `forwardWorkspace(cwd, w, u)`. That function publishes a value into a per-directory last-value cache (`dirState`), guarded by `trMu`, and fans it out to the editor-visible root sessions in the directory, in session-ID order.
 - **Late sessions.** A session receives directory values only once the editor knows it: after the `session/new` response is written (a new writer-tap hook), or during `session/load` and `session/resume`. At that point it is sent each cached value it has not seen. A per-session generation map makes each value reach each session once.
 - **First consumer, with no ACP change.** The hand-rolled `current_mode_update` fan-out in `SetSessionMode` (`modes.go:69-76`) moves onto the route. This fixes an Inferred race: a mode change during another session's `session/new` can reach that session before its response, and leave it showing the wrong mode.
-- **Migration.** Three PRs: caps, then the bridge route with the mode fan-out, then the translator scope with `permission_mode_changed`. Snapshot churn is one diagnostics snapshot file (4 records) in PR 1, and none in PRs 2 and 3.
+- **Migration.** Three PRs: caps, then the bridge route with the mode fan-out, then the translator scope with `permission_mode_changed`. PR 3 ships as the first PR of #157 (open question 2). Snapshot churn is one diagnostics snapshot file (4 records) in PR 1, and none in PRs 2 and 3.
 - **Parse count.** This change does not reduce parses of session events. It adds one inner decode, only for the directory-wide event types it translates; `mcp_event` is 108 of the 1,859 recorded events (5.8%). Parse reduction is change 4; see [03](03-event-parsing.md).
 
 ## 1. Current state
@@ -507,7 +507,7 @@ Each PR leaves the ACP surface and the Crush API calls unchanged.
 | 2. Directory route, bridge side | `dirSlot`, `dirValue`, `dirState`; `session.shown`/`seen`; `publish`, `show`, `told`; `acpTap.afterReply`; `SetSessionMode` fan-out (`modes.go:69-76`) moved onto `publish` under `trMu`; `told` and `show` wired into `NewSession`, `replay` and `ResumeSession` | `bridge.go`, `modes.go`, `sessions.go`, `acptap.go`, new `bridge/directory.go`; `bridge_test.go` (one `fakeCrush` hook) | Unchanged: `TestChoosingPlanSwitchesCrushAndEverySessionInTheDirectory` (`modes_test.go:51`). New, through the raw line harness (`startRaw`, `acp_trace_test.go:31`), with `fakeCrush.ids` for two sessions A and B. A new `fakeCrush` hook in `Models` runs during B's `session/new`, after `attach` (`sessionConfig`, `bridge.go:444`). It sends A's `session/set_mode plan`, then blocks until the test has read that response. On today's code, B's `current_mode_update` line precedes B's `session/new` response every time, because the fan-out finishes before `set_mode` answers. With the change, B's response line comes first, and B then gets exactly one `current_mode_update` naming `plan`. New: a session loaded after a mode change gets no `current_mode_update`, because its response carried the mode | None. No snapshot contains `current_mode_update` |
 | 3. Translator workspace scope | `Scope`, the `kinds` table replacing `kindNames`, `Kind.Scope()`; `PermissionModeChanged` with per-translator dedup; `follow` branch; `forwardWorkspace` (Info log); `routeEvent` labels workspace events `workspace event` in place of `event names no session` | `translate/translate.go`, `translate/keys.go`, `bridge.go`, `turns.go`, `translate/snapshot_test.go` (`updateView` gains `permission_mode`) | `TestEveryTraceReplays` (`recorded_test.go:52-71`): the assertion becomes "`SessionID` is set if and only if the kind is session-scoped". New translate test: a repeated mode reports once; `normal → yolo → normal` reports three times. New bridge test: a synthetic `permission_mode_changed` via `backend.push` reaches no editor session (editor snapshot unchanged), is logged once, and its wire record carries the new label | None. No recorded trace contains `permission_mode_changed` (finding 13) |
 
-PR 1 is independent. PR 3 depends on nothing in PR 2, but the follow-up issues need both. Either order after PR 1 works.
+PR 1 is independent. PR 3 depends on nothing in PR 2, but the follow-up issues need both. PR 3 ships as the first PR of #157 (open question 2), after PR 1.
 
 ## 6. Parse cost
 
@@ -521,15 +521,15 @@ Session-scoped events are unchanged, at about 7 parses per update ([01 §5](01-r
 4. **Idempotent repeat** under guarantee 4's window. Comparing rendered values instead of generations would remove it, at the cost of a deep compare per session per publish.
 5. **Stale cache after a lost stream** for Crush-owned slots. Each such slot must supply a catch-up. PRs 2 and 3 add none, because `slotMode` is bridge-owned and the permission mode is not rendered.
 6. **`render` must do no I/O under `trMu`.** Per-session renderings that need Crush data (#161 option 1) depend on #159's config record or a cache.
-7. **PR 3's only consumer is a log line.** It establishes the scope column and the test invariant, so that #157 and #161 add kinds rather than plumbing. Open question 2 asks whether to fold it into the first of those instead.
+7. **PR 3's only consumer would be a log line.** It establishes the scope column and the test invariant, so that #157 and #161 add kinds rather than plumbing. Shipping it as the first PR of #157 (open question 2) gives it #157's commands as a real consumer.
 
 ## Open questions
 
-1. A second `initialize`: keep the first caps (proposed), take the latest, or reject with an error? Rejecting changes the ACP surface and needs the owner.
-2. Should PR 3 ship on its own, with the permission-mode log line as its consumer, or as the first PR of #157 or #161?
-3. Under #149, should restricted child sessions receive directory-wide updates such as `available_commands_update` and `current_mode_update`? The ACP subagents text was not checked (**Unverified**).
-4. For `session/load` and `session/resume`, should `show` run before the response (proposed, matching `restorePlan`) or after it, as #157's text says for all three methods?
-5. Should the bridge read Crush's current permission mode at workspace open to seed the slot? That is a new Crush field dependency (`permission_mode` on `POST /v1/workspaces`), and belongs to #161's decision.
+1. **Second `initialize`.** Decided 2026-12-05: the first `initialize` wins; a repeat keeps the first caps and logs a warning. Rejecting the call would change the ACP surface, and taking the latest would change gates under responses already sent.
+2. **PR 3 alone.** Decided 2026-12-05: PR 3 (translator workspace scope) ships as the first PR of #157, not alone, because alone its only consumer would be the permission-mode log line.
+3. **Restricted child sessions.** Moved to #149: whether restricted child sessions receive directory-wide updates such as `available_commands_update` and `current_mode_update`. The ACP subagents text was not checked (**Unverified**).
+4. **When `show` runs on load and resume.** Decided 2026-12-05: directory values reach a loaded or resumed session before its response, matching `restorePlan`; a new session gets them after its `session/new` response. This differs from #157's text, which says after the response for all three methods.
+5. **Seeding the permission mode.** Moved to #161: whether the bridge reads Crush's current permission mode at workspace open to seed the slot. That is a new Crush field dependency (`permission_mode` on `POST /v1/workspaces`).
 
 ## References
 
