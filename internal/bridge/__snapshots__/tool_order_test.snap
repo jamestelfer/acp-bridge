@@ -2,6 +2,11 @@
 [TestPermissionBeforeToolCallStartAnnouncesFirst/bash_without_diff - 1]
 [
  {
+  "sessionUpdate": "session_info_update",
+  "title": "Execute shell command and confirm completion",
+  "updatedAt": "2026-11-23T12:27:45Z"
+ },
+ {
   "content": {
    "text": "**Executing Shell Command**\n\nI've initiated the process to execute the `echo hello > out.txt` command. The operation is underway.\n\n",
    "type": "text"
@@ -96,6 +101,16 @@
   "sessionUpdate": "tool_call_update",
   "status": "completed",
   "toolCallId": "call_10862877482962058607"
+ },
+ {
+  "sessionUpdate": "session_info_update",
+  "title": "trace",
+  "updatedAt": "2026-11-23T23:03:50Z"
+ },
+ {
+  "sessionUpdate": "session_info_update",
+  "title": "Update greek.txt using edit and multiedit tools",
+  "updatedAt": "2026-11-23T23:03:51Z"
  },
  {
   "kind": "edit",
@@ -246,6 +261,11 @@
 
 [TestQuestionBatchBeforeToolCallStartAnnouncesFirst - 1]
 [
+ {
+  "sessionUpdate": "session_info_update",
+  "title": "Greeting Customization Tool Request",
+  "updatedAt": "2026-11-24T09:49:34Z"
+ },
  {
   "content": {
    "text": "**Answering User Request**\n\nI am focusing on fulfilling your specific request to utilize the `question` tool. My current processing involves formulating the precise set of three questions, starting with a single-choice option for language, as you've outlined.\n\n",

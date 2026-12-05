@@ -37,9 +37,21 @@
   "tool_name": "view"
  },
  {
+  "kind": "session_info_changed",
+  "session_id": "9401071c-a891-49ec-88b1-eb081056b733",
+  "title": "trace",
+  "updated_at": "2026-11-23T23:03:50Z"
+ },
+ {
   "kind": "usage_updated",
   "session_id": "9401071c-a891-49ec-88b1-eb081056b733",
   "used": 21377
+ },
+ {
+  "kind": "session_info_changed",
+  "session_id": "9401071c-a891-49ec-88b1-eb081056b733",
+  "title": "Update greek.txt using edit and multiedit tools",
+  "updated_at": "2026-11-23T23:03:51Z"
  },
  {
   "cost": 0.000795,
@@ -249,6 +261,12 @@
   "message_id": "d32695c1-088e-421c-b87f-ddf704c16be4",
   "session_id": "004550f1-d3a1-4e48-b039-6549d3b6c864",
   "text": "Write a 300 word explanation of how TCP congestion control works. No tools."
+ },
+ {
+  "kind": "session_info_changed",
+  "session_id": "004550f1-d3a1-4e48-b039-6549d3b6c864",
+  "title": "TCP Congestion Control Explained",
+  "updated_at": "2026-11-23T12:32:31Z"
  },
  {
   "cost": 0.0008675,
@@ -583,6 +601,12 @@
   "message_id": "a63ef927-fa4d-4546-92c1-383f45bfbbc1",
   "session_id": "3c0e7f1c-d0bb-4677-ba60-e6588e58545e",
   "text": "Use the todos tool to track this three-step task, marking each todo in_progress before you start it and completed when it is done: 1) write a.txt containing 'a', 2) write b.txt containing 'b', 3) say done."
+ },
+ {
+  "kind": "session_info_changed",
+  "session_id": "3c0e7f1c-d0bb-4677-ba60-e6588e58545e",
+  "title": "Three-step file creation with todo tracking",
+  "updated_at": "2026-12-04T13:16:22Z"
  },
  {
   "cost": 0.000429,
@@ -1271,6 +1295,12 @@
   "text": "Run the shell command 'echo hello > out.txt' and then say done."
  },
  {
+  "kind": "session_info_changed",
+  "session_id": "8ab86d06-37c1-4cda-9223-f7ec4b294ff4",
+  "title": "Execute shell command and confirm completion",
+  "updated_at": "2026-11-23T12:27:45Z"
+ },
+ {
   "cost": 0.000099,
   "kind": "usage_updated",
   "session_id": "8ab86d06-37c1-4cda-9223-f7ec4b294ff4",
@@ -1393,6 +1423,12 @@
   "message_id": "6ab47633-5664-479b-bb58-07346f549f6a",
   "session_id": "585b6c15-5efa-4d8e-8344-cfe7c6a3b26d",
   "text": "Use the write tool to create a new file notes.txt containing the two lines 'one' and 'two'. Then read greek.txt and use the write tool to overwrite it with the single line 'omega'. Then say done."
+ },
+ {
+  "kind": "session_info_changed",
+  "session_id": "585b6c15-5efa-4d8e-8344-cfe7c6a3b26d",
+  "title": "File management and text updates",
+  "updated_at": "2026-11-23T23:04:16Z"
  },
  {
   "cost": 0.000111,

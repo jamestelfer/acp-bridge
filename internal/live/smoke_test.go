@@ -90,6 +90,14 @@ func TestSmoke(t *testing.T) {
 		assert.Equal(t, acp.StopReasonEndTurn, resp.StopReason)
 		assert.Contains(t, ed.resetText(), "SMOKE_OK")
 
+		// Crush names the session after its first prompt, in the background.
+		assert.Eventually(t, func() bool { return len(ed.titlesOf(liveSess.SessionId)) > 0 }, time.Minute, 100*time.Millisecond,
+			"the editor should receive the title Crush gives the prompted session")
+		for _, title := range ed.titlesOf(liveSess.SessionId) {
+			assert.NotContains(t, []string{"", "ACP"}, title)
+		}
+		assert.Empty(t, ed.titlesOf(probeSess.SessionId), "the unprompted session keeps the placeholder, which is not sent")
+
 		// Closing the bridge should remove the unprompted probe session and keep the prompted one.
 		b.close(t)
 
@@ -1225,6 +1233,14 @@ type smokeEditor struct {
 	chunks      int
 	interrupted map[acp.SessionId]bool
 	usage       []acp.SessionUsageUpdate
+	titles      map[acp.SessionId][]string // from session_info_update
+}
+
+// titlesOf returns the titles session_info_update sent for sid, in order.
+func (e *smokeEditor) titlesOf(sid acp.SessionId) []string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return slices.Clone(e.titles[sid])
 }
 
 // trackedCall is a tool call the editor has been told about, and its latest status.
@@ -1248,6 +1264,7 @@ func newSmokeEditor(caps acp.ClientCapabilities) *smokeEditor {
 		calls:  map[acp.ToolCallId]trackedCall{},
 
 		interrupted: map[acp.SessionId]bool{},
+		titles:      map[acp.SessionId][]string{},
 	}
 }
 
@@ -1282,6 +1299,10 @@ func (e *smokeEditor) SessionUpdate(_ context.Context, n acp.SessionNotification
 		if !e.active[n.SessionId] {
 			e.violate("session %s: %s arrived outside a prompt or load", n.SessionId, updateKind(u))
 		}
+	}
+	if info := u.SessionInfoUpdate; info != nil {
+		title, _ := info.Title.Value()
+		e.titles[n.SessionId] = append(e.titles[n.SessionId], title)
 	}
 	if v := u.UsageUpdate; v != nil {
 		e.usage = append(e.usage, *v)

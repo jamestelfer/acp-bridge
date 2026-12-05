@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -503,4 +504,91 @@ func TestSubagentReportIsEmittedOnce(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, job, 1)
 	assert.Equal(t, "001", job[0].Job)
+}
+
+// titleEvent is a Crush session event for id with the given operation,
+// parent, title and updated_at.
+func titleEvent(t *testing.T, op, id, parent, title string, updatedAt int64) []byte {
+	t.Helper()
+	out, err := json.Marshal(map[string]any{"type": "session", "payload": map[string]any{"type": op, "payload": map[string]any{
+		"id": id, "parent_session_id": parent, "title": title, "message_count": 2, "updated_at": updatedAt,
+	}}})
+	require.NoError(t, err)
+	return out
+}
+
+func feedAll(t *testing.T, tr *translate.Translator, events ...[]byte) []translate.Update {
+	t.Helper()
+	var all []translate.Update
+	for _, e := range events {
+		got, err := tr.Feed(e)
+		require.NoError(t, err)
+		all = append(all, got...)
+	}
+	return all
+}
+
+// Crush names a session after its first prompt, and resends the session on
+// every step with new counters and updated_at: only the new title is reported.
+func TestSessionTitleChangeIsReportedOnce(t *testing.T) {
+	got := feedAll(t, translate.New(),
+		titleEvent(t, "created", "s1", "", "ACP", 1795436863),
+		titleEvent(t, "updated", "s1", "", "ACP", 1795436864),
+		titleEvent(t, "updated", "s1", "", "Fix the build", 1795436865),
+		titleEvent(t, "updated", "s1", "", "Fix the build", 1795436895),
+	)
+
+	assert.Equal(t, []translate.Update{{
+		Kind: translate.SessionInfoChanged, SessionID: "s1", Title: "Fix the build",
+		UpdatedAt: time.Date(2026, 11, 23, 12, 27, 45, 0, time.UTC),
+	}}, got)
+}
+
+// A rename from another client is a title change like the first.
+func TestEachSessionRenameIsReported(t *testing.T) {
+	got := feedAll(t, translate.New(),
+		titleEvent(t, "created", "s1", "", "ACP", 0),
+		titleEvent(t, "updated", "s1", "", "First", 0),
+		titleEvent(t, "updated", "s1", "", "Second", 0),
+	)
+
+	require.Len(t, got, 2)
+	assert.Equal(t, "First", got[0].Title)
+	assert.Equal(t, "Second", got[1].Title)
+	assert.True(t, got[1].UpdatedAt.IsZero(), "updated_at 0 is unset, not 1970")
+}
+
+func TestSubagentSessionTitlesAreNotReported(t *testing.T) {
+	got := feedAll(t, translate.New(),
+		titleEvent(t, "created", "m1$$call_1", "root", "Subagent: notes", 1),
+		titleEvent(t, "updated", "m1$$call_1", "root", "Create notes.txt", 2),
+	)
+
+	assert.Empty(t, got)
+}
+
+func TestSessionEventWithoutATitleIsNotReported(t *testing.T) {
+	assert.Empty(t, feedAll(t, translate.New(), titleEvent(t, "updated", "s1", "", "", 1)))
+}
+
+// The bridge tells the translator the title the editor already has, for a
+// session it created or reopened, which Crush sends no created event for.
+func TestKnownTitleIsNotReportedAgain(t *testing.T) {
+	tr := translate.New()
+	tr.KnowTitle("s1", "Fix the build")
+
+	same := feedAll(t, tr, titleEvent(t, "updated", "s1", "", "Fix the build", 1))
+	renamed := feedAll(t, tr, titleEvent(t, "updated", "s1", "", "Fix the tests", 2))
+
+	assert.Empty(t, same)
+	require.Len(t, renamed, 1)
+	assert.Equal(t, "Fix the tests", renamed[0].Title)
+}
+
+// A session first seen in an update, with no known title, reports its title.
+func TestUnknownSessionReportsItsTitle(t *testing.T) {
+	got := feedAll(t, translate.New(), titleEvent(t, "updated", "s1", "", "Fix the build", 1))
+
+	require.Len(t, got, 1)
+	assert.Equal(t, "Fix the build", got[0].Title)
 }
