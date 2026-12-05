@@ -852,6 +852,7 @@ func (a *Agent) resubscribe(cwd string, w *workspace) <-chan []byte {
 	a.linkTurnsToStream(cwd, stream)
 	a.reportSessions(ctx, b, cwd)
 	a.catchUp(ctx, b, cwd, w)
+	a.catchUpPlans(ctx, b, cwd, w)
 	a.log.InfoContext(sctx, "crush event stream resumed", "cwd", cwd)
 	span.End()
 	return events
@@ -1109,6 +1110,7 @@ func (a *Agent) reconnect(cwd string, w *workspace) <-chan []byte {
 		}
 		a.mu.Unlock()
 		a.reportSessions(rctx, b, cwd)
+		a.catchUpPlans(rctx, b, cwd, w)
 		a.log.InfoContext(rctx, "crush reconnected", "cwd", cwd, "attempt", attempt)
 		span.End(slog.Int("attempts", attempt))
 		return events
@@ -1146,10 +1148,7 @@ func (a *Agent) forward(u *translate.Update) {
 
 	switch u.Kind {
 	case translate.UserChunk:
-		if s.takeSent(u.Text, u.MessageID) {
-			return
-		}
-		a.send(turn, sid, acp.UpdateUserMessageText(u.Text))
+		a.showUserChunk(turn, s, sid, u)
 	case translate.MessageChunk:
 		a.send(turn, sid, acp.UpdateAgentMessageText(u.Text))
 	case translate.ThoughtChunk:
@@ -1175,7 +1174,18 @@ func (a *Agent) forward(u *translate.Update) {
 		a.showReport(s, sid, u)
 	case translate.UsageUpdated:
 		a.sendUsage(turn, s, sid, usage{u.Used, u.Cost})
+	case translate.PlanUpdated:
+		a.showPlan(s, sid, u)
 	}
+}
+
+// showUserChunk shows a user message's text, unless it is the echo of the
+// editor's own prompt.
+func (a *Agent) showUserChunk(ctx context.Context, s *session, sid acp.SessionId, u *translate.Update) {
+	if s.takeSent(u.Text, u.MessageID) {
+		return
+	}
+	a.send(ctx, sid, acp.UpdateUserMessageText(u.Text))
 }
 
 // toolCallInput shows a tool call's complete input: its title, locations and

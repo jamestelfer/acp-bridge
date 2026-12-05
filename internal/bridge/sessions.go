@@ -37,9 +37,10 @@ func (a *Agent) LoadSession(ctx context.Context, req acp.LoadSessionRequest) (ac
 }
 
 // replay sends a stored session's messages to the editor in full, then its
-// usage. The directory's live translator also records them, so when a turn
-// still in progress sends a later snapshot of a replayed message, the editor
-// receives only the new part. The live stream waits while the replay runs.
+// usage and plan. The directory's live translator also records them, so when a
+// turn still in progress sends a later snapshot of a replayed message, or the
+// session's unchanged todo list, the editor receives only what is new. The
+// live stream waits while the replay runs.
 func (a *Agent) replay(ctx context.Context, cwd string, stored crush.Session, messages []jsontext.Value) {
 	sid := stored.ID
 	w := a.dir(cwd)
@@ -66,6 +67,26 @@ func (a *Agent) replay(ctx context.Context, cwd string, stored crush.Session, me
 		}
 	}
 	a.restoreUsage(ctx, w, stored)
+	a.restorePlan(w, stored)
+}
+
+// stored returns the backend for cwd and the session Crush stores there.
+func (a *Agent) stored(ctx context.Context, cwd, sid string) (Backend, crush.Session, error) {
+	backend, err := a.workspace(ctx, cwd)
+	if err != nil {
+		return nil, crush.Session{}, err
+	}
+	sessions, err := backend.Sessions(ctx)
+	if err != nil {
+		return nil, crush.Session{}, err
+	}
+	i := slices.IndexFunc(sessions, func(s crush.Session) bool { return s.ID == sid })
+	if i < 0 {
+		return nil, crush.Session{}, acp.NewInvalidParams(map[string]string{
+			"error": fmt.Sprintf("crush has no session %q in %s", sid, cwd),
+		})
+	}
+	return backend, sessions[i], nil
 }
 
 // ResumeSession attaches to a stored Crush session without replaying it.
@@ -78,6 +99,7 @@ func (a *Agent) ResumeSession(ctx context.Context, req acp.ResumeSessionRequest)
 	w := a.dir(req.Cwd)
 	w.trMu.Lock()
 	a.restoreUsage(ctx, w, reopened.stored)
+	a.restorePlan(w, reopened.stored)
 	w.trMu.Unlock()
 	a.log.InfoContext(ctx, "session resumed", "session_id", string(req.SessionId), "cwd", req.Cwd)
 	return acp.ResumeSessionResponse{ConfigOptions: reopened.config, Modes: reopened.modes}, nil
@@ -108,25 +130,6 @@ func (a *Agent) reopen(ctx context.Context, cwd, sid string, before func(Backend
 		return reopened{}, err
 	}
 	return reopened{config: a.sessionConfig(ctx, backend, sid, cwd), modes: modes, stored: stored}, nil
-}
-
-// stored returns the backend for cwd and the session Crush stores there.
-func (a *Agent) stored(ctx context.Context, cwd, sid string) (Backend, crush.Session, error) {
-	backend, err := a.workspace(ctx, cwd)
-	if err != nil {
-		return nil, crush.Session{}, err
-	}
-	sessions, err := backend.Sessions(ctx)
-	if err != nil {
-		return nil, crush.Session{}, err
-	}
-	i := slices.IndexFunc(sessions, func(s crush.Session) bool { return s.ID == sid })
-	if i < 0 {
-		return nil, crush.Session{}, acp.NewInvalidParams(map[string]string{
-			"error": fmt.Sprintf("crush has no session %q in %s", sid, cwd),
-		})
-	}
-	return backend, sessions[i], nil
 }
 
 // ListSessions lists the conversations Crush holds for a directory, newest
@@ -162,7 +165,8 @@ func (a *Agent) ListSessions(ctx context.Context, req acp.ListSessionsRequest) (
 		if err != nil {
 			return acp.ListSessionsResponse{}, err
 		}
-		for _, s := range sessions {
+		for i := range sessions {
+			s := &sessions[i]
 			if s.ParentID != "" || s.MessageCount == 0 {
 				continue
 			}

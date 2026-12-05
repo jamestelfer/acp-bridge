@@ -39,8 +39,9 @@ type updateView struct {
 	Cancelled bool   `json:"cancelled,omitzero"`
 	RunError  string `json:"run_error,omitzero"`
 
-	Used int64   `json:"used,omitzero"`
-	Cost float64 `json:"cost,omitzero"`
+	Used  int64            `json:"used,omitzero"`
+	Cost  float64          `json:"cost,omitzero"`
+	Todos []translate.Todo `json:"todos,omitzero"`
 }
 
 // streamOf replays a recorded trace and returns every update as snapshot JSON.
@@ -62,7 +63,9 @@ func streamOf(t *testing.T, name string) []byte {
 				StopReason: u.StopReason, BatchID: u.BatchID, Questions: u.Questions,
 				ConfirmTitle: u.ConfirmTitle, ConfirmDescription: u.ConfirmDescription,
 				RunID: u.RunID, Cancelled: u.Cancelled, RunError: u.RunError,
-				Used: u.Used, Cost: u.Cost,
+				Used:  u.Used,
+				Cost:  u.Cost,
+				Todos: u.Todos,
 			})
 		}
 	}
@@ -85,4 +88,8 @@ func TestUpdateStreamForEditTurn(t *testing.T) {
 
 func TestUpdateStreamForWriteTurn(t *testing.T) {
 	snaps.MatchJSON(t, streamOf(t, "write-permission.sse"))
+}
+
+func TestUpdateStreamForTodosTurns(t *testing.T) {
+	snaps.MatchJSON(t, streamOf(t, "todos-plan.sse"))
 }

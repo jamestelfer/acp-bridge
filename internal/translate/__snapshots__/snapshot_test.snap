@@ -576,6 +576,692 @@
 ]
 ---
 
+[TestUpdateStreamForTodosTurns - 1]
+[
+ {
+  "kind": "user_chunk",
+  "message_id": "a63ef927-fa4d-4546-92c1-383f45bfbbc1",
+  "session_id": "3c0e7f1c-d0bb-4677-ba60-e6588e58545e",
+  "text": "Use the todos tool to track this three-step task, marking each todo in_progress before you start it and completed when it is done: 1) write a.txt containing 'a', 2) write b.txt containing 'b', 3) say done."
+ },
+ {
+  "cost": 0.000429,
+  "kind": "usage_updated",
+  "session_id": "3c0e7f1c-d0bb-4677-ba60-e6588e58545e",
+  "used": 250
+ },
+ {
+  "kind": "thought_chunk",
+  "message_id": "50ba1188-9db0-4427-8be0-e39b1a58526d",
+  "session_id": "3c0e7f1c-d0bb-4677-ba60-e6588e58545e",
+  "text": "**Understanding Task Requirements**\n\nI'm currently dissecting the prompt's instructions, focusing on the sequential nature of the three outlined tasks and the specific states—`in_progress` and `completed`—I need to use with the `todos` tool for each. My immediate goal is to ensure I fully grasp the dependencies and the precise format for tool interactions before proceeding.\n\n**Executing Step One**\n\nI'm moving forward with the execution plan. My next action involves invoking the `todos` tool to establish the initial three-item list, with the first item marked as `in_progress` and the others as `pending`. This sets the stage for the subsequent file creation and status updates.\n\n"
+ },
+ {
+  "kind": "tool_call_started",
+  "session_id": "3c0e7f1c-d0bb-4677-ba60-e6588e58545e",
+  "tool_call_id": "call_9414413996640195959",
+  "tool_name": "todos"
+ },
+ {
+  "kind": "tool_call_input",
+  "raw_input": {
+   "todos": [
+    {
+     "active_form": "Writing a.txt containing 'a'",
+     "content": "Write a.txt containing 'a'",
+     "status": "in_progress"
+    },
+    {
+     "active_form": "Writing b.txt containing 'b'",
+     "content": "Write b.txt containing 'b'",
+     "status": "pending"
+    },
+    {
+     "active_form": "Saying done",
+     "content": "Say done",
+     "status": "pending"
+    }
+   ]
+  },
+  "session_id": "3c0e7f1c-d0bb-4677-ba60-e6588e58545e",
+  "tool_call_id": "call_9414413996640195959",
+  "tool_name": "todos"
+ },
+ {
+  "kind": "plan_updated",
+  "session_id": "3c0e7f1c-d0bb-4677-ba60-e6588e58545e",
+  "todos": [
+   {
+    "active_form": "Writing a.txt containing 'a'",
+    "content": "Write a.txt containing 'a'",
+    "status": "in_progress"
+   },
+   {
+    "active_form": "Writing b.txt containing 'b'",
+    "content": "Write b.txt containing 'b'",
+    "status": "pending"
+   },
+   {
+    "active_form": "Saying done",
+    "content": "Say done",
+    "status": "pending"
+   }
+  ]
+ },
+ {
+  "kind": "tool_call_finished",
+  "metadata": {
+   "completed": 0,
+   "is_new": true,
+   "just_started": "Writing a.txt containing 'a'",
+   "todos": [
+    {
+     "active_form": "Writing a.txt containing 'a'",
+     "content": "Write a.txt containing 'a'",
+     "status": "in_progress"
+    },
+    {
+     "active_form": "Writing b.txt containing 'b'",
+     "content": "Write b.txt containing 'b'",
+     "status": "pending"
+    },
+    {
+     "active_form": "Saying done",
+     "content": "Say done",
+     "status": "pending"
+    }
+   ],
+   "total": 3
+  },
+  "output": "Todo list updated successfully.\n\nStatus: 2 pending, 1 in progress, 0 completed\nTodos have been modified successfully. Ensure that you continue to use the todo list to track your progress. Please proceed with the current tasks if applicable.",
+  "raw_input": {
+   "todos": [
+    {
+     "active_form": "Writing a.txt containing 'a'",
+     "content": "Write a.txt containing 'a'",
+     "status": "in_progress"
+    },
+    {
+     "active_form": "Writing b.txt containing 'b'",
+     "content": "Write b.txt containing 'b'",
+     "status": "pending"
+    },
+    {
+     "active_form": "Saying done",
+     "content": "Say done",
+     "status": "pending"
+    }
+   ]
+  },
+  "session_id": "3c0e7f1c-d0bb-4677-ba60-e6588e58545e",
+  "tool_call_id": "call_9414413996640195959",
+  "tool_name": "todos"
+ },
+ {
+  "cost": 0.076653,
+  "kind": "usage_updated",
+  "session_id": "3c0e7f1c-d0bb-4677-ba60-e6588e58545e",
+  "used": 23528
+ },
+ {
+  "kind": "tool_call_started",
+  "session_id": "3c0e7f1c-d0bb-4677-ba60-e6588e58545e",
+  "tool_call_id": "call_16928311604970984057",
+  "tool_name": "write"
+ },
+ {
+  "kind": "tool_call_input",
+  "raw_input": {
+   "content": "a",
+   "file_path": "/tmp/crushtrace/todos/a.txt"
+  },
+  "session_id": "3c0e7f1c-d0bb-4677-ba60-e6588e58545e",
+  "tool_call_id": "call_16928311604970984057",
+  "tool_name": "write"
+ },
+ {
+  "description": "Create file /tmp/crushtrace/todos/a.txt",
+  "kind": "permission_requested",
+  "permission_id": "81d8266e-28e7-4932-aa29-64be5fee78ea",
+  "raw_params": {
+   "file_path": "/tmp/crushtrace/todos/a.txt",
+   "new_content": "a"
+  },
+  "raw_permission": {
+   "action": "write",
+   "description": "Create file /tmp/crushtrace/todos/a.txt",
+   "id": "81d8266e-28e7-4932-aa29-64be5fee78ea",
+   "params": {
+    "file_path": "/tmp/crushtrace/todos/a.txt",
+    "new_content": "a"
+   },
+   "path": "/tmp/crushtrace/todos",
+   "session_id": "3c0e7f1c-d0bb-4677-ba60-e6588e58545e",
+   "tool_call_id": "call_16928311604970984057",
+   "tool_name": "write"
+  },
+  "session_id": "3c0e7f1c-d0bb-4677-ba60-e6588e58545e",
+  "tool_call_id": "call_16928311604970984057",
+  "tool_name": "write"
+ },
+ {
+  "kind": "tool_call_finished",
+  "metadata": {
+   "additions": 1,
+   "diff": "--- a/a.txt\n+++ b/a.txt\n@@ -0,0 +1 @@\n+a\n\\ No newline at end of file\n",
+   "removals": 0
+  },
+  "output": "<result>\nFile successfully written: /tmp/crushtrace/todos/a.txt\n</result>",
+  "raw_input": {
+   "content": "a",
+   "file_path": "/tmp/crushtrace/todos/a.txt"
+  },
+  "raw_params": {
+   "file_path": "/tmp/crushtrace/todos/a.txt",
+   "new_content": "a"
+  },
+  "session_id": "3c0e7f1c-d0bb-4677-ba60-e6588e58545e",
+  "tool_call_id": "call_16928311604970984057",
+  "tool_name": "write"
+ },
+ {
+  "cost": 0.15144615,
+  "kind": "usage_updated",
+  "session_id": "3c0e7f1c-d0bb-4677-ba60-e6588e58545e",
+  "used": 44654
+ },
+ {
+  "kind": "tool_call_started",
+  "session_id": "3c0e7f1c-d0bb-4677-ba60-e6588e58545e",
+  "tool_call_id": "call_15329942191813866037",
+  "tool_name": "todos"
+ },
+ {
+  "kind": "tool_call_input",
+  "raw_input": {
+   "todos": [
+    {
+     "active_form": "Writing a.txt containing 'a'",
+     "content": "Write a.txt containing 'a'",
+     "status": "completed"
+    },
+    {
+     "active_form": "Writing b.txt containing 'b'",
+     "content": "Write b.txt containing 'b'",
+     "status": "in_progress"
+    },
+    {
+     "active_form": "Saying done",
+     "content": "Say done",
+     "status": "pending"
+    }
+   ]
+  },
+  "session_id": "3c0e7f1c-d0bb-4677-ba60-e6588e58545e",
+  "tool_call_id": "call_15329942191813866037",
+  "tool_name": "todos"
+ },
+ {
+  "kind": "plan_updated",
+  "session_id": "3c0e7f1c-d0bb-4677-ba60-e6588e58545e",
+  "todos": [
+   {
+    "active_form": "Writing a.txt containing 'a'",
+    "content": "Write a.txt containing 'a'",
+    "status": "completed"
+   },
+   {
+    "active_form": "Writing b.txt containing 'b'",
+    "content": "Write b.txt containing 'b'",
+    "status": "in_progress"
+   },
+   {
+    "active_form": "Saying done",
+    "content": "Say done",
+    "status": "pending"
+   }
+  ]
+ },
+ {
+  "kind": "tool_call_finished",
+  "metadata": {
+   "completed": 1,
+   "is_new": false,
+   "just_completed": [
+    "Write a.txt containing 'a'"
+   ],
+   "just_started": "Writing b.txt containing 'b'",
+   "todos": [
+    {
+     "active_form": "Writing a.txt containing 'a'",
+     "content": "Write a.txt containing 'a'",
+     "status": "completed"
+    },
+    {
+     "active_form": "Writing b.txt containing 'b'",
+     "content": "Write b.txt containing 'b'",
+     "status": "in_progress"
+    },
+    {
+     "active_form": "Saying done",
+     "content": "Say done",
+     "status": "pending"
+    }
+   ],
+   "total": 3
+  },
+  "output": "Todo list updated successfully.\n\nStatus: 1 pending, 1 in progress, 1 completed\nTodos have been modified successfully. Ensure that you continue to use the todo list to track your progress. Please proceed with the current tasks if applicable.",
+  "raw_input": {
+   "todos": [
+    {
+     "active_form": "Writing a.txt containing 'a'",
+     "content": "Write a.txt containing 'a'",
+     "status": "completed"
+    },
+    {
+     "active_form": "Writing b.txt containing 'b'",
+     "content": "Write b.txt containing 'b'",
+     "status": "in_progress"
+    },
+    {
+     "active_form": "Saying done",
+     "content": "Say done",
+     "status": "pending"
+    }
+   ]
+  },
+  "session_id": "3c0e7f1c-d0bb-4677-ba60-e6588e58545e",
+  "tool_call_id": "call_15329942191813866037",
+  "tool_name": "todos"
+ },
+ {
+  "cost": 0.2276112,
+  "kind": "usage_updated",
+  "session_id": "3c0e7f1c-d0bb-4677-ba60-e6588e58545e",
+  "used": 45366
+ },
+ {
+  "kind": "tool_call_started",
+  "session_id": "3c0e7f1c-d0bb-4677-ba60-e6588e58545e",
+  "tool_call_id": "call_15572189854213632666",
+  "tool_name": "write"
+ },
+ {
+  "kind": "tool_call_input",
+  "raw_input": {
+   "content": "b",
+   "file_path": "/tmp/crushtrace/todos/b.txt"
+  },
+  "session_id": "3c0e7f1c-d0bb-4677-ba60-e6588e58545e",
+  "tool_call_id": "call_15572189854213632666",
+  "tool_name": "write"
+ },
+ {
+  "description": "Create file /tmp/crushtrace/todos/b.txt",
+  "kind": "permission_requested",
+  "permission_id": "5a4649c2-73bb-49a1-902b-0818eb1db827",
+  "raw_params": {
+   "file_path": "/tmp/crushtrace/todos/b.txt",
+   "new_content": "b"
+  },
+  "raw_permission": {
+   "action": "write",
+   "description": "Create file /tmp/crushtrace/todos/b.txt",
+   "id": "5a4649c2-73bb-49a1-902b-0818eb1db827",
+   "params": {
+    "file_path": "/tmp/crushtrace/todos/b.txt",
+    "new_content": "b"
+   },
+   "path": "/tmp/crushtrace/todos",
+   "session_id": "3c0e7f1c-d0bb-4677-ba60-e6588e58545e",
+   "tool_call_id": "call_15572189854213632666",
+   "tool_name": "write"
+  },
+  "session_id": "3c0e7f1c-d0bb-4677-ba60-e6588e58545e",
+  "tool_call_id": "call_15572189854213632666",
+  "tool_name": "write"
+ },
+ {
+  "kind": "tool_call_finished",
+  "metadata": {
+   "additions": 1,
+   "diff": "--- a/b.txt\n+++ b/b.txt\n@@ -0,0 +1 @@\n+b\n\\ No newline at end of file\n",
+   "removals": 0
+  },
+  "output": "<result>\nFile successfully written: /tmp/crushtrace/todos/b.txt\n</result>",
+  "raw_input": {
+   "content": "b",
+   "file_path": "/tmp/crushtrace/todos/b.txt"
+  },
+  "raw_params": {
+   "file_path": "/tmp/crushtrace/todos/b.txt",
+   "new_content": "b"
+  },
+  "session_id": "3c0e7f1c-d0bb-4677-ba60-e6588e58545e",
+  "tool_call_id": "call_15572189854213632666",
+  "tool_name": "write"
+ },
+ {
+  "cost": 0.30337425,
+  "kind": "usage_updated",
+  "session_id": "3c0e7f1c-d0bb-4677-ba60-e6588e58545e",
+  "used": 45591
+ },
+ {
+  "kind": "tool_call_started",
+  "session_id": "3c0e7f1c-d0bb-4677-ba60-e6588e58545e",
+  "tool_call_id": "call_9791238028662852629",
+  "tool_name": "todos"
+ },
+ {
+  "kind": "tool_call_input",
+  "raw_input": {
+   "todos": [
+    {
+     "active_form": "Writing a.txt containing 'a'",
+     "content": "Write a.txt containing 'a'",
+     "status": "completed"
+    },
+    {
+     "active_form": "Writing b.txt containing 'b'",
+     "content": "Write b.txt containing 'b'",
+     "status": "completed"
+    },
+    {
+     "active_form": "Saying done",
+     "content": "Say done",
+     "status": "in_progress"
+    }
+   ]
+  },
+  "session_id": "3c0e7f1c-d0bb-4677-ba60-e6588e58545e",
+  "tool_call_id": "call_9791238028662852629",
+  "tool_name": "todos"
+ },
+ {
+  "kind": "plan_updated",
+  "session_id": "3c0e7f1c-d0bb-4677-ba60-e6588e58545e",
+  "todos": [
+   {
+    "active_form": "Writing a.txt containing 'a'",
+    "content": "Write a.txt containing 'a'",
+    "status": "completed"
+   },
+   {
+    "active_form": "Writing b.txt containing 'b'",
+    "content": "Write b.txt containing 'b'",
+    "status": "completed"
+   },
+   {
+    "active_form": "Saying done",
+    "content": "Say done",
+    "status": "in_progress"
+   }
+  ]
+ },
+ {
+  "kind": "tool_call_finished",
+  "metadata": {
+   "completed": 2,
+   "is_new": false,
+   "just_completed": [
+    "Write b.txt containing 'b'"
+   ],
+   "just_started": "Saying done",
+   "todos": [
+    {
+     "active_form": "Writing a.txt containing 'a'",
+     "content": "Write a.txt containing 'a'",
+     "status": "completed"
+    },
+    {
+     "active_form": "Writing b.txt containing 'b'",
+     "content": "Write b.txt containing 'b'",
+     "status": "completed"
+    },
+    {
+     "active_form": "Saying done",
+     "content": "Say done",
+     "status": "in_progress"
+    }
+   ],
+   "total": 3
+  },
+  "output": "Todo list updated successfully.\n\nStatus: 0 pending, 1 in progress, 2 completed\nTodos have been modified successfully. Ensure that you continue to use the todo list to track your progress. Please proceed with the current tasks if applicable.",
+  "raw_input": {
+   "todos": [
+    {
+     "active_form": "Writing a.txt containing 'a'",
+     "content": "Write a.txt containing 'a'",
+     "status": "completed"
+    },
+    {
+     "active_form": "Writing b.txt containing 'b'",
+     "content": "Write b.txt containing 'b'",
+     "status": "completed"
+    },
+    {
+     "active_form": "Saying done",
+     "content": "Say done",
+     "status": "in_progress"
+    }
+   ]
+  },
+  "session_id": "3c0e7f1c-d0bb-4677-ba60-e6588e58545e",
+  "tool_call_id": "call_9791238028662852629",
+  "tool_name": "todos"
+ },
+ {
+  "cost": 0.38045595,
+  "kind": "usage_updated",
+  "session_id": "3c0e7f1c-d0bb-4677-ba60-e6588e58545e",
+  "used": 45948
+ },
+ {
+  "kind": "tool_call_started",
+  "session_id": "3c0e7f1c-d0bb-4677-ba60-e6588e58545e",
+  "tool_call_id": "call_4267639101860805151",
+  "tool_name": "todos"
+ },
+ {
+  "kind": "tool_call_input",
+  "raw_input": {
+   "todos": [
+    {
+     "active_form": "Writing a.txt containing 'a'",
+     "content": "Write a.txt containing 'a'",
+     "status": "completed"
+    },
+    {
+     "active_form": "Writing b.txt containing 'b'",
+     "content": "Write b.txt containing 'b'",
+     "status": "completed"
+    },
+    {
+     "active_form": "Saying done",
+     "content": "Say done",
+     "status": "completed"
+    }
+   ]
+  },
+  "session_id": "3c0e7f1c-d0bb-4677-ba60-e6588e58545e",
+  "tool_call_id": "call_4267639101860805151",
+  "tool_name": "todos"
+ },
+ {
+  "kind": "plan_updated",
+  "session_id": "3c0e7f1c-d0bb-4677-ba60-e6588e58545e",
+  "todos": [
+   {
+    "active_form": "Writing a.txt containing 'a'",
+    "content": "Write a.txt containing 'a'",
+    "status": "completed"
+   },
+   {
+    "active_form": "Writing b.txt containing 'b'",
+    "content": "Write b.txt containing 'b'",
+    "status": "completed"
+   },
+   {
+    "active_form": "Saying done",
+    "content": "Say done",
+    "status": "completed"
+   }
+  ]
+ },
+ {
+  "kind": "tool_call_finished",
+  "metadata": {
+   "completed": 3,
+   "is_new": false,
+   "just_completed": [
+    "Say done"
+   ],
+   "todos": [
+    {
+     "active_form": "Writing a.txt containing 'a'",
+     "content": "Write a.txt containing 'a'",
+     "status": "completed"
+    },
+    {
+     "active_form": "Writing b.txt containing 'b'",
+     "content": "Write b.txt containing 'b'",
+     "status": "completed"
+    },
+    {
+     "active_form": "Saying done",
+     "content": "Say done",
+     "status": "completed"
+    }
+   ],
+   "total": 3
+  },
+  "output": "Todo list updated successfully.\n\nStatus: 0 pending, 0 in progress, 3 completed\nTodos have been modified successfully. Ensure that you continue to use the todo list to track your progress. Please proceed with the current tasks if applicable.",
+  "raw_input": {
+   "todos": [
+    {
+     "active_form": "Writing a.txt containing 'a'",
+     "content": "Write a.txt containing 'a'",
+     "status": "completed"
+    },
+    {
+     "active_form": "Writing b.txt containing 'b'",
+     "content": "Write b.txt containing 'b'",
+     "status": "completed"
+    },
+    {
+     "active_form": "Saying done",
+     "content": "Say done",
+     "status": "completed"
+    }
+   ]
+  },
+  "session_id": "3c0e7f1c-d0bb-4677-ba60-e6588e58545e",
+  "tool_call_id": "call_4267639101860805151",
+  "tool_name": "todos"
+ },
+ {
+  "cost": 0.45820065,
+  "kind": "usage_updated",
+  "session_id": "3c0e7f1c-d0bb-4677-ba60-e6588e58545e",
+  "used": 46244
+ },
+ {
+  "cost": 0.534852,
+  "kind": "usage_updated",
+  "session_id": "3c0e7f1c-d0bb-4677-ba60-e6588e58545e",
+  "used": 46517
+ },
+ {
+  "kind": "message_chunk",
+  "message_id": "b48f97c6-502f-4a42-9b5c-d2dda874d72a",
+  "session_id": "3c0e7f1c-d0bb-4677-ba60-e6588e58545e",
+  "text": "done"
+ },
+ {
+  "kind": "turn_ended",
+  "message_id": "b48f97c6-502f-4a42-9b5c-d2dda874d72a",
+  "session_id": "3c0e7f1c-d0bb-4677-ba60-e6588e58545e",
+  "stop_reason": "end_turn"
+ },
+ {
+  "kind": "run_completed",
+  "message_id": "b48f97c6-502f-4a42-9b5c-d2dda874d72a",
+  "session_id": "3c0e7f1c-d0bb-4677-ba60-e6588e58545e"
+ },
+ {
+  "kind": "user_chunk",
+  "message_id": "242725e9-2ebe-48dc-84e5-4c6685d8bcfb",
+  "session_id": "3c0e7f1c-d0bb-4677-ba60-e6588e58545e",
+  "text": "Clear the todo list with the todos tool (set it to an empty list), then say cleared."
+ },
+ {
+  "kind": "tool_call_started",
+  "session_id": "3c0e7f1c-d0bb-4677-ba60-e6588e58545e",
+  "tool_call_id": "call_16527590836948983750",
+  "tool_name": "todos"
+ },
+ {
+  "kind": "tool_call_input",
+  "raw_input": {
+   "todos": []
+  },
+  "session_id": "3c0e7f1c-d0bb-4677-ba60-e6588e58545e",
+  "tool_call_id": "call_16527590836948983750",
+  "tool_name": "todos"
+ },
+ {
+  "kind": "plan_updated",
+  "session_id": "3c0e7f1c-d0bb-4677-ba60-e6588e58545e"
+ },
+ {
+  "kind": "tool_call_finished",
+  "metadata": {
+   "completed": 0,
+   "is_new": false,
+   "todos": [],
+   "total": 0
+  },
+  "output": "Todo list updated successfully.\n\nStatus: 0 pending, 0 in progress, 0 completed\nTodos have been modified successfully. Ensure that you continue to use the todo list to track your progress. Please proceed with the current tasks if applicable.",
+  "raw_input": {
+   "todos": []
+  },
+  "session_id": "3c0e7f1c-d0bb-4677-ba60-e6588e58545e",
+  "tool_call_id": "call_16527590836948983750",
+  "tool_name": "todos"
+ },
+ {
+  "cost": 0.607839,
+  "kind": "usage_updated",
+  "session_id": "3c0e7f1c-d0bb-4677-ba60-e6588e58545e",
+  "used": 24105
+ },
+ {
+  "cost": 0.683778,
+  "kind": "usage_updated",
+  "session_id": "3c0e7f1c-d0bb-4677-ba60-e6588e58545e",
+  "used": 46181
+ },
+ {
+  "kind": "message_chunk",
+  "message_id": "ad6167e6-509d-4929-a576-68ff2a066e57",
+  "session_id": "3c0e7f1c-d0bb-4677-ba60-e6588e58545e",
+  "text": "cleared"
+ },
+ {
+  "kind": "turn_ended",
+  "message_id": "ad6167e6-509d-4929-a576-68ff2a066e57",
+  "session_id": "3c0e7f1c-d0bb-4677-ba60-e6588e58545e",
+  "stop_reason": "end_turn"
+ },
+ {
+  "kind": "run_completed",
+  "message_id": "ad6167e6-509d-4929-a576-68ff2a066e57",
+  "session_id": "3c0e7f1c-d0bb-4677-ba60-e6588e58545e"
+ }
+]
+---
+
 [TestUpdateStreamForToolAndPermissionTurn - 1]
 [
  {

@@ -18,7 +18,13 @@ func TestSessionsListsTheWorkspaceSessions(t *testing.T) {
 			writeJSON(w, []map[string]any{
 				{
 					"id": "s1", "parent_session_id": "", "title": "Fix the build", "message_count": 4, "updated_at": 1795436863, "api_key": "x",
-					"prompt_tokens": 20061, "completion_tokens": 135, "cost": 0.041841,
+					"prompt_tokens":     20061,
+					"completion_tokens": 135,
+					"cost":              0.041841,
+					"todos": []map[string]string{
+						{"content": "Run tests", "status": "in_progress", "active_form": "Running tests"},
+						{"content": "Fix lint", "status": "pending", "active_form": "Fixing lint"},
+					},
 				},
 				{"id": "s2", "parent_session_id": "s1", "title": "sub", "message_count": 2, "updated_at": 1795436900, "is_busy": true},
 			})
@@ -33,7 +39,13 @@ func TestSessionsListsTheWorkspaceSessions(t *testing.T) {
 	assert.Equal(t, []crush.Session{
 		{
 			ID: "s1", Title: "Fix the build", MessageCount: 4, UpdatedAt: time.Unix(1795436863, 0),
-			PromptTokens: 20061, CompletionTokens: 135, Cost: 0.041841,
+			PromptTokens:     20061,
+			CompletionTokens: 135,
+			Cost:             0.041841,
+			Todos: []crush.Todo{
+				{Content: "Run tests", Status: "in_progress", ActiveForm: "Running tests"},
+				{Content: "Fix lint", Status: "pending", ActiveForm: "Fixing lint"},
+			},
 		},
 		{ID: "s2", ParentID: "s1", Title: "sub", MessageCount: 2, UpdatedAt: time.Unix(1795436900, 0), Busy: true},
 	}, got)

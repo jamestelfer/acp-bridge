@@ -22,6 +22,15 @@ type Session struct {
 	PromptTokens     int64
 	CompletionTokens int64
 	Cost             float64 // cumulative, in USD, subagents' costs included
+	Todos            []Todo  // the list the agent's todos tool keeps, in order
+}
+
+// Todo is one entry of a session's todo list. Status is pending, in_progress
+// or completed; ActiveForm is the task in the present continuous.
+type Todo struct {
+	Content    string `json:"content"`
+	Status     string `json:"status"`
+	ActiveForm string `json:"active_form"`
 }
 
 // storedSession is a session as Crush's session endpoints return it.
@@ -36,11 +45,12 @@ type storedSession struct {
 	PromptTokens     int64   `json:"prompt_tokens"`
 	CompletionTokens int64   `json:"completion_tokens"`
 	Cost             float64 `json:"cost"`
+	Todos            []Todo  `json:"todos"`
 }
 
 func (s storedSession) session() Session {
 	out := Session{ID: s.ID, ParentID: s.ParentID, Title: s.Title, MessageCount: s.MessageCount, Busy: s.Busy,
-		PromptTokens: s.PromptTokens, CompletionTokens: s.CompletionTokens, Cost: s.Cost,
+		PromptTokens: s.PromptTokens, CompletionTokens: s.CompletionTokens, Cost: s.Cost, Todos: s.Todos,
 	}
 	if s.UpdatedAt != 0 { // unset, not 1970
 		out.UpdatedAt = time.Unix(s.UpdatedAt, 0)
