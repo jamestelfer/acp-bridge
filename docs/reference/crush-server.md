@@ -1,0 +1,137 @@
+# Crush server reference
+
+Facts about the `crush server` HTTP and SSE API and behaviour that `acp-bridge` relies on.
+
+Established from Crush source (`v0.102.0` to `v0.105.0`), recorded traces, and live runs. `acp-bridge` requires Crush `v0.105.0` or later (`crush.MinVersion`). Re-verify these facts when upgrading the pinned Crush version.
+
+## Endpoints
+
+All paths are under `/v1`. Workspace paths are under `/v1/workspaces/{id}`, where `{id}` is returned by `POST /v1/workspaces`.
+
+| Method and path | Body or query | Use |
+| --- | --- | --- |
+| `GET /v1/health` | — | Liveness check with empty body. Pinged at start-up and polled while starting a server. |
+| `POST /v1/workspaces` | `path`, `client_id`, `env` | Opens a project directory. Returns workspace `id` and server `version` (such as `v0.105.0`). `client_id` must be a version 4 UUID. |
+| `DELETE /v1/workspaces/{id}` | `?client_id=` | Releases this client's hold on the workspace while keeping other clients' holds. Called when refusing an unsupported server version. |
+| `POST …/agent/init` | `interactive` | Builds the workspace's coder agent when absent (interactive or headless), or refreshes the existing agent's models. Returns `200` with empty body. Called with `interactive: true` after every open and reopen. |
+| `GET …/events` | `?client_id=` | Workspace SSE event stream. |
+| `POST …/current-session` | `?client_id=`, `session_id` | Reports which session this client views. Crush delivers permission requests only to a client viewing the session. |
+| `POST …/sessions` | `title` | Creates a session and returns `id`. |
+| `GET …/sessions` | — | Lists stored sessions. |
+| `GET …/sessions/{sid}` | — | Returns one stored session, including `parent_session_id`. Used for subagent sessions encountered before a `session` event names their parent. |
+| `DELETE …/sessions/{sid}` | — | Deletes a session and its messages. |
+| `GET …/sessions/{sid}/messages` | — | Returns a session's messages in order, matching the event stream's `message` payload shape. |
+| `POST …/agent` | `session_id`, `prompt`, `attachments`, `run_id` | Starts a turn asynchronously. Prompts sent while busy queue: a prompt without `run_id` folds into the running turn at its next step, while one with `run_id` runs as its own turn and echoes `run_id` on `run_complete`. Attachments carry `file_path`, `file_name`, `mime_type`, and base64 `content`. Crush inlines `text/*`, forwards `image/*` and `audio/*` to capable models, and silently drops unsupported types. Requires prompt text or a `text/*` attachment. |
+| `POST …/agent/sessions/{sid}/cancel` | — | Cancels the running turn. Leaves dispatched subagents running; each subagent must be cancelled by its own session ID. A cancelled subagent still emits a `Stopped:` report without starting a parent turn. |
+| `GET …/agent/sessions/{sid}` | — | Returns `id`, `title`, `is_busy`, and (from `v0.105.0`) `model` and `model_cfg`. `is_busy` reflects active runs on subagents and backgrounded `agentic_fetch` calls (unlike `session` SSE events, where `is_busy` is always `false`). Leaves `parent_session_id` empty. |
+| `POST …/agent/sessions/{sid}/model` | `model` (`provider`, `model`) | From `v0.105.0`. Pins the session to a model from its next turn on without changing the workspace's default model. Fails if the model cannot be built. |
+| `POST …/permissions/grant` | `action`, `permission` | Answers a permission request. `permission` is the received payload; `action` is `allow`, `allow_session`, or `deny`. Returns `resolved` (`false` if another client answered first). |
+| `POST …/questions/answer` | `batch_request_id`, `responses` | Answers a question batch. Each response carries `request_id` and one of `selected_ids`, `yes`, or `fill_in_text` (none skips the question), plus optional `notes` (`_question` applies to the whole question). Returns `resolved`. |
+| `POST …/questions/cancel` | `batch_request_id` | Cancels a question batch, failing the `question` tool and ending the turn. Returns `resolved`. |
+| `POST …/agent/main` | `agent_id` | Switches the workspace's main agent (`coder` or `plan`). |
+| `GET …/config` | — | Returns workspace `models` (`large`, `small`) and `providers` (`name`, `disable`, `models`). Each model includes `capabilities.vision` and `context_window` (`0` or absent when unknown). |
+
+## Status codes
+
+Error responses return JSON `{"message": "…"}`. The Crush client maps key statuses as follows:
+
+| Status | Condition | Client error |
+| --- | --- | --- |
+| `400` | `agent coordinator not initialized` on prompt (no provider credentials, or `agent/init` not called after `v0.104.0`) | `crush.ErrNoProvider` |
+| `404` | Unknown workspace, session, or resource | `crush.ErrNotFound` |
+| `409` | Session busy on prompt, or main agent change during a turn | `crush.ErrBusy` |
+| `500` | `coder agent configuration is missing` on `POST …/agent/init` | `crush.ErrNoProvider` |
+| `500` | `failed to connect to database: data directory already in use by another crush process` | Data-directory lock conflict |
+
+## SSE events
+
+Each SSE `data:` line is a JSON envelope:
+
+```json
+{"type": "message", "payload": {"type": "updated", "payload": {}}}
+```
+
+The outer `type` names the stream; the inner `type` is `created` or `updated`; the inner `payload` holds the record. Observed types: `session`, `client_session`, `message`, `permission_request`, `permission_notification`, `question_batch_request`, `question_batch_notification`, `agent_event`, `file`, and `run_complete`. The bridge processes `session`, `message`, `permission_request`, `question_batch_request`, `question_batch_notification`, and `run_complete`.
+
+### `session`
+
+Whole session records matching `GET …/sessions`, emitted on creation and every save (title change, token update, todo change, or subagent cost roll-up).
+
+- `prompt_tokens` holds the latest step's input, cache read, and cache write tokens; `completion_tokens` holds its output tokens. Their sum is the current context window usage rather than a cumulative session total.
+- `cost` is cumulative USD across the session, including rolled-up subagent costs. It is `0` for flat-rate providers and estimated usage.
+- `title` starts with the creator's title (the bridge sets `ACP`) and changes when Crush names the session or a client renames it. `updated_at` is Unix seconds (`0` when unset).
+- `todos` is an array of `{content, status, active_form}` where `status` is `pending`, `in_progress`, or `completed`. Crush omits `todos` when cleared.
+
+### `message`
+
+Whole-message snapshots resent as content grows. Carries `id`, `session_id`, `role`, `provider`, `model`, and `parts` (`text`, `reasoning`, `tool_call`, `tool_result`, `finish`).
+
+- A turn-ending assistant `finish` part has `reason` set to `end_turn`, `canceled`, `max_tokens`, `error`, `content_filter`, or `unknown`. An `error` finish carries `message` (title) and `details`.
+- Tool result metadata for `edit` and `multiedit` carries `old_content` and `new_content` (omitted when empty). A `write` result carries only a unified `diff`.
+
+### `run_complete`
+
+Carries `session_id`, `run_id`, `message_id`, `text`, `error`, and `cancelled`.
+
+- Prompts sent with a `run_id` always produce a dedicated `run_complete` echoing that `run_id`.
+- Crush's event fan-in can deliver `run_complete` slightly before the final `message` update carrying `finish`.
+- Stored messages from `GET …/sessions/{sid}/messages` never contain `run_complete`.
+
+### Subagent sessions and reports
+
+- Subagent sessions use IDs formatted as `<messageID>$$<toolCallID>` and carry `parent_session_id`. A write subagent's backgrounded `agentic_fetch` is a grandchild two levels below the root.
+- Crush delivers a subagent's `permission_request` to the client viewing its **parent** session. Every workspace client receives the subagent's other events.
+- `agent_dispatch` tool results return immediately with `metadata` JSON containing `label`. Backgrounded `agentic_fetch` results include `label` and `"backgrounded": true`; reopening `agent_send` results include `label` and `"reopened": true`.
+- Each dispatch generation and backgrounded fetch ends with a `user` message carrying a `sub_agent_report` part (`label`, `output`, `failed`). A `Stopped:` report starts no parent turn.
+- A backgrounded fetch sub-session publishes no `run_complete`; its run ends on its assistant `finish`.
+- On Crush after `v0.104.0`, a `sub_agent_report` with a `job` field reports a finished background shell rather than a subagent.
+
+### `permission_request`
+
+Carries `id`, `session_id`, `tool_call_id`, `tool_name`, `description`, `action`, and `params`. For `edit`, `multiedit`, and `write`, `params` holds `file_path`, `old_content`, and `new_content`.
+
+### `question_batch_request` and `question_batch_notification`
+
+- `question_batch_request` carries `id` (batch ID), `session_id`, `tool_call_id`, `questions`, and optional `confirm_title` and `confirm_description`. Each question has `id`, `type` (`yes_no`, `single_choice`, `multi_choice`, `free_text`), `label`, `question`, `description`, and `choices` (`id`, `label`, `description`).
+- `question_batch_notification` carries `batch_id` and `session_id` once resolved by any client.
+- `questions/answer` keys on `batch_request_id` (`v0.102.0` onward), so a late answer for a resolved batch cannot hit a later batch (see [ADR 13](../adr/0013-questions-via-elicitation-or-chat-fallback.md)).
+
+### Stream drops
+
+Crush closes the SSE stream of a slow client; events published while unsubscribed are lost. A client may resubscribe with the same `client_id` while the workspace exists (a restarted server answers `404`). Calling `POST …/current-session` again re-delivers pending permission requests and question batches.
+
+## Version check
+
+The bridge reads `version` from `POST /v1/workspaces` and rejects any release number older than `v0.105.0`, releasing its hold via `DELETE /v1/workspaces/{id}`. Only the `major.minor.patch` release core is compared (`v0.105.0-rc.1` is accepted; a pre-`v0.105.0` Go pseudo-version is rejected). Non-release versions such as `devel` or an empty version are accepted.
+
+## Models and main agent
+
+From `v0.105.0` ([charmbracelet/crush#4345][crush-4345]), each session runs on its own model:
+
+1. A session pinned with `POST …/agent/sessions/{sid}/model` uses that pin.
+2. Otherwise, a session that has replied uses its last reply's model while Crush still offers it.
+3. Otherwise, the session follows the workspace's `models.large` default until its first turn pins it.
+
+Model pins live in memory, so a server restart falls back to each session's last reply model. The bridge pins sessions without editing `.crush/crush.json` ([ADR 17](../adr/0017-models-per-session.md)).
+
+The server holds one main agent (`coder` or `plan`) per workspace in memory, starting on `coder`. No endpoint reads the current main agent back ([ADR 3](../adr/0003-bridge-tracks-mode.md)).
+
+## Environment and agent initialisation
+
+The first client to open a workspace supplies the `env` map Crush uses to resolve provider credentials. Crush drops every provider whose credentials are missing:
+
+- With no usable provider left, `POST …/agent/init` returns `500 coder agent configuration is missing` and prompts fail with `400 agent coordinator not initialized`.
+- When another provider still has credentials, Crush replaces a dropped model with that provider's default and saves it as the global preferred model.
+
+After `v0.104.0` ([charmbracelet/crush#4390][crush-4390]), opening a workspace does not build the agent until a client calls `POST …/agent/init`. The first client to call `agent/init` decides whether the workspace agent is interactive (with `question`, `agent_dispatch`, and background-job reports) or headless. The bridge always calls `agent/init` with `interactive: true` after every workspace open and reopen, ignoring `404` and the `500` missing-credentials error so credential diagnostics happen at prompt time.
+
+## Server lifetime, locks, and caches
+
+- **Idle timeout:** `crush server` exits after `CRUSH_SERVER_IDLE_TIMEOUT` seconds (default `60`) with no workspace held. Setting `0` exits immediately on idle.
+- **Data-directory lock:** Only `crush server` takes the `.crush/` database lock (`db.WithDataDirLock`). One server per project directory can run at a time. A plain `crush` TUI without `CRUSH_CLIENT_SERVER=1` takes no lock and runs in-process without live event sharing.
+- **Shared server socket:** Defaults to `crush-<uid>.sock` in `$XDG_RUNTIME_DIR`, else `$TMPDIR`, else `/tmp` when the path exceeds 104 bytes. On Windows, uses named pipe `npipe:////./pipe/crush-<sid>.sock` with an owner-and-SYSTEM security descriptor. Both Crush and `acp-bridge` verify the peer user ID or SID before sending requests.
+- **Detached launch:** In `--shared` mode, `acp-bridge` starts `crush server` through a short-lived `acp-bridge spawn-detached` intermediate so a parent-PID tree kill of the bridge cannot terminate the shared server ([ADR 16](../adr/0016-launch-shared-server-via-reexec-intermediate.md)).
+- **Per-host cache directories:** `crush server` writes logs under `$CRUSH_CACHE_DIR`, else `$XDG_CACHE_HOME/crush`, else `%LOCALAPPDATA%\crush\cache` (or `%USERPROFILE%\AppData\Local\crush\cache`) on Windows, else `~/.cache/crush`, inside `server-<encoded-host>/`. In `--managed` mode without `--listen`, the bridge deletes the temporary log files and cache directory on exit.
+
+[crush-4345]: https://github.com/charmbracelet/crush/pull/4345
+[crush-4390]: https://github.com/charmbracelet/crush/pull/4390

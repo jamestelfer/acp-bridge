@@ -120,25 +120,31 @@ ADRs live in `docs/adr/` and follow the template in `docs/adr/README.md`.
 ### Directory structure
 
 ```text
-README.md                         # Landing page, quick install, and quick start
+README.md                         # Landing page, TOC, Getting started, install, and verify
+CONTRIBUTING.md                   # Contributor toolchain, tests, live smoke suite, and trace recording
 docs/
-├── introduction.md               # Overview, mental model, and limitations
+├── introduction.md               # Overview, Mermaid diagrams, mental model, and limitations
 ├── architecture.md               # Internal components, event flow, locking, and reconnect
 ├── guides/                       # Task-oriented how-to guides
-│   ├── install-and-verify.md
-│   ├── configure-paseo.md
+│   ├── harnesses/                # ACP client configuration guides
+│   │   ├── paseo.md
+│   │   ├── acpx.md
+│   │   ├── zed.md
+│   │   ├── jetbrains.md
+│   │   ├── neovim.md
+│   │   └── other-clients.md
+│   ├── server-modes.md
 │   ├── provider-credentials.md
 │   ├── share-with-crush-tui.md
-│   ├── diagnose-a-turn.md
-│   └── develop-and-test.md
+│   └── diagnose-a-turn.md
 ├── reference/                    # Exhaustive lookup pages
 │   ├── configuration.md
 │   ├── acp-support.md
 │   ├── crush-server.md
 │   └── diagnostics.md
-├── adr/                          # Architecture decision records
+├── adr/                          # Architecture decision records (point-in-time)
 │   └── README.md
-└── research/                     # Historical spikes and raw traces
+└── research/                     # Historical spikes and raw traces (point-in-time)
 ```
 
 `docs/research/` is archival. New user-facing or contributor documentation belongs in `docs/guides/`, `docs/reference/`, `docs/architecture.md`, `docs/introduction.md`, or `docs/adr/`.

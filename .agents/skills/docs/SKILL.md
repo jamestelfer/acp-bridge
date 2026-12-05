@@ -79,7 +79,7 @@ Write protocol and CLI elements in the form their context uses:
 
 The docs describe behaviour that lives in `cmd/acp-bridge/` and `internal/`. Check every factual statement against the Go source, `justfile`, `mise.toml`, or recorded traces in `testdata/` before writing it.
 
-- Check Crush server behaviour against `docs/crush-server.md` (or `docs/reference/crush-server.md`) and live runs. State the minimum supported Crush version (`v0.105.0`, `crush.MinVersion`) and note version-specific behaviour explicitly.
+- Check Crush server behaviour against `docs/reference/crush-server.md` and live runs. State the minimum supported Crush version (`v0.105.0`, `crush.MinVersion`) and note version-specific behaviour explicitly.
 - Use placeholders for credentials, project IDs, and personal paths: `<api-key>`, `my-project`, `/path/to/project`. Never paste a real key, token, or private path.
 - Warn readers that diagnostic files at `debug` level contain unredacted payloads and environment variables, so they must be treated as private.
 - Test every command and snippet before committing it. Where a platform (such as Windows) is not verified live, say so plainly.

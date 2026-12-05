@@ -1,0 +1,146 @@
+# ACP support
+
+Complete reference of the [Agent Client Protocol][acp] (ACP) surface implemented, advertised, and omitted by `acp-bridge`.
+
+`acp-bridge` speaks ACP over stdio (JSON-RPC 2.0) using [`github.com/coder/acp-go-sdk`][acp-go-sdk] and requires Crush `v0.105.0` or later (`crush.MinVersion`).
+
+## Negotiated capabilities
+
+### Advertised by the bridge
+
+In `initialize`, `acp-bridge` returns `agentInfo` (`name: "acp-bridge"`, `version: <build version>`) and these capabilities:
+
+| Capability | Value | Notes |
+| --- | --- | --- |
+| `loadSession` | `true` | Enables `session/load` with full history replay |
+| `promptCapabilities.image` | `true` | Base64 `image/*` blocks forwarded to vision-capable models |
+| `promptCapabilities.embeddedContext` | `true` | Embedded text and image resources forwarded as attachments |
+| `promptCapabilities.audio` | `false` | Audio blocks are refused with invalid-params |
+| `sessionCapabilities.list` | `{}` | Enables `session/list` |
+| `sessionCapabilities.resume` | `{}` | Enables `session/resume` without history replay |
+| `sessionCapabilities.close` | omitted | Not advertised; see [ADR 5](../adr/0005-session-close-not-advertised.md) |
+| `sessionCapabilities.delete` | omitted | Not advertised |
+| `sessionCapabilities.fork` | omitted | Not advertised |
+| `mcpCapabilities` | omitted | Client-supplied `mcpServers` are ignored; Crush uses its own MCP config |
+
+### Consumed from the editor
+
+| Client capability | Bridge behaviour |
+| --- | --- |
+| `elicitation.form` | When present, Crush's `question` tool batches are sent as `elicitation/create` forms. When absent, the bridge uses the chat fallback. See [ADR 13](../adr/0013-questions-via-elicitation-or-chat-fallback.md). |
+| `fs.readTextFile`, `fs.writeTextFile` | Ignored. Crush reads and writes files on disk directly. See [ADR 12](../adr/0012-no-editor-fs-terminal-delegation.md). |
+| `terminal` | Ignored. Crush runs shell commands in its own environment. See [ADR 12](../adr/0012-no-editor-fs-terminal-delegation.md). |
+
+## Agent methods
+
+Methods the editor sends to `acp-bridge`.
+
+### Supported methods
+
+| Method | Behaviour |
+| --- | --- |
+| `initialize` | Negotiates protocol version and capabilities, selects the question strategy (`elicitation.form` or chat fallback), and records client info in diagnostics. |
+| `session/new` | Opens or reuses the Crush workspace for `cwd` (or `--cwd`), creates a Crush session titled `ACP`, marks it as this client's current session, and returns `sessionId`, `configOptions` (model selector), and `modes` (`coder`, `plan`). Empty sessions that never receive a prompt are deleted on bridge exit ([ADR 9](../adr/0009-delete-empty-sessions-on-exit.md)). |
+| `session/prompt` | Translates prompt blocks, checks model vision support for images, sends `POST /v1/workspaces/{id}/agent` with a fresh `run_id`, streams updates, and holds the prompt open until the prompt's own run and any subagent work it started have finished ([ADR 15](../adr/0015-hold-prompt-until-dispatched-subagents-report.md)). |
+| `session/cancel` | Cancels the root session and every held subagent with a run in flight, cancels active question batches, and returns the `cancelled` stop reason. |
+| `session/load` | Attaches to a stored Crush session in `cwd`, replays stored user messages, reasoning, tool calls, and assistant replies, sends stored usage and plan, and returns `configOptions` and `modes` ([ADR 6](../adr/0006-session-load-and-list.md)). |
+| `session/resume` | Attaches to a stored Crush session without replaying message history, sends stored usage and plan, and returns `configOptions` and `modes` ([ADR 6](../adr/0006-session-load-and-list.md)). |
+| `session/list` | Lists non-empty, top-level Crush sessions newest first. With `cwd`, lists that directory; without `cwd`, lists directories already open in this bridge. Returns all matching sessions on one page without cursor pagination ([ADR 6](../adr/0006-session-load-and-list.md)). |
+| `session/set_mode` | Switches the workspace's main agent in Crush (`coder` or `plan`) and sends `current_mode_update` to every other session open in that directory. Fails while a turn is running in that directory ([ADR 3](../adr/0003-bridge-tracks-mode.md)). |
+| `session/set_config_option` | Supports `configId: "model"` (`value` formatted as `provider/model`). Pins only that session's model in Crush from its next turn on without modifying `.crush/crush.json` ([ADR 4](../adr/0004-models-as-config-option.md), [ADR 17](../adr/0017-models-per-session.md)). |
+
+### Unsupported methods
+
+| Method | Status | Reason |
+| --- | --- | --- |
+| `authenticate` | Returns `-32601` (method not found) | Crush resolves provider credentials from environment variables and local auth. |
+| `logout` | Returns `-32601` (method not found) | Same as `authenticate`. |
+| `session/close` | Not advertised; returns `-32601` | The bridge holds no per-session resources that process exit does not release ([ADR 5](../adr/0005-session-close-not-advertised.md)). |
+| `session/delete` | Not advertised; returns `-32601` | Not implemented. |
+| `session/set_model` | Never requested (unstable `models` omitted) | Models are exposed via `session/set_config_option` ([ADR 4](../adr/0004-models-as-config-option.md)). |
+| `session/fork` | Not advertised | Not supported by Crush server API. |
+| `session/archive`, `session/unarchive` | Not advertised | Not supported by Crush server API. |
+| `session/set_title` | Not advertised | Not implemented. |
+| `session/status` | Not advertised | Not implemented. |
+
+## Client methods
+
+Methods `acp-bridge` calls on the editor.
+
+| Method | Used | Behaviour |
+| --- | --- | --- |
+| `session/update` | Yes | Streams all conversation, tool, plan, mode, title, and usage updates. |
+| `session/request_permission` | Yes | Prompts for tool approval with three options: allow once (`allow`), allow for the session (`allow_session`), and reject (`deny`). Subagent permission requests are forwarded on the root ACP session. |
+| `elicitation/create` | Conditional | Used in `form` mode for Crush's `question` tool only when the editor advertises `elicitation.form` and the batch does not ask for credentials. |
+| `$/cancel_request` | Yes | Sent by the ACP SDK when the bridge cancels a pending `elicitation/create` request (on `session/cancel`, remote resolution, tool completion, or turn end). |
+| `fs/read_text_file`, `fs/write_text_file` | No | Crush accesses the filesystem directly ([ADR 12](../adr/0012-no-editor-fs-terminal-delegation.md)). |
+| `terminal/*` | No | Crush executes commands in its own environment ([ADR 12](../adr/0012-no-editor-fs-terminal-delegation.md)). |
+
+## Session updates
+
+### Emitted `sessionUpdate` kinds
+
+| `sessionUpdate` kind | Source and behaviour |
+| --- | --- |
+| `agent_message_chunk` | Incremental assistant text from Crush `message` snapshots. |
+| `agent_thought_chunk` | Incremental reasoning text from Crush `reasoning` parts. |
+| `user_message_chunk` | User messages typed in other Crush clients (such as the Crush TUI) and replayed user messages during `session/load`. The echo of the editor's own prompt is suppressed. |
+| `tool_call` | Announces a tool call with kind, title, status, and (for subagents) `_meta.crushAcpBridge`. |
+| `tool_call_update` | Streams complete tool input (title, file locations, `rawInput`, fragment or whole-file diffs), permission diffs before `session/request_permission`, question batch summaries, and final status (`completed` or `failed`) with output or whole-file diffs. |
+| `plan` | Sent whenever Crush's `todos` list on the root session changes or is cleared, and after history on `session/load` and `session/resume`. Entries use imperative `content`, mapped status, and `medium` priority. Subagent todo lists are omitted. |
+| `usage_update` | Context tokens (`prompt_tokens + completion_tokens`), the session model's `context_window` as `size`, and cumulative session cost in USD (including subagent cost, omitted when `0`). Omitted when the model's context window is unknown. Sent on change, model switch (if window changes), `session/load`, and `session/resume`. |
+| `session_info_update` | Sent when Crush names a session after its first prompt or another client renames it. Carries `title` and ISO 8601 `updatedAt`. The initial `ACP` placeholder and subagent titles are suppressed. |
+| `current_mode_update` | Sent to sibling sessions in the same directory when `session/set_mode` changes the workspace mode. |
+
+### Not emitted
+
+| `sessionUpdate` kind | Status |
+| --- | --- |
+| `available_commands_update` | Not emitted. Crush skills and MCP prompts are not exposed as ACP slash commands. |
+| `config_option_update` | Not emitted. Model switches take effect on the requesting session only and return updated options in the `session/set_config_option` response. |
+| `compaction_update`, `compaction_summary_chunk` | Not emitted. |
+| `subagent_update` | Not emitted. Dispatched subagent tool calls and reports are relayed on the root session under namespaced tool call IDs (`<childSessionID>:<toolCallID>` and `report:<messageID>`). |
+
+## Prompt content blocks
+
+| Block type | Supported | Mapping and validation |
+| --- | --- | --- |
+| `text` | Yes | Concatenated into the Crush prompt text. |
+| `resource_link` | Yes | Inlined into prompt text as `[@<name>](<uri>)` so Crush can read the file with its own tools. |
+| `image` | Yes | Base64-decoded `image/*` sent as a Crush attachment. Refused with invalid-params if the session's model is known to lack vision (`capabilities.vision: false`). |
+| `resource` (`TextResourceContents`) | Yes | Sent as a `text/*` attachment (defaulting to `text/plain`), which Crush inlines into the prompt. |
+| `resource` (`BlobResourceContents`) | Partial | Accepted for `text/*` and `image/*` MIME types only. Other binary MIME types (such as `application/pdf`) are refused with invalid-params. |
+| `audio` | No | Refused with invalid-params. |
+| Image-only or empty prompt | No | Refused with invalid-params. Crush requires prompt text or at least one `text/*` attachment. |
+
+## Stop reasons and errors
+
+| Crush outcome | ACP `session/prompt` result |
+| --- | --- |
+| `end_turn` | `stopReason: "end_turn"` |
+| `canceled` (or `session/cancel`) | `stopReason: "cancelled"` |
+| `max_tokens` | `stopReason: "max_tokens"` |
+| `error`, `content_filter`, `unknown` (with error details) | JSON-RPC error carrying Crush's error title and detail |
+| Missing provider credentials | JSON-RPC error naming the provider and required environment variables, also placed in `error.data` (`provider`, `variables`) |
+| Lost connection to a restarted server mid-turn | JSON-RPC error instructing the user to resend once reconnected ([ADR 8](../adr/0008-turn-failure-on-event-stream-loss.md), [ADR 10](../adr/0010-resubscribe-on-event-stream-loss.md)) |
+
+## Questions and diffs
+
+### Question batches
+
+Crush's `question` tool is never mapped to `session/request_permission`, so editors with auto-approve permissions cannot answer questions accidentally.
+
+- **With `elicitation.form`:** Each batch becomes one `elicitation/create` (`mode: "form"`) scoped to the session and tool call. Question `i` maps to field `q{i}` (`yes_no` and `single_choice` as titled `oneOf` strings, `multi_choice` as titled `anyOf` arrays, `free_text` as a string), with an optional `q{i}_custom` string on choice questions. No field is required; omitting a field skips that question. `accept` posts `questions/answer`, `decline` skips all questions so the turn continues, and `cancel` posts `questions/cancel` and ends the turn.
+- **Without `elicitation.form` (or on fallback):** The bridge answers the batch immediately with empty responses and a `_question` note instructing the model to ask in plain chat text instead.
+- **Credential guard:** Any batch whose text asks for a password, API key, token, or similar secret bypasses form elicitation and uses the chat fallback, complying with ACP's ban on collecting secrets in form mode.
+
+### Tool diffs
+
+Edit, multiedit, and write tool calls carry ACP `diff` content blocks when before-and-after content is available ([ADR 7](../adr/0007-diff-content-sources.md)). For permission requests on edit tools, the bridge sends a `tool_call_update` carrying the whole-file diff before `session/request_permission`. For an unprompted `write` (for example, after "allow for this session"), Crush provides only a unified diff string, which the bridge sends as tool text content.
+
+## Trace context
+
+Inbound ACP requests and notifications carrying `_meta.traceparent` continue the editor's W3C trace context in the bridge's diagnostic file (`remote_parent: true`). The bridge strips its internal trace stamps before writing outbound ACP messages to stdout ([ADR 14](../adr/0014-diagnostic-traces-through-meta-traceparent.md)).
+
+[acp]: https://agentclientprotocol.com
+[acp-go-sdk]: https://github.com/coder/acp-go-sdk

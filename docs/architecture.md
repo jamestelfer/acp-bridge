@@ -6,7 +6,7 @@ The bridge is an ACP agent on stdio that relays each ACP session to a Crush sess
 editor ──ACP/stdio──▶ acp-bridge ──HTTP + SSE──▶ crush server ──▶ model, tools, SQLite
 ```
 
-Decisions behind this design are in [adr/](adr/README.md). The Crush API it relies on is in [crush-server.md](crush-server.md).
+Decisions behind this design are in [adr/](adr/README.md). The Crush API it relies on is in [reference/crush-server.md](reference/crush-server.md).
 
 ## Components
 
@@ -21,7 +21,7 @@ Decisions behind this design are in [adr/](adr/README.md). The Crush API it reli
 | `internal/fakecrush` | A stand-in Crush server for tests, including a mode in which the test binary acts as the `crush` executable. |
 | `internal/live` | Tests behind the `live` build tag that drive the built binary against a real server. |
 
-`bridge.Backend` is the seam between the agent and Crush. Bridge tests replace it with a fake that replays recorded traces; see [testing.md](testing.md).
+`bridge.Backend` is the seam between the agent and Crush. Bridge tests replace it with a fake that replays recorded traces; see [CONTRIBUTING.md](../CONTRIBUTING.md).
 
 ## Server selection
 
