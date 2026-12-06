@@ -18,15 +18,38 @@ import (
 	"os"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"github.com/jamestelfer/acp-bridge/internal/diag"
 )
+
+// How long a call waits for Crush before it gives up. A caller's own deadline,
+// when shorter, wins. Measured on Crush v0.105.0 with `just live`: the longest
+// answer was 3.9 s (opening a workspace) and 1.1 s for any other call, so
+// openWait is 15 times that and callWait 27 times the other.
+const (
+	// callWait bounds a REST call: it covers sending the request and reading
+	// the whole response.
+	callWait = 30 * time.Second
+	// openWait bounds opening a workspace and building its agent, which load
+	// the project's configuration and may start its servers.
+	openWait = 60 * time.Second
+	// streamHeaderWait bounds the wait for the event stream's response headers,
+	// not the stream, which is meant to last.
+	streamHeaderWait = 30 * time.Second
+)
+
+// waits are the deadlines a Client puts on its calls.
+type waits struct{ call, open, streamHeader time.Duration }
+
+func defaultWaits() waits { return waits{callWait, openWait, streamHeaderWait} }
 
 // Client talks to a Crush server over HTTP.
 type Client struct {
 	base  string
 	http  *http.Client
 	local bool // the server runs on this machine, so it may see the environment
+	waits waits
 }
 
 // New returns a Client for the server at baseURL: an HTTP URL such as
@@ -41,7 +64,7 @@ func New(baseURL string) *Client {
 	if pipe, ok := strings.CutPrefix(baseURL, "npipe://"); ok {
 		return localClient(func(ctx context.Context) (net.Conn, error) { return dialPipe(ctx, pipe) })
 	}
-	return &Client{base: strings.TrimRight(baseURL, "/") + "/v1", http: &http.Client{}, local: isLocal(baseURL)}
+	return &Client{base: strings.TrimRight(baseURL, "/") + "/v1", http: &http.Client{}, local: isLocal(baseURL), waits: defaultWaits()}
 }
 
 // localClient returns a Client whose every connection comes from dial.
@@ -49,7 +72,7 @@ func localClient(dial func(context.Context) (net.Conn, error)) *Client {
 	transport := &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) { return dial(ctx) },
 	}
-	return &Client{base: "http://crush/v1", http: &http.Client{Transport: transport}, local: true}
+	return &Client{base: "http://crush/v1", http: &http.Client{Transport: transport}, local: true, waits: defaultWaits()}
 }
 
 // dialUnix connects to the Unix socket at path once it has confirmed that
@@ -179,10 +202,19 @@ func (w *Workspace) initAgent(ctx context.Context) error {
 // The call is a crush.http span under the span in ctx, and at debug both
 // messages are recorded in full, headers and bodies, error responses included.
 func (c *Client) do(ctx context.Context, method, path string, in, out any) (err error) {
+	wait := c.waits.call
+	if method == http.MethodPost && (path == "/workspaces" || strings.HasSuffix(path, "/agent/init")) {
+		wait = c.waits.open
+	}
+	parent := ctx
+	ctx, cancel := context.WithTimeout(ctx, wait)
+	defer cancel()
+	call := ctx
 	ctx, span := diag.Start(ctx, diag.OpCrushHTTP, diag.Attrs(
 		slog.String("http.method", method), slog.String("http.path", path)))
 	var status []slog.Attr
 	defer func() {
+		err = timedOut(parent, call, err, wait)
 		if err != nil {
 			span.Fail(err, status...)
 		} else {
@@ -243,6 +275,16 @@ func (c *Client) do(ctx context.Context, method, path string, in, out any) (err 
 		return fmt.Errorf("%s %s: %w", method, path, readErr)
 	}
 	return json.Unmarshal(data, out)
+}
+
+// timedOut says so when err is Crush not answering within wait, rather than
+// the caller giving up: the caller's context is still live when the call's own
+// deadline passes.
+func timedOut(parent, call context.Context, err error, wait time.Duration) error {
+	if err == nil || parent.Err() != nil || !errors.Is(call.Err(), context.DeadlineExceeded) {
+		return err
+	}
+	return fmt.Errorf("crush did not answer within %s: %w", wait, err)
 }
 
 // httpAttrs are the fields a crush_http wire record carries besides its payload.
@@ -432,8 +474,20 @@ func (w *Workspace) Events(ctx context.Context) (<-chan []byte, error) {
 		Protocol: diag.ProtocolCrushSSE, Direction: diag.Out,
 		Attrs: httpAttrs(http.MethodGet, w.path("/events"), req.Header),
 	})
-	resp, err := w.c.http.Do(req.WithContext(ctx))
+	// Only the headers are bounded: once they arrive the stream may stay quiet
+	// for as long as the server likes, and the context lives as long as the
+	// stream does.
+	ctx, cancel := context.WithCancel(ctx)
+	headers := time.AfterFunc(w.c.waits.streamHeader, cancel)
+	resp, err := w.c.http.Do(req.WithContext(ctx)) //nolint:bodyclose // closed on every error path below, and by streamEvents
+	if !headers.Stop() {                           // the deadline passed, and cancelled the request even if it answered as it did
+		if resp != nil {
+			_ = resp.Body.Close()
+		}
+		err = fmt.Errorf("crush did not answer within %s: %w", w.c.waits.streamHeader, context.DeadlineExceeded)
+	}
 	if err != nil {
+		cancel()
 		span.Fail(err)
 		return nil, fmt.Errorf("events: %w", err)
 	}
@@ -444,6 +498,7 @@ func (w *Workspace) Events(ctx context.Context) (<-chan []byte, error) {
 	})
 	if resp.StatusCode != http.StatusOK {
 		_ = resp.Body.Close()
+		cancel()
 		if resp.StatusCode == http.StatusNotFound {
 			span.Fail(ErrNotFound, status)
 			return nil, fmt.Errorf("events: %w", ErrNotFound)
@@ -453,7 +508,10 @@ func (w *Workspace) Events(ctx context.Context) (<-chan []byte, error) {
 	}
 
 	out := make(chan []byte, 64)
-	go streamEvents(ctx, span, status, resp.Body, out)
+	go func() {
+		defer cancel()
+		streamEvents(ctx, span, status, resp.Body, out)
+	}()
 	return out, nil
 }
 

@@ -614,3 +614,154 @@ func TestOpenWorkspaceRefusesCrushOlderThanTheMinimum(t *testing.T) {
 		})
 	}
 }
+
+// hanging serves a Crush that accepts connections and never answers, until the
+// test ends.
+func hanging(t *testing.T) *httptest.Server {
+	t.Helper()
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	}))
+	t.Cleanup(func() {
+		close(release)
+		srv.Close()
+	})
+	return srv
+}
+
+// A REST call to a Crush that does not answer fails at callWait, naming it.
+func TestRestCallToACrushThatDoesNotAnswerFailsWithinTheCallWait(t *testing.T) {
+	srv := hanging(t)
+	c := crush.New(srv.URL)
+	c.SetWaits(50*time.Millisecond, time.Minute, time.Minute)
+
+	began := time.Now()
+	err := c.Ping(t.Context())
+
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.ErrorContains(t, err, "crush did not answer within 50ms")
+	assert.Less(t, time.Since(began), time.Second)
+}
+
+// Opening a workspace has the open wait, not the call wait, which is shorter.
+func TestOpeningAWorkspaceUsesTheOpenWait(t *testing.T) {
+	srv := hanging(t)
+	c := crush.New(srv.URL)
+	c.SetWaits(time.Minute, 50*time.Millisecond, time.Minute)
+
+	began := time.Now()
+	_, err := c.OpenWorkspace(t.Context(), "/p")
+
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.ErrorContains(t, err, "crush did not answer within 50ms")
+	assert.Less(t, time.Since(began), time.Second)
+}
+
+// The agent init that follows the open is bound by the open wait too.
+func TestAgentInitUsesTheOpenWait(t *testing.T) {
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.Path == "/v1/workspaces" {
+			_, _ = w.Write([]byte(`{"id":"ws-1","version":"v0.105.0"}`))
+			return
+		}
+		<-release // agent/init, and the release after it
+	}))
+	t.Cleanup(func() { close(release); srv.Close() })
+	c := crush.New(srv.URL)
+	c.SetWaits(time.Minute, 100*time.Millisecond, time.Minute)
+
+	began := time.Now()
+	_, err := c.OpenWorkspace(t.Context(), "/p")
+
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	assert.Less(t, time.Since(began), time.Second)
+}
+
+// A caller's deadline that is shorter than the call wait wins, and is not
+// reported as Crush not answering.
+func TestShorterCallerDeadlineWins(t *testing.T) {
+	srv := hanging(t)
+	c := crush.New(srv.URL)
+	c.SetWaits(time.Minute, time.Minute, time.Minute)
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+
+	began := time.Now()
+	err := c.Ping(ctx)
+
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	assert.NotContains(t, err.Error(), "crush did not answer")
+	assert.Less(t, time.Since(began), time.Second)
+}
+
+// The event stream's headers are bounded by streamHeaderWait.
+func TestEventsHeadersFailWithinTheStreamHeaderWait(t *testing.T) {
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/workspaces":
+			_, _ = w.Write([]byte(`{"id":"ws-1","version":"v0.105.0"}`))
+		case strings.HasSuffix(r.URL.Path, "/events"):
+			select {
+			case <-release:
+			case <-r.Context().Done():
+			}
+		}
+	}))
+	t.Cleanup(func() { close(release); srv.Close() })
+	c := crush.New(srv.URL)
+	ws, err := c.OpenWorkspace(t.Context(), "/p")
+	require.NoError(t, err)
+	c.SetWaits(time.Minute, time.Minute, 50*time.Millisecond)
+
+	began := time.Now()
+	_, err = ws.Events(t.Context())
+
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.ErrorContains(t, err, "crush did not answer within 50ms")
+	assert.Less(t, time.Since(began), time.Second)
+}
+
+// Once the headers have arrived the stream is not bound: a stream that stays
+// quiet for longer than streamHeaderWait stays open and still delivers.
+func TestEventStreamOutlivesTheStreamHeaderWait(t *testing.T) {
+	send := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/workspaces":
+			_, _ = w.Write([]byte(`{"id":"ws-1","version":"v0.105.0"}`))
+		case strings.HasSuffix(r.URL.Path, "/events"):
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.(http.Flusher).Flush()
+			select {
+			case <-send:
+				_, _ = w.Write([]byte("data: {\"type\":\"late\"}\n\n"))
+				w.(http.Flusher).Flush()
+			case <-r.Context().Done():
+			}
+			<-r.Context().Done()
+		}
+	}))
+	t.Cleanup(srv.Close)
+	c := crush.New(srv.URL)
+	ws, err := c.OpenWorkspace(t.Context(), "/p")
+	require.NoError(t, err)
+	c.SetWaits(time.Minute, time.Minute, 50*time.Millisecond)
+	events, err := ws.Events(t.Context())
+	require.NoError(t, err)
+
+	time.Sleep(200 * time.Millisecond) // four times the header wait, with the stream silent
+	close(send)
+
+	select {
+	case data := <-events:
+		assert.JSONEq(t, `{"type":"late"}`, string(data))
+	case <-time.After(2 * time.Second):
+		require.FailNow(t, "the stream did not outlive the header wait")
+	}
+}
