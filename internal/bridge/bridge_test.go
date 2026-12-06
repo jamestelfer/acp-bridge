@@ -1490,6 +1490,18 @@ func (c *logCapture) records(t *testing.T) []map[string]any {
 	return out
 }
 
+// count is how many records carry the message.
+func (c *logCapture) count(t *testing.T, msg string) int {
+	t.Helper()
+	n := 0
+	for _, rec := range c.records(t) {
+		if rec["msg"] == msg {
+			n++
+		}
+	}
+	return n
+}
+
 func (c *logCapture) await(t *testing.T, msg string) map[string]any {
 	t.Helper()
 	var rec map[string]any

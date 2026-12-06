@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"github.com/jamestelfer/acp-bridge/internal/diag/diagtest"
 	"net/http/httptest"
 	"slices"
@@ -787,4 +788,82 @@ func permissionStatuses(rec *diagtest.Capture) []string {
 		}
 	}
 	return out
+}
+
+// Crush that comes back as a version the bridge does not support will not
+// change by waiting: the bridge stops reconnecting, says so once, and fails the
+// directory's requests at once, naming the versions.
+func TestReconnectStopsWhenCrushComesBackUnsupported(t *testing.T) {
+	tr := loadTrace(t, "long-text-cancel.sse")
+	turn := tr.firstTurn(t, "end_turn")
+	backend := newFakeCrush(tr.sessionID(t), turn[:midText])
+	var opens atomic.Int32
+	open := func(context.Context, string) (bridge.Backend, error) {
+		if opens.Add(1) > 1 {
+			return nil, fmt.Errorf("%w: the server runs Crush v0.104.0; the bridge needs v0.105.0 or later", crush.ErrUnsupportedVersion)
+		}
+		return backend.open(), nil
+	}
+	logs := &logCapture{}
+	ed := &editor{}
+	conn := connectWith(t, open, ed, bridge.WithLogger(logs.logger()))
+	sid := start(t, conn)
+	done := promptAsync(t, conn, sid, tcpPrompt)
+	require.Eventually(t, func() bool { return agentText(ed) != "" }, 2*time.Second, 10*time.Millisecond)
+	backend.restart() // the server restarted, and now runs an older Crush
+	require.ErrorContains(t, awaitPrompt(t, done).err, "lost")
+	logs.await(t, "crush came back as an unsupported version; not reconnecting")
+
+	began := time.Now()
+	r := awaitPrompt(t, promptAsync(t, conn, sid, "go on"))
+	require.Error(t, r.err)
+	assert.Contains(t, r.err.Error(), "v0.104.0")
+	assert.Contains(t, r.err.Error(), "v0.105.0")
+	assert.Contains(t, r.err.Error(), "restart")
+	_, err := conn.NewSession(t.Context(), acp.NewSessionRequest{Cwd: "/work/proj", McpServers: []acp.McpServer{}})
+	require.ErrorContains(t, err, "v0.105.0")
+	assert.Less(t, time.Since(began), time.Second, "both fail at once")
+
+	settled := opens.Load()
+	time.Sleep(300 * time.Millisecond) // many reconnect delays at shortTiming
+	assert.Equal(t, settled, opens.Load(), "no further attempts")
+	assert.Equal(t, 1, logs.count(t, "crush came back as an unsupported version; not reconnecting"), "one error")
+}
+
+// A prompt already waiting for the reconnect when it ends on an unsupported
+// version fails naming the versions; it does not go on to the old Crush.
+func TestWaitingPromptFailsWhenTheReconnectEndsUnsupported(t *testing.T) {
+	tr := loadTrace(t, "long-text-cancel.sse")
+	turn := tr.firstTurn(t, "end_turn")
+	backend := newFakeCrush(tr.sessionID(t), turn[:midText])
+	var opens atomic.Int32
+	open := func(ctx context.Context, _ string) (bridge.Backend, error) {
+		switch opens.Add(1) {
+		case 1:
+			return backend.open(), nil
+		case 2:
+			select { // a temporary failure, after the prompt is already waiting
+			case <-time.After(400 * time.Millisecond):
+			case <-ctx.Done():
+			}
+			return nil, errors.New("connection refused")
+		}
+		return nil, fmt.Errorf("%w: the server runs Crush v0.104.0; the bridge needs v0.105.0 or later", crush.ErrUnsupportedVersion)
+	}
+	ed := &editor{}
+	conn := connectWith(t, open, ed, withTiming(func(tm *bridge.Timing) { tm.ReconnectWait = 5 * time.Second }))
+	sid := start(t, conn)
+	first := promptAsync(t, conn, sid, tcpPrompt)
+	require.Eventually(t, func() bool { return agentText(ed) != "" }, 2*time.Second, 10*time.Millisecond)
+	backend.restart()
+	require.ErrorContains(t, awaitPrompt(t, first).err, "lost")
+
+	r := awaitPrompt(t, promptAsync(t, conn, sid, "go on"))
+
+	require.Error(t, r.err)
+	assert.Contains(t, r.err.Error(), "v0.104.0")
+	assert.Contains(t, r.err.Error(), "v0.105.0")
+	backend.mu.Lock()
+	defer backend.mu.Unlock()
+	assert.Len(t, backend.prompts, 1, "the second prompt never reached Crush")
 }
