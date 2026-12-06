@@ -443,12 +443,15 @@ func newFakeCrush(sessionID string, script trace) *fakeCrush {
 func (f *fakeCrush) NewSession(context.Context, string) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	id := f.sessionID
 	if len(f.ids) > 0 {
-		id := f.ids[0]
+		id = f.ids[0]
 		f.ids = f.ids[1:]
-		return id, nil
 	}
-	return f.sessionID, nil
+	if !slices.ContainsFunc(f.stored, func(s crush.Session) bool { return s.ID == id }) {
+		f.stored = append(f.stored, crush.Session{ID: id}) // Crush stores what it creates
+	}
+	return id, nil
 }
 func (f *fakeCrush) SetCurrentSession(_ context.Context, id string) error {
 	f.mu.Lock()

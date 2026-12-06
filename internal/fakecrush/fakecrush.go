@@ -16,6 +16,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -63,6 +64,15 @@ type Hooks struct {
 	// subscription. The stream ends when the returned channel closes, as a
 	// server that drops a slow client ends it; a nil channel never closes.
 	OnSubscribe func(clientID string) <-chan struct{}
+	// Large is the workspace's large model, which a session that is not
+	// pinned runs on, as in Crush. Without one, an unpinned session runs on
+	// none.
+	Large Model
+	// Stateful makes the server keep the sessions clients create, list them,
+	// and forget the ones they delete, with an ID of its own for each. Without
+	// it the server has one session, "sess-1", which is never gone: a bridge
+	// started against it deletes it at exit every time.
+	Stateful bool
 }
 
 // HoldPrompt in a prompt makes the fake start a run that never ends.
@@ -109,13 +119,46 @@ type Model struct {
 // FakeVersion is the Crush version the fake reports by default.
 const FakeVersion = "v9.9.9-fake"
 
+// Server is the fake server. It holds what Crush keeps in memory, which a
+// restart loses.
+type Server struct {
+	http.Handler
+
+	mu        sync.Mutex
+	pins      map[string]Model
+	sessions  []string // in creation order, when Hooks.Stateful
+	created   int
+	forgotten bool // restarted, and not opened since
+	subs      subscribers
+}
+
+// Restart makes the server restart as Crush does: it forgets the workspace
+// until a client opens it again, and the session pins it held in memory.
+// Stored sessions survive.
+func (s *Server) Restart() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.forgotten = true
+	clear(s.pins)
+}
+
 // Handler returns an http.Handler for the fake server.
-func Handler(hooks Hooks) http.Handler {
-	reported := cmp.Or(hooks.Version, FakeVersion)
-	var mu sync.Mutex
-	pins := map[string]Model{}
-	subs := &subscribers{}
+func Handler(hooks Hooks) http.Handler { return NewServer(hooks) }
+
+// NewServer returns the fake server.
+func NewServer(hooks Hooks) *Server {
+	s := &Server{pins: map[string]Model{}}
 	mux := http.NewServeMux()
+	s.Handler = mux
+	s.workspaceRoutes(mux, hooks)
+	s.agentRoutes(mux, hooks)
+	s.sessionRoutes(mux, hooks)
+	return s
+}
+
+// workspaceRoutes serves opening, releasing and subscribing to the workspace.
+func (s *Server) workspaceRoutes(mux *http.ServeMux, hooks Hooks) {
+	reported := cmp.Or(hooks.Version, FakeVersion)
 	mux.HandleFunc("GET /v1/health", func(http.ResponseWriter, *http.Request) {})
 	mux.HandleFunc("GET /_fake/env", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain")
@@ -126,6 +169,9 @@ func Handler(hooks Hooks) http.Handler {
 			Path string `json:"path"`
 		}
 		_ = json.UnmarshalRead(r.Body, &body)
+		s.mu.Lock()
+		s.forgotten = false
+		s.mu.Unlock()
 		if hooks.OnOpen != nil {
 			hooks.OnOpen(body.Path)
 		}
@@ -148,7 +194,10 @@ func Handler(hooks Hooks) http.Handler {
 		}
 	})
 	mux.HandleFunc("GET /v1/workspaces/ws-1/events", func(w http.ResponseWriter, r *http.Request) {
-		if hooks.Forgotten != nil && hooks.Forgotten() {
+		s.mu.Lock()
+		forgotten := s.forgotten
+		s.mu.Unlock()
+		if forgotten || (hooks.Forgotten != nil && hooks.Forgotten()) {
 			http.Error(w, `{"message":"workspace not found"}`, http.StatusNotFound)
 			return
 		}
@@ -158,7 +207,7 @@ func Handler(hooks Hooks) http.Handler {
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.(http.Flusher).Flush()
-		events, unsubscribe := subs.add()
+		events, unsubscribe := s.subs.add()
 		defer unsubscribe()
 		for {
 			select {
@@ -172,14 +221,22 @@ func Handler(hooks Hooks) http.Handler {
 			}
 		}
 	})
-	mux.HandleFunc("POST /v1/workspaces/ws-1/agent", promptRoute(hooks, subs))
-	// The fake has no models of its own, so a session it has not pinned runs
-	// on none, as one in a workspace without an agent does.
+}
+
+// agentRoutes serves the agent: a prompt, and a session's model and busy state.
+func (s *Server) agentRoutes(mux *http.ServeMux, hooks Hooks) {
+	mux.HandleFunc("POST /v1/workspaces/ws-1/agent", promptRoute(hooks, &s.subs))
+	// A session that is not pinned runs on the large model the hooks name, as
+	// in Crush; without one it runs on none, as in a workspace without an
+	// agent.
 	mux.HandleFunc("GET /v1/workspaces/ws-1/agent/sessions/{sid}", func(w http.ResponseWriter, r *http.Request) {
 		sid := r.PathValue("sid")
-		mu.Lock()
-		pin := pins[sid]
-		mu.Unlock()
+		s.mu.Lock()
+		pin, ok := s.pins[sid]
+		s.mu.Unlock()
+		if !ok {
+			pin = hooks.Large
+		}
 		_ = json.MarshalWrite(w, map[string]any{
 			"id": sid, "is_busy": false, "model": map[string]string{"id": pin.Model}, "model_cfg": pin,
 		})
@@ -192,27 +249,51 @@ func Handler(hooks Hooks) http.Handler {
 			http.Error(w, `{"message":"failed to decode request"}`, http.StatusBadRequest)
 			return
 		}
-		mu.Lock()
-		pins[r.PathValue("sid")] = body.Model
-		mu.Unlock()
+		s.mu.Lock()
+		s.pins[r.PathValue("sid")] = body.Model
+		s.mu.Unlock()
 		if hooks.OnSessionModel != nil {
 			hooks.OnSessionModel(r.PathValue("sid"), body.Model)
 		}
 	})
+}
+
+// sessionRoutes serves the sessions a client creates, lists and deletes.
+func (s *Server) sessionRoutes(mux *http.ServeMux, hooks Hooks) {
 	mux.HandleFunc("POST /v1/workspaces/ws-1/sessions", func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write([]byte(`{"id":"sess-1"}`))
+		id := "sess-1"
+		if hooks.Stateful {
+			s.mu.Lock()
+			s.created++
+			id = fmt.Sprintf("sess-%d", s.created)
+			s.sessions = append(s.sessions, id)
+			s.mu.Unlock()
+		}
+		_ = json.MarshalWrite(w, map[string]string{"id": id})
 	})
 	mux.HandleFunc("POST /v1/workspaces/ws-1/current-session", func(http.ResponseWriter, *http.Request) {})
 	// sess-1 never holds messages, so a bridge deletes it when it exits.
 	mux.HandleFunc("GET /v1/workspaces/ws-1/sessions", func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write([]byte(`[{"id":"sess-1","message_count":0}]`))
+		if !hooks.Stateful {
+			_, _ = w.Write([]byte(`[{"id":"sess-1","message_count":0}]`))
+			return
+		}
+		s.mu.Lock()
+		list := make([]map[string]any, 0, len(s.sessions))
+		for _, id := range s.sessions {
+			list = append(list, map[string]any{"id": id, "message_count": 0})
+		}
+		s.mu.Unlock()
+		_ = json.MarshalWrite(w, list)
 	})
 	mux.HandleFunc("DELETE /v1/workspaces/ws-1/sessions/{sid}", func(_ http.ResponseWriter, r *http.Request) {
+		s.mu.Lock()
+		s.sessions = slices.DeleteFunc(s.sessions, func(id string) bool { return id == r.PathValue("sid") })
+		s.mu.Unlock()
 		if hooks.OnDelete != nil {
 			hooks.OnDelete(r.PathValue("sid"))
 		}
 	})
-	return mux
 }
 
 // promptRoute answers a prompt at once, with its run's run_complete on the
