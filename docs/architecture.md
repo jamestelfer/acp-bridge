@@ -126,7 +126,7 @@ When a stream ends while the bridge runs and the server still serves the workspa
 - A session's `active` flag is set while a prompt waits, so turn ends from other clients do not complete a later prompt. The `turn` channel holds at most one pending end.
 - The `follow` goroutine owns the event channel, re-subscribes, and replaces the backend on reconnect.
 - `Agent.asking` holds the IDs of permission requests the editor is answering, and of question batches in progress, so a re-delivered request or batch is not asked twice. A batch stays recorded once its outcome reaches Crush, until Crush resolves it, its tool call finishes or its turn ends; one whose outcome did not reach Crush is dropped so a re-delivery is handled again. `Agent.batches` holds each active batch's cancel function, with a run number so a failed run cannot drop a later registration of the same batch ID.
-- `Agent.questions` is set in `Initialize` and read by batch goroutines, both under `Agent.mu`.
+- `Agent.caps` holds the capabilities the first `initialize` offered; it is set once and read without a lock. Each question batch picks its strategy from it when the batch arrives (a form if the editor offered elicitation forms, else chat); a repeated `initialize` changes nothing. `Agent.questions`, when set (only by a test option), overrides that choice.
 
 ## Diagnostics
 

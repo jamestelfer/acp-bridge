@@ -97,7 +97,7 @@ A trace represents one request-like unit of work, never an entire session. Root 
 | `op` | Scope | Notable fields |
 | --- | --- | --- |
 | `bridge.start` | Process start-up until ACP serving begins | Start: `flags.<name>`, `crush.mode`, `version`, `release`. End: `crush.url`, `crush.version` (`unknown` until first workspace open) |
-| `acp.in` | One inbound ACP request or notification | Start: `rpc.method`, `rpc.id` (requests), `session_id` (when present). End: `session_id` (for `session/new`), `rpc.error_code`, `provider`, `model`, `stop_reason`, `run_id` (for prompts); `protocol_version`, `elicitation_form`, `client.capabilities`, `client.info` (for `initialize`) |
+| `acp.in` | One inbound ACP request or notification | Start: `rpc.method`, `rpc.id` (requests), `session_id` (when present). End: `session_id` (for `session/new`), `rpc.error_code`, `provider`, `model`, `stop_reason`, `run_id` (for prompts); `protocol_version`, `elicitation_form`, `session_compaction`, `config_boolean`, `subagents`, `initialize_repeated` (a repeat only), `client.capabilities`, `client.info` (for `initialize`) |
 | `crush.turn` | A turn run by another Crush client | Start: `session_id`, linked to event stream. End: `provider`, `model`, `stop_reason` |
 | `crush.subscribe` | Initial workspace event-stream subscription | Links to the `acp.in` span that opened the workspace |
 | `crush.reconnect` | Reconnecting after a dropped stream or server restart | End: `attempts` |

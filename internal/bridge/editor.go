@@ -82,12 +82,20 @@ func (a *Agent) adopt(ctx context.Context, meta acp.Meta) context.Context {
 	return diag.Adopt(ctx, a.serveCtx, traceparent)
 }
 
-// recordNegotiation puts what the editor offered on the initialize span's end
-// record, so the diagnostic file shows which capabilities were in effect.
-func (a *Agent) recordNegotiation(ctx context.Context, req acp.InitializeRequest, elicitationForm bool) {
+// recordNegotiation puts the capabilities in effect on the initialize span's
+// end record, so the diagnostic file shows which gates were open. The client
+// info and capabilities are what this initialize sent; a repeat is marked, and
+// its gates are the first initialize's.
+func (a *Agent) recordNegotiation(ctx context.Context, req acp.InitializeRequest, in clientCaps, repeated bool) {
 	attrs := []slog.Attr{
 		slog.Int("protocol_version", int(req.ProtocolVersion)),
-		slog.Bool("elicitation_form", elicitationForm),
+		slog.Bool("elicitation_form", in.elicitationForm),
+		slog.Bool("session_compaction", in.sessionCompaction),
+		slog.Bool("config_boolean", in.configBoolean),
+		slog.Bool("subagents", in.subagents),
+	}
+	if repeated {
+		attrs = append(attrs, slog.Bool("initialize_repeated", true))
 	}
 	if caps, err := json.Marshal(req.ClientCapabilities); err == nil {
 		attrs = append(attrs, slog.Any("client.capabilities", jsontext.Value(caps)))
