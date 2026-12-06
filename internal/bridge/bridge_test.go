@@ -627,6 +627,13 @@ func (f *fakeCrush) SessionBusy(_ context.Context, id string) (bool, error) {
 	return f.busy[id], nil
 }
 
+// sessionReadIDs are the sessions Session was called for, in order.
+func (f *fakeCrush) sessionReadIDs() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.sessionReads)
+}
+
 // Session returns a stored session, with the parent recorded in parents for a
 // subagent's session.
 func (f *fakeCrush) Session(_ context.Context, id string) (crush.Session, error) {

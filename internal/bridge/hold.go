@@ -112,6 +112,9 @@ func (a *Agent) awaitWork(ctx context.Context, s *session, p *prompt, sid string
 	checks := 0
 	for {
 		idle, why := a.work.Idle(p.work)
+		if idle && a.hasParked(s.cwd) {
+			idle, why = false, "events of a session whose parents are being read"
+		}
 		quiet.follow(idle)
 		select {
 		case <-p.changed:

@@ -2,6 +2,7 @@ package bridge_test
 
 import (
 	"context"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -20,11 +21,17 @@ type stallingCrush struct {
 	*fakeCrush
 	stallPing, stallBusy, stallSession atomic.Bool
 	stalled                            chan error
+	release                            chan struct{} // ends the stalled Session calls without an error
+	releaseOnce                        sync.Once
+	sessionCalls                       atomic.Int32 // Session calls, stalled or not
 }
 
 func newStallingCrush(f *fakeCrush) *stallingCrush {
-	return &stallingCrush{fakeCrush: f, stalled: make(chan error, 8)}
+	return &stallingCrush{fakeCrush: f, stalled: make(chan error, 8), release: make(chan struct{})}
 }
+
+// releaseStalledSessions lets the Session calls that wait go on to the answer.
+func (s *stallingCrush) releaseStalledSessions() { s.releaseOnce.Do(func() { close(s.release) }) }
 
 func (s *stallingCrush) stall(ctx context.Context) error {
 	<-ctx.Done()
@@ -47,8 +54,14 @@ func (s *stallingCrush) SessionBusy(ctx context.Context, id string) (bool, error
 }
 
 func (s *stallingCrush) Session(ctx context.Context, id string) (crush.Session, error) {
+	s.sessionCalls.Add(1)
 	if s.stallSession.Load() {
-		return crush.Session{}, s.stall(ctx)
+		select {
+		case <-s.release:
+		case <-ctx.Done():
+			s.stalled <- ctx.Err()
+			return crush.Session{}, ctx.Err()
+		}
 	}
 	return s.fakeCrush.Session(ctx, id)
 }
