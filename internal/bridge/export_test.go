@@ -67,3 +67,30 @@ func Editor(conn *acp.AgentSideConnection) interface {
 } {
 	return editorConn{conn: conn}
 }
+
+// WithModePublishing calls f around each publication of a mode change to the
+// directory: before it (done false) and after it (done true).
+func WithModePublishing(f func(seq uint64, done bool)) Option {
+	return func(a *Agent) { a.publishing = f }
+}
+
+// WithAgent hands the agent to f as the bridge starts, so a test can ask it
+// about its state.
+func WithAgent(f func(*Agent)) Option {
+	return func(a *Agent) { f(a) }
+}
+
+// SessionShown reports whether the editor is known to have the session.
+func (a *Agent) SessionShown(id string) bool {
+	s := a.session(id)
+	if s == nil {
+		return false
+	}
+	w := a.dir(s.cwd)
+	if w == nil {
+		return false
+	}
+	w.trMu.Lock()
+	defer w.trMu.Unlock()
+	return s.shown
+}

@@ -218,8 +218,11 @@ func withRunID(tr trace, sid, runID string) trace {
 type fakeCrush struct {
 	sessionID string
 	ids       []string // handed out in order by NewSession when set
-	script    trace
-	onCancel  trace // replayed when the session is cancelled
+	// onModels runs at the start of every Models call, with no lock held; a
+	// test uses it to do something while a session attaches.
+	onModels func()
+	script   trace
+	onCancel trace // replayed when the session is cancelled
 	// onCancelOf, when it has an entry for a session, is replayed instead of
 	// onCancel when that session is cancelled.
 	onCancelOf map[string]trace
@@ -392,6 +395,12 @@ func (f *fakeCrush) SetMainAgent(_ context.Context, id string) error {
 
 func (f *fakeCrush) Models(context.Context) (crush.Models, error) {
 	f.mu.Lock()
+	hook := f.onModels
+	f.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
+	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.models, f.modelsErr
 }
@@ -540,6 +549,12 @@ func (f *fakeCrush) drop() {
 	defer f.mu.Unlock()
 	close(f.events)
 	f.events = make(chan []byte, 1024)
+}
+
+func (f *fakeCrush) currentSessionCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.currents)
 }
 
 func (f *fakeCrush) currentSessions() []string {
