@@ -241,7 +241,9 @@ type fakeCrush struct {
 	grantBlocks     atomic.Bool       // Grant waits for its context to end
 	grantCalls      atomic.Int32      // Grant calls, blocked or not
 	grantBlocked    atomic.Int32      // Grant calls that waited for their context
+	grantRelease    chan struct{}     // closed to let the blocked Grant calls through; nil never lets them
 	grantAttempts   []crush.Action    // the answer of each Grant call, in order
+	settledNotices  trace             // permission_notifications held until an answer arrives
 	parents         map[string]string // subagent sessions' parents, for Session
 	sessionReads    []string          // Session calls, in order
 	busy            map[string]bool   // sessions SessionBusy reports busy
@@ -585,9 +587,36 @@ func (f *fakeCrush) Prompt(_ context.Context, sessionID string, p crush.Prompt) 
 	f.runs = append(f.runs, p.RunID)
 	f.runSess = sessionID
 	for _, data := range withRunID(f.scriptFor(sessionID), sessionID, p.RunID) {
+		if isSettledNotice(data) {
+			// Crush reports a permission as settled after somebody answered it.
+			f.settledNotices = append(f.settledNotices, data)
+			continue
+		}
 		f.events <- data
 	}
 	return nil
+}
+
+// withoutSettledNotices is tr without the notifications that say a permission
+// was settled. A test that pushes whole stretches of a recording at once would
+// otherwise have Crush settle a request the editor has not answered yet.
+func (tr trace) withoutSettledNotices() trace {
+	var out trace
+	for _, data := range tr {
+		if !isSettledNotice(data) {
+			out = append(out, data)
+		}
+	}
+	return out
+}
+
+// isSettledNotice reports whether data is a permission_notification that says
+// the request was granted, denied or cancelled.
+func isSettledNotice(data []byte) bool {
+	if !bytes.Contains(data, []byte(`"type":"permission_notification"`)) {
+		return false
+	}
+	return bytes.Contains(data, []byte(`"granted":true`)) || bytes.Contains(data, []byte(`"denied":true`)) || bytes.Contains(data, []byte(`"cancelled":true`))
 }
 
 // lastRunLocked returns the run ID of the latest prompt, or "" before any,
@@ -635,12 +664,19 @@ func (f *fakeCrush) Grant(ctx context.Context, p jsontext.Value, a crush.Action)
 	f.grantCalls.Add(1)
 	if f.grantBlocks.Load() {
 		f.grantBlocked.Add(1)
-		<-ctx.Done() // a server that stops answering: nothing is recorded
-		return false, ctx.Err()
+		select { // a server that stops answering: nothing is recorded, until it is let go
+		case <-ctx.Done():
+			return false, ctx.Err()
+		case <-f.grantRelease:
+		}
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.grants = append(f.grants, grant{p, a})
+	if f.grantErr == nil && !f.grantLost && len(f.settledNotices) > 0 {
+		f.events <- f.settledNotices[0] // Crush reports the answer it just took
+		f.settledNotices = f.settledNotices[1:]
+	}
 	return f.grantErr == nil && !f.grantLost, f.grantErr
 }
 

@@ -57,6 +57,63 @@ func (s *session) takeRedelivered(k *ask) bool {
 	return r
 }
 
+// settlePermission records that the handler is about to send Crush the
+// answer, and reports false when the request was withdrawn first: Crush settled
+// it, so there is nothing to send.
+func (s *session) settlePermission(k *ask) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if k.withdrawn {
+		return false
+	}
+	k.settling.Store(true)
+	return true
+}
+
+// unsettlePermission records that the handler is asking the editor again, so
+// a withdrawal during that wait is honoured.
+func (s *session) unsettlePermission(k *ask) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	k.settling.Store(false)
+}
+
+// withdrawPermissions withdraws the editor-held permission requests that match
+// and forgets them: Crush settled each, so the editor's dialog is closed by
+// ending its request's context. A request whose answer is already on its way
+// to Crush is left alone. It returns how many it withdrew.
+func (s *session) withdrawPermissions(match func(*ask) bool) int {
+	s.mu.Lock()
+	var cancels []context.CancelFunc
+	for run, k := range s.asks {
+		if k.kind != askPermission || k.settling.Load() || !match(k) {
+			continue
+		}
+		delete(s.asks, run)
+		k.withdrawn = true
+		if k.cancel != nil {
+			cancels = append(cancels, k.cancel)
+		}
+	}
+	s.mu.Unlock()
+	for _, cancel := range cancels {
+		cancel()
+	}
+	return len(cancels)
+}
+
+// forgetFailedGrant forgets the failed answer for toolCallID: the request is
+// settled, so it will not come again.
+func (s *session) forgetFailedGrant(toolCallID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for id, tc := range s.failedGrants {
+		if tc == toolCallID {
+			delete(s.failedGrants, id)
+		}
+	}
+}
+
 // noteFailedGrant records that the answer to permission id, for toolCallID, did
 // not reach Crush, so the request is explained when Crush asks again.
 func (s *session) noteFailedGrant(id, toolCallID string) {

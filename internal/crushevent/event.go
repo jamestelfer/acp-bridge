@@ -22,6 +22,7 @@ type Event struct {
 	Permission  *Permission       // "permission_request"
 	Questions   *QuestionBatch    // "question_batch_request"
 	Resolved    *QuestionResolved // "question_batch_notification"
+	Notified    *PermissionNotice // "permission_notification"
 	RunComplete *RunComplete      // "run_complete"
 
 	// SessionID is the session an event of any other type names, or "".
@@ -72,6 +73,11 @@ func (e *Event) Keys() Keys {
 		}
 	case e.Resolved != nil:
 		k.SessionID, k.BatchID = e.Resolved.SessionID, e.Resolved.BatchID
+	case e.Notified != nil:
+		k.SessionID = e.Notified.SessionID
+		if e.Notified.ToolCallID != "" {
+			k.ToolCallIDs = []string{e.Notified.ToolCallID}
+		}
 	case e.Session != nil:
 		k.SessionID, k.ParentSessionID = e.Session.ID, e.Session.ParentID
 	case e.RunComplete != nil:
@@ -238,6 +244,17 @@ type Choice struct {
 type QuestionResolved struct {
 	BatchID   string `json:"batch_id"`
 	SessionID string `json:"session_id"`
+}
+
+// PermissionNotice is a permission_notification event's payload: a permission
+// request was raised (all three flags false) or settled. Crush names the tool
+// call, not the request.
+type PermissionNotice struct {
+	SessionID  string `json:"session_id"`
+	ToolCallID string `json:"tool_call_id"`
+	Granted    bool   `json:"granted"`
+	Denied     bool   `json:"denied"`
+	Cancelled  bool   `json:"cancelled"`
 }
 
 // RunComplete is a run_complete event's payload. Its text is the run's final

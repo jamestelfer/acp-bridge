@@ -53,7 +53,7 @@ Each SSE `data:` line is a JSON envelope:
 {"type": "message", "payload": {"type": "updated", "payload": {}}}
 ```
 
-The outer `type` names the stream; the inner `type` is `created` or `updated`; the inner `payload` holds the record. Observed types: `session`, `client_session`, `message`, `permission_request`, `permission_notification`, `question_batch_request`, `question_batch_notification`, `agent_event`, `file`, and `run_complete`. The bridge processes `session`, `message`, `permission_request`, `question_batch_request`, `question_batch_notification`, and `run_complete`.
+The outer `type` names the stream; the inner `type` is `created` or `updated`; the inner `payload` holds the record. Observed types: `session`, `client_session`, `message`, `permission_request`, `permission_notification`, `question_batch_request`, `question_batch_notification`, `agent_event`, `file`, and `run_complete`. The bridge processes `session`, `message`, `permission_request`, `permission_notification`, `question_batch_request`, `question_batch_notification`, and `run_complete`.
 
 ### `session`
 
@@ -91,6 +91,10 @@ Carries `session_id`, `run_id`, `message_id`, `text`, `error`, and `cancelled`.
 ### `permission_request`
 
 Carries `id`, `session_id`, `tool_call_id`, `tool_name`, `description`, `action`, and `params`. For `edit`, `multiedit`, and `write`, `params` holds `file_path`, `old_content`, and `new_content`.
+
+### `permission_notification`
+
+Carries `session_id`, `tool_call_id`, `granted`, `denied`, and `cancelled`; it names the tool call, not the request. Crush sends it with all three flags `false` when it raises a request, and again with `granted` or `denied` when a client answers, or `cancelled` when the run is cancelled. A subagent's notification is delivered to the client viewing its parent, as its request is. The bridge reads a notification with a flag set as "Crush settled this request" and, if the editor still holds the request, withdraws it: the request's context ends, so the editor's dialog closes (`$/cancel_request`), nothing is sent to Crush, and the request's span ends `abandoned`. A request the bridge has already answered is left alone. Notifications lost while the stream is down are not recovered.
 
 ### `question_batch_request` and `question_batch_notification`
 
