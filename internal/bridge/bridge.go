@@ -572,9 +572,13 @@ func (a *Agent) Cancel(ctx context.Context, n acp.CancelNotification) error {
 	}
 	a.log.InfoContext(ctx, "cancel requested", "session_id", string(n.SessionId))
 	s.withdrawQuestions(func(k *ask) bool { return k.origin == string(n.SessionId) })
+	// The editor's dialogs close now. Crush is told the requests were denied once
+	// it has been told to cancel, so it finds them cancelled rather than waiting.
+	withdrawn := s.withdrawPermissions(causeCancelled, func(*ask) bool { return true })
 	backend := a.backend(s.cwd)
 	err = backend.Cancel(ctx, string(n.SessionId))
 	a.cancelHeld(ctx, s, backend)
+	a.denyWithdrawn(ctx, backend, withdrawn)
 	return err
 }
 
@@ -1327,7 +1331,7 @@ func (a *Agent) ensureToolCall(s *session, sid acp.SessionId, id acp.ToolCallId,
 // requestPermission starts asking the editor about a Crush permission
 // request, unless it already is.
 func (a *Agent) requestPermission(s *session, u *translate.Update, attrs ...slog.Attr) {
-	k := &ask{kind: askPermission, id: u.PermissionID, origin: u.SessionID, toolCallID: u.ToolCallID}
+	k := &ask{kind: askPermission, id: u.PermissionID, origin: u.SessionID, toolCallID: u.ToolCallID, raw: u.RawPermission}
 	if !s.addAsk(k) {
 		return // re-delivered after a resubscribe while the editor answers it
 	}
@@ -1383,7 +1387,7 @@ func (a *Agent) askPermission(ctx context.Context, k *ask, s *session, backend B
 		// Crush settled the request elsewhere: nothing to send, and the editor's
 		// dialog was closed by the context ending.
 		a.log.InfoContext(ctx, "permission withdrawn", "tool", u.ToolName, "session_id", u.SessionID)
-		s.endAsk(k, nil, "settled by Crush")
+		s.endAsk(k, nil, s.withdrawalCause(k))
 		return
 	}
 	if grantErr != nil && err == nil && s.takeRedelivered(k) {
@@ -1396,7 +1400,7 @@ func (a *Agent) askPermission(ctx context.Context, k *ask, s *session, backend B
 		err, action, resolved, grantErr, withdrawn = a.askAndGrant(ctx, k, s, backend, u, title, content)
 		if withdrawn {
 			a.log.InfoContext(ctx, "permission withdrawn", "tool", u.ToolName, "session_id", u.SessionID)
-			s.endAsk(k, nil, "settled by Crush")
+			s.endAsk(k, nil, s.withdrawalCause(k))
 			return
 		}
 	}
@@ -1474,6 +1478,27 @@ func (a *Agent) askAndGrant(ctx context.Context, k *ask, s *session, backend Bac
 	}
 }
 
+// causeSettled and causeCancelled are why a permission request is withdrawn:
+// Crush settled it, or session/cancel stopped the work that asked.
+const (
+	causeSettled   = "settled by Crush"
+	causeCancelled = "cancelled by session/cancel"
+)
+
+// denyWithdrawn sends Crush a denial for each request session/cancel withdrew:
+// the editor was never going to answer them, and Crush keeps a request until
+// someone does.
+func (a *Agent) denyWithdrawn(ctx context.Context, backend Backend, withdrawn []*ask) {
+	for _, k := range withdrawn {
+		gctx, cancel := context.WithTimeout(ctx, a.timing.GrantWait)
+		_, err := backend.Grant(gctx, k.raw, crush.Deny)
+		cancel()
+		if err != nil {
+			a.log.WarnContext(ctx, "denial of a cancelled permission request failed", "error", err, "tool_call_id", k.toolCallID)
+		}
+	}
+}
+
 // permissionResolved withdraws the request Crush settled, when the editor still
 // holds it: its context ends, which closes the dialog ($/cancel_request), no
 // answer goes to Crush, and its span ends abandoned. A request the bridge has
@@ -1488,7 +1513,7 @@ func (a *Agent) permissionResolved(u *translate.Update) {
 		s, toolCallID = rs, childToolCallID(u.SessionID, u.ToolCallID)
 	}
 	s.forgetFailedGrant(toolCallID)
-	if n := s.withdrawPermissions(func(k *ask) bool { return k.toolCallID == toolCallID }); n > 0 {
+	if n := len(s.withdrawPermissions(causeSettled, func(k *ask) bool { return k.toolCallID == toolCallID })); n > 0 {
 		a.log.InfoContext(a.serveCtx, "permission request settled by Crush", "tool_call_id", toolCallID, "withdrawn", n)
 	}
 }

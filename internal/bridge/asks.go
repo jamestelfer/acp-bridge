@@ -2,6 +2,7 @@ package bridge
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"log/slog"
 	"sync/atomic"
 
@@ -30,6 +31,10 @@ type ask struct {
 	// withdrawal that arrived before cancel was bound.
 	cancel    context.CancelFunc
 	withdrawn bool
+	// cause says why it was withdrawn, for its span; raw is the request as Crush
+	// sent it, which a denial of it echoes. session.mu guards cause.
+	cause string
+	raw   jsontext.Value
 	// redelivered is set when Crush delivered the same request again while
 	// the handler was busy with it; session.mu guards it.
 	redelivered bool
@@ -81,16 +86,19 @@ func (s *session) unsettlePermission(k *ask) {
 // withdrawPermissions withdraws the editor-held permission requests that match
 // and forgets them: Crush settled each, so the editor's dialog is closed by
 // ending its request's context. A request whose answer is already on its way
-// to Crush is left alone. It returns how many it withdrew.
-func (s *session) withdrawPermissions(match func(*ask) bool) int {
+// to Crush is left alone. cause says why, and becomes the reason its span ends
+// abandoned. It returns the requests it withdrew.
+func (s *session) withdrawPermissions(cause string, match func(*ask) bool) []*ask {
 	s.mu.Lock()
 	var cancels []context.CancelFunc
+	var out []*ask
 	for run, k := range s.asks {
 		if k.kind != askPermission || k.settling.Load() || !match(k) {
 			continue
 		}
 		delete(s.asks, run)
-		k.withdrawn = true
+		k.withdrawn, k.cause = true, cause
+		out = append(out, k)
 		if k.cancel != nil {
 			cancels = append(cancels, k.cancel)
 		}
@@ -99,7 +107,14 @@ func (s *session) withdrawPermissions(match func(*ask) bool) int {
 	for _, cancel := range cancels {
 		cancel()
 	}
-	return len(cancels)
+	return out
+}
+
+// withdrawalCause is why k was withdrawn.
+func (s *session) withdrawalCause(k *ask) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return k.cause
 }
 
 // forgetFailedGrant forgets the failed answer for toolCallID: the request is
