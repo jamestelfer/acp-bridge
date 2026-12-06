@@ -37,7 +37,7 @@ just build     # produces dist/acp-bridge
 just test      # go test ./...
 just snapshots # regenerate go-snaps golden files for review
 just fmt       # gofmt -w .
-just lint      # golangci-lint run ./...
+just lint      # golangci-lint run --build-tags live ./...  (the live-tagged tests too)
 just xbuild    # goreleaser snapshot build across the full release matrix
 just live      # drive the built binary against a running crush server (CRUSH_ACP_URL, LIVE_CWD)
 just acpx "…"  # send one prompt through the built binary with acpx
