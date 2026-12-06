@@ -2,10 +2,12 @@ package bridge_test
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json/v2"
 	"fmt"
 	"io"
+	"log/slog"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -69,6 +71,7 @@ func modeUpdatesOf(lines []rawLine, session string) []string {
 // flight that is exactly one update; a session may also get a first update equal
 // to the mode its response carried when changes overlap, which is idempotent.
 func TestModeChangeDuringAnotherSessionsNewSessionFollowsItsResponse(t *testing.T) {
+	t.Parallel()
 	backend := newFakeCrush("", nil)
 	backend.ids = []string{"sess-A", "sess-B"}
 	published := make(chan struct{}, 4)
@@ -120,14 +123,17 @@ func TestModeChangeDuringAnotherSessionsNewSessionFollowsItsResponse(t *testing.
 // A session attached after the mode changed learns it from its response, and
 // is sent no update for it.
 func TestSessionAttachedAfterAModeChangeGetsNoModeUpdate(t *testing.T) {
+	t.Parallel()
 	for _, attach := range []string{"session/load", "session/resume"} {
 		t.Run(attach, func(t *testing.T) {
+			t.Parallel()
 			backend := newFakeCrush("", nil)
 			backend.ids = []string{"sess-A"}
 			backend.stored = append(backend.stored, crush.Session{ID: "sess-old", Title: "old"})
 			ed := &editor{}
 			published := make(chan struct{}, 2)
-			conn := connect(t, backend, ed, bridge.WithModePublishing(func(_ uint64, done bool) {
+			var events eventCounter
+			conn := connect(t, backend, ed, events.option(), bridge.WithModePublishing(func(_ uint64, done bool) {
 				if done {
 					published <- struct{}{}
 				}
@@ -153,52 +159,119 @@ func TestSessionAttachedAfterAModeChangeGetsNoModeUpdate(t *testing.T) {
 
 			require.NotNil(t, modes)
 			assert.Equal(t, acp.SessionModeId("plan"), modes.CurrentModeId)
-			time.Sleep(100 * time.Millisecond) // a late update would arrive by now
+			events.syncEditor(t, backend, ed, "sess-A") // every update queued before the marker has arrived
 			assert.Empty(t, ed.modeUpdates()["sess-old"])
 		})
 	}
 }
 
-// session/set_mode answers while an editor write holds the directory's lock:
-// the other sessions are told apart from the request.
+// responseTap reports the first write the bridge makes to the editor after it
+// is armed that carries a JSON-RPC result: the response to the one request in
+// flight.
+type responseTap struct {
+	w     io.Writer
+	armed atomic.Bool
+	seen  chan struct{}
+	once  sync.Once
+}
+
+func (r *responseTap) Write(p []byte) (int, error) {
+	n, err := r.w.Write(p)
+	if r.armed.Load() && bytes.Contains(p, []byte(`"result"`)) {
+		r.once.Do(func() { close(r.seen) })
+	}
+	return n, err
+}
+
+// session/set_mode answers while an editor holds the updates it is sent: the
+// other sessions are told apart from the request. The answer is seen on the
+// wire; the editor's client delivers a response after the notifications that
+// arrived before it, so a held update that happens to be written first would
+// hide the answer from the caller.
 func TestSetModeDoesNotWaitForAnEditorWrite(t *testing.T) {
+	t.Parallel()
 	backend := newFakeCrush("", nil)
 	backend.ids = []string{"sess-A", "sess-B"}
 	ed := &editor{}
-	conn := connect(t, backend, ed)
+	ctx, cancel := context.WithCancel(t.Context())
+	toAgentR, toAgentW := io.Pipe()
+	toEditorR, toEditorW := io.Pipe()
+	tap := &responseTap{w: toEditorW, seen: make(chan struct{})}
+	open := func(context.Context, string) (bridge.Backend, error) { return backend.open(), nil }
+	served := make(chan struct{})
+	go func() {
+		defer close(served)
+		_ = bridge.Serve(ctx, open, toAgentR, tap, bridge.WithTiming(shortTiming))
+	}()
+	conn := acp.NewClientSideConnection(ed, toAgentW, toEditorR)
+	conn.SetLogger(slog.New(slog.DiscardHandler))
+	release := func() {}
+	t.Cleanup(func() {
+		release()
+		cancel()
+		_ = toAgentW.Close()
+		_ = toEditorW.Close()
+		<-served
+	})
 	first := openSession(t, conn).SessionId
 	second := newSession(t, conn, "/work/proj")
 
 	release, arrived := ed.holdUpdates()
-	defer release()
+	tap.armed.Store(true)
 	done := make(chan error, 1)
 	go func() { done <- setMode(t, conn, first, "plan") }()
 
 	select {
-	case err := <-done:
-		require.NoError(t, err)
-	case <-time.After(2 * time.Second):
+	case <-tap.seen:
+	case <-time.After(5 * time.Second):
 		require.FailNow(t, "session/set_mode waited")
 	}
 	select {
 	case <-arrived:
-	case <-time.After(2 * time.Second):
+	case <-time.After(5 * time.Second):
 		require.FailNow(t, "the other session was never sent the mode")
 	}
 	release()
+	require.NoError(t, <-done)
 	require.Eventually(t, func() bool { return fmt.Sprint(ed.modeUpdates()[second]) == "[plan]" }, 2*time.Second, 10*time.Millisecond)
+}
+
+// session/set_mode is not held up by the updates queued for a slow editor: it
+// answers after the write in flight, not after the backlog. A flush before it
+// would wait for the backlog, up to ReplyWait.
+func TestSetModeAnswersAheadOfAnEditorBacklog(t *testing.T) {
+	t.Parallel()
+	backend := newFakeCrush("sess-1", nil)
+	ed := &editor{}
+	conn := serveSlowEditor(t, backend, ed, 20*time.Millisecond, bridge.WithTiming(func(tm *bridge.Timing) {
+		shortTiming(tm)
+		tm.ReplyWait = 3 * time.Second
+	}))
+	sid := start(t, conn)
+	for _, data := range growing(string(sid), 200) { // 4 s of writes for the editor to read
+		backend.events <- data
+	}
+	require.Eventually(t, func() bool { return len(backend.events) == 0 }, 5*time.Second, time.Millisecond)
+	require.Less(t, len(textOf(ed)), 100, "the editor is far behind")
+
+	began := time.Now()
+	require.NoError(t, setMode(t, conn, sid, "plan"))
+
+	assert.Less(t, time.Since(began), time.Second, "the answer does not wait for the backlog")
 }
 
 // Two mode changes whose publications run in the reverse order leave the
 // directory, and a session the editor knows, on the later change: the older
 // one, arriving late, is dropped rather than shown over it.
 func TestAnOlderModeChangePublishedLateDoesNotOverrideALaterOne(t *testing.T) {
+	t.Parallel()
 	backend := newFakeCrush("", nil)
 	backend.ids = []string{"sess-A", "sess-B"}
 	ed := &editor{}
 	first := make(chan struct{}) // lets change 1 publish
 	published := make(chan uint64, 4)
-	conn := connect(t, backend, ed, bridge.WithModePublishing(func(seq uint64, done bool) {
+	var events eventCounter
+	conn := connect(t, backend, ed, events.option(), bridge.WithModePublishing(func(seq uint64, done bool) {
 		if !done && seq == 1 {
 			<-first
 		}
@@ -216,7 +289,7 @@ func TestAnOlderModeChangePublishedLateDoesNotOverrideALaterOne(t *testing.T) {
 	require.Equal(t, uint64(1), <-published)
 
 	require.Eventually(t, func() bool { return len(ed.modeUpdates()[b]) > 0 }, 2*time.Second, 5*time.Millisecond)
-	time.Sleep(100 * time.Millisecond) // a late update from the older change would be here by now
+	events.syncEditor(t, backend, ed, string(a)) // a late update from the older change would be ahead of the marker
 	assert.Equal(t, []acp.SessionModeId{"coder"}, ed.modeUpdates()[b], "only the later change is shown, and the older never replaces it")
 }
 
@@ -224,6 +297,7 @@ func TestAnOlderModeChangePublishedLateDoesNotOverrideALaterOne(t *testing.T) {
 // a session is not marked known to the editor while its response is still
 // being written.
 func TestSessionIsNotShownUntilItsResponseHasBeenWritten(t *testing.T) {
+	t.Parallel()
 	backend := newFakeCrush("sess-A", nil)
 	var agent atomic.Pointer[bridge.Agent]
 	inR, inW := io.Pipe()
@@ -252,7 +326,7 @@ func TestSessionIsNotShownUntilItsResponseHasBeenWritten(t *testing.T) {
 	send(`{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/work/proj","mcpServers":[]}}`)
 
 	require.Eventually(t, func() bool { return agent.Load() != nil && backend.currentSessionCount() > 0 }, 2*time.Second, 5*time.Millisecond)
-	time.Sleep(200 * time.Millisecond) // the handler has returned; its response cannot be written yet
+	time.Sleep(200 * time.Millisecond) // an absence that nothing orders: the response write is blocked on the pipe, and the handler's return is not observable
 	assert.False(t, agent.Load().SessionShown("sess-A"), "shown before the response was written")
 
 	require.True(t, lines.Scan()) // the response is written now

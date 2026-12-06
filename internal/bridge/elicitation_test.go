@@ -32,6 +32,7 @@ func strs(s ...string) acp.ElicitationContentValue {
 }
 
 func TestElicitationFormMessage(t *testing.T) {
+	t.Parallel()
 	tests := map[string]struct {
 		u    translate.Update
 		want string
@@ -47,12 +48,14 @@ func TestElicitationFormMessage(t *testing.T) {
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			assert.Equal(t, tc.want, elicitationForm(tc.u).Message)
 		})
 	}
 }
 
 func TestElicitationFormIsScopedToTheToolCall(t *testing.T) {
+	t.Parallel()
 	form := elicitationForm(translate.Update{SessionID: "s1", ToolCallID: "call-1", Questions: []translate.Question{nameQ}})
 
 	assert.Equal(t, "form", form.Mode)
@@ -64,17 +67,20 @@ func TestElicitationFormIsScopedToTheToolCall(t *testing.T) {
 }
 
 func TestElicitationFormWithoutAToolCallIsScopedToTheSession(t *testing.T) {
+	t.Parallel()
 	form := elicitationForm(translate.Update{SessionID: "s1", Questions: []translate.Question{nameQ}})
 	assert.Nil(t, form.Session.ToolCallId)
 }
 
 func TestElicitationFormFields(t *testing.T) {
+	t.Parallel()
 	u := translate.Update{SessionID: "s", ToolCallID: "c", Questions: []translate.Question{langQ, exclaimQ, nameQ, toppingQ}}
 	props := elicitationForm(u).RequestedSchema.Properties
 
 	assert.Len(t, props, 6, "q0..q3 plus q0_custom and q3_custom")
 
 	t.Run("single_choice", func(t *testing.T) {
+		t.Parallel()
 		f := props["q0"].String
 		require.NotNil(t, f)
 		assert.Equal(t, "string", f.Type)
@@ -92,6 +98,7 @@ func TestElicitationFormFields(t *testing.T) {
 	})
 
 	t.Run("yes_no", func(t *testing.T) {
+		t.Parallel()
 		f := props["q1"].String
 		require.NotNil(t, f)
 		assert.Equal(t, "string", f.Type)
@@ -101,6 +108,7 @@ func TestElicitationFormFields(t *testing.T) {
 	})
 
 	t.Run("free_text", func(t *testing.T) {
+		t.Parallel()
 		f := props["q2"].String
 		require.NotNil(t, f)
 		assert.Equal(t, "string", f.Type)
@@ -110,6 +118,7 @@ func TestElicitationFormFields(t *testing.T) {
 	})
 
 	t.Run("multi_choice", func(t *testing.T) {
+		t.Parallel()
 		f := props["q3"].Array
 		require.NotNil(t, f)
 		assert.Equal(t, "array", f.Type)
@@ -120,11 +129,13 @@ func TestElicitationFormFields(t *testing.T) {
 }
 
 func TestElicitationFormRequiresNoField(t *testing.T) {
+	t.Parallel()
 	u := translate.Update{Questions: []translate.Question{langQ, exclaimQ, nameQ, toppingQ}}
 	assert.Empty(t, elicitationForm(u).RequestedSchema.Required, "every question may be skipped")
 }
 
 func TestElicitationAnswers(t *testing.T) {
+	t.Parallel()
 	yes, no := true, false
 	tests := map[string]struct {
 		qs      []translate.Question
@@ -218,12 +229,14 @@ func TestElicitationAnswers(t *testing.T) {
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			assert.Equal(t, tc.want, elicitationAnswers(tc.qs, tc.content))
 		})
 	}
 }
 
 func TestCredentialGuard(t *testing.T) {
+	t.Parallel()
 	asks := []string{
 		"Enter your password",
 		"What is your database password?",
@@ -275,6 +288,7 @@ func TestCredentialGuard(t *testing.T) {
 	}
 	for _, text := range asks {
 		t.Run("flags "+text, func(t *testing.T) {
+			t.Parallel()
 			assert.True(t, asksForCredentials([]translate.Question{{Type: translate.FreeText, Text: text}}))
 		})
 	}
@@ -298,12 +312,14 @@ func TestCredentialGuard(t *testing.T) {
 	}
 	for _, text := range fine {
 		t.Run("allows "+text, func(t *testing.T) {
+			t.Parallel()
 			assert.False(t, asksForCredentials([]translate.Question{{Type: translate.FreeText, Text: text}}))
 		})
 	}
 }
 
 func TestCredentialGuardInspectsEveryTextOfTheBatch(t *testing.T) {
+	t.Parallel()
 	tests := map[string]translate.Question{
 		"label":              {Type: translate.FreeText, Text: "Value?", Label: "Enter your password"},
 		"description":        {Type: translate.FreeText, Text: "Value?", Description: "Please paste your API key here."},
@@ -312,13 +328,16 @@ func TestCredentialGuardInspectsEveryTextOfTheBatch(t *testing.T) {
 	}
 	for name, q := range tests {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			assert.True(t, asksForCredentials([]translate.Question{nameQ, q}))
 		})
 	}
 }
 
 func TestElicitationFieldTitles(t *testing.T) {
+	t.Parallel()
 	t.Run("a single labelled question leaves its text to the message", func(t *testing.T) {
+		t.Parallel()
 		form := elicitationForm(translate.Update{Questions: []translate.Question{langQ}})
 		f := form.RequestedSchema.Properties["q0"].String
 		assert.Equal(t, "English or French?", form.Message)
@@ -328,6 +347,7 @@ func TestElicitationFieldTitles(t *testing.T) {
 	})
 
 	t.Run("a single labelled question without a description has none", func(t *testing.T) {
+		t.Parallel()
 		q := translate.Question{ID: "n", Type: translate.FreeText, Label: "Name", Text: "Whose name?"}
 		f := elicitationForm(translate.Update{Questions: []translate.Question{q}}).RequestedSchema.Properties["q0"].String
 		assert.Equal(t, "Name", *f.Title)
@@ -335,6 +355,7 @@ func TestElicitationFieldTitles(t *testing.T) {
 	})
 
 	t.Run("a question without a label is titled by its text", func(t *testing.T) {
+		t.Parallel()
 		f := elicitationForm(translate.Update{Questions: []translate.Question{exclaimQ, nameQ}}).RequestedSchema.Properties["q0"].String
 		assert.Equal(t, "End with an exclamation mark?", *f.Title)
 		assert.Nil(t, f.Description)

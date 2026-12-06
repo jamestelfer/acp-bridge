@@ -1053,6 +1053,7 @@ func prompt(t *testing.T, conn *acp.ClientSideConnection, sid acp.SessionId, tex
 }
 
 func TestPromptStreamsAssistantTextAndEndsTurn(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "long-text-cancel.sse")
 	backend := newFakeCrush(tr.sessionID(t), tr.firstTurn(t, "end_turn"))
 	ed := &editor{}
@@ -1074,6 +1075,7 @@ func TestPromptStreamsAssistantTextAndEndsTurn(t *testing.T) {
 }
 
 func TestToolCallIsReportedWithKindAndCompletion(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "bash-permission.sse")
 	backend := newFakeCrush(tr.sessionID(t), tr)
 	ed := &editor{onPermission: allow}
@@ -1123,6 +1125,7 @@ func choose(kind acp.PermissionOptionKind) func(context.Context, acp.RequestPerm
 }
 
 func TestPermissionDecisionIsRelayedToCrush(t *testing.T) {
+	t.Parallel()
 	cancelled := func(context.Context, acp.RequestPermissionRequest) acp.RequestPermissionResponse {
 		return acp.RequestPermissionResponse{Outcome: acp.NewRequestPermissionOutcomeCancelled()}
 	}
@@ -1138,6 +1141,7 @@ func TestPermissionDecisionIsRelayedToCrush(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			tr := loadTrace(t, "bash-permission.sse")
 			backend := newFakeCrush(tr.sessionID(t), tr)
 			var asked acp.RequestPermissionRequest
@@ -1196,6 +1200,7 @@ func (tr trace) cancelledTurn(t *testing.T) (before, atCancel trace) {
 }
 
 func TestCancelStopsTurnAndReportsCancelled(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "long-text-cancel.sse")
 	before, atCancel := tr.cancelledTurn(t)
 	backend := newFakeCrush(tr.sessionID(t), before)
@@ -1240,6 +1245,7 @@ func TestCancelStopsTurnAndReportsCancelled(t *testing.T) {
 // A turn started by another client (the TUI) ends while this editor has no
 // prompt in flight. That end must not complete the editor's next prompt.
 func TestEarlierTurnByAnotherClientDoesNotEndNextPrompt(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "long-text-cancel.sse")
 	before, atCancel := tr.cancelledTurn(t)
 	backend := newFakeCrush(tr.sessionID(t), before)
@@ -1285,6 +1291,7 @@ func userChunks(ed *editor) []string {
 }
 
 func TestUserMessageFromAnotherClientIsForwarded(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "long-text-cancel.sse")
 	backend := newFakeCrush(tr.sessionID(t), nil)
 	ed := &editor{}
@@ -1301,6 +1308,7 @@ func TestUserMessageFromAnotherClientIsForwarded(t *testing.T) {
 }
 
 func TestEditorsOwnPromptIsNotEchoedBack(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "long-text-cancel.sse")
 	backend := newFakeCrush(tr.sessionID(t), tr.firstTurn(t, "end_turn"))
 	ed := &editor{}
@@ -1334,6 +1342,7 @@ func toolDetails(ed *editor, id acp.ToolCallId) (title string, rawInput string, 
 }
 
 func TestBashCallShowsCrushsDescriptionAndInput(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "bash-permission.sse")
 	backend := newFakeCrush(tr.sessionID(t), tr)
 	ed := &editor{onPermission: allow}
@@ -1356,6 +1365,7 @@ func TestBashCallShowsCrushsDescriptionAndInput(t *testing.T) {
 }
 
 func TestFileToolCallPointsAtTheFile(t *testing.T) {
+	t.Parallel()
 	backend := newFakeCrush("sess-1", nil)
 	ed := &editor{}
 	conn := connect(t, backend, ed)
@@ -1385,6 +1395,7 @@ func TestFileToolCallPointsAtTheFile(t *testing.T) {
 }
 
 func TestEachSessionOpensCrushInItsOwnDirectory(t *testing.T) {
+	t.Parallel()
 	backends := map[string]*fakeCrush{
 		"/work/a": newFakeCrush("sess-a", nil),
 		"/work/b": newFakeCrush("sess-b", nil),
@@ -1427,6 +1438,7 @@ func TestEachSessionOpensCrushInItsOwnDirectory(t *testing.T) {
 }
 
 func TestSessionsInOneDirectoryShareAWorkspace(t *testing.T) {
+	t.Parallel()
 	backend := newFakeCrush("", nil)
 	backend.ids = []string{"sess-1", "sess-2"}
 	var mu sync.Mutex
@@ -1517,6 +1529,7 @@ func (c *logCapture) await(t *testing.T, msg string) map[string]any {
 }
 
 func TestMalformedCrushEventIsLoggedAndSkipped(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "long-text-cancel.sse")
 	backend := newFakeCrush(tr.sessionID(t), nil)
 	logs := &logCapture{}
@@ -1537,6 +1550,7 @@ func TestMalformedCrushEventIsLoggedAndSkipped(t *testing.T) {
 }
 
 func TestFailedPermissionGrantIsLogged(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "bash-permission.sse")
 	backend := newFakeCrush(tr.sessionID(t), tr)
 	backend.grantErr = errors.New("permission already resolved")
@@ -1555,6 +1569,7 @@ func TestFailedPermissionGrantIsLogged(t *testing.T) {
 }
 
 func TestSessionAndPromptLifecycleAreLogged(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "long-text-cancel.sse")
 	backend := newFakeCrush(tr.sessionID(t), tr.firstTurn(t, "end_turn"))
 	logs := &logCapture{}
@@ -1583,6 +1598,7 @@ func TestSessionAndPromptLifecycleAreLogged(t *testing.T) {
 }
 
 func TestPromptRecordsDoNotRepeatTheSessionID(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "long-text-cancel.sse")
 	backend := newFakeCrush(tr.sessionID(t), tr.firstTurn(t, "end_turn"))
 	logs := &logCapture{}
@@ -1600,6 +1616,7 @@ func TestPromptRecordsDoNotRepeatTheSessionID(t *testing.T) {
 }
 
 func TestPermissionDecisionIsLogged(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "bash-permission.sse")
 	backend := newFakeCrush(tr.sessionID(t), tr)
 	logs := &logCapture{}
@@ -1617,6 +1634,7 @@ func TestPermissionDecisionIsLogged(t *testing.T) {
 }
 
 func TestEndOfTheCrushEventStreamIsLogged(t *testing.T) {
+	t.Parallel()
 	backend := newFakeCrush("sess-1", nil)
 	logs := &logCapture{}
 	conn := connect(t, backend, &editor{}, bridge.WithLogger(logs.logger()))
@@ -1630,6 +1648,7 @@ func TestEndOfTheCrushEventStreamIsLogged(t *testing.T) {
 }
 
 func TestPermissionRequestShowsTheCommandToBeRun(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "bash-permission.sse")
 	backend := newFakeCrush(tr.sessionID(t), tr)
 	requests := make(chan acp.RequestPermissionRequest, 1)
@@ -1664,6 +1683,7 @@ func TestPermissionRequestShowsTheCommandToBeRun(t *testing.T) {
 }
 
 func TestACPLibraryDiagnosticsUseTheStructuredLogger(t *testing.T) {
+	t.Parallel()
 	logs := &logCapture{}
 	toAgentR, toAgentW := io.Pipe()
 	toEditorR, toEditorW := io.Pipe()

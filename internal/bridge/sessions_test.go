@@ -70,6 +70,7 @@ func asJSON(t *testing.T, v any) string {
 }
 
 func TestLoadReplaysWhatTheLiveRunShowed(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "bash-permission.sse")
 	sid := tr.sessionID(t)
 	backend := newFakeCrush(sid, tr)
@@ -93,6 +94,7 @@ func TestLoadReplaysWhatTheLiveRunShowed(t *testing.T) {
 }
 
 func TestLoadedSessionTakesPrompts(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "long-text-cancel.sse")
 	sid := tr.sessionID(t)
 	turn := tr.firstTurn(t, "end_turn")
@@ -113,6 +115,7 @@ func TestLoadedSessionTakesPrompts(t *testing.T) {
 }
 
 func TestLoadOfUnknownSessionFails(t *testing.T) {
+	t.Parallel()
 	backend := newFakeCrush("s1", nil)
 	conn := connect(t, backend, &editor{})
 	initialize(t, conn)
@@ -124,6 +127,7 @@ func TestLoadOfUnknownSessionFails(t *testing.T) {
 }
 
 func TestResumeRegistersTheSessionWithoutReplay(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "long-text-cancel.sse")
 	sid := tr.sessionID(t)
 	backend := newFakeCrush(sid, tr.firstTurn(t, "end_turn"))
@@ -141,6 +145,7 @@ func TestResumeRegistersTheSessionWithoutReplay(t *testing.T) {
 }
 
 func TestResumeOfUnknownSessionFails(t *testing.T) {
+	t.Parallel()
 	conn := connect(t, newFakeCrush("s1", nil), &editor{})
 	initialize(t, conn)
 
@@ -150,6 +155,7 @@ func TestResumeOfUnknownSessionFails(t *testing.T) {
 }
 
 func TestListShowsConversationsNewestFirst(t *testing.T) {
+	t.Parallel()
 	backend := newFakeCrush("s1", nil)
 	backend.stored = []crush.Session{
 		{ID: "old", Title: "Old work", MessageCount: 3, UpdatedAt: time.Unix(1795400000, 0)},
@@ -169,6 +175,7 @@ func TestListShowsConversationsNewestFirst(t *testing.T) {
 }
 
 func TestListWithoutCwdCoversOpenDirectories(t *testing.T) {
+	t.Parallel()
 	opened := []string{}
 	open := func(_ context.Context, cwd string) (bridge.Backend, error) {
 		opened = append(opened, cwd)
@@ -193,6 +200,7 @@ func TestListWithoutCwdCoversOpenDirectories(t *testing.T) {
 }
 
 func TestInitializeAdvertisesSessionLoadListAndResume(t *testing.T) {
+	t.Parallel()
 	conn := connect(t, newFakeCrush("s1", nil), &editor{})
 
 	caps := initialize(t, conn).AgentCapabilities
@@ -204,6 +212,7 @@ func TestInitializeAdvertisesSessionLoadListAndResume(t *testing.T) {
 }
 
 func TestInitializeAdvertisesTheBuildVersion(t *testing.T) {
+	t.Parallel()
 	conn := connect(t, newFakeCrush("s1", nil), &editor{},
 		bridge.WithBuild(buildinfo.Info{Version: "0.1.0+dev.abc1234"}))
 
@@ -215,6 +224,7 @@ func TestInitializeAdvertisesTheBuildVersion(t *testing.T) {
 }
 
 func TestInitializeWithoutABuildAdvertisesADevelVersion(t *testing.T) {
+	t.Parallel()
 	conn := connect(t, newFakeCrush("s1", nil), &editor{})
 
 	info := initialize(t, conn).AgentInfo
@@ -241,6 +251,7 @@ func replyText(t *testing.T, events trace) string {
 }
 
 func TestLoadDuringATurnShowsItsTextOnce(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "long-text-cancel.sse")
 	sid := tr.sessionID(t)
 	turn := tr.firstTurn(t, "end_turn")

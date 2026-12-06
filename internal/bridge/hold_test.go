@@ -91,6 +91,7 @@ func promptFor(t *testing.T, conn *acp.ClientSideConnection, sid acp.SessionId, 
 // inside the prompt, and the prompt ends with the last root turn's stop
 // reason. The traces are the spike's recordings (08 Q11).
 func TestPromptIsHeldUntilTheWorkItStartedHasFinished(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		trace string
 		why   string
@@ -109,6 +110,7 @@ func TestPromptIsHeldUntilTheWorkItStartedHasFinished(t *testing.T) {
 		{"parent-cancelled.sse", "the parent's run was cancelled from outside; its child carried on and reported"},
 	} {
 		t.Run(strings.TrimSuffix(c.trace, ".sse"), func(t *testing.T) {
+			t.Parallel()
 			tr := loadTrace(t, "subagents/"+c.trace)
 			backend := newFakeCrush(tr.sessionID(t), tr)
 			ed := &editor{onPermission: allow}
@@ -127,6 +129,7 @@ func TestPromptIsHeldUntilTheWorkItStartedHasFinished(t *testing.T) {
 // A prompt that starts no subagent work answers after its own run and the
 // quiet period: there is nothing else to wait for.
 func TestPromptWithoutSubagentsAnswersAfterTheQuietPeriod(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "long-text-cancel.sse")
 	backend := newFakeCrush(tr.sessionID(t), tr.firstTurn(t, "end_turn"))
 	conn := connect(t, backend, &editor{}, bridge.WithTiming(func(tm *bridge.Timing) { tm.HoldQuiet = bridge.DefaultTiming().HoldQuiet }))
@@ -146,6 +149,7 @@ func TestPromptWithoutSubagentsAnswersAfterTheQuietPeriod(t *testing.T) {
 // when an event was missed. Crush's is_busy then keeps the prompt held, and
 // the quiet period starts again, until it reports the session idle.
 func TestCrushStillBusyKeepsThePromptHeld(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "long-text-cancel.sse")
 	sidCrush := tr.sessionID(t)
 	backend := newFakeCrush(sidCrush, tr.firstTurn(t, "end_turn"))
@@ -174,6 +178,7 @@ func TestCrushStillBusyKeepsThePromptHeld(t *testing.T) {
 // cancelled. The prompt answers cancelled once the child's run has ended,
 // without waiting for its Stopped report (08 Q3, Q11).
 func TestCancelStopsTheHeldSubagents(t *testing.T) {
+	t.Parallel()
 	const child = "ab7f3c30-b27b-4622-a6dd-eb3098203c63$$call_5831698945219865582"
 	tr := loadTrace(t, "subagents/child-cancelled.sse")
 	root := tr.sessionID(t)
@@ -209,12 +214,14 @@ func TestCancelStopsTheHeldSubagents(t *testing.T) {
 // answers is held only until the limit, then answers with its stop reason so
 // far (ADR 15, "Bound"). Without one it stays held.
 func TestHoldLimitAnswersAHeldPromptAtTheLimit(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "subagents/child-permission-unanswered.sse")
 	for _, c := range []struct {
 		name  string
 		limit time.Duration
 	}{{"limited", 150 * time.Millisecond}, {"unlimited", 0}} {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			backend := newFakeCrush(tr.sessionID(t), tr)
 			unanswered := make(chan struct{})
 			t.Cleanup(func() { close(unanswered) })
@@ -246,6 +253,7 @@ func TestHoldLimitAnswersAHeldPromptAtTheLimit(t *testing.T) {
 // stored messages and Crush's is_busy (ADR 15, "Lost stream"), so the prompt
 // is still held for the report and the turn it starts.
 func TestHoldIsRebuiltAfterTheStreamDrops(t *testing.T) {
+	t.Parallel()
 	const child = dispatchChild
 	tr := loadTrace(t, "subagents/dispatch-write.sse")
 	root := tr.sessionID(t)

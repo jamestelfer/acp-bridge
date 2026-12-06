@@ -33,6 +33,7 @@ var allCaps = acp.ClientCapabilities{
 
 // The four gates the editor offered are on the initialize span's end record.
 func TestInitializeRecordsTheFourGatesOnItsSpan(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		caps                                           acp.ClientCapabilities
 		form, compaction, configBoolean, subagentsWant bool
@@ -45,6 +46,7 @@ func TestInitializeRecordsTheFourGatesOnItsSpan(t *testing.T) {
 			ConfigOptions: &acp.SessionConfigOptionsCapabilities{}}}, false, false, false, false},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			conn, rec := diagServe(t, newFakeCrush("s1", nil), &editor{})
 
 			initWith(t, conn, c.caps)
@@ -63,6 +65,7 @@ func TestInitializeRecordsTheFourGatesOnItsSpan(t *testing.T) {
 // A second initialize changes nothing: it warns, and its span says so and
 // shows the first one's gates.
 func TestSecondInitializeKeepsTheFirstCapabilities(t *testing.T) {
+	t.Parallel()
 	logs := &logCapture{}
 	conn, rec := diagServe(t, newFakeCrush("s1", nil), &editor{}, bridge.WithLogger(logs.logger()))
 	initWith(t, conn, allCaps)
@@ -81,6 +84,7 @@ func TestSecondInitializeKeepsTheFirstCapabilities(t *testing.T) {
 // The strategy is chosen for each batch from what the first initialize offered:
 // a repeat that offers no form does not take the form away.
 func TestRepeatedInitializeDoesNotTakeTheFormStrategyAway(t *testing.T) {
+	t.Parallel()
 	ed := newFormEditor(accept(map[string]acp.ElicitationContentValue{
 		"q0": str("fr"), "q0_custom": str("a smile"), "q1": str("yes"), "q2": str("Ada"),
 	}), nil)
@@ -99,6 +103,7 @@ func TestRepeatedInitializeDoesNotTakeTheFormStrategyAway(t *testing.T) {
 // Without an initialize there are no optional capabilities: a batch goes to
 // chat and the editor is not asked a form.
 func TestBatchIsAskedInChatBeforeAnyInitialize(t *testing.T) {
+	t.Parallel()
 	ed := newFormEditor(accept(nil), nil)
 	ed.onPermission = allow
 	backend := questionBackend(t)
@@ -114,6 +119,7 @@ func TestBatchIsAskedInChatBeforeAnyInitialize(t *testing.T) {
 // A question handler the agent was given decides the batch even when the
 // editor offered a form: the form strategy is only the default.
 func TestQuestionHandlerOverridesAnOfferedForm(t *testing.T) {
+	t.Parallel()
 	ed := newFormEditor(accept(nil), nil)
 	ed.onPermission = allow
 	backend := questionBackend(t)

@@ -56,6 +56,7 @@ func requireInvalidParams(t *testing.T, err error, want string) {
 }
 
 func TestInitializeAdvertisesTheContentTheBridgeForwards(t *testing.T) {
+	t.Parallel()
 	conn := connect(t, newFakeCrush("s1", nil), &editor{})
 
 	caps := initialize(t, conn).AgentCapabilities.PromptCapabilities
@@ -66,6 +67,7 @@ func TestInitializeAdvertisesTheContentTheBridgeForwards(t *testing.T) {
 }
 
 func TestImagePromptReachesCrushAsAnAttachment(t *testing.T) {
+	t.Parallel()
 	backend := attachmentBackend(t)
 	conn := connect(t, backend, &editor{})
 	sid := start(t, conn)
@@ -87,6 +89,7 @@ func TestImagePromptReachesCrushAsAnAttachment(t *testing.T) {
 }
 
 func TestImageWithoutAURIIsNamedForItsType(t *testing.T) {
+	t.Parallel()
 	backend := attachmentBackend(t)
 	conn := connect(t, backend, &editor{})
 	sid := start(t, conn)
@@ -100,6 +103,7 @@ func TestImageWithoutAURIIsNamedForItsType(t *testing.T) {
 }
 
 func TestImageWithAnotherURISchemeKeepsTheURIAsItsPath(t *testing.T) {
+	t.Parallel()
 	backend := attachmentBackend(t)
 	conn := connect(t, backend, &editor{})
 	sid := start(t, conn)
@@ -116,6 +120,7 @@ func TestImageWithAnotherURISchemeKeepsTheURIAsItsPath(t *testing.T) {
 }
 
 func TestEmbeddedTextResourceReachesCrushAsATextAttachment(t *testing.T) {
+	t.Parallel()
 	backend := attachmentBackend(t)
 	conn := connect(t, backend, &editor{})
 	sid := start(t, conn)
@@ -147,6 +152,7 @@ func TestEmbeddedTextResourceReachesCrushAsATextAttachment(t *testing.T) {
 }
 
 func TestEmbeddedBlobResourceIsSentByType(t *testing.T) {
+	t.Parallel()
 	backend := attachmentBackend(t)
 	conn := connect(t, backend, &editor{})
 	sid := start(t, conn)
@@ -172,6 +178,7 @@ func TestEmbeddedBlobResourceIsSentByType(t *testing.T) {
 }
 
 func TestResourceLinkIsMentionedInThePromptText(t *testing.T) {
+	t.Parallel()
 	backend := attachmentBackend(t)
 	conn := connect(t, backend, &editor{})
 	sid := start(t, conn)
@@ -189,6 +196,7 @@ func TestResourceLinkIsMentionedInThePromptText(t *testing.T) {
 }
 
 func TestUnsupportedPromptContentIsRefused(t *testing.T) {
+	t.Parallel()
 	pdf := "application/pdf"
 	cases := map[string]struct {
 		blocks []acp.ContentBlock
@@ -219,6 +227,7 @@ func TestUnsupportedPromptContentIsRefused(t *testing.T) {
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			backend := attachmentBackend(t)
 			logs := &logCapture{}
 			conn := connect(t, backend, &editor{}, bridge.WithLogger(logs.logger()))
@@ -236,6 +245,7 @@ func TestUnsupportedPromptContentIsRefused(t *testing.T) {
 }
 
 func TestImageIsRefusedWhenTheModelCannotSeeIt(t *testing.T) {
+	t.Parallel()
 	backend := attachmentBackend(t)
 	backend.models.Current = crush.ModelRef{Provider: "vertexai", Model: "text-only"}
 	logs := &logCapture{}
@@ -252,6 +262,7 @@ func TestImageIsRefusedWhenTheModelCannotSeeIt(t *testing.T) {
 }
 
 func TestSessionWhoseImageWasRefusedIsStillDeletedWhenEmpty(t *testing.T) {
+	t.Parallel()
 	backend := attachmentBackend(t)
 	backend.models.Current = crush.ModelRef{Provider: "vertexai", Model: "text-only"}
 	backend.stored = []crush.Session{{ID: backend.sessionID}}
@@ -267,6 +278,7 @@ func TestSessionWhoseImageWasRefusedIsStillDeletedWhenEmpty(t *testing.T) {
 }
 
 func TestImageIsSentWhenTheModelIsUnknown(t *testing.T) {
+	t.Parallel()
 	backend := attachmentBackend(t)
 	backend.models = crush.Models{Current: crush.ModelRef{Provider: "custom", Model: "unlisted"}}
 	conn := connect(t, backend, &editor{})
@@ -279,6 +291,7 @@ func TestImageIsSentWhenTheModelIsUnknown(t *testing.T) {
 }
 
 func TestImageIsCheckedAgainstTheSessionsOwnModel(t *testing.T) {
+	t.Parallel()
 	backend := attachmentBackend(t)
 	backend.pins = map[string]crush.ModelRef{backend.sessionID: {Provider: "vertexai", Model: "text-only"}}
 	conn := connect(t, backend, &editor{})
@@ -294,6 +307,7 @@ func TestImageIsCheckedAgainstTheSessionsOwnModel(t *testing.T) {
 // that says Crush refused it, why, and that it did not run, without the HTTP
 // request.
 func TestPromptCrushRefusesAsBusyIsExplainedWithoutTheHTTPPath(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "long-text-cancel.sse")
 	backend := newFakeCrush(tr.sessionID(t), tr.firstTurn(t, "end_turn"))
 	backend.promptErr = fmt.Errorf("prompt: %w", &crush.BusyError{
@@ -312,6 +326,7 @@ func TestPromptCrushRefusesAsBusyIsExplainedWithoutTheHTTPPath(t *testing.T) {
 }
 
 func TestPromptCrushRefusesAsBusyWithNoReasonSaysTheSessionIsBusy(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "long-text-cancel.sse")
 	backend := newFakeCrush(tr.sessionID(t), tr.firstTurn(t, "end_turn"))
 	backend.promptErr = fmt.Errorf("prompt: %w", crush.ErrBusy)
@@ -325,6 +340,7 @@ func TestPromptCrushRefusesAsBusyWithNoReasonSaysTheSessionIsBusy(t *testing.T) 
 
 // Crush's reason may end in a full stop; the sentence after it must not double it.
 func TestPromptCrushRefusalReasonEndingInAFullStopIsNotDoubled(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "long-text-cancel.sse")
 	backend := newFakeCrush(tr.sessionID(t), tr.firstTurn(t, "end_turn"))
 	backend.promptErr = fmt.Errorf("prompt: %w", &crush.BusyError{Message: "workspace is closing."})

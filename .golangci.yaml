@@ -35,6 +35,10 @@ linters:
     - sloglint      # Structured, context-carrying slog calls
     - forbidigo     # Output and wrapper boundaries
 
+    # Tests in internal/bridge run in parallel (#182); see the exclusion below
+    - paralleltest
+    - tparallel
+
     # Additional useful checks
     - gocritic      # Comprehensive diagnostics
     - gosec         # Security issues (some noise, but valuable)
@@ -140,6 +144,12 @@ linters:
           - gosec
           - gocritic
           - bodyclose  # mock http.Response bodies are closed by the code under test
+
+      # Only internal/bridge's tests are parallel; the other packages' are not.
+      - path-except: ^internal/bridge/
+        linters:
+          - paralleltest
+          - tparallel
 
       # Output and wrapper boundaries. Each exemption waives only the rule
       # its path owns (the text filter), so a path cannot break the others.

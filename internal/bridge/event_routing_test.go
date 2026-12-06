@@ -122,6 +122,7 @@ func grants(b *fakeCrush) int {
 }
 
 func TestPromptTurnWithAToolCallAndAPermissionIsOneTree(t *testing.T) {
+	t.Parallel()
 	tr, before, after := splitAtPermission(t)
 	backend := newFakeCrush(tr.sessionID(t), before)
 	conn, rec := diagServe(t, backend, &editor{onPermission: allow})
@@ -139,6 +140,7 @@ func TestPromptTurnWithAToolCallAndAPermissionIsOneTree(t *testing.T) {
 }
 
 func TestQuestionBatchIsASpanUnderItsToolCall(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "question-batch.sse").firstTurn(t, "end_turn")
 	before, after := splitAtBatch(t, tr)
 	backend := newFakeCrush(tr.sessionID(t), before)
@@ -166,6 +168,7 @@ func TestQuestionBatchIsASpanUnderItsToolCall(t *testing.T) {
 }
 
 func TestTurnAnotherClientRunsIsACrushTurnRoot(t *testing.T) {
+	t.Parallel()
 	tr, before, after := splitAtPermission(t)
 	backend := newFakeCrush(tr.sessionID(t), nil)
 	ed := &editor{onPermission: allow}
@@ -195,6 +198,7 @@ func TestTurnAnotherClientRunsIsACrushTurnRoot(t *testing.T) {
 }
 
 func TestToolCallStillOpenWhenTheTurnEndsIsAbandoned(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "bash-permission.sse").firstTurn(t, "end_turn")
 	var withoutResult trace
 	for _, data := range tr {
@@ -238,6 +242,7 @@ func TestToolCallStillOpenWhenTheTurnEndsIsAbandoned(t *testing.T) {
 }
 
 func TestEventsOfNoTrackedSessionOrNoJSONGoOnTheStreamWithAReason(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "long-text-cancel.sse")
 	backend := newFakeCrush(tr.sessionID(t), nil)
 	conn, rec := diagServe(t, backend, &editor{})
@@ -271,6 +276,7 @@ func TestEventsOfNoTrackedSessionOrNoJSONGoOnTheStreamWithAReason(t *testing.T) 
 }
 
 func TestResubscribeIsATraceOfItsOwnLinkedToTheLostStreamAndTheTurn(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "long-text-cancel.sse")
 	turn := tr.firstTurn(t, "end_turn")
 	backend := newFakeCrush(tr.sessionID(t), turn[:midText])
@@ -304,6 +310,7 @@ func TestResubscribeIsATraceOfItsOwnLinkedToTheLostStreamAndTheTurn(t *testing.T
 }
 
 func TestPromptPathUpdatesAreAttributedToTheTurn(t *testing.T) {
+	t.Parallel()
 	tr, before, after := splitAtPermission(t)
 	backend := newFakeCrush(tr.sessionID(t), before)
 	conn, rec := diagServe(t, backend, &editor{onPermission: allow})
@@ -334,6 +341,7 @@ func TestPromptPathUpdatesAreAttributedToTheTurn(t *testing.T) {
 }
 
 func TestElicitationRequestIsAChildOfItsQuestionSpan(t *testing.T) {
+	t.Parallel()
 	ed := newFormEditor(accept(map[string]acp.ElicitationContentValue{"q0": str("french")}), nil)
 	backend := questionBackend(t)
 	base, rec := diagtest.NewUnchecked(t)
@@ -360,6 +368,7 @@ func TestElicitationRequestIsAChildOfItsQuestionSpan(t *testing.T) {
 }
 
 func TestPromptEndRecordCarriesTheModelThatRanTheTurn(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "long-text-cancel.sse")
 	backend := newFakeCrush(tr.sessionID(t), tr.firstTurn(t, "end_turn"))
 	conn, rec := diagServe(t, backend, &editor{})
@@ -376,6 +385,7 @@ func TestPromptEndRecordCarriesTheModelThatRanTheTurn(t *testing.T) {
 type diagtestRecord = diagtest.Record
 
 func TestEventTrailingAFinishedTurnIsMarkedAsAfterItsEnd(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "long-text-cancel.sse")
 	sessionID := tr.sessionID(t)
 	backend := newFakeCrush(sessionID, tr.firstTurn(t, "end_turn"))
@@ -402,6 +412,7 @@ func TestEventTrailingAFinishedTurnIsMarkedAsAfterItsEnd(t *testing.T) {
 }
 
 func TestSessionBookkeepingAfterATurnIsUnattributedAndNamesTheTurn(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "long-text-cancel.sse")
 	sessionID := tr.sessionID(t)
 	backend := newFakeCrush(sessionID, tr.firstTurn(t, "end_turn"))
@@ -440,6 +451,7 @@ func (h answerThenWait) Handle(ctx context.Context, backend bridge.Backend, u tr
 }
 
 func TestQuestionAnsweredBeforeCrushsNotificationEndsOkNotAbandoned(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "question-batch.sse").firstTurn(t, "end_turn")
 	before, after := splitAtBatch(t, tr)
 	backend := newFakeCrush(tr.sessionID(t), before)
@@ -468,6 +480,7 @@ func TestQuestionAnsweredBeforeCrushsNotificationEndsOkNotAbandoned(t *testing.T
 }
 
 func TestQuestionWithdrawnBeforeItWasAnsweredEndsAbandoned(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "question-batch.sse").firstTurn(t, "end_turn")
 	before, _ := splitAtBatch(t, tr)
 	backend := newFakeCrush(tr.sessionID(t), before)
@@ -551,13 +564,16 @@ func (h postHandler) Handle(ctx context.Context, backend bridge.Backend, u trans
 }
 
 func TestQuestionSpanEndsWithWhatWasPostedAndWhatCrushSaid(t *testing.T) {
+	t.Parallel()
 	t.Run("cancelled", func(t *testing.T) {
+		t.Parallel()
 		end := settleWith(t, false, postHandler{cancel: true})
 		assert.Equal(t, "ok", end.String("status"))
 		assert.Equal(t, "cancelled", end.String("outcome"))
 		assert.Equal(t, true, end["resolved"])
 	})
 	t.Run("answered, but another client had resolved it", func(t *testing.T) {
+		t.Parallel()
 		end := settleWith(t, true, postHandler{})
 		assert.Equal(t, "ok", end.String("status"))
 		assert.Equal(t, "answered", end.String("outcome"))
@@ -575,6 +591,7 @@ func (postIgnoringError) Handle(ctx context.Context, backend bridge.Backend, u t
 }
 
 func TestQuestionAnswerWhoseReplyWasNotReadSaysSoInsteadOfClaimingAnotherClientWon(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "question-batch.sse").firstTurn(t, "end_turn")
 	before, after := splitAtBatch(t, tr)
 	backend := newFakeCrush(tr.sessionID(t), before)

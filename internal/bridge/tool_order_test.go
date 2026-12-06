@@ -61,6 +61,7 @@ func assertToolCallOrder(t *testing.T, updates []acp.SessionUpdate, wantID acp.T
 }
 
 func TestQuestionBatchBeforeToolCallStartAnnouncesFirst(t *testing.T) {
+	t.Parallel()
 	const callID acp.ToolCallId = "call_11050021584769864839"
 
 	tr := loadTrace(t, "question-batch.sse").firstTurn(t, "end_turn")
@@ -84,7 +85,9 @@ func TestQuestionBatchBeforeToolCallStartAnnouncesFirst(t *testing.T) {
 }
 
 func TestPermissionBeforeToolCallStartAnnouncesFirst(t *testing.T) {
+	t.Parallel()
 	t.Run("edit_with_diff", func(t *testing.T) {
+		t.Parallel()
 		tr := loadTrace(t, "edit-permission.sse").firstTurn(t, "end_turn")
 		tr = moveBeforeToolCall(t, tr, "permission_request", string(editCall))
 		// Hold the delayed tool_call messages back until the editor has
@@ -116,6 +119,7 @@ func TestPermissionBeforeToolCallStartAnnouncesFirst(t *testing.T) {
 	})
 
 	t.Run("bash_without_diff", func(t *testing.T) {
+		t.Parallel()
 		const callID acp.ToolCallId = "call_16289287363430000951"
 
 		tr, before, after := splitAtPermission(t)
@@ -147,6 +151,7 @@ func TestPermissionBeforeToolCallStartAnnouncesFirst(t *testing.T) {
 }
 
 func TestReloadOnSameBridgeReannouncesToolCalls(t *testing.T) {
+	t.Parallel()
 	const callID acp.ToolCallId = "call_16289287363430000951"
 
 	tr := loadTrace(t, "bash-permission.sse")

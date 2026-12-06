@@ -26,6 +26,7 @@ func serveOne(t *testing.T, backend bridge.Backend, opts ...bridge.Option) *serv
 }
 
 func TestUnpromptedSessionIsDeletedWhenTheEditorDisconnects(t *testing.T) {
+	t.Parallel()
 	backend := newFakeCrush("sess-1", nil)
 	backend.stored = []crush.Session{{ID: "sess-1"}}
 	srv := serveOne(t, backend)
@@ -37,6 +38,7 @@ func TestUnpromptedSessionIsDeletedWhenTheEditorDisconnects(t *testing.T) {
 }
 
 func TestUnpromptedSessionIsDeletedWhenTheBridgeIsStopped(t *testing.T) {
+	t.Parallel()
 	backend := newFakeCrush("sess-1", nil)
 	backend.stored = []crush.Session{{ID: "sess-1"}}
 	srv := serveOne(t, backend)
@@ -48,6 +50,7 @@ func TestUnpromptedSessionIsDeletedWhenTheBridgeIsStopped(t *testing.T) {
 }
 
 func TestSessionTheEditorPromptedIsKept(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "long-text-cancel.sse")
 	sid := tr.sessionID(t)
 	backend := newFakeCrush(sid, tr.firstTurn(t, "end_turn"))
@@ -61,6 +64,7 @@ func TestSessionTheEditorPromptedIsKept(t *testing.T) {
 }
 
 func TestSessionAnotherClientPromptedIsKept(t *testing.T) {
+	t.Parallel()
 	backend := newFakeCrush("sess-1", nil)
 	backend.stored = []crush.Session{{ID: "sess-1", MessageCount: 2}}
 	srv := serveOne(t, backend)
@@ -72,6 +76,7 @@ func TestSessionAnotherClientPromptedIsKept(t *testing.T) {
 }
 
 func TestBusySessionIsKept(t *testing.T) {
+	t.Parallel()
 	backend := newFakeCrush("sess-1", nil)
 	backend.stored = []crush.Session{{ID: "sess-1", Busy: true}}
 	srv := serveOne(t, backend)
@@ -83,6 +88,7 @@ func TestBusySessionIsKept(t *testing.T) {
 }
 
 func TestSessionMissingFromCrushIsNotDeleted(t *testing.T) {
+	t.Parallel()
 	backend := newFakeCrush("sess-1", nil)
 	srv := serveOne(t, backend)
 	start(t, srv.conn)
@@ -96,6 +102,7 @@ func TestSessionMissingFromCrushIsNotDeleted(t *testing.T) {
 }
 
 func TestLoadedEmptySessionIsKept(t *testing.T) {
+	t.Parallel()
 	backend := newFakeCrush("sess-1", nil)
 	backend.stored = []crush.Session{{ID: "stored-1"}}
 	srv := serveOne(t, backend)
@@ -109,6 +116,7 @@ func TestLoadedEmptySessionIsKept(t *testing.T) {
 }
 
 func TestOnlyTheEmptySessionsOfSeveralAreDeleted(t *testing.T) {
+	t.Parallel()
 	backend := newFakeCrush("", nil)
 	backend.ids = []string{"empty-1", "used", "empty-2"}
 	backend.stored = []crush.Session{{ID: "empty-1"}, {ID: "used", MessageCount: 4}, {ID: "empty-2"}}
@@ -123,6 +131,7 @@ func TestOnlyTheEmptySessionsOfSeveralAreDeleted(t *testing.T) {
 }
 
 func TestDeletedSessionIsLogged(t *testing.T) {
+	t.Parallel()
 	backend := newFakeCrush("sess-1", nil)
 	backend.stored = []crush.Session{{ID: "sess-1"}}
 	logs := &logCapture{}
@@ -138,6 +147,7 @@ func TestDeletedSessionIsLogged(t *testing.T) {
 }
 
 func TestFailedDeletionIsLogged(t *testing.T) {
+	t.Parallel()
 	backend := newFakeCrush("sess-1", nil)
 	backend.stored = []crush.Session{{ID: "sess-1"}}
 	backend.deleteErr = errors.New("database is locked")
@@ -154,6 +164,7 @@ func TestFailedDeletionIsLogged(t *testing.T) {
 }
 
 func TestSessionCrushCreatedForAFailedNewSessionIsDeleted(t *testing.T) {
+	t.Parallel()
 	backend := newFakeCrush("sess-1", nil)
 	backend.currentErr = errors.New("connection reset")
 	srv := serveOne(t, backend)
@@ -188,6 +199,7 @@ func (w *slowWriter) String() string {
 // An editor may send its requests and close stdin straight away, as a pipe
 // does. Serve still answers every request it read before it returns.
 func TestRequestsReadBeforeTheEditorDisconnectsAreAnswered(t *testing.T) {
+	t.Parallel()
 	in := strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}` + "\n")
 	out := &slowWriter{}
 	open := func(context.Context, string) (bridge.Backend, error) { return newFakeCrush("sess-1", nil), nil }
@@ -261,6 +273,7 @@ func receive(t *testing.T, c <-chan struct{}, what string) {
 // which sessions are empty. A prompt then must not reach a session that
 // clean-up is about to delete.
 func TestPromptDuringCleanUpIsRefused(t *testing.T) {
+	t.Parallel()
 	backend := newGatedCrush(newFakeCrush("sess-1", nil))
 	backend.stored = []crush.Session{{ID: "sess-1"}}
 	close(backend.settable)
@@ -284,6 +297,7 @@ func TestPromptDuringCleanUpIsRefused(t *testing.T) {
 // A probe that disconnects while its session/new is still in flight leaves
 // a session the editor never learns of.
 func TestSessionCreatedDuringCleanUpIsDeleted(t *testing.T) {
+	t.Parallel()
 	backend := newGatedCrush(newFakeCrush("sess-1", nil))
 	backend.stored = []crush.Session{{ID: "sess-1"}}
 	close(backend.listed)

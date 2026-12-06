@@ -7,6 +7,7 @@ import (
 )
 
 func TestSenderReportsADeepQueueOnce(t *testing.T) {
+	t.Parallel()
 	var q sender
 	release := make(chan struct{})
 	block := func() { <-release }

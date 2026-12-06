@@ -39,6 +39,7 @@ func (e *editor) modeUpdates() map[acp.SessionId][]acp.SessionModeId {
 }
 
 func TestNewSessionOffersCrushsCoderAndPlanAgents(t *testing.T) {
+	t.Parallel()
 	conn := connect(t, newFakeCrush("sess-1", nil), &editor{})
 
 	resp := openSession(t, conn)
@@ -49,6 +50,7 @@ func TestNewSessionOffersCrushsCoderAndPlanAgents(t *testing.T) {
 }
 
 func TestChoosingPlanSwitchesCrushAndEverySessionInTheDirectory(t *testing.T) {
+	t.Parallel()
 	backend := newFakeCrush("", nil)
 	backend.ids = []string{"sess-1", "sess-2", "sess-3"}
 	ed := &editor{}
@@ -70,6 +72,7 @@ func TestChoosingPlanSwitchesCrushAndEverySessionInTheDirectory(t *testing.T) {
 }
 
 func TestUnknownModeIsRejected(t *testing.T) {
+	t.Parallel()
 	backend := newFakeCrush("sess-1", nil)
 	conn := connect(t, backend, &editor{})
 	sid := openSession(t, conn).SessionId
@@ -83,6 +86,7 @@ func TestUnknownModeIsRejected(t *testing.T) {
 }
 
 func TestModeChangeDuringATurnFailsAndKeepsTheMode(t *testing.T) {
+	t.Parallel()
 	backend := newFakeCrush("sess-1", nil)
 	backend.agentErr = fmt.Errorf("set main agent: %w", crush.ErrBusy)
 	conn := connect(t, backend, &editor{})
@@ -103,6 +107,7 @@ func (f *fakeCrush) agentsSet() []string {
 }
 
 func TestReconnectRestoresTheModeOnTheServer(t *testing.T) {
+	t.Parallel()
 	backend := newFakeCrush("sess-1", nil)
 	conn := connect(t, backend, &editor{})
 	sid := openSession(t, conn).SessionId

@@ -97,6 +97,7 @@ func (f *fakeCrush) push(tr trace) {
 }
 
 func TestDroppedEventStreamKeepsTheTurnAndResubscribes(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "long-text-cancel.sse")
 	turn := tr.firstTurn(t, "end_turn")
 	backend := newFakeCrush(tr.sessionID(t), turn[:midText])
@@ -129,6 +130,7 @@ func TestDroppedEventStreamKeepsTheTurnAndResubscribes(t *testing.T) {
 }
 
 func TestTurnThatEndsWhileTheStreamIsDownStillCompletes(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "long-text-cancel.sse")
 	turn := tr.firstTurn(t, "end_turn")
 	backend := newFakeCrush(tr.sessionID(t), turn[:midText])
@@ -148,6 +150,7 @@ func TestTurnThatEndsWhileTheStreamIsDownStillCompletes(t *testing.T) {
 }
 
 func TestResubscribeIgnoresEarlierTurnsOfAResumedSession(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "long-text-cancel.sse")
 	turn := tr.firstTurn(t, "end_turn")
 	backend := newFakeCrush(tr.sessionID(t), turn[:midText])
@@ -190,6 +193,7 @@ func storedMessage(sessionID, id, role, parts string) []byte {
 }
 
 func TestPendingPermissionResentAfterResubscribeIsAskedOnce(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "bash-permission.sse")
 	ask := -1
 	for i, data := range tr {
@@ -233,6 +237,7 @@ func TestPendingPermissionResentAfterResubscribeIsAskedOnce(t *testing.T) {
 }
 
 func TestResubscribeReusesTheClientID(t *testing.T) {
+	t.Parallel()
 	var mu sync.Mutex
 	var clients []string
 	drops := make(chan chan struct{}, 4)
@@ -274,6 +279,7 @@ func TestResubscribeReusesTheClientID(t *testing.T) {
 }
 
 func TestEveryWorkspaceOpenAsksForAnInteractiveAgent(t *testing.T) {
+	t.Parallel()
 	// Crush after v0.104.0 builds no agent until a client asks, and a server
 	// that restarted has forgotten the agent along with the workspace.
 	var mu sync.Mutex
@@ -334,6 +340,7 @@ func TestEveryWorkspaceOpenAsksForAnInteractiveAgent(t *testing.T) {
 }
 
 func TestRestartedServerFailsTheTurnAndTheBridgeReconnects(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "long-text-cancel.sse")
 	turn := tr.firstTurn(t, "end_turn")
 	backend := newFakeCrush(tr.sessionID(t), turn[:midText]) // the turn never finishes
@@ -368,6 +375,7 @@ func TestRestartedServerFailsTheTurnAndTheBridgeReconnects(t *testing.T) {
 }
 
 func TestServerGoneForGoodEndsTheTurnAndIsLogged(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "long-text-cancel.sse")
 	turn := tr.firstTurn(t, "end_turn")
 	backend := newFakeCrush(tr.sessionID(t), turn[:midText])
@@ -395,6 +403,7 @@ func TestServerGoneForGoodEndsTheTurnAndIsLogged(t *testing.T) {
 }
 
 func TestPromptDuringAReconnectWaitsForIt(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "long-text-cancel.sse")
 	turn := tr.firstTurn(t, "end_turn")
 	backend := newFakeCrush(tr.sessionID(t), turn[:midText])
@@ -422,6 +431,7 @@ func TestPromptDuringAReconnectWaitsForIt(t *testing.T) {
 }
 
 func TestCatchUpBeforeThePromptIsStoredIgnoresTheEarlierTurn(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "long-text-cancel.sse")
 	turn := tr.firstTurn(t, "end_turn")
 	sessionID := tr.sessionID(t)
@@ -466,6 +476,7 @@ func TestCatchUpBeforeThePromptIsStoredIgnoresTheEarlierTurn(t *testing.T) {
 }
 
 func TestPromptDuringAResubscribeWaitsForIt(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "long-text-cancel.sse")
 	turn := tr.firstTurn(t, "end_turn")
 	backend := newFakeCrush(tr.sessionID(t), turn)
@@ -497,6 +508,7 @@ func TestPromptDuringAResubscribeWaitsForIt(t *testing.T) {
 }
 
 func TestPromptWhileTheServerIsCheckedWaitsForTheReconnect(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "long-text-cancel.sse")
 	turn := tr.firstTurn(t, "end_turn")
 	backend := newFakeCrush(tr.sessionID(t), turn)
@@ -538,6 +550,7 @@ func TestPromptWhileTheServerIsCheckedWaitsForTheReconnect(t *testing.T) {
 // prompt (ADR 15): catch-up shows it, Crush's is_busy says it is still
 // running, and the prompt answers when it ends.
 func TestRunThatEndsWhileTheStreamIsDownIsHeldThroughTheNextRun(t *testing.T) {
+	t.Parallel()
 	const sid = "sess-1"
 	user := storedMessage(sid, "u-1", "user", `{"type":"text","data":{"text":"hi"}}`)
 	backend := newFakeCrush(sid, trace{user, assistantText(sid, "a-1", "par", "")})
@@ -577,6 +590,7 @@ func TestRunThatEndsWhileTheStreamIsDownIsHeldThroughTheNextRun(t *testing.T) {
 // A finish in the stored messages that is not the end of the prompt's run,
 // such as a report turn's that the prompt was queued behind, does not end it.
 func TestCatchUpDoesNotEndThePromptOnAnEarlierRunsFinish(t *testing.T) {
+	t.Parallel()
 	const sid = "sess-1"
 	backend := newFakeCrush(sid, trace{assistantText(sid, "r-2", "repo", "")})
 	backend.history = trace{
@@ -627,6 +641,7 @@ func (f *fakeCrush) attempts() []crush.Action {
 // A grant that fails is sent again with the same answer, a few times, and the
 // editor is asked once: it has decided, and a failed call may have landed.
 func TestFailedGrantIsSentAgainWithTheSameAnswerAndTheEditorIsAskedOnce(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "bash-permission.sse")
 	ask := permissionAskIndex(t, tr)
 	backend := newFakeCrush(tr.sessionID(t), tr[:ask+1])
@@ -650,6 +665,7 @@ func TestFailedGrantIsSentAgainWithTheSameAnswerAndTheEditorIsAskedOnce(t *testi
 
 // A user who rejected is asked once however the grant fares.
 func TestRejectedPermissionWhoseGrantFailsIsAskedOnce(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "bash-permission.sse")
 	ask := permissionAskIndex(t, tr)
 	backend := newFakeCrush(tr.sessionID(t), tr[:ask+1])
@@ -673,6 +689,7 @@ func TestRejectedPermissionWhoseGrantFailsIsAskedOnce(t *testing.T) {
 // duplicate and is not asked. If the answer then never lands, that re-delivery
 // is honoured: the editor is told why and asked once more.
 func TestPermissionRedeliveredDuringTheGrantWaitIsAskedOnceMoreWhenTheGrantNeverLands(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "bash-permission.sse")
 	ask := permissionAskIndex(t, tr)
 	backend := newFakeCrush(tr.sessionID(t), tr[:ask+1])
@@ -713,6 +730,7 @@ func TestPermissionRedeliveredDuringTheGrantWaitIsAskedOnceMoreWhenTheGrantNever
 // When every attempt is used up and Crush delivers the request again later,
 // after a reconnect, the editor is told why and asked again.
 func TestPermissionWhoseGrantNeverLandedIsAskedAgainWhenCrushDeliversItAgain(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "bash-permission.sse")
 	ask := permissionAskIndex(t, tr)
 	backend := newFakeCrush(tr.sessionID(t), tr[:ask+1])
@@ -749,6 +767,7 @@ func TestPermissionWhoseGrantNeverLandedIsAskedAgainWhenCrushDeliversItAgain(t *
 // The grant wait starts when the editor answers: an editor that takes longer
 // than the wait to decide is granted normally, and sees no repeat.
 func TestPermissionTheEditorHoldsPastTheGrantWaitIsGrantedNormally(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "bash-permission.sse")
 	ask := permissionAskIndex(t, tr)
 	backend := newFakeCrush(tr.sessionID(t), tr[:ask+1])
@@ -795,6 +814,7 @@ func permissionStatuses(rec *diagtest.Capture) []string {
 // change by waiting: the bridge stops reconnecting, says so once, and fails the
 // directory's requests at once, naming the versions.
 func TestReconnectStopsWhenCrushComesBackUnsupported(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "long-text-cancel.sse")
 	turn := tr.firstTurn(t, "end_turn")
 	backend := newFakeCrush(tr.sessionID(t), turn[:midText])
@@ -826,7 +846,7 @@ func TestReconnectStopsWhenCrushComesBackUnsupported(t *testing.T) {
 	assert.Less(t, time.Since(began), time.Second, "both fail at once")
 
 	settled := opens.Load()
-	time.Sleep(300 * time.Millisecond) // many reconnect delays at shortTiming
+	time.Sleep(300 * time.Millisecond) // an absence over time: many reconnect delays at shortTiming pass with no further attempt
 	assert.Equal(t, settled, opens.Load(), "no further attempts")
 	assert.Equal(t, 1, logs.count(t, "crush came back as an unsupported version; not reconnecting"), "one error")
 }
@@ -836,6 +856,7 @@ func TestReconnectStopsWhenCrushComesBackUnsupported(t *testing.T) {
 // when it expires the waiting prompt reaches Crush and the new stream's events
 // reach the editor. The sessions it did not reach are logged.
 func TestStalledCatchUpAfterReconnectDoesNotHoldPromptsOrTheStream(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "long-text-cancel.sse")
 	turn := tr.firstTurn(t, "end_turn")
 	backend := newFakeCrush(tr.sessionID(t), turn[:midText])
@@ -891,6 +912,7 @@ func TestStalledCatchUpAfterReconnectDoesNotHoldPromptsOrTheStream(t *testing.T)
 // A session whose stream dropped is stale until it has caught up: once the
 // resubscribe has read the sessions from Crush again it is not.
 func TestSessionIsNotStaleOnceTheResubscribeCaughtItUp(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "long-text-cancel.sse")
 	backend := newFakeCrush(tr.sessionID(t), nil)
 	backend.stored = []crush.Session{{ID: tr.sessionID(t), MessageCount: 2}}
@@ -907,6 +929,7 @@ func TestSessionIsNotStaleOnceTheResubscribeCaughtItUp(t *testing.T) {
 // When the resubscribe cannot read the sessions, they stay stale: what they
 // show may be behind Crush.
 func TestSessionStaysStaleWhenTheResubscribeCouldNotCatchItUp(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "long-text-cancel.sse")
 	backend := newFakeCrush(tr.sessionID(t), nil)
 	var agent atomic.Pointer[bridge.Agent]
@@ -923,6 +946,7 @@ func TestSessionStaysStaleWhenTheResubscribeCouldNotCatchItUp(t *testing.T) {
 // A session the reconnect could not report to Crush stays stale even though
 // the listing succeeded; the sessions it did report are caught up.
 func TestOnlyTheReportedSessionsAreCaughtUpAfterTheReconnect(t *testing.T) {
+	t.Parallel()
 	backend := newFakeCrush("sess-a", nil)
 	backend.ids = []string{"sess-a", "sess-b"}
 	var agent atomic.Pointer[bridge.Agent]
@@ -947,6 +971,7 @@ func TestOnlyTheReportedSessionsAreCaughtUpAfterTheReconnect(t *testing.T) {
 // them: the bound expires, the prompt goes on, and the warning says the
 // catch-up did not finish although no session went unreported.
 func TestStalledListingAfterReconnectDoesNotHoldPromptsOrTheStream(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "long-text-cancel.sse")
 	turn := tr.firstTurn(t, "end_turn")
 	backend := newFakeCrush(tr.sessionID(t), turn[:midText])
@@ -1002,6 +1027,7 @@ func TestStalledListingAfterReconnectDoesNotHoldPromptsOrTheStream(t *testing.T)
 // A prompt already waiting for the reconnect when it ends on an unsupported
 // version fails naming the versions; it does not go on to the old Crush.
 func TestWaitingPromptFailsWhenTheReconnectEndsUnsupported(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "long-text-cancel.sse")
 	turn := tr.firstTurn(t, "end_turn")
 	backend := newFakeCrush(tr.sessionID(t), turn[:midText])
@@ -1041,6 +1067,7 @@ func TestWaitingPromptFailsWhenTheReconnectEndsUnsupported(t *testing.T) {
 // workspace: Crush may not re-deliver a session's pending permissions until it
 // has been reported, so that session stays stale.
 func TestOnlyTheReportedSessionsAreCaughtUpAfterTheResubscribe(t *testing.T) {
+	t.Parallel()
 	backend := newFakeCrush("sess-a", nil)
 	backend.ids = []string{"sess-a", "sess-b"}
 	var agent atomic.Pointer[bridge.Agent]
@@ -1062,6 +1089,7 @@ func TestOnlyTheReportedSessionsAreCaughtUpAfterTheResubscribe(t *testing.T) {
 // A running prompt whose stored messages the resubscribe could not read is
 // behind Crush: its session stays stale.
 func TestSessionWithARunningPromptStaysStaleWhenItsMessagesCouldNotBeRead(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "long-text-cancel.sse")
 	turn := tr.firstTurn(t, "end_turn")
 	backend := newFakeCrush(tr.sessionID(t), turn[:midText])

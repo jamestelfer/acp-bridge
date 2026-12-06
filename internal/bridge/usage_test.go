@@ -59,6 +59,7 @@ func awaitUsage(t *testing.T, ed *editor, n int) []usageUpdate {
 func usd(amount float64) *acp.Cost { return &acp.Cost{Amount: amount, Currency: "USD"} }
 
 func TestTurnReportsContextUsageAndCost(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "bash-permission.sse")
 	backend := withWindows(newFakeCrush(tr.sessionID(t), tr))
 	ed := &editor{onPermission: allow}
@@ -85,6 +86,7 @@ func TestTurnReportsContextUsageAndCost(t *testing.T) {
 }
 
 func TestUsageIsNotReportedWhileTheContextWindowIsUnknown(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "bash-permission.sse")
 	backend := withWindows(newFakeCrush(tr.sessionID(t), tr))
 	backend.models.Current = crush.ModelRef{Provider: "openrouter", Model: "local"}
@@ -101,6 +103,7 @@ func TestUsageIsNotReportedWhileTheContextWindowIsUnknown(t *testing.T) {
 // A subagent's session has usage of its own, which is not the root's context;
 // Crush adds the subagent's cost to the root's, which the root's updates carry.
 func TestSubagentUsageIsNotReportedAsTheRoots(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "subagents/dispatch-write.sse")
 	backend := withWindows(newFakeCrush(tr.sessionID(t), tr))
 	ed := &editor{onPermission: allow}
@@ -121,6 +124,7 @@ func TestSubagentUsageIsNotReportedAsTheRoots(t *testing.T) {
 }
 
 func TestLoadReportsTheStoredSessionsUsage(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "bash-permission.sse")
 	sid := tr.sessionID(t)
 	backend := withWindows(newFakeCrush(sid, tr))
@@ -139,6 +143,7 @@ func TestLoadReportsTheStoredSessionsUsage(t *testing.T) {
 }
 
 func TestLoadOfASessionWithoutUsageReportsNone(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "bash-permission.sse")
 	sid := tr.sessionID(t)
 	backend := withWindows(newFakeCrush(sid, tr))
@@ -154,6 +159,7 @@ func TestLoadOfASessionWithoutUsageReportsNone(t *testing.T) {
 }
 
 func TestResumeReportsTheStoredSessionsUsageWithoutCost(t *testing.T) {
+	t.Parallel()
 	backend := withWindows(newFakeCrush("s1", nil))
 	// Crush records no cost for flat-rate or estimated usage.
 	backend.stored = []crush.Session{{ID: "s1", MessageCount: 2, PromptTokens: 900, CompletionTokens: 100}}
@@ -168,6 +174,7 @@ func TestResumeReportsTheStoredSessionsUsageWithoutCost(t *testing.T) {
 }
 
 func TestModelChangeReportsUsageAgainstTheNewWindow(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "bash-permission.sse")
 	backend := withWindows(newFakeCrush(tr.sessionID(t), tr))
 	ed := &editor{onPermission: allow}
@@ -191,6 +198,7 @@ func TestModelChangeReportsUsageAgainstTheNewWindow(t *testing.T) {
 // window: another session's model change, or a session opening on a new
 // default, leaves it alone.
 func TestModelChangeElsewhereLeavesASessionsWindow(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "bash-permission.sse")
 	sid := acp.SessionId(tr.sessionID(t))
 	backend := withWindows(newFakeCrush("", tr))
@@ -223,6 +231,7 @@ func resubscribed(t *testing.T, backend *fakeCrush, n int32) {
 }
 
 func TestResubscribeCatchesUpUsageThatChangedWhileTheStreamWasDown(t *testing.T) {
+	t.Parallel()
 	backend := withWindows(newFakeCrush("s1", nil))
 	ed := &editor{}
 	conn := connect(t, backend, ed)
@@ -242,6 +251,7 @@ func TestResubscribeCatchesUpUsageThatChangedWhileTheStreamWasDown(t *testing.T)
 }
 
 func TestResubscribeSendsNoUsageWhenItIsUnchanged(t *testing.T) {
+	t.Parallel()
 	backend := withWindows(newFakeCrush("s1", nil))
 	ed := &editor{}
 	conn := connect(t, backend, ed)
@@ -272,6 +282,7 @@ func TestResubscribeSendsNoUsageWhenItIsUnchanged(t *testing.T) {
 
 // The editor sees what changed in the order title, usage, plan.
 func TestResubscribeCatchesUpTitleThenUsageThenPlan(t *testing.T) {
+	t.Parallel()
 	backend := withWindows(newFakeCrush("s1", nil))
 	ed := &editor{}
 	conn := connect(t, backend, ed)
@@ -301,6 +312,7 @@ func TestResubscribeCatchesUpTitleThenUsageThenPlan(t *testing.T) {
 // A reconnect, where the server was gone and the workspace is opened again,
 // catches up usage the same way a resubscribe does.
 func TestReconnectCatchesUpUsageThatChangedWhileTheServerWasGone(t *testing.T) {
+	t.Parallel()
 	backend := withWindows(newFakeCrush("s1", nil))
 	var opens atomic.Int32
 	open := func(context.Context, string) (bridge.Backend, error) {

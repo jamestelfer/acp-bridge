@@ -82,6 +82,7 @@ func receiveErr(t *testing.T, c <-chan error, what string) error {
 // A resubscribe whose health check gets no answer ends at ResubscribeWait,
 // and the bridge goes on to reconnect.
 func TestResubscribeEndsAtItsWait(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "long-text-cancel.sse")
 	backend := newStallingCrush(newFakeCrush(tr.sessionID(t), tr.firstTurn(t, "end_turn")))
 	logs := &logCapture{}
@@ -103,6 +104,7 @@ func TestResubscribeEndsAtItsWait(t *testing.T) {
 // A REST check that gets no answer ends at RestCheckWait; the prompt then
 // answers on the stream's account, which showed its work finished.
 func TestRestCheckOfAHeldPromptEndsAtItsWait(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "long-text-cancel.sse")
 	backend := newStallingCrush(newFakeCrush(tr.sessionID(t), tr.firstTurn(t, "end_turn")))
 	backend.stallBusy.Store(true)
@@ -122,6 +124,7 @@ func TestRestCheckOfAHeldPromptEndsAtItsWait(t *testing.T) {
 
 // The walk up from a child whose parent no event named ends at LearnTreeWait.
 func TestLearningAChildsParentEndsAtItsWait(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "subagents/dispatch-write.sse")
 	root := tr.sessionID(t)
 	backend := newStallingCrush(newFakeCrush(root, withoutChildStart(tr, dispatchChild)))
@@ -143,6 +146,7 @@ func TestLearningAChildsParentEndsAtItsWait(t *testing.T) {
 // A prompt sent while its directory reconnects gives up at ReconnectWait when
 // the server does not come back.
 func TestPromptDuringAReconnectGivesUpAtItsWait(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "long-text-cancel.sse")
 	turn := tr.firstTurn(t, "end_turn")
 	backend := newFakeCrush(tr.sessionID(t), turn[:midText])
@@ -174,6 +178,7 @@ func TestPromptDuringAReconnectGivesUpAtItsWait(t *testing.T) {
 // A cancelled prompt whose run Crush never ends answers cancelled at
 // CancelGrace.
 func TestCancelledPromptAnswersAtTheCancelGrace(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "long-text-cancel.sse")
 	turn := tr.firstTurn(t, "end_turn")
 	backend := newFakeCrush(tr.sessionID(t), turn[:midText])
@@ -199,6 +204,7 @@ func TestCancelledPromptAnswersAtTheCancelGrace(t *testing.T) {
 // The editor double stalls updates while held, and takes them in order once
 // released.
 func TestHeldEditorTakesUpdatesOnlyOnRelease(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "long-text-cancel.sse")
 	backend := newFakeCrush(tr.sessionID(t), tr.firstTurn(t, "end_turn"))
 	ed := &editor{}
@@ -222,6 +228,7 @@ func TestHeldEditorTakesUpdatesOnlyOnRelease(t *testing.T) {
 // yet (#184 does, on cancel and on resolution), so a test cannot see it end;
 // it can end it by letting the handler go.
 func TestPermissionHandlerGetsTheRequestsContext(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "bash-permission.sse")
 	backend := newFakeCrush(tr.sessionID(t), tr)
 	live := make(chan error, 1)

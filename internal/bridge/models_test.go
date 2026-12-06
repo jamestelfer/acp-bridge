@@ -58,6 +58,7 @@ func modelOption(t *testing.T, opts []acp.SessionConfigOption) *acp.SessionConfi
 }
 
 func TestNewSessionOffersCrushsModels(t *testing.T) {
+	t.Parallel()
 	backend := withModels(newFakeCrush("sess-1", nil))
 	conn := connect(t, backend, &editor{})
 
@@ -71,6 +72,7 @@ func TestNewSessionOffersCrushsModels(t *testing.T) {
 }
 
 func TestSelectingAModelSwitchesCrush(t *testing.T) {
+	t.Parallel()
 	backend := withModels(newFakeCrush("sess-1", nil))
 	conn := connect(t, backend, &editor{})
 	sid := openSession(t, conn).SessionId
@@ -89,6 +91,7 @@ func TestSelectingAModelSwitchesCrush(t *testing.T) {
 }
 
 func TestUnknownModelIsRejected(t *testing.T) {
+	t.Parallel()
 	backend := withModels(newFakeCrush("sess-1", nil))
 	conn := connect(t, backend, &editor{})
 	sid := openSession(t, conn).SessionId
@@ -102,6 +105,7 @@ func TestUnknownModelIsRejected(t *testing.T) {
 }
 
 func TestUnknownConfigOptionIsRejected(t *testing.T) {
+	t.Parallel()
 	backend := withModels(newFakeCrush("sess-1", nil))
 	conn := connect(t, backend, &editor{})
 	sid := openSession(t, conn).SessionId
@@ -116,6 +120,7 @@ func TestUnknownConfigOptionIsRejected(t *testing.T) {
 }
 
 func TestCurrentModelMissingFromTheListIsStillOffered(t *testing.T) {
+	t.Parallel()
 	backend := withModels(newFakeCrush("sess-1", nil))
 	backend.models.Current = crush.ModelRef{Provider: "custom", Model: "local-llm"}
 	conn := connect(t, backend, &editor{})
@@ -128,6 +133,7 @@ func TestCurrentModelMissingFromTheListIsStillOffered(t *testing.T) {
 }
 
 func TestSessionStartsWithoutModelsWhenCrushCannotListThem(t *testing.T) {
+	t.Parallel()
 	backend := newFakeCrush("sess-1", nil)
 	backend.modelsErr = errors.New("GET /config: 500 Internal Server Error")
 	logs := &logCapture{}
@@ -152,6 +158,7 @@ func values(sel *acp.SessionConfigOptionSelect) []acp.SessionConfigValueId {
 }
 
 func TestUnsetCurrentModelDefaultsToTheFirstOffered(t *testing.T) {
+	t.Parallel()
 	backend := withModels(newFakeCrush("sess-1", nil))
 	backend.models.Current = crush.ModelRef{}
 	conn := connect(t, backend, &editor{})
@@ -181,6 +188,7 @@ func (e *editor) configUpdates() map[acp.SessionId][]acp.SessionConfigValueId {
 }
 
 func TestSelectingAModelLeavesTheDirectorysOtherSessionsAlone(t *testing.T) {
+	t.Parallel()
 	backend := withModels(newFakeCrush("", nil))
 	backend.ids = []string{"sess-1", "sess-2", "sess-3"}
 	ed := &editor{}
@@ -207,6 +215,7 @@ func TestSelectingAModelLeavesTheDirectorysOtherSessionsAlone(t *testing.T) {
 // A session already on another model, such as one pinned by an earlier
 // bridge or whose last reply used it, is shown that model when reopened.
 func TestReopenedSessionShowsItsOwnModel(t *testing.T) {
+	t.Parallel()
 	pinned := crush.ModelRef{Provider: "anthropic", Model: "claude-sonnet-4-6"}
 	for name, reopen := range map[string]func(*acp.ClientSideConnection) ([]acp.SessionConfigOption, error){
 		"load": func(conn *acp.ClientSideConnection) ([]acp.SessionConfigOption, error) {
@@ -219,6 +228,7 @@ func TestReopenedSessionShowsItsOwnModel(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			backend := withModels(newFakeCrush("s1", nil))
 			backend.stored = []crush.Session{{ID: "s1", MessageCount: 2}}
 			backend.pins = map[string]crush.ModelRef{"s1": pinned}
@@ -234,6 +244,7 @@ func TestReopenedSessionShowsItsOwnModel(t *testing.T) {
 }
 
 func TestSessionWhoseModelCannotBeReadShowsTheDefault(t *testing.T) {
+	t.Parallel()
 	backend := withModels(newFakeCrush("sess-1", nil))
 	backend.sessionModelErr = errors.New("GET /agent/sessions/sess-1: 500 Internal Server Error")
 	logs := &logCapture{}

@@ -16,6 +16,7 @@ import (
 // holds the question's tool result and the turn's end, which would withdraw the
 // pending batch and settle the prompt if they were handled as live events.
 func TestLoadDuringARunningPromptWithAPendingQuestionLeavesBothAlone(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "question-batch.sse")
 	backend := backendFor(t, tr)
 	backend.history = tr
@@ -68,14 +69,15 @@ func TestLoadDuringARunningPromptWithAPendingQuestionLeavesBothAlone(t *testing.
 // the prompt is not shown twice and its run is found (it is cancelled on
 // session/cancel).
 func TestLoadDoesNotTakeTheEchoOfAPromptInFlight(t *testing.T) {
+	t.Parallel()
 	backend := newFakeCrush("sess-1", nil) // a run that never ends
 	ed := &editor{}
 	conn := connect(t, backend, ed)
 	sid := initWith(t, conn, acp.ClientCapabilities{})
-	stored := func(id string) []byte {
-		return fmt.Appendf(nil, `{"type":"message","payload":{"type":"created","payload":{"id":%q,"session_id":%q,"role":"user","parts":[{"type":"text","data":{"text":"hi"}}]}}}`, id, sid)
+	stored := func(id, text string) []byte {
+		return fmt.Appendf(nil, `{"type":"message","payload":{"type":"created","payload":{"id":%q,"session_id":%q,"role":"user","parts":[{"type":"text","data":{"text":%q}}]}}}`, id, sid, text)
 	}
-	backend.history = trace{stored("user-0")}
+	backend.history = trace{stored("user-0", "hi")}
 	done := promptAsync(t, conn, sid, "hi")
 	require.Eventually(t, func() bool {
 		backend.mu.Lock()
@@ -87,8 +89,9 @@ func TestLoadDoesNotTakeTheEchoOfAPromptInFlight(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 1, userChunksOf(ed, "hi"), "the replay shows the stored message")
 
-	backend.events <- stored("user-1") // Crush echoes the prompt
-	time.Sleep(200 * time.Millisecond)
+	backend.events <- stored("user-1", "hi") // Crush echoes the prompt
+	backend.events <- stored("user-2", "later")
+	require.Eventually(t, func() bool { return userChunksOf(ed, "later") == 1 }, 3*time.Second, 5*time.Millisecond, "events are handled in order, so the echo has been")
 	assert.Equal(t, 1, userChunksOf(ed, "hi"), "the echo is the prompt's own, and is not shown")
 
 	require.NoError(t, conn.Cancel(t.Context(), acp.CancelNotification{SessionId: sid}))
@@ -108,6 +111,7 @@ func userChunksOf(ed *editor, text string) int {
 // A stored subagent report is history, so loading an idle session shows it,
 // though a live report outside a prompt is not shown.
 func TestLoadShowsAStoredSubagentReportInAnIdleSession(t *testing.T) {
+	t.Parallel()
 	backend := newFakeCrush("sess-1", nil)
 	ed := &editor{}
 	conn := connect(t, backend, ed)

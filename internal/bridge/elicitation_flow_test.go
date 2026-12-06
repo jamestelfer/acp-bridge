@@ -71,6 +71,7 @@ func backendFor(t *testing.T, tr trace) *fakeCrush {
 }
 
 func TestFormEditorGetsTheWholeBatchAsOneForm(t *testing.T) {
+	t.Parallel()
 	yes := true
 	ed := newFormEditor(accept(map[string]acp.ElicitationContentValue{
 		"q0": str("french"), "q0_custom": str("with a smile"), "q1": str("yes"), "q2": str("Ada"),
@@ -106,6 +107,7 @@ func TestFormEditorGetsTheWholeBatchAsOneForm(t *testing.T) {
 }
 
 func TestFormForMultiChoiceAndYesNoBatch(t *testing.T) {
+	t.Parallel()
 	tr := withReplacement(loadTrace(t, "question-batch.sse"), `"type":"single_choice"`, `"type":"multi_choice"`)
 	ed := newFormEditor(accept(map[string]acp.ElicitationContentValue{"q0": strs("english", "french")}), nil)
 	backend := backendFor(t, tr)
@@ -123,6 +125,7 @@ func TestFormForMultiChoiceAndYesNoBatch(t *testing.T) {
 }
 
 func TestCredentialBatchGoesToChatWithoutAForm(t *testing.T) {
+	t.Parallel()
 	tr := withReplacement(loadTrace(t, "question-batch.sse"), "Whose name should be greeted?", "Enter your password")
 	ed := newFormEditor(accept(nil), nil)
 	backend := backendFor(t, tr)
@@ -139,6 +142,7 @@ func TestCredentialBatchGoesToChatWithoutAForm(t *testing.T) {
 }
 
 func TestElicitationErrorFallsBackToChat(t *testing.T) {
+	t.Parallel()
 	ed := newFormEditor(acp.CreateElicitationResponse{}, errors.New("method not found"))
 	backend := questionBackend(t)
 	conn := connect(t, backend, ed.editor)
@@ -157,6 +161,7 @@ func TestElicitationErrorFallsBackToChat(t *testing.T) {
 }
 
 func TestDeclinedFormContinuesTheTurnWithSkippedAnswers(t *testing.T) {
+	t.Parallel()
 	ed := newFormEditor(decline, nil)
 	backend := questionBackend(t)
 	conn := connect(t, backend, ed.editor)
@@ -172,6 +177,7 @@ func TestDeclinedFormContinuesTheTurnWithSkippedAnswers(t *testing.T) {
 }
 
 func TestCancelledFormCancelsTheBatch(t *testing.T) {
+	t.Parallel()
 	ed := newFormEditor(cancel, nil)
 	backend := questionBackend(t)
 	_, after := splitAtBatch(t, loadTrace(t, "question-batch.sse"))
@@ -186,6 +192,7 @@ func TestCancelledFormCancelsTheBatch(t *testing.T) {
 }
 
 func TestWithdrawnFormIsCancelledInTheEditorAndNeverAnsweredLate(t *testing.T) {
+	t.Parallel()
 	type withdraw func(t *testing.T, conn *acp.ClientSideConnection, sid acp.SessionId, backend *fakeCrush, tr trace)
 	tests := map[string]withdraw{
 		"session cancel": func(t *testing.T, conn *acp.ClientSideConnection, sid acp.SessionId, _ *fakeCrush, _ trace) {
@@ -198,6 +205,7 @@ func TestWithdrawnFormIsCancelledInTheEditorAndNeverAnsweredLate(t *testing.T) {
 	}
 	for name, withdraw := range tests {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			tr := loadTrace(t, "question-batch.sse")
 			before, _ := splitAtBatch(t, tr)
 			backend := newFakeCrush(tr.sessionID(t), before)
@@ -234,6 +242,7 @@ func TestWithdrawnFormIsCancelledInTheEditorAndNeverAnsweredLate(t *testing.T) {
 }
 
 func TestEditorErrorOnAnEmptyFieldFallsBackToChat(t *testing.T) {
+	t.Parallel()
 	// The SDK cannot encode a content value with no variant, so this editor
 	// answers with an error instead: the batch must still reach the model.
 	ed := newFormEditor(accept(map[string]acp.ElicitationContentValue{"q0": str("french"), "q2": {}}), nil)
@@ -252,6 +261,7 @@ func TestEditorErrorOnAnEmptyFieldFallsBackToChat(t *testing.T) {
 }
 
 func TestNullFieldOnTheWireFallsBackToChat(t *testing.T) {
+	t.Parallel()
 	// An editor that sends null for a cleared field makes the agent-side SDK
 	// reject the whole response; the user must land in chat, not lose the turn.
 	ed := newFormEditor(accept(map[string]acp.ElicitationContentValue{"q0": str("french"), "q2": str("Ada")}), nil)

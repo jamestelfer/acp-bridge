@@ -39,6 +39,7 @@ func lookupAgent() *Agent {
 const child = "root$$call_1"
 
 func TestSessionCrushDoesNotHaveIsRecordedAsHavingNoParent(t *testing.T) {
+	t.Parallel()
 	a := lookupAgent()
 	b := &sessionBackend{err: fmt.Errorf("get session: %w", crush.ErrNotFound)}
 
@@ -50,6 +51,7 @@ func TestSessionCrushDoesNotHaveIsRecordedAsHavingNoParent(t *testing.T) {
 }
 
 func TestFailedLookupThatMayPassIsNotRecorded(t *testing.T) {
+	t.Parallel()
 	a := lookupAgent()
 	b := &sessionBackend{err: errors.New("connection refused")}
 
@@ -59,6 +61,7 @@ func TestFailedLookupThatMayPassIsNotRecorded(t *testing.T) {
 }
 
 func TestLookupLearnsTheChainUpToAKnownSession(t *testing.T) {
+	t.Parallel()
 	a := lookupAgent()
 	a.tree.Learn("root", "")
 	b := &sessionBackend{parents: map[string]string{"root$$a$$b": "root$$a", "root$$a": "root"}}
@@ -73,6 +76,7 @@ func TestLookupLearnsTheChainUpToAKnownSession(t *testing.T) {
 // A session whose lookup just failed is not asked about again at once: its
 // events go on unplaced, and the next one after the wait asks again.
 func TestSessionWhoseLookupJustFailedIsNotParkedAgain(t *testing.T) {
+	t.Parallel()
 	a := lookupAgent()
 	a.timing.LearnTreeWait = time.Hour
 	w := &workspace{}

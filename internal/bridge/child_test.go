@@ -91,6 +91,7 @@ const (
 // editor does not know. Crush sends the request to the client viewing the
 // parent, so the bridge asks the editor in the root session (issue #63).
 func TestChildPermissionIsAskedThroughTheRootSession(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "subagents/dispatch-write.sse")
 	backend := newFakeCrush(tr.sessionID(t), tr)
 	perms := &permissionLog{answer: allow}
@@ -119,6 +120,7 @@ func TestChildPermissionIsAskedThroughTheRootSession(t *testing.T) {
 // A denied child still reports, failed, and its report starts a turn (08 Q3,
 // child-denied.sse). The child's tool call fails in the root session.
 func TestDeniedChildPermissionFailsItsToolCall(t *testing.T) {
+	t.Parallel()
 	const (
 		child = "4cd9e230-0491-432f-9ba5-51e333538ea6$$call_18329506582550697006"
 		write = child + ":call_9041620383055405684"
@@ -166,6 +168,7 @@ func withoutChildStart(tr trace, id string) trace {
 // session/load, say) sees no event naming the child's parent. The bridge reads
 // it from Crush, once, rather than drop the child's request (08 Q11).
 func TestChildOfAnUnseenParentIsFoundThroughCrush(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "subagents/dispatch-write.sse")
 	root := tr.sessionID(t)
 	backend := newFakeCrush(root, withoutChildStart(tr, dispatchChild))
@@ -189,6 +192,7 @@ func TestChildOfAnUnseenParentIsFoundThroughCrush(t *testing.T) {
 // session answered first, the editor's answer decided nothing; the bridge
 // says so in the log rather than drop it silently.
 func TestPermissionAnswerLostToAnotherClientIsLogged(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "subagents/dispatch-write.sse")
 	backend := newFakeCrush(tr.sessionID(t), tr)
 	backend.grantLost = true
@@ -245,6 +249,7 @@ func shownCalls(ed *editor) []shownCall {
 // subagent tools have readable titles. Every tool call is finished when the
 // prompt answers.
 func TestSubagentWorkIsShownInTheRootSession(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{
 		"two-children.sse",     // two write children, each with a permission and a report
 		"agent-stop.sse",       // agent_status, agent_stop, and a Stopped report with no turn
@@ -252,6 +257,7 @@ func TestSubagentWorkIsShownInTheRootSession(t *testing.T) {
 		"agent-send.sse",       // agent_send reopens the child, which reports again
 	} {
 		t.Run(strings.TrimSuffix(name, ".sse"), func(t *testing.T) {
+			t.Parallel()
 			tr := loadTrace(t, "subagents/"+name)
 			backend := newFakeCrush(tr.sessionID(t), tr)
 			ed := &editor{onPermission: allow}
@@ -277,6 +283,7 @@ func TestSubagentWorkIsShownInTheRootSession(t *testing.T) {
 // limit answers the prompt while the subagent waits on a permission, is failed
 // when the prompt answers, so no tool call is left pending in the editor.
 func TestUnfinishedSubagentToolCallsFailWhenThePromptAnswers(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "subagents/child-permission-unanswered.sse")
 	backend := newFakeCrush(tr.sessionID(t), tr)
 	unanswered := make(chan struct{})

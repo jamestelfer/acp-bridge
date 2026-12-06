@@ -66,6 +66,7 @@ func titlesOf(infos []*acp.SessionSessionInfoUpdate) []string {
 // after the first prompt. The editor gets the name once, with the time of the
 // session's last activity, however often Crush resends the session.
 func TestNewSessionReportsCrushsTitleOnce(t *testing.T) {
+	t.Parallel()
 	backend := newFakeCrush("s1", nil)
 	ed := &editor{}
 	sid := start(t, connect(t, backend, ed))
@@ -89,6 +90,7 @@ func TestNewSessionReportsCrushsTitleOnce(t *testing.T) {
 // Crush may resend a new session before it sends the session's created event,
 // or without one after the stream reconnects.
 func TestNewSessionPlaceholderIsNeverReported(t *testing.T) {
+	t.Parallel()
 	backend := newFakeCrush("s1", nil)
 	ed := &editor{}
 	sid := start(t, connect(t, backend, ed))
@@ -104,6 +106,7 @@ func TestNewSessionPlaceholderIsNeverReported(t *testing.T) {
 // The editor lists a stored session's title before it loads or resumes it,
 // so only a later rename is sent.
 func TestReopenedSessionReportsOnlyARename(t *testing.T) {
+	t.Parallel()
 	reopen := map[string]func(*testing.T, *acp.ClientSideConnection, acp.SessionId){
 		"load": func(t *testing.T, conn *acp.ClientSideConnection, sid acp.SessionId) {
 			_, err := load(t, conn, sid)
@@ -116,6 +119,7 @@ func TestReopenedSessionReportsOnlyARename(t *testing.T) {
 	}
 	for name, open := range reopen {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			backend := newFakeCrush("s1", nil)
 			backend.stored = []crush.Session{{ID: "s1", Title: "Fix the build", MessageCount: 4}}
 			ed := &editor{}
@@ -136,6 +140,7 @@ func TestReopenedSessionReportsOnlyARename(t *testing.T) {
 // A subagent's session is not an ACP session, so its title goes nowhere: not
 // to the editor under its own ID, nor to the session that started it.
 func TestSubagentSessionTitleIsNotReported(t *testing.T) {
+	t.Parallel()
 	backend := newFakeCrush("s1", nil)
 	ed := &editor{}
 	sid := start(t, connect(t, backend, ed))
@@ -160,6 +165,7 @@ func titlesBySession(infos map[acp.SessionId][]*acp.SessionSessionInfoUpdate) ma
 // A title Crush gave while the stream was down is read from the session list
 // once the stream is back; the title the editor already has is not resent.
 func TestResubscribeCatchesUpATitleThatChangedWhileTheStreamWasDown(t *testing.T) {
+	t.Parallel()
 	backend := newFakeCrush("s1", nil)
 	ed := &editor{}
 	sid := start(t, connect(t, backend, ed))
@@ -190,6 +196,7 @@ func TestResubscribeCatchesUpATitleThatChangedWhileTheStreamWasDown(t *testing.T
 // A rename Crush publishes while the bridge reopens a session, before it is
 // attached, reaches the editor once the session is attached.
 func TestRenameBeforeAReopenedSessionIsAttachedIsSent(t *testing.T) {
+	t.Parallel()
 	backend := newFakeCrush("s1", nil)
 	backend.ids = []string{"s0"}
 	backend.stored = []crush.Session{{ID: "s1", Title: "Fix the build", MessageCount: 4}}
