@@ -39,9 +39,11 @@ Error responses return JSON `{"message": "…"}`. The Crush client maps key stat
 | --- | --- | --- |
 | `400` | `agent coordinator not initialized` on prompt (no provider credentials, or `agent/init` not called after `v0.104.0`) | `crush.ErrNoProvider` |
 | `404` | Unknown workspace, session, or resource | `crush.ErrNotFound` |
-| `409` | Session busy on prompt, or main agent change during a turn | `crush.ErrBusy` |
+| `409` | Session busy on prompt, or main agent change during a turn | `*crush.BusyError`, which matches `crush.ErrBusy` and keeps Crush's `message` |
 | `500` | `coder agent configuration is missing` on `POST …/agent/init` | `crush.ErrNoProvider` |
 | `500` | `failed to connect to database: data directory already in use by another crush process` | Data-directory lock conflict |
+
+A prompt Crush refuses with a `409` reaches the editor as a JSON-RPC internal error (`-32603`) that starts `crush refused the prompt:`, gives Crush's reason, and says the prompt did not run and can be sent again. The HTTP method and path are left out. Crush v0.103.0 queues a prompt for a busy session and answers `409` only while the workspace is closing (unverified for v0.105.0).
 
 ## SSE events
 

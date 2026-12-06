@@ -4,6 +4,7 @@ package crush
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/json/jsontext"
@@ -265,7 +266,7 @@ func (c *Client) do(ctx context.Context, method, path string, in, out any) (err 
 	// The status decides the error even when the body was cut short.
 	switch resp.StatusCode {
 	case http.StatusConflict:
-		return fmt.Errorf("%s %s: %w", method, path, ErrBusy)
+		return &BusyError{Method: method, Path: path, Message: messageOf(data)}
 	case http.StatusNotFound:
 		return fmt.Errorf("%s %s: %w", method, path, ErrNotFound)
 	}
@@ -366,6 +367,31 @@ func (w *Workspace) path(suffix string) string { return "/workspaces/" + w.id + 
 
 // ErrBusy is returned by Prompt when the session is already running a turn.
 var ErrBusy = errors.New("session is busy")
+
+// BusyError is a 409 from Crush, which keeps the reason it gave. It matches
+// ErrBusy with errors.Is.
+type BusyError struct {
+	Method, Path string
+	// Message is the reason in Crush's response, or "" when it gave none.
+	Message string
+}
+
+func (e *BusyError) Error() string {
+	return fmt.Sprintf("%s %s: %s (%d)", e.Method, e.Path, cmp.Or(e.Message, ErrBusy.Error()), http.StatusConflict)
+}
+
+func (e *BusyError) Unwrap() error { return ErrBusy }
+
+// messageOf is the "message" of a Crush error response, or "".
+func messageOf(data []byte) string {
+	var body struct {
+		Message string `json:"message"`
+	}
+	if json.Unmarshal(data, &body) != nil {
+		return ""
+	}
+	return body.Message
+}
 
 // ErrNoProvider is returned when the server has no agent for the workspace
 // and cannot build one: none of Crush's providers has the credentials it
