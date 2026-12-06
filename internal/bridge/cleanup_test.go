@@ -206,6 +206,18 @@ type gatedCrush struct {
 	listed   chan struct{} // Sessions returns once closed
 	setting  chan struct{} // receives when SetCurrentSession is called
 	settable chan struct{} // SetCurrentSession returns once closed
+	// withContext makes a held call return when its context ends, as a real
+	// call does; without it a held call stays held, as a hung server's would.
+	withContext bool
+}
+
+// endsWith is ctx's end for a gate that follows its context, and never fires
+// otherwise.
+func (g *gatedCrush) endsWith(ctx context.Context) <-chan struct{} {
+	if g.withContext {
+		return ctx.Done()
+	}
+	return nil
 }
 
 func newGatedCrush(f *fakeCrush) *gatedCrush {
@@ -218,13 +230,21 @@ func newGatedCrush(f *fakeCrush) *gatedCrush {
 
 func (g *gatedCrush) Sessions(ctx context.Context) ([]crush.Session, error) {
 	g.listing <- struct{}{}
-	<-g.listed
+	select {
+	case <-g.listed:
+	case <-g.endsWith(ctx):
+		return nil, ctx.Err()
+	}
 	return g.fakeCrush.Sessions(ctx)
 }
 
 func (g *gatedCrush) SetCurrentSession(ctx context.Context, id string) error {
 	g.setting <- struct{}{}
-	<-g.settable
+	select {
+	case <-g.settable:
+	case <-g.endsWith(ctx):
+		return ctx.Err()
+	}
 	return g.fakeCrush.SetCurrentSession(ctx, id)
 }
 
