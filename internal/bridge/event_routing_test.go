@@ -169,12 +169,15 @@ func TestTurnAnotherClientRunsIsACrushTurnRoot(t *testing.T) {
 	tr, before, after := splitAtPermission(t)
 	backend := newFakeCrush(tr.sessionID(t), nil)
 	ed := &editor{onPermission: allow}
-	conn, rec := diagServe(t, backend, ed)
+	var events eventCounter
+	conn, rec := diagServe(t, backend, ed, events.option())
 	start(t, conn)
+	processed := events.next(len(before) + len(after))
 
 	backend.push(before) // another client's prompt: no prompt request is waiting
 	require.Eventually(t, func() bool { return grants(backend) == 1 }, 3*time.Second, 5*time.Millisecond)
 	backend.push(after)
+	processed(t) // the bridge has handled every event, and written the updates they made
 
 	require.Eventually(t, func() bool {
 		for _, e := range rec.Find("span.end") {

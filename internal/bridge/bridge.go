@@ -97,7 +97,6 @@ func Serve(ctx context.Context, open Opener, in io.Reader, out io.Writer, opts .
 		build:      buildinfo.Info{Version: "(devel)"},
 		timing:     defaultTiming(),
 		newRunID:   crush.NewRunID,
-		afterEvent: func() {},
 		publishing: func(uint64, bool) {},
 	}
 	for _, opt := range opts {
@@ -139,6 +138,7 @@ func Serve(ctx context.Context, open Opener, in io.Reader, out io.Writer, opts .
 		// cancel its held children, so it answers before the tracker is cleared.
 		a.awaitReplies(ctx)
 	}
+	a.flushAll(ctx)
 	dropped := a.dropAll("the bridge is stopping")
 	// ctx may already be cancelled by a signal; clean-up still gets a bounded
 	// chance to reach Crush.
@@ -190,8 +190,9 @@ type Agent struct {
 	timing timing         // every duration the bridge waits for
 	// newRunID makes the run ID sent with each prompt.
 	newRunID func() string
-	// afterEvent runs once an event of a directory's stream has
-	// been forwarded. Tests use it to know the bridge has caught up.
+	// afterEvent, when set, runs once an event of a directory's stream has
+	// been forwarded and its updates written. Tests use it to know the bridge
+	// has caught up.
 	afterEvent func()
 	// publishing runs, in a test, just before a mode change is published to the
 	// directory (done false) and just after (done true); seq is the change's number.
@@ -237,6 +238,9 @@ type workspace struct {
 	trMu sync.Mutex
 	tr   *translate.Translator
 	dir  dirState // the values that concern the whole directory; guarded by trMu
+
+	// out writes the directory's updates to the editor in order, outside trMu.
+	out sender
 
 	// park holds the events of child sessions whose parents are being read.
 	park parking
@@ -541,6 +545,7 @@ func (a *Agent) Prompt(ctx context.Context, req acp.PromptRequest) (acp.PromptRe
 		end = a.interrupted(ctx, s, h, sid)
 	}
 	a.closeChildCalls(s, req.SessionId)
+	a.flush(ctx, s.cwd) // the turn's last updates reach the editor before the response
 	return a.answer(ctx, end)
 }
 
@@ -861,7 +866,7 @@ func (a *Agent) processEvent(cwd string, w *workspace, parser *crushevent.Parser
 // lock, and then runs afterEvent.
 func (a *Agent) dispatch(w *workspace, ev *crushevent.Event, keys crushevent.Keys, keysErr error) {
 	data := ev.Data
-	defer a.afterEvent() // after the unlock: an event counts once it is handled, parked or not
+	defer a.eventHandled(w) // after the unlock: an event counts once it is handled, parked or not
 	w.trMu.Lock()
 	defer w.trMu.Unlock()
 	var updates []translate.Update
@@ -1239,15 +1244,6 @@ func (a *Agent) reportSessions(ctx context.Context, b Backend, cwd string) (unre
 	return unreported
 }
 
-// send delivers a session update to the editor on the span ctx carries, which
-// the sender's stamp carries to the diagnostic file. A failure is logged and
-// does not stop the event loop: later updates may still get through.
-func (a *Agent) send(ctx context.Context, sid acp.SessionId, update acp.SessionUpdate) {
-	if err := a.editor.SessionUpdate(ctx, acp.SessionNotification{SessionId: sid, Update: update}); err != nil {
-		a.log.WarnContext(ctx, "session update not delivered", "session_id", string(sid), "error", err)
-	}
-}
-
 func (a *Agent) forward(u *translate.Update) {
 	if u.Kind == translate.PermissionResolved {
 		a.permissionResolved(u)
@@ -1533,6 +1529,7 @@ func (a *Agent) askAndGrant(ctx context.Context, k *ask, s *session, backend Bac
 		allowAlways acp.PermissionOptionId = "allow_always"
 		rejectOnce  acp.PermissionOptionId = "reject_once"
 	)
+	a.flush(ctx, s.cwd) // the request follows the tool call's updates
 	resp, err := a.editor.RequestPermission(ctx, acp.RequestPermissionRequest{
 		SessionId: acp.SessionId(u.SessionID),
 		ToolCall: acp.ToolCallUpdate{

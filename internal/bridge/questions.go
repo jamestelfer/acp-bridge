@@ -63,6 +63,7 @@ func (a *Agent) askQuestions(s *session, u *translate.Update) {
 		// as the answer lands, which can be before Handle returns, so the
 		// outcome is what the handler did, not what ctx says afterwards.
 		settle := &settleRecorder{Backend: backend, ask: k}
+		a.flush(ctx, s.cwd) // the form follows the tool call's updates
 		err := a.questionHandler().Handle(ctx, settle, u)
 		switch {
 		case err != nil:
