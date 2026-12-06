@@ -1,5 +1,35 @@
 # Changelog
 
+## [0.5.0](https://github.com/jamestelfer/acp-bridge/compare/v0.4.0...v0.5.0) (2026-12-06)
+
+
+### Features
+
+* **crushevent:** add single-pass event parser ([#193](https://github.com/jamestelfer/acp-bridge/issues/193)) ([ebde154](https://github.com/jamestelfer/acp-bridge/commit/ebde154265c9a03d7ceecdff6c63d50bdfdb5835))
+
+
+### Bug Fixes
+
+* **bridge:** bound the catch-up after a reconnect ([#222](https://github.com/jamestelfer/acp-bridge/issues/222)) ([459a9d4](https://github.com/jamestelfer/acp-bridge/commit/459a9d49f228680d3f4fd8e705181b73f9b12a95))
+* **bridge:** cancel prompted Crush runs when the editor disconnects ([#220](https://github.com/jamestelfer/acp-bridge/issues/220)) ([505221b](https://github.com/jamestelfer/acp-bridge/commit/505221bdaf840ace2ce001b6b0722ce5ac45508c))
+* **bridge:** catch up usage after a lost event stream ([#198](https://github.com/jamestelfer/acp-bridge/issues/198)) ([da214b4](https://github.com/jamestelfer/acp-bridge/commit/da214b424ab03f78d5b0949a2eb48d1b8954bb81))
+* **bridge:** explain a prompt Crush refuses as busy ([#205](https://github.com/jamestelfer/acp-bridge/issues/205)) ([6782e00](https://github.com/jamestelfer/acp-bridge/commit/6782e00c177069370c0c82e38d3e26b66905a4ae))
+* **bridge:** replay renders history without changing turn state ([#225](https://github.com/jamestelfer/acp-bridge/issues/225)) ([09ea4c4](https://github.com/jamestelfer/acp-bridge/commit/09ea4c44e45a1d09145fc7cf29f92c09af65370b))
+* **bridge:** stop reconnecting when Crush comes back as an unsupported version ([#221](https://github.com/jamestelfer/acp-bridge/issues/221)) ([f002695](https://github.com/jamestelfer/acp-bridge/commit/f0026953a760a57c1d119632d22805321c3c3522))
+* **bridge:** time-box permission grants so a re-delivered request is asked again ([#217](https://github.com/jamestelfer/acp-bridge/issues/217)) ([3ab6c24](https://github.com/jamestelfer/acp-bridge/commit/3ab6c242b110bffe659234b0d199756362548716))
+* **bridge:** withdraw permission requests on session/cancel ([#219](https://github.com/jamestelfer/acp-bridge/issues/219)) ([9ee7bf3](https://github.com/jamestelfer/acp-bridge/commit/9ee7bf3a7adaca66441c58ffbb62e79280daacac))
+* **crush:** end a silent event stream when the server stops answering ([#203](https://github.com/jamestelfer/acp-bridge/issues/203)) ([9e5bff5](https://github.com/jamestelfer/acp-bridge/commit/9e5bff598d8d215c8a7ab625bedcbe5a52f41ce5))
+* **crush:** give every Crush call a default deadline ([#202](https://github.com/jamestelfer/acp-bridge/issues/202)) ([aeb223a](https://github.com/jamestelfer/acp-bridge/commit/aeb223a5eabb296b9b0419b231f611113e7237b7))
+* **crushserver:** restart a crashed managed Crush at the same URL ([#204](https://github.com/jamestelfer/acp-bridge/issues/204)) ([117a898](https://github.com/jamestelfer/acp-bridge/commit/117a898f3b16a18c0f5fb1c1ddcd4ce6d10ab278))
+* **translate,bridge:** withdraw a permission request Crush resolved elsewhere ([#218](https://github.com/jamestelfer/acp-bridge/issues/218)) ([c553254](https://github.com/jamestelfer/acp-bridge/commit/c5532546f12bd78ca23a5843ef30d97ac9bc4449))
+
+
+### Performance Improvements
+
+* **bridge:** decode tool inputs once and pre-validate wire logs ([#195](https://github.com/jamestelfer/acp-bridge/issues/195)) ([fc73f90](https://github.com/jamestelfer/acp-bridge/commit/fc73f90270fcc0cc3304bdf60197653ebb2e5da5))
+* **bridge:** move editor writes to a per-directory ordered sender ([#226](https://github.com/jamestelfer/acp-bridge/issues/226)) ([3927873](https://github.com/jamestelfer/acp-bridge/commit/3927873634e6ebe536b060db47c4e965541a44d1))
+* **bridge:** move unknown-parent lookup off trMu ([#215](https://github.com/jamestelfer/acp-bridge/issues/215)) ([8da8448](https://github.com/jamestelfer/acp-bridge/commit/8da84485bdd1fada21fb99d0a9a8a92cb5a0438f))
+
 ## [0.4.0](https://github.com/jamestelfer/acp-bridge/compare/v0.3.0...v0.4.0) (2026-12-05)
 
 
