@@ -69,9 +69,9 @@ func (a *Agent) restorePlan(w *workspace, stored crush.Session) {
 	}
 }
 
-// catchUpSessions sends the title and plan of each session this bridge views
-// in cwd when they changed while events were lost. Crush stores both on the
-// session, so the REST listing has what the lost session events carried.
+// catchUpSessions sends the title, usage and plan of each session this bridge
+// views in cwd when they changed while events were lost. Crush stores all three
+// on the session, so the REST listing has what the lost session events carried.
 func (a *Agent) catchUpSessions(ctx context.Context, b Backend, cwd string, w *workspace) {
 	viewed := a.sessionsIn(cwd)
 	if len(viewed) == 0 {
@@ -90,6 +90,7 @@ func (a *Agent) catchUpSessions(ctx context.Context, b Backend, cwd string, w *w
 			continue
 		}
 		updates := w.tr.FeedTitle(stored.ID, stored.Title, stored.UpdatedAt)
+		updates = append(updates, w.tr.Usage(stored.ID, stored.PromptTokens, stored.CompletionTokens, stored.Cost)...)
 		updates = append(updates, w.tr.FeedPlan(stored.ID, todosOf(stored))...)
 		for i := range updates {
 			a.forward(&updates[i])

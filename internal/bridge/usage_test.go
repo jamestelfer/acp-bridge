@@ -1,6 +1,9 @@
 package bridge_test
 
 import (
+	"context"
+	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -9,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/jamestelfer/acp-bridge/internal/bridge"
 	"github.com/jamestelfer/acp-bridge/internal/crush"
 )
 
@@ -210,4 +214,111 @@ func TestModelChangeElsewhereLeavesASessionsWindow(t *testing.T) {
 	for _, u := range got {
 		assert.Equal(t, int64(1_000_000), u.Size)
 	}
+}
+
+func resubscribed(t *testing.T, backend *fakeCrush, n int32) {
+	t.Helper()
+	require.Eventually(t, func() bool { return backend.subscribes.Load() == n }, 5*time.Second, 10*time.Millisecond)
+}
+
+func TestResubscribeCatchesUpUsageThatChangedWhileTheStreamWasDown(t *testing.T) {
+	backend := withWindows(newFakeCrush("s1", nil))
+	ed := &editor{}
+	conn := connect(t, backend, ed)
+	start(t, conn)
+	backend.mu.Lock()
+	backend.stored = []crush.Session{
+		{ID: "s1", PromptTokens: 900, CompletionTokens: 100, Cost: 0.25},
+		{ID: "other", PromptTokens: 50, CompletionTokens: 50}, // a session this editor does not view
+	}
+	backend.mu.Unlock()
+
+	backend.drop()
+	resubscribed(t, backend, 2)
+
+	got := awaitUsage(t, ed, 1)
+	assert.Equal(t, []usageUpdate{{Session: "s1", Used: 1000, Size: 1_000_000, Cost: usd(0.25)}}, got)
+}
+
+func TestResubscribeSendsNoUsageWhenItIsUnchanged(t *testing.T) {
+	backend := withWindows(newFakeCrush("s1", nil))
+	ed := &editor{}
+	conn := connect(t, backend, ed)
+	start(t, conn)
+	backend.mu.Lock()
+	backend.stored = []crush.Session{{ID: "s1", PromptTokens: 900, CompletionTokens: 100}}
+	backend.mu.Unlock()
+	backend.drop()
+	resubscribed(t, backend, 2)
+	awaitUsage(t, ed, 1)
+
+	backend.drop()
+	resubscribed(t, backend, 3)
+	// A title that changes is caught up in the same pass, so by the time it
+	// arrives the pass has run.
+	backend.mu.Lock()
+	backend.stored[0].Title = "renamed"
+	backend.mu.Unlock()
+	backend.drop()
+	resubscribed(t, backend, 4)
+	require.Eventually(t, func() bool {
+		return slices.ContainsFunc(ed.snapshot(), func(u acp.SessionUpdate) bool { return u.SessionInfoUpdate != nil })
+	},
+		2*time.Second, 10*time.Millisecond)
+
+	assert.Len(t, ed.usageUpdates(), 1, "usage the editor already has is not sent again")
+}
+
+// The editor sees what changed in the order title, usage, plan.
+func TestResubscribeCatchesUpTitleThenUsageThenPlan(t *testing.T) {
+	backend := withWindows(newFakeCrush("s1", nil))
+	ed := &editor{}
+	conn := connect(t, backend, ed)
+	start(t, conn)
+	backend.mu.Lock()
+	backend.stored = []crush.Session{{ID: "s1", Title: "renamed", PromptTokens: 900, CompletionTokens: 100, Todos: writeTodos}}
+	backend.mu.Unlock()
+
+	backend.drop()
+	resubscribed(t, backend, 2)
+
+	require.Eventually(t, func() bool { return len(ed.usageUpdates()) == 1 && len(plans(ed, "s1")) == 1 }, 2*time.Second, 10*time.Millisecond)
+	var order []string
+	for _, u := range ed.snapshot() {
+		switch {
+		case u.SessionInfoUpdate != nil:
+			order = append(order, "title")
+		case u.UsageUpdate != nil:
+			order = append(order, "usage")
+		case u.Plan != nil:
+			order = append(order, "plan")
+		}
+	}
+	assert.Equal(t, []string{"title", "usage", "plan"}, order)
+}
+
+// A reconnect, where the server was gone and the workspace is opened again,
+// catches up usage the same way a resubscribe does.
+func TestReconnectCatchesUpUsageThatChangedWhileTheServerWasGone(t *testing.T) {
+	backend := withWindows(newFakeCrush("s1", nil))
+	var opens atomic.Int32
+	open := func(context.Context, string) (bridge.Backend, error) {
+		opens.Add(1)
+		return backend.open(), nil
+	}
+	ed := &editor{}
+	conn := connectWith(t, open, ed)
+	start(t, conn)
+	backend.mu.Lock()
+	backend.stored = []crush.Session{
+		{ID: "s1", PromptTokens: 900, CompletionTokens: 100, Cost: 0.25},
+		{ID: "other", PromptTokens: 50, CompletionTokens: 50}, // a session this editor does not view
+	}
+	backend.mu.Unlock()
+
+	backend.kill()
+
+	require.Eventually(t, func() bool { return opens.Load() == 2 }, 10*time.Second, 10*time.Millisecond, "the bridge opened the workspace again")
+	got := awaitUsage(t, ed, 1)
+	assert.Equal(t, []usageUpdate{{Session: "s1", Used: 1000, Size: 1_000_000, Cost: usd(0.25)}}, got)
 }
