@@ -1150,7 +1150,10 @@ func startSmokeBridge(t *testing.T, ctx context.Context, cfg smokeConfig) *smoke
 
 	args := cfg.args
 	if !hasFlag(args, "log-dir") {
-		args = append([]string{"--log-dir", t.TempDir()}, args...)
+		args = append([]string{"--log-dir", bridgeLogDir(t)}, args...)
+	}
+	if !hasFlag(args, "log-level") {
+		args = append([]string{"--log-level", "debug"}, args...)
 	}
 	ed := cmp.Or(cfg.editor, newSmokeEditor(acp.ClientCapabilities{}))
 	cmd := exec.CommandContext(t.Context(), bin, args...)
@@ -1772,11 +1775,33 @@ func ensureCrushServer(t *testing.T) string {
 	return baseURL
 }
 
+// bridgeLogDirs counts the bridges each test has started, so that one test's
+// bridges keep their diagnostic files apart.
+var bridgeLogDirs sync.Map // test name -> *atomic.Int32
+
+// smokeRunStamp names this run's directory in dist/smoke-logs, where the
+// temporary server's logs go too.
+var smokeRunStamp = time.Now().Format("20060102-150405")
+
+// bridgeLogDir is where a bridge a test starts writes its diagnostic file: under
+// dist/smoke-logs, named for the test, so the file is there to read when the
+// test fails. The files hold the prompts and the model's replies in full, and
+// dist/ is not committed.
+func bridgeLogDir(t *testing.T) string {
+	n, _ := bridgeLogDirs.LoadOrStore(t.Name(), new(atomic.Int32))
+	name := strings.NewReplacer("/", "_", ":", "_", " ", "_").Replace(t.Name())
+	dir, err := filepath.Abs(filepath.Join("..", "..", "dist", "smoke-logs", smokeRunStamp, "bridge", fmt.Sprintf("%s-%d", name, n.(*atomic.Int32).Add(1))))
+	if err != nil || os.MkdirAll(dir, 0o755) != nil {
+		return t.TempDir()
+	}
+	return dir
+}
+
 // keepServerLogs copies the temporary server's logs out of its cache
 // directory, which the test deletes, into dist/smoke-logs.
 func keepServerLogs(t *testing.T, cacheDir string) {
 	logs, _ := filepath.Glob(filepath.Join(cacheDir, "server-*", "*.log"))
-	dir, err := filepath.Abs(filepath.Join("..", "..", "dist", "smoke-logs", time.Now().Format("20060102-150405")))
+	dir, err := filepath.Abs(filepath.Join("..", "..", "dist", "smoke-logs", smokeRunStamp, "server"))
 	if err != nil || len(logs) == 0 || os.MkdirAll(dir, 0o755) != nil {
 		return
 	}
