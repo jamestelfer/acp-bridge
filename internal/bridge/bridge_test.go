@@ -768,6 +768,8 @@ type editor struct {
 	markers  map[string]chan struct{}
 	arrived  chan struct{}
 	elicited atomic.Int32 // elicitation requests received
+	// requested counts the permission requests received, before onPermission runs.
+	requested atomic.Int32
 	// onElicit answers elicitation requests; without it the editor refuses
 	// them, as one that does not support elicitation does. ctx ends when the
 	// agent withdraws the request.
@@ -855,6 +857,7 @@ func (e *editor) SessionUpdate(ctx context.Context, n acp.SessionNotification) e
 }
 
 func (e *editor) RequestPermission(ctx context.Context, r acp.RequestPermissionRequest) (acp.RequestPermissionResponse, error) {
+	e.requested.Add(1)
 	e.mu.Lock()
 	e.permMetas = append(e.permMetas, r.Meta)
 	e.mu.Unlock()

@@ -267,7 +267,7 @@ func (b *treeBuilder) add(r Record) {
 func (n *treeNode) render() map[string]any {
 	out := maps.Clone(n.fields)
 	if len(n.wire) > 0 {
-		out["wire"] = runLength(n.wire)
+		out["wire"] = runLength(streamsApart(n.wire))
 	}
 	if len(n.linked) > 0 {
 		out["links"] = n.linked
@@ -324,6 +324,22 @@ func wireSummary(r Record) string {
 		s += " (unattributed: " + u + ")"
 	}
 	return s
+}
+
+// streamsApart lists the Crush event records first and the ACP records after,
+// each in its own order. The bridge writes to the editor on its own goroutine,
+// so where an ACP record falls among the Crush events is not fixed; the order
+// within each stream is.
+func streamsApart(wire []string) []string {
+	var crush, acp []string
+	for _, w := range wire {
+		if strings.HasPrefix(w, "crush_sse ") {
+			crush = append(crush, w)
+		} else {
+			acp = append(acp, w)
+		}
+	}
+	return append(crush, acp...)
 }
 
 // runLength folds consecutive equal entries into "entry x N".

@@ -65,17 +65,32 @@ func (a *asked) sorted() []acp.RequestPermissionRequest {
 }
 
 // runTrace prompts once against a recorded trace and waits for every
-// permission request it raises.
+// permission request it raises. The trace's events after a request, which
+// settle it, are held back until the editor has been asked.
 func runTrace(t *testing.T, tr trace, permissions int) *asked {
 	t.Helper()
 
-	backend := newFakeCrush(tr.sessionID(t), tr)
+	var cuts []int // each is the index just after a permission request
+	for i, data := range tr {
+		if bytes.Contains(data, []byte(`"type":"permission_request"`)) {
+			cuts = append(cuts, i+1)
+		}
+	}
+	require.Len(t, cuts, permissions)
+	backend := newFakeCrush(tr.sessionID(t), tr[:cuts[0]])
 	a := newAsked()
 	conn := connect(t, backend, a.ed)
 	sid := start(t, conn)
-	prompt(t, conn, sid, "edit it")
-	require.Eventually(t, func() bool { return len(a.sorted()) == permissions },
-		time.Second*2, 10*time.Millisecond)
+	done := promptAsync(t, conn, sid, "edit it")
+	for k, from := range cuts {
+		require.Eventually(t, func() bool { return len(a.sorted()) == k+1 }, 3*time.Second, 5*time.Millisecond)
+		to := len(tr)
+		if k+1 < len(cuts) {
+			to = cuts[k+1]
+		}
+		backend.push(tr[from:to])
+	}
+	require.NoError(t, awaitPrompt(t, done).err)
 	return a
 }
 

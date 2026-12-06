@@ -24,8 +24,6 @@ import (
 // reports that it did.
 func holdingEditor() (*editor, <-chan struct{}) {
 	ended := make(chan struct{}, 4)
-	asked := make(chan struct{}, 4)
-	_ = asked
 	return &editor{onPermission: func(ctx context.Context, _ acp.RequestPermissionRequest) acp.RequestPermissionResponse {
 		<-ctx.Done()
 		ended <- struct{}{}
@@ -57,7 +55,7 @@ func TestPermissionCrushSettledElsewhereIsWithdrawnFromTheEditor(t *testing.T) {
 	sid := start(t, conn)
 
 	done := promptAsync(t, conn, sid, "run it")
-	require.Eventually(t, func() bool { return len(rec.Find("wire")) > 0 && hasPermissionSpan(rec) }, 2*time.Second, 10*time.Millisecond)
+	require.Eventually(t, func() bool { return hasPermissionSpan(rec) && ed.requested.Load() > 0 }, 2*time.Second, 10*time.Millisecond)
 	select {
 	case <-ended:
 		require.FailNow(t, "the request ended before Crush settled it")
@@ -100,7 +98,7 @@ func TestChildPermissionCrushSettledElsewhereIsWithdrawnFromTheEditor(t *testing
 	sid := start(t, conn)
 
 	done := promptAsync(t, conn, sid, "dispatch a writer")
-	require.Eventually(t, func() bool { return hasPermissionSpan(rec) }, 2*time.Second, 10*time.Millisecond)
+	require.Eventually(t, func() bool { return hasPermissionSpan(rec) && ed.requested.Load() > 0 }, 2*time.Second, 10*time.Millisecond)
 
 	backend.push(tr[ask+1 : granted+1])
 	select {
@@ -197,7 +195,7 @@ func TestPermissionCrushDeniedOrCancelledIsWithdrawnFromTheEditor(t *testing.T) 
 			sid := start(t, conn)
 
 			_ = promptAsync(t, conn, sid, "run it")
-			require.Eventually(t, func() bool { return hasPermissionSpan(rec) }, 2*time.Second, 10*time.Millisecond)
+			require.Eventually(t, func() bool { return hasPermissionSpan(rec) && ed.requested.Load() > 0 }, 2*time.Second, 10*time.Millisecond)
 			backend.push(trace{settledNotice(t, tr, outcome)})
 
 			select {
@@ -268,7 +266,7 @@ func TestSessionCancelWithdrawsAHeldPermissionAndDeniesIt(t *testing.T) {
 	sid := start(t, conn)
 
 	done := promptAsync(t, conn, sid, "run it")
-	require.Eventually(t, func() bool { return hasPermissionSpan(rec) }, 2*time.Second, 10*time.Millisecond)
+	require.Eventually(t, func() bool { return hasPermissionSpan(rec) && ed.requested.Load() > 0 }, 2*time.Second, 10*time.Millisecond)
 	require.NoError(t, conn.Cancel(t.Context(), acp.CancelNotification{SessionId: sid}))
 
 	select {
@@ -341,7 +339,7 @@ func TestSessionCancelWithdrawsAChildsPermissionToo(t *testing.T) {
 	sid := start(t, conn)
 
 	_ = promptAsync(t, conn, sid, "dispatch a writer")
-	require.Eventually(t, func() bool { return hasPermissionSpan(rec) }, 2*time.Second, 10*time.Millisecond)
+	require.Eventually(t, func() bool { return hasPermissionSpan(rec) && ed.requested.Load() > 0 }, 2*time.Second, 10*time.Millisecond)
 	require.NoError(t, conn.Cancel(t.Context(), acp.CancelNotification{SessionId: sid}))
 
 	select {
@@ -371,7 +369,7 @@ func TestDroppedSessionWithdrawsItsHeldPermissionAndSendsNothing(t *testing.T) {
 	conn, rec := diagServe(t, backend, ed, bridge.WithAgent(func(a *bridge.Agent) { agent.Store(a) }))
 	sid := start(t, conn)
 	_ = promptAsync(t, conn, sid, "run it")
-	require.Eventually(t, func() bool { return hasPermissionSpan(rec) }, 2*time.Second, 10*time.Millisecond)
+	require.Eventually(t, func() bool { return hasPermissionSpan(rec) && ed.requested.Load() > 0 }, 2*time.Second, 10*time.Millisecond)
 
 	agent.Load().DropSession(string(sid), "session closed")
 

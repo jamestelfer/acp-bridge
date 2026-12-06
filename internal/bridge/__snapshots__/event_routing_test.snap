@@ -71,14 +71,12 @@
     "tool_call_id": "call_16289287363430000951",
     "tool_name": "bash",
     "wire": [
-     "acp out session/update",
      "crush_sse in message.updated",
-     "acp out session/update",
      "crush_sse in permission_notification.created",
      "crush_sse in permission_request.created",
      "crush_sse in permission_notification.created",
      "crush_sse in message.created",
-     "acp out session/update"
+     "acp out session/update x3"
     ]
    }
   ],
@@ -95,21 +93,20 @@
   "rpc.method": "session/prompt",
   "session_id": "6fef36eb-82ff-4707-ace2-6a34f0f502f4",
   "wire": [
-   "acp in session/prompt",
    "crush_sse in session.created",
    "crush_sse in client_session.updated",
    "crush_sse in message.created x2",
    "crush_sse in session.updated",
-   "acp out session/update",
    "crush_sse in message.updated x2",
    "crush_sse in session.updated",
    "crush_sse in message.updated",
    "crush_sse in message.created",
    "crush_sse in session.updated",
    "crush_sse in message.updated",
-   "acp out session/update",
    "crush_sse in agent_event.created",
    "crush_sse in run_complete.updated",
+   "acp in session/prompt",
+   "acp out session/update x2",
    "acp out response"
   ]
  }
@@ -174,13 +171,10 @@
     "tool_call_id": "call_11050021584769864839",
     "tool_name": "question",
     "wire": [
-     "acp out session/update",
      "crush_sse in message.updated",
-     "acp out session/update",
      "crush_sse in question_batch_request.created",
-     "acp out session/update",
      "crush_sse in message.created",
-     "acp out session/update"
+     "acp out session/update x4"
     ]
    }
   ],
@@ -197,24 +191,21 @@
   "rpc.method": "session/prompt",
   "session_id": "0b161945-31e7-4514-8760-665e76f173a7",
   "wire": [
-   "acp in session/prompt",
    "crush_sse in session.created",
    "crush_sse in client_session.updated",
    "crush_sse in message.created x2",
    "crush_sse in session.updated",
-   "acp out session/update",
-   "crush_sse in message.updated",
-   "acp out session/update",
-   "crush_sse in message.updated",
+   "crush_sse in message.updated x2",
    "crush_sse in question_batch_notification.created",
    "crush_sse in session.updated",
    "crush_sse in message.updated",
    "crush_sse in message.created",
    "crush_sse in session.updated",
    "crush_sse in message.updated",
-   "acp out session/update",
    "crush_sse in agent_event.created",
    "crush_sse in run_complete.updated",
+   "acp in session/prompt",
+   "acp out session/update x3",
    "acp out response"
   ]
  }
@@ -292,12 +283,11 @@
     "tool_call_id": "call_16289287363430000951",
     "tool_name": "bash",
     "wire": [
-     "acp out session/update",
      "crush_sse in message.updated",
-     "acp out session/update",
      "crush_sse in permission_notification.created",
      "crush_sse in permission_request.created",
-     "crush_sse in message.updated"
+     "crush_sse in message.updated",
+     "acp out session/update x2"
     ]
    }
   ],
@@ -314,20 +304,19 @@
   "rpc.method": "session/prompt",
   "session_id": "6fef36eb-82ff-4707-ace2-6a34f0f502f4",
   "wire": [
-   "acp in session/prompt",
    "crush_sse in session.created",
    "crush_sse in client_session.updated",
    "crush_sse in message.created x2",
    "crush_sse in session.updated",
-   "acp out session/update",
    "crush_sse in message.updated x2",
    "crush_sse in session.updated",
    "crush_sse in message.created",
    "crush_sse in session.updated",
    "crush_sse in message.updated",
-   "acp out session/update",
    "crush_sse in agent_event.created",
    "crush_sse in run_complete.updated",
+   "acp in session/prompt",
+   "acp out session/update x2",
    "acp out response"
   ]
  }
@@ -410,14 +399,12 @@
     "tool_call_id": "call_16289287363430000951",
     "tool_name": "bash",
     "wire": [
-     "acp out session/update",
      "crush_sse in message.updated",
-     "acp out session/update",
      "crush_sse in permission_notification.created",
      "crush_sse in permission_request.created",
      "crush_sse in permission_notification.created",
      "crush_sse in message.created",
-     "acp out session/update"
+     "acp out session/update x3"
     ]
    }
   ],
@@ -431,20 +418,17 @@
   "op": "crush.turn",
   "session_id": "6fef36eb-82ff-4707-ace2-6a34f0f502f4",
   "wire": [
-   "crush_sse in message.created",
-   "acp out session/update",
-   "crush_sse in message.created",
+   "crush_sse in message.created x2",
    "crush_sse in session.updated",
-   "acp out session/update",
    "crush_sse in message.updated x2",
    "crush_sse in session.updated",
    "crush_sse in message.updated",
    "crush_sse in message.created",
    "crush_sse in session.updated",
    "crush_sse in message.updated",
-   "acp out session/update",
    "crush_sse in agent_event.created",
-   "crush_sse in run_complete.updated"
+   "crush_sse in run_complete.updated",
+   "acp out session/update x3"
   ]
  }
 ]
