@@ -10,7 +10,6 @@ import (
 
 	"github.com/coder/acp-go-sdk"
 
-	"github.com/jamestelfer/acp-bridge/internal/crushevent"
 	"github.com/jamestelfer/acp-bridge/internal/subagent"
 	"github.com/jamestelfer/acp-bridge/internal/translate"
 )
@@ -42,46 +41,35 @@ func (a *Agent) rootOf(id string) (string, *session) {
 	return root, a.session(root)
 }
 
-// learnTree records the parent a session event names. For an event from a
-// child session the tree does not know, such as one created before this
-// client subscribed (after session/load, say), it reads the parents from
-// Crush. The events go by only once, so this runs before they are forwarded.
-func (a *Agent) learnTree(cwd string, w *workspace, k crushevent.Keys) {
-	if k.Type == "session" {
-		a.tree.Learn(k.SessionID, k.ParentSessionID)
-		return
-	}
-	if k.SessionID == "" || !subagent.IsChild(k.SessionID) || a.tree.Known(k.SessionID) || a.owned(k.SessionID) {
-		return
-	}
-	ctx, cancel := context.WithTimeout(a.spans.streamCtx(w), a.timing.LearnTreeWait)
-	defer cancel()
-	a.learnParents(ctx, a.backend(cwd), k.SessionID)
-}
-
 // learnParents walks up from id through GET …/sessions/{id} until it reaches a
-// session the tree already knows. A session Crush cannot report is recorded
-// as having no parent, so its later events do not ask again; a session event
-// that names its parent corrects that.
-func (a *Agent) learnParents(ctx context.Context, b Backend, id string) {
+// session the tree already knows, and reports whether it did. A session Crush
+// says does not exist is recorded as having no parent, so its later events do
+// not ask again; a session event that names its parent corrects that. Any
+// other failure, such as a timeout or an unreachable server, is not recorded:
+// it may pass, and the session is asked about again later (see parking).
+func (a *Agent) learnParents(ctx context.Context, b Backend, id string) bool {
 	if b == nil {
-		return
+		return true
 	}
 	for range maxParentWalk {
 		sess, err := b.Session(ctx, id)
 		if err != nil {
 			a.log.WarnContext(ctx, "subagent session's parent not found", "session_id", id, "error", err)
-			a.tree.Learn(id, "")
-			return
+			if notFound(err) {
+				a.tree.Learn(id, "")
+				return true
+			}
+			return false
 		}
 		a.tree.Learn(id, sess.ParentID)
 		a.log.DebugContext(ctx, "subagent session's parent read from crush", "session_id", id, "parent_session_id", sess.ParentID)
 		parent := sess.ParentID
 		if parent == "" || a.owned(parent) || a.tree.Known(parent) {
-			return
+			return true
 		}
 		id = parent
 	}
+	return true
 }
 
 // maxParentWalk bounds learnParents. Crush nests a subagent's backgrounded

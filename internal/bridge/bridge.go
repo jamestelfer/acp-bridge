@@ -229,6 +229,9 @@ type workspace struct {
 	// translated and forwarded, so the editor sees them in order.
 	trMu sync.Mutex
 	tr   *translate.Translator
+
+	// park holds the events of child sessions whose parents are being read.
+	park parking
 }
 
 // session is an ACP session this bridge has attached: created, loaded or
@@ -734,12 +737,13 @@ func (a *Agent) follow(events <-chan []byte, cwd string, w *workspace) {
 		for data := range events {
 			received = true
 			a.processEvent(cwd, w, &parser, data)
-			a.afterEvent()
 		}
 		// The stream's end ends the turns other clients were running on it.
+		w.trMu.Lock() // a parked event's drain must not interleave with the stream's end
 		for _, s := range a.sessionsIn(cwd) {
 			a.spans.endExternalTurn(s, "stream ended", true)
 		}
+		w.trMu.Unlock()
 		if a.serveCtx.Err() != nil {
 			a.log.DebugContext(a.spans.streamCtx(w), "crush event stream ended at shutdown", "cwd", cwd)
 			return
@@ -778,27 +782,45 @@ func (a *Agent) follow(events <-chan []byte, cwd string, w *workspace) {
 			continue
 		}
 
+		w.trMu.Lock()
 		a.failTurns(cwd)
+		w.trMu.Unlock()
 		if events = a.reconnect(cwd, w); events == nil {
 			return
 		}
 	}
 }
 
-// processEvent translates one Crush event and forwards it, under the
-// directory's lock. The event is parsed first, before the lock, which parsing
-// does not need.
+// processEvent handles one Crush event. It is parsed first, before any lock,
+// which parsing does not need. An event of a child session the bridge cannot
+// place yet is parked until a lookup, which runs off the directory's lock,
+// reads its parents; the events of other sessions carry on meanwhile.
 func (a *Agent) processEvent(cwd string, w *workspace, parser *crushevent.Parser, data []byte) {
 	ev, keysErr := parser.Parse(data)
+	var keys crushevent.Keys
+	if keysErr == nil {
+		keys = ev.Keys()
+		if a.park(cwd, w, &ev, keys) {
+			return
+		}
+	}
+	a.dispatch(w, &ev, keys, keysErr)
+}
+
+// dispatch translates one Crush event and forwards it, under the directory's
+// lock, and then runs afterEvent.
+func (a *Agent) dispatch(w *workspace, ev *crushevent.Event, keys crushevent.Keys, keysErr error) {
+	data := ev.Data
+	defer a.afterEvent() // after the unlock: an event counts once it is handled, parked or not
 	w.trMu.Lock()
 	defer w.trMu.Unlock()
-	var keys crushevent.Keys
 	var updates []translate.Update
 	err := keysErr
 	if keysErr == nil {
-		keys = ev.Keys()
-		a.learnTree(cwd, w, keys)
-		updates, err = w.tr.Feed(&ev)
+		if keys.Type == "session" {
+			a.tree.Learn(keys.SessionID, keys.ParentSessionID)
+		}
+		updates, err = w.tr.Feed(ev)
 	}
 	// Recorded once, on the span it belongs to, before any update from it is
 	// forwarded. Translation comes first only so an event that starts another
@@ -813,7 +835,7 @@ func (a *Agent) processEvent(cwd string, w *workspace, parser *crushevent.Parser
 	})
 	var roots []string
 	if keysErr == nil {
-		roots = a.work.Observe(&ev)
+		roots = a.work.Observe(ev)
 	}
 	for i := range updates {
 		a.forward(&updates[i])

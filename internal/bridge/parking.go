@@ -1,0 +1,131 @@
+package bridge
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"time"
+
+	"github.com/jamestelfer/acp-bridge/internal/crush"
+	"github.com/jamestelfer/acp-bridge/internal/crushevent"
+	"github.com/jamestelfer/acp-bridge/internal/subagent"
+)
+
+// parkedEvent is an event held back while the bridge reads where its session
+// belongs.
+type parkedEvent struct {
+	ev   crushevent.Event
+	keys crushevent.Keys
+}
+
+// parking holds the events of the Crush sessions whose parents a lookup is
+// reading. An event of such a session waits behind the ones before it, so each
+// session's events keep their order; other sessions' events carry on without
+// them, so a slow lookup does not hold up the directory.
+type parking struct {
+	mu sync.Mutex
+	// queues has an entry for each session with a lookup or a drain in flight.
+	queues map[string][]parkedEvent
+	// failed is when a lookup for the session last failed in a way that may
+	// pass, so the session is not asked about again at once.
+	failed map[string]time.Time
+}
+
+// park reports whether ev waits for a parent lookup rather than being handled
+// now. The first event of a child session the tree does not know starts the
+// lookup; later events of the session queue behind it.
+func (a *Agent) park(cwd string, w *workspace, ev *crushevent.Event, keys crushevent.Keys) bool {
+	id := keys.SessionID
+	if id == "" {
+		return false
+	}
+	w.park.mu.Lock()
+	defer w.park.mu.Unlock()
+	pe := parkedEvent{ev: *ev, keys: keys}
+	if q, ok := w.park.queues[id]; ok {
+		w.park.queues[id] = append(q, pe)
+		return true
+	}
+	if !a.needsParents(keys) {
+		return false
+	}
+	if at, ok := w.park.failed[id]; ok && time.Since(at) < a.timing.LearnTreeWait {
+		return false
+	}
+	if w.park.queues == nil {
+		w.park.queues = map[string][]parkedEvent{}
+	}
+	w.park.queues[id] = []parkedEvent{pe}
+	go a.lookupThenDrain(cwd, w, id)
+	return true
+}
+
+// needsParents reports whether the event is from a child session whose place
+// in the tree the bridge has to read from Crush: a session event names its
+// parent itself, and the events of a session already known need nothing.
+func (a *Agent) needsParents(k crushevent.Keys) bool {
+	return k.Type != "session" && subagent.IsChild(k.SessionID) && !a.tree.Known(k.SessionID) && !a.owned(k.SessionID)
+}
+
+// lookupThenDrain reads the parents of session id, then handles its parked
+// events in order, until none is left. Events that arrive during the drain
+// join the queue, so the drain is the only one handling the session's events.
+func (a *Agent) lookupThenDrain(cwd string, w *workspace, id string) {
+	ctx, cancel := context.WithTimeout(a.spans.streamCtx(w), a.timing.LearnTreeWait)
+	failed := !a.learnParents(ctx, a.backend(cwd), id)
+	cancel()
+	w.park.mu.Lock()
+	if failed {
+		if w.park.failed == nil {
+			w.park.failed = map[string]time.Time{}
+		}
+		w.park.failed[id] = time.Now()
+	} else {
+		delete(w.park.failed, id)
+	}
+	w.park.mu.Unlock()
+	for {
+		w.park.mu.Lock()
+		q := w.park.queues[id]
+		if len(q) == 0 {
+			delete(w.park.queues, id)
+			w.park.mu.Unlock()
+			a.pokeParkedHolds(cwd) // held prompts waited for these events
+			return
+		}
+		w.park.queues[id] = nil
+		w.park.mu.Unlock()
+		for i := range q {
+			a.dispatch(w, &q[i].ev, q[i].keys, nil)
+		}
+	}
+}
+
+// notFound reports whether Crush says the session does not exist, which
+// retrying will not change.
+func notFound(err error) bool { return errors.Is(err, crush.ErrNotFound) }
+
+// hasParked reports whether any session of the directory has events waiting
+// for a parent lookup. A held prompt is not finished while it does: the events
+// may belong to its work, and a lookup ends within LearnTreeWait. It is
+// directory-wide, so a lookup for any session extends every held prompt in the
+// directory: wider than needed, but safe and bounded.
+func (a *Agent) hasParked(cwd string) bool {
+	w := a.dir(cwd)
+	if w == nil {
+		return false
+	}
+	w.park.mu.Lock()
+	defer w.park.mu.Unlock()
+	return len(w.park.queues) > 0
+}
+
+// pokeParkedHolds wakes the prompts held in the directory to look at their
+// work again, once a queue of parked events is empty.
+func (a *Agent) pokeParkedHolds(cwd string) {
+	for _, s := range a.sessionsIn(cwd) {
+		if p := s.currentPrompt(); p != nil {
+			p.poke()
+		}
+	}
+}
