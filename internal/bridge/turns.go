@@ -6,7 +6,6 @@ import (
 	"log/slog"
 	"slices"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/jamestelfer/acp-bridge/internal/crushevent"
@@ -14,6 +13,16 @@ import (
 	"github.com/jamestelfer/acp-bridge/internal/subagent"
 	"github.com/jamestelfer/acp-bridge/internal/translate"
 )
+
+// turnTrace records the sessions' turns, tool calls and asks as diag spans. It
+// decides no turn state; it only starts and ends the spans the state calls for.
+type turnTrace struct {
+	serve context.Context // the serve context: the logger, and no span
+	// lookup returns the session that shows the events of Crush session id, and
+	// id when that is a subagent's session shown through its root; nil when the
+	// bridge tracks neither.
+	lookup func(id string) (s *session, child string)
+}
 
 // sessionTrace holds the spans of the turn a session is in. It never holds a
 // span for the session as a whole: a trace is one request-like unit of work.
@@ -25,7 +34,6 @@ type sessionTrace struct {
 	lastOp   string            // the op of that turn
 	lastAt   time.Time         // when it ended
 	tools    map[string]openSpan
-	asks     map[string]openSpan // permission requests and question batches, by ID
 }
 
 // openSpan is a span that has started and not ended, with the context to start
@@ -33,12 +41,6 @@ type sessionTrace struct {
 type openSpan struct {
 	ctx  context.Context
 	span *diag.Span
-	tool string // for an ask: the tool call it is under
-	// settling is set, for an ask, once its handler has begun sending Crush the
-	// outcome. From then on the handler ends the span itself: a turn or tool
-	// call that ends meanwhile, because Crush moved on as soon as the outcome
-	// landed, must not abandon an exchange that is being settled.
-	settling *atomic.Bool
 }
 
 // markEnded records the turn that just ended, with t.mu held.
@@ -69,22 +71,22 @@ func (t *sessionTrace) turnContext() (diag.SpanContext, bool) {
 // an event or update is about: the ask, else the tool call, else the turn, else
 // the turn that ended last. It reports the context of the serve context alone
 // when there is none.
-func (a *Agent) ctxFor(s *session, askID, toolCallID string) (context.Context, bool) {
+func (t *turnTrace) ctxFor(s *session, askID, toolCallID string) (context.Context, bool) {
+	if ctx, ok := s.askContext(askID); ok {
+		return ctx, true
+	}
 	s.trace.mu.Lock()
 	defer s.trace.mu.Unlock()
-	if o, ok := s.trace.asks[askID]; ok && askID != "" {
-		return o.ctx, true
-	}
 	if o, ok := s.trace.tools[toolCallID]; ok && toolCallID != "" {
 		return o.ctx, true
 	}
 	switch {
 	case s.trace.turn != nil:
-		return diag.ContextWith(a.serveCtx, *s.trace.turn), true
+		return diag.ContextWith(t.serve, *s.trace.turn), true
 	case s.trace.last != nil:
-		return diag.ContextWith(a.serveCtx, *s.trace.last), true
+		return diag.ContextWith(t.serve, *s.trace.last), true
 	}
-	return a.serveCtx, false
+	return t.serve, false
 }
 
 // isTurnWork reports whether an update shows that a turn is under way.
@@ -106,26 +108,22 @@ func isTurnWork(u translate.Update) bool {
 // An event that trails a turn that has ended is recorded on that turn with
 // after_turn_end and ms_since_turn_end, so it is not read as part of the turn;
 // session bookkeeping that trails a turn is unattributed, naming the turn.
-func (a *Agent) routeEvent(w *workspace, keys crushevent.Keys, keysErr error, updates []translate.Update) (context.Context, string, []slog.Attr) {
-	stream := a.streamCtx(w)
+func (t *turnTrace) routeEvent(w *workspace, keys crushevent.Keys, keysErr error, updates []translate.Update) (context.Context, string, []slog.Attr) {
+	stream := t.streamCtx(w)
 	switch {
 	case keysErr != nil:
 		return stream, "unparseable event: " + keysErr.Error(), nil
 	case keys.SessionID == "":
 		return stream, "event names no session", nil
 	}
-	s := a.session(keys.SessionID)
-	child := ""
+	// A subagent's event belongs to the root session's spans; its work never
+	// starts a turn of the root's own.
+	s, child := t.lookup(keys.SessionID)
 	if s == nil {
-		// A subagent's event belongs to the root session's spans; its work
-		// never starts a turn of the root's own.
-		if _, s = a.rootOf(keys.SessionID); s == nil {
-			return stream, "event for an untracked session", nil
-		}
-		child = keys.SessionID
+		return stream, "event for an untracked session", nil
 	}
 	if _, ok := s.trace.turnContext(); !ok && child == "" && slices.ContainsFunc(updates, isTurnWork) {
-		a.startExternalTurn(s, keys.SessionID, w)
+		t.startExternalTurn(s, keys.SessionID, w)
 	}
 
 	askID := cmpOr(keys.PermissionID, keys.BatchID)
@@ -136,10 +134,10 @@ func (a *Agent) routeEvent(w *workspace, keys crushevent.Keys, keysErr error, up
 		if metadata {
 			return stream, fmt.Sprintf("session metadata outside a turn (follows the %s turn that ended %dms earlier)", op, ms), nil
 		}
-		ctx, _ := a.ctxFor(s, "", "")
+		ctx, _ := t.ctxFor(s, "", "")
 		return ctx, "", []slog.Attr{slog.Bool("after_turn_end", true), slog.Int64("ms_since_turn_end", ms)}
 	}
-	if ctx, ok := a.ctxFor(s, askID, toolID); ok {
+	if ctx, ok := t.ctxFor(s, askID, toolID); ok {
 		return ctx, "", nil
 	}
 	if metadata {
@@ -173,22 +171,22 @@ func cmpOr(a, b string) string {
 }
 
 // streamCtx is the context of the directory's current event stream span.
-func (a *Agent) streamCtx(w *workspace) context.Context {
+func (t *turnTrace) streamCtx(w *workspace) context.Context {
 	if sc := w.stream.Load(); sc != nil {
-		return diag.ContextWith(a.serveCtx, *sc)
+		return diag.ContextWith(t.serve, *sc)
 	}
-	return a.serveCtx
+	return t.serve
 }
 
 // startExternalTurn starts the crush.turn root for a turn another Crush client
 // runs in s, linked to the stream that delivered its first event.
-func (a *Agent) startExternalTurn(s *session, id string, w *workspace) {
+func (t *turnTrace) startExternalTurn(s *session, id string, w *workspace) {
 	var opts []diag.StartOption
 	if sc := w.stream.Load(); sc != nil {
 		opts = append(opts, diag.Links(*sc))
 	}
 	opts = append(opts, diag.Attrs(slog.String("session_id", id)))
-	_, span := diag.Start(a.serveCtx, diag.OpCrushTurn, opts...)
+	_, span := diag.Start(t.serve, diag.OpCrushTurn, opts...)
 	sc := span.Context()
 	s.trace.mu.Lock()
 	defer s.trace.mu.Unlock()
@@ -202,74 +200,79 @@ func (a *Agent) startExternalTurn(s *session, id string, w *workspace) {
 // endExternalTurn ends the crush.turn the bridge started for s, if there is one,
 // abandoning what is still open under it. A turn cut short, rather than ended by
 // a prompt, ends abandoned.
-func (a *Agent) endExternalTurn(s *session, endedBy string, abandon bool) {
+func (t *turnTrace) endExternalTurn(s *session, endedBy string, abandon bool) {
 	s.trace.mu.Lock()
-	span, open := s.trace.takeExternal()
+	span, tools := s.trace.takeExternal()
 	s.trace.mu.Unlock()
-	finishExternal(span, open, endedBy, abandon)
+	finishExternal(span, s.openUnder(span, tools), endedBy, abandon)
 }
 
-// takeExternal removes the external turn and the spans open under it, with t.mu
-// held. It returns nil when there is no external turn.
-func (t *sessionTrace) takeExternal() (*diag.Span, openSpans) {
+// openUnder is the spans open under an external turn just taken: its tool
+// calls, and the asks the session holds. It is empty when there was no turn.
+func (s *session) openUnder(turn *diag.Span, tools map[string]openSpan) openSpans {
+	if turn == nil {
+		return openSpans{}
+	}
+	return openSpans{tools: tools, asks: s.takeAskSpans(false, allToolCalls)}
+}
+
+// takeExternal removes the external turn and the tool call spans open under it,
+// with t.mu held. It returns nil when there is no external turn.
+func (t *sessionTrace) takeExternal() (*diag.Span, map[string]openSpan) {
 	span := t.external
 	if span == nil {
-		return nil, openSpans{}
+		return nil, nil
 	}
 	t.markEnded(t.turn, diag.OpCrushTurn.String())
 	t.turn, t.external = nil, nil
-	return span, t.takeOpen(false)
+	return span, t.takeToolsWhere(allToolCalls)
 }
 
 // openSpans are the tool call, permission and question spans of a turn.
-type openSpans struct{ tools, asks map[string]openSpan }
+type openSpans struct {
+	tools map[string]openSpan
+	asks  []*ask
+}
 
-// takeOpen removes the session's open spans, with t.mu held.
+func allToolCalls(string) bool { return true }
+
+// A subagent's tool calls and permission requests, relayed through the session
+// (their tool call IDs name the child's session), outlive the session's turns,
+// so their spans stay open.
+func ownToolCall(toolCallID string) bool { return !subagent.IsChild(toolCallID) }
+
+// takeOpen removes the session's open spans whose tool call satisfies take.
 //
 // With force it takes the asks being settled as well, for a shutdown, when
-// nothing will settle them before the file closes.
-func (t *sessionTrace) takeOpen(force bool) openSpans {
-	return t.takeOpenWhere(force, func(string) bool { return true })
+// nothing will settle them before the file closes. The tool call spans and the
+// ask spans are taken one after the other, not in one step.
+func (s *session) takeOpen(force bool, take func(toolCallID string) bool) openSpans {
+	s.trace.mu.Lock()
+	tools := s.trace.takeToolsWhere(take)
+	s.trace.mu.Unlock()
+	return openSpans{tools: tools, asks: s.takeAskSpans(force, take)}
 }
 
-// takeOwnOpen is takeOpen(false) for the spans of the session's own tool
-// calls. A subagent's tool calls and permission requests, relayed through the
-// session (their tool call IDs name the child's session), outlive the
-// session's turns, so their spans stay open.
-func (t *sessionTrace) takeOwnOpen() openSpans {
-	return t.takeOpenWhere(false, func(toolCallID string) bool { return !subagent.IsChild(toolCallID) })
-}
-
-// takeOpenWhere removes the open spans whose tool call satisfies take, with
-// t.mu held; see takeOpen for force.
-func (t *sessionTrace) takeOpenWhere(force bool, take func(toolCallID string) bool) openSpans {
-	open := openSpans{}
+// takeToolsWhere removes the open tool call spans whose ID satisfies take, with
+// t.mu held.
+func (t *sessionTrace) takeToolsWhere(take func(toolCallID string) bool) map[string]openSpan {
+	var out map[string]openSpan
 	for id, tool := range t.tools {
 		if !take(id) {
 			continue
 		}
-		if open.tools == nil {
-			open.tools = map[string]openSpan{}
+		if out == nil {
+			out = map[string]openSpan{}
 		}
-		open.tools[id] = tool
+		out[id] = tool
 		delete(t.tools, id)
 	}
-	for id, ask := range t.asks {
-		if (!force && ask.settling.Load()) || !take(ask.tool) {
-			continue
-		}
-		if open.asks == nil {
-			open.asks = map[string]openSpan{}
-		}
-		open.asks[id] = ask
-		delete(t.asks, id)
-	}
-	return open
+	return out
 }
 
 func (o openSpans) abandon(reason string) {
-	for _, s := range o.asks {
-		s.span.Abandon(reason)
+	for _, k := range o.asks {
+		k.span.Abandon(reason)
 	}
 	for _, s := range o.tools {
 		s.span.Abandon(reason)
@@ -290,18 +293,18 @@ func finishExternal(span *diag.Span, open openSpans, endedBy string, abandon boo
 }
 
 // startTool starts the span of a tool call under the session's turn.
-func (a *Agent) startTool(s *session, u *translate.Update) {
-	a.startToolSpan(s, u.ToolCallID, u.ToolName)
+func (t *turnTrace) startTool(s *session, u *translate.Update) {
+	t.startToolSpan(s, u.ToolCallID, u.ToolName)
 }
 
-func (a *Agent) startToolSpan(s *session, toolCallID, toolName string) {
+func (t *turnTrace) startToolSpan(s *session, toolCallID, toolName string) {
 	s.trace.mu.Lock()
 	if _, ok := s.trace.tools[toolCallID]; ok {
 		s.trace.mu.Unlock()
 		return
 	}
 	s.trace.mu.Unlock()
-	parent, _ := a.ctxFor(s, "", "")
+	parent, _ := t.ctxFor(s, "", "")
 	ctx, span := diag.Start(parent, diag.OpToolCall, diag.Attrs(
 		slog.String("tool_call_id", toolCallID), slog.String("tool_name", toolName)))
 	s.trace.mu.Lock()
@@ -313,27 +316,20 @@ func (a *Agent) startToolSpan(s *session, toolCallID, toolName string) {
 }
 
 // endTool ends a tool call's span with its outcome.
-func (a *Agent) endTool(s *session, u *translate.Update) {
+func (t *turnTrace) endTool(s *session, toolCallID string, failed bool) {
 	s.trace.mu.Lock()
-	o, ok := s.trace.tools[u.ToolCallID]
-	delete(s.trace.tools, u.ToolCallID)
-	var orphaned []openSpan
-	for id, ask := range s.trace.asks {
-		if ask.tool == u.ToolCallID && !ask.settling.Load() {
-			orphaned = append(orphaned, ask)
-			delete(s.trace.asks, id)
-		}
-	}
+	o, ok := s.trace.tools[toolCallID]
+	delete(s.trace.tools, toolCallID)
 	s.trace.mu.Unlock()
 	// The tool call finished before the editor answered its permission or
 	// question: that exchange has no outcome left to report.
-	for _, ask := range orphaned {
-		ask.span.Abandon("the tool call finished first")
+	for _, k := range s.takeAskSpans(false, func(id string) bool { return id == toolCallID }) {
+		k.span.Abandon("the tool call finished first")
 	}
 	if !ok {
 		return
 	}
-	if u.IsError {
+	if failed {
 		o.span.Fail(errToolFailed, slog.String("outcome", "failed"))
 		return
 	}
@@ -346,55 +342,26 @@ func (e constError) Error() string { return string(e) }
 
 const errToolFailed = constError("the tool call failed")
 
-// startAsk starts the span of a permission request or question batch under its
-// tool call, or the turn, and returns the context to work in.
-func (a *Agent) startAsk(s *session, op diag.Op, id, toolCallID string, attrs ...slog.Attr) (context.Context, *atomic.Bool) {
-	parent, _ := a.ctxFor(s, "", toolCallID)
-	ctx, span := diag.Start(parent, op, diag.Attrs(attrs...))
-	s.trace.mu.Lock()
-	defer s.trace.mu.Unlock()
-	if s.trace.asks == nil {
-		s.trace.asks = map[string]openSpan{}
-	}
-	settling := new(atomic.Bool)
-	s.trace.asks[id] = openSpan{ctx: ctx, span: span, tool: toolCallID, settling: settling}
-	return ctx, settling
-}
-
-// endAsk ends the span of a permission request or question batch.
-func (a *Agent) endAsk(s *session, id string, err error, abandoned string, attrs ...slog.Attr) {
-	s.trace.mu.Lock()
-	o, ok := s.trace.asks[id]
-	delete(s.trace.asks, id)
-	s.trace.mu.Unlock()
-	switch {
-	case !ok:
-	case abandoned != "":
-		o.span.Abandon(abandoned, attrs...)
-	case err != nil:
-		o.span.Fail(err, attrs...)
-	default:
-		o.span.End(attrs...)
-	}
+// startAsk starts k's span under its tool call, or the turn, makes it findable
+// by the events about the ask, and returns the context to work in.
+func (t *turnTrace) startAsk(s *session, k *ask, op diag.Op, attrs ...slog.Attr) context.Context {
+	parent, _ := t.ctxFor(s, "", k.toolCallID)
+	k.ctx, k.span = diag.Start(parent, op, diag.Attrs(attrs...))
+	s.openAskSpan(k)
+	return k.ctx
 }
 
 // abandonOpen ends every tool call, permission and question span still open in
 // s as abandoned: its turn or stream ended before it did.
-func (a *Agent) abandonOpen(s *session, reason string) {
-	s.trace.mu.Lock()
-	open := s.trace.takeOpen(false)
-	s.trace.mu.Unlock()
-	open.abandon(reason)
+func (t *turnTrace) abandonOpen(s *session, reason string) {
+	s.takeOpen(false, allToolCalls).abandon(reason)
 }
 
 // abandonAll is abandonOpen for a shutdown: it takes the asks that are being
 // settled too, because the process is stopping and their handlers may not get
 // to end them.
-func (a *Agent) abandonAll(s *session, reason string) {
-	s.trace.mu.Lock()
-	open := s.trace.takeOpen(true)
-	s.trace.mu.Unlock()
-	open.abandon(reason)
+func (t *turnTrace) abandonAll(s *session, reason string) {
+	s.takeOpen(true, allToolCalls).abandon(reason)
 }
 
 // endTurn ends the session's turn at TurnEnded: an external crush.turn ends
@@ -402,7 +369,7 @@ func (a *Agent) abandonAll(s *session, reason string) {
 // records how the run ended then. Anything still open under it is abandoned,
 // apart from the tool calls and permission requests of a subagent relayed
 // through the session, which outlive the turn.
-func (a *Agent) endTurn(s *session, u *translate.Update) {
+func (t *turnTrace) endTurn(s *session, u *translate.Update) {
 	s.trace.mu.Lock()
 	external := s.trace.external
 	turn := s.trace.turn
@@ -416,26 +383,19 @@ func (a *Agent) endTurn(s *session, u *translate.Update) {
 	if external != nil {
 		s.trace.turn, s.trace.external = nil, nil
 	}
-	open := s.trace.takeOwnOpen()
 	s.trace.mu.Unlock()
-	open.abandon("turn ended")
+	s.takeOpen(false, ownToolCall).abandon("turn ended")
 	if external != nil {
 		external.End(slog.String("provider", u.Provider), slog.String("model", u.Model),
 			slog.String("stop_reason", u.StopReason))
 	}
 }
 
-// abandonAllTurns ends every external turn and abandons every open span, at
-// shutdown, when nothing more will arrive to end them.
-func (a *Agent) abandonAllTurns(reason string) {
-	a.mu.Lock()
-	sessions := make([]*session, 0, len(a.sessions))
-	for _, s := range a.sessions {
-		sessions = append(sessions, s)
-	}
-	a.mu.Unlock()
+// abandonAllTurns ends every external turn and abandons every open span of the
+// sessions, at shutdown, when nothing more will arrive to end them.
+func (t *turnTrace) abandonAllTurns(sessions []*session, reason string) {
 	for _, s := range sessions {
-		a.endExternalTurn(s, reason, true)
-		a.abandonAll(s, reason)
+		t.endExternalTurn(s, reason, true)
+		t.abandonAll(s, reason)
 	}
 }

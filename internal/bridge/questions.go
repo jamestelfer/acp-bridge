@@ -24,26 +24,19 @@ type questionHandler interface {
 	Handle(ctx context.Context, backend Backend, u translate.Update) error
 }
 
-// batchRun is an active question batch's cancellation.
-type batchRun struct {
-	run        uint64 // tells this registration from a later one for the same batch
-	sessionID  string
-	toolCallID string
-	cancel     context.CancelFunc
-}
-
 func (a *Agent) questionEvent(s *session, u *translate.Update) {
 	if u.Kind == translate.QuestionAsked {
 		a.askQuestions(s, u)
 		return
 	}
-	a.cancelBatches(func(id string, _ batchRun) bool { return id == u.BatchID })
+	s.withdrawQuestions(func(k *ask) bool { return k.id == u.BatchID })
 }
 
 // askQuestions shows a batch on its tool call, then hands it to the question
 // handler, unless it already is handling it.
 func (a *Agent) askQuestions(s *session, u *translate.Update) {
-	if !a.startAsking(u.BatchID) {
+	k := &ask{kind: askQuestions, id: u.BatchID, origin: u.SessionID, toolCallID: u.ToolCallID}
+	if !s.addAsk(k) {
 		return // re-delivered after a resubscribe while the handler works on it
 	}
 	sid := acp.SessionId(u.SessionID)
@@ -51,34 +44,37 @@ func (a *Agent) askQuestions(s *session, u *translate.Update) {
 	a.ensureToolCall(s, sid, id, cmp.Or(u.ToolName, "question"), acp.ToolCallStatusPending)
 	// Paseo shows a request from the tool call it already holds, so the
 	// questions go to the tool call first.
-	tool, _ := a.ctxFor(s, "", u.ToolCallID)
+	tool, _ := a.spans.ctxFor(s, "", u.ToolCallID)
 	a.send(tool, sid, acp.UpdateToolCall(
 		id,
 		acp.WithUpdateTitle(batchTitle(u.Questions)),
 		acp.WithUpdateContent([]acp.ToolCallContent{acp.ToolContent(acp.TextBlock(batchText(u.Questions)))}),
 	))
 
-	key := askKey(u.BatchID, u.ToolCallID)
-	askCtx, settling := a.startAsk(s, diag.OpQuestion, key, u.ToolCallID,
+	askCtx := a.spans.startAsk(s, k, diag.OpQuestion,
 		slog.String("batch_id", u.BatchID), slog.Int("questions", len(u.Questions)))
-	ctx, run := a.beginBatch(askCtx, u)
+	// A batch stays registered after it is answered, until Crush resolves it,
+	// its tool call finishes or the session is cancelled, so a re-delivery in
+	// between is ignored.
+	ctx, cancel := context.WithCancel(askCtx)
+	s.bindCancel(k, cancel)
 	// A handler may wait minutes on the editor; do not stall the event loop.
 	go func(u translate.Update, backend Backend) {
 		// Crush's notification that the batch is resolved cancels ctx as soon
 		// as the answer lands, which can be before Handle returns, so the
 		// outcome is what the handler did, not what ctx says afterwards.
-		settle := &settleRecorder{Backend: backend, settling: settling}
+		settle := &settleRecorder{Backend: backend, ask: k}
 		err := a.questionHandler().Handle(ctx, settle, u)
 		switch {
 		case err != nil:
 			a.log.WarnContext(ctx, "question outcome not delivered",
 				"error", err, "batch_id", u.BatchID, "session_id", u.SessionID)
-			a.dropBatch(u.BatchID, run)
-			a.endAsk(s, key, err, "", settle.end()...)
+			s.dropAsk(k)
+			s.endAsk(k, err, "", settle.end()...)
 		case settle.posted.Load():
-			a.endAsk(s, key, nil, "", settle.end()...)
+			s.endAsk(k, nil, "", settle.end()...)
 		default:
-			a.endAsk(s, key, nil, "the batch was withdrawn before it was answered")
+			s.endAsk(k, nil, "the batch was withdrawn before it was answered")
 		}
 	}(*u, a.backend(s.cwd))
 }
@@ -87,7 +83,7 @@ func (a *Agent) askQuestions(s *session, u *translate.Update) {
 // an answer or a cancel.
 type settleRecorder struct {
 	Backend
-	settling *atomic.Bool // the ask's flag, set as the outcome starts to be sent
+	ask      *ask // its span is the handler's to end once the outcome starts to be sent
 	posted   atomic.Bool
 	mu       sync.Mutex
 	outcome  string // "answered" or "cancelled"
@@ -96,14 +92,14 @@ type settleRecorder struct {
 }
 
 func (r *settleRecorder) AnswerQuestions(ctx context.Context, batchID string, answers []crush.QuestionAnswer) (bool, error) {
-	r.settling.Store(true)
+	r.ask.settle()
 	resolved, err := r.Backend.AnswerQuestions(ctx, batchID, answers)
 	r.note("answered", resolved, err)
 	return resolved, err
 }
 
 func (r *settleRecorder) CancelQuestions(ctx context.Context, batchID string) (bool, error) {
-	r.settling.Store(true)
+	r.ask.settle()
 	resolved, err := r.Backend.CancelQuestions(ctx, batchID)
 	r.note("cancelled", resolved, err)
 	return resolved, err
@@ -146,56 +142,6 @@ func (a *Agent) questionHandler() questionHandler {
 		return &elicitationQuestionHandler{conn: a.editor, log: a.log, fallback: chatFallbackQuestionHandler{}}
 	}
 	return chatFallbackQuestionHandler{}
-}
-
-// beginBatch returns the context a batch runs under. A batch stays registered
-// after it is answered, until Crush resolves it, its tool call finishes or the
-// session is cancelled, so a re-delivery in between is ignored. Registering
-// happens on the event loop, so a later event for the batch always finds it.
-func (a *Agent) beginBatch(base context.Context, u *translate.Update) (context.Context, uint64) {
-	ctx, cancel := context.WithCancel(base)
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.batchRuns++
-	a.batches[u.BatchID] = batchRun{run: a.batchRuns, sessionID: u.SessionID, toolCallID: u.ToolCallID, cancel: cancel}
-	return ctx, a.batchRuns
-}
-
-// dropBatch forgets the registration run made for a batch whose outcome did
-// not reach Crush, so Crush's re-delivery of it is handled again. A later
-// registration of the same batch, after it was resolved and re-sent, is left
-// alone.
-func (a *Agent) dropBatch(batchID string, run uint64) {
-	a.mu.Lock()
-	b, ok := a.batches[batchID]
-	ok = ok && b.run == run
-	if ok {
-		delete(a.batches, batchID)
-		delete(a.asking, batchID)
-	}
-	a.mu.Unlock()
-	if ok {
-		b.cancel()
-	}
-}
-
-// cancelBatches cancels the active batches that match and forgets them as
-// asked: a batch Crush resolved or whose tool call finished is never
-// re-delivered as pending.
-func (a *Agent) cancelBatches(match func(id string, b batchRun) bool) {
-	a.mu.Lock()
-	var cancels []context.CancelFunc
-	for id, b := range a.batches {
-		if match(id, b) {
-			cancels = append(cancels, b.cancel)
-			delete(a.batches, id)
-			delete(a.asking, id)
-		}
-	}
-	a.mu.Unlock()
-	for _, cancel := range cancels {
-		cancel()
-	}
 }
 
 // chatFallbackNote tells the model why its questions were not asked.

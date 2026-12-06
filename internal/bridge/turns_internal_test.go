@@ -14,7 +14,7 @@ import (
 
 func TestPromptStartingEndsAnExternalTurnInOneStep(t *testing.T) {
 	ctx, rec := diagtest.New(t)
-	a := &Agent{serveCtx: ctx}
+	a := &turnTrace{serve: ctx}
 	s := &session{}
 	w := &workspace{}
 	a.startExternalTurn(s, "sess", w)
@@ -40,7 +40,7 @@ func TestPromptStartingEndsAnExternalTurnInOneStep(t *testing.T) {
 func TestExternalTurnNeverSurvivesUnderAPromptsTurn(t *testing.T) {
 	ctx, _ := diagtest.NewUnchecked(t)
 	for range 300 {
-		a := &Agent{serveCtx: ctx}
+		a := &turnTrace{serve: ctx}
 		s := &session{}
 		pctx, prompt := diag.Start(ctx, diag.OpACPIn)
 
@@ -61,10 +61,10 @@ func TestExternalTurnNeverSurvivesUnderAPromptsTurn(t *testing.T) {
 }
 
 // newTurn gives a session a turn with a tool call, so spans under it have a parent.
-func newTurn(t *testing.T) (*Agent, *session, *diagtest.Capture) {
+func newTurn(t *testing.T) (*turnTrace, *session, *diagtest.Capture) {
 	t.Helper()
 	ctx, rec := diagtest.New(t)
-	a := &Agent{serveCtx: ctx}
+	a := &turnTrace{serve: ctx}
 	s := &session{}
 	_, turn := diag.Start(ctx, diag.OpACPIn)
 	t.Cleanup(func() { turn.End() })
@@ -72,6 +72,14 @@ func newTurn(t *testing.T) (*Agent, *session, *diagtest.Capture) {
 	s.trace.turn = &sc
 	a.startTool(s, &translate.Update{ToolCallID: "call-1", ToolName: "bash"})
 	return a, s, rec
+}
+
+// openAsk registers a permission ask in s and starts its span.
+func openAsk(a *turnTrace, s *session, id, toolCallID string) *ask {
+	k := &ask{kind: askPermission, id: id, toolCallID: toolCallID}
+	s.addAsk(k)
+	a.startAsk(s, k, diag.OpPermission)
+	return k
 }
 
 func endsOf(rec *diagtest.Capture, op string) []diagtest.Record {
@@ -85,18 +93,18 @@ func endsOf(rec *diagtest.Capture, op string) []diagtest.Record {
 }
 
 func TestAskBeingSettledIsNotAbandonedByTheTurnEnding(t *testing.T) {
-	for name, endTurn := range map[string]func(*Agent, *session){
-		"the turn ends":      func(a *Agent, s *session) { a.abandonOpen(s, "turn ended") },
-		"the tool call ends": func(a *Agent, s *session) { a.endTool(s, &translate.Update{ToolCallID: "call-1"}) },
+	for name, endTurn := range map[string]func(*turnTrace, *session){
+		"the turn ends":      func(a *turnTrace, s *session) { a.abandonOpen(s, "turn ended") },
+		"the tool call ends": func(a *turnTrace, s *session) { a.endTool(s, "call-1", false) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			a, s, rec := newTurn(t)
-			_, settling := a.startAsk(s, diag.OpPermission, "perm-1", "call-1")
-			settling.Store(true) // the handler has started sending Crush its decision
+			k := openAsk(a, s, "perm-1", "call-1")
+			k.settle() // the handler has started sending Crush its decision
 
 			endTurn(a, s)
 			assert.Empty(t, endsOf(rec, "permission"), "the handler ends it, not the turn")
-			a.endAsk(s, "perm-1", nil, "")
+			s.endAsk(k, nil, "")
 
 			ends := endsOf(rec, "permission")
 			require.Len(t, ends, 1)
@@ -105,7 +113,7 @@ func TestAskBeingSettledIsNotAbandonedByTheTurnEnding(t *testing.T) {
 	}
 	t.Run("an ask not yet being settled is abandoned as before", func(t *testing.T) {
 		a, s, rec := newTurn(t)
-		a.startAsk(s, diag.OpPermission, "perm-1", "call-1")
+		openAsk(a, s, "perm-1", "call-1")
 
 		a.abandonOpen(s, "turn ended")
 
@@ -117,18 +125,17 @@ func TestAskBeingSettledIsNotAbandonedByTheTurnEnding(t *testing.T) {
 
 func TestShutdownAbandonsAnAskThatIsBeingSettledToo(t *testing.T) {
 	a, s, rec := newTurn(t)
-	a.sessions = map[string]*session{"sess": s}
-	_, settling := a.startAsk(s, diag.OpPermission, "perm-1", "call-1")
-	settling.Store(true) // its handler is mid-call when the bridge stops
+	k := openAsk(a, s, "perm-1", "call-1")
+	k.settle() // its handler is mid-call when the bridge stops
 
-	a.abandonAllTurns("the bridge is stopping")
+	a.abandonAllTurns([]*session{s}, "the bridge is stopping")
 
 	ends := endsOf(rec, "permission")
 	require.Len(t, ends, 1)
 	assert.Equal(t, "abandoned", ends[0].String("status"))
 	assert.Equal(t, "the bridge is stopping", ends[0].String("reason"))
 
-	a.endAsk(s, "perm-1", nil, "") // the handler gets there later: nothing more is recorded
+	s.endAsk(k, nil, "") // the handler gets there later: nothing more is recorded
 	assert.Len(t, endsOf(rec, "permission"), 1)
 }
 
@@ -139,7 +146,7 @@ func TestRootTurnEndingLeavesASubagentsSpansOpen(t *testing.T) {
 	a, s, rec := newTurn(t)
 	child := childToolCallID("m1$$call_1", "call_9")
 	a.startToolSpan(s, child, "write")
-	a.startAsk(s, diag.OpPermission, "perm-9", child)
+	k := openAsk(a, s, "perm-9", child)
 
 	a.endTurn(s, &translate.Update{Kind: translate.TurnEnded, StopReason: "end_turn"})
 
@@ -148,10 +155,37 @@ func TestRootTurnEndingLeavesASubagentsSpansOpen(t *testing.T) {
 	assert.Equal(t, "abandoned", tools[0].String("status"))
 	assert.Empty(t, endsOf(rec, "permission"))
 
-	a.endAsk(s, "perm-9", nil, "")
+	s.endAsk(k, nil, "")
 	ends := endsOf(rec, "permission")
 	require.Len(t, ends, 1)
 	assert.Equal(t, "ok", ends[0].String("status"))
-	a.endTool(s, &translate.Update{ToolCallID: child})
+	a.endTool(s, child, false)
 	assert.Len(t, endsOf(rec, "tool_call"), 2, "the subagent's tool call ends with its result")
+}
+
+// The tool call finished before the editor answered: that ask has no outcome
+// left to report, so its span is abandoned. An ask already being settled is
+// left to its handler, and so is an ask under another tool call.
+func TestToolCallFinishingAbandonsItsUnsettledAsksOnly(t *testing.T) {
+	a, s, rec := newTurn(t)
+	unsettled := openAsk(a, s, "perm-1", "call-1")
+	settled := openAsk(a, s, "perm-2", "call-1")
+	settled.settle()
+	elsewhere := openAsk(a, s, "perm-3", "call-2")
+
+	a.endTool(s, "call-1", false)
+
+	ends := endsOf(rec, "permission")
+	require.Len(t, ends, 1)
+	assert.Equal(t, "abandoned", ends[0].String("status"))
+	assert.Equal(t, "the tool call finished first", ends[0].String("reason"))
+	assert.Equal(t, unsettled.span.Context().SpanID, ends[0].String("span_id"))
+
+	s.endAsk(settled, nil, "")
+	s.endAsk(elsewhere, nil, "")
+	s.endAsk(unsettled, nil, "") // its handler gets there later: nothing more is recorded
+	ends = endsOf(rec, "permission")
+	require.Len(t, ends, 3)
+	assert.Equal(t, "ok", ends[1].String("status"))
+	assert.Equal(t, "ok", ends[2].String("status"))
 }

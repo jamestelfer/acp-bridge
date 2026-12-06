@@ -51,7 +51,7 @@ func stampedMeta(ctx context.Context, meta acp.Meta) acp.Meta {
 
 // trackTurn records the span of the prompt request on its session until the
 // returned function runs, so a session/cancel can link to the turn.
-func (a *Agent) trackTurn(ctx context.Context, s *session) func() {
+func (t *turnTrace) trackTurn(ctx context.Context, s *session) func() {
 	sc, ok := diag.SpanFrom(ctx)
 	if !ok {
 		return func() {}
@@ -59,10 +59,10 @@ func (a *Agent) trackTurn(ctx context.Context, s *session) func() {
 	// Ending another client's turn and starting this one are one step: an
 	// external turn that started in between would be left under the prompt's.
 	s.trace.mu.Lock()
-	external, open := s.trace.takeExternal()
+	external, tools := s.trace.takeExternal()
 	s.trace.turn = &sc
 	s.trace.mu.Unlock()
-	finishExternal(external, open, "a prompt started", false)
+	finishExternal(external, s.openUnder(external, tools), "a prompt started", false)
 	return func() {
 		s.trace.mu.Lock()
 		if s.trace.turn == &sc {
@@ -70,7 +70,7 @@ func (a *Agent) trackTurn(ctx context.Context, s *session) func() {
 			s.trace.turn = nil
 		}
 		s.trace.mu.Unlock()
-		a.abandonOpen(s, "turn ended")
+		t.abandonOpen(s, "turn ended")
 	}
 }
 
