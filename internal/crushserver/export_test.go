@@ -1,5 +1,31 @@
 package crushserver
 
+import (
+	"context"
+	"log/slog"
+)
+
 // DefaultPipe exposes defaultPipe to the external tests, so Crush's Windows
 // rule is pinned on every platform.
 var DefaultPipe = defaultPipe
+
+// ProcessExited is closed once the current child's process has exited, before
+// its cache directory is tidied up.
+func (s *Server) ProcessExited() <-chan struct{} {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.cur.exited
+}
+
+// Exited is closed once the current child has exited and been tidied up.
+func (s *Server) Exited() <-chan struct{} {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.cur.done
+}
+
+// StartWithTidy is Start with the removal of a dead child's cache directory
+// replaced by tidy.
+func StartWithTidy(ctx context.Context, opts Options, tidy func(context.Context, *slog.Logger, string)) (*Server, error) {
+	return start(ctx, opts, tidy)
+}
