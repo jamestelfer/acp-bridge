@@ -16,3 +16,5 @@ CLAUDE.local.md
 testdata/smoke/local/
 
 *.test
+
+__pycache__/

@@ -14,6 +14,11 @@ titled "trace", and sends each PROMPT in turn, waiting for the assistant's
 finish. Every line of the workspace's event stream is written to OUT. The
 session ID is printed on stdout; progress goes to stderr.
 
+The first line of OUT is the SSE comment ": crush-version VERSION", the
+version Crush reports when the workspace is opened, so a trace says which
+Crush recorded it. Readers that take only "data:" lines ignore it. The script
+stops, writing nothing, if Crush reports no version.
+
 Questions from Crush's question tool are answered too: yes to a yes_no
 question, the first choice of a single_choice or multi_choice question, and
 FREE_TEXT_ANSWER to a free_text question.
@@ -384,6 +389,14 @@ def settle(tree, quiet, failure):
         time.sleep(0.5)
 
 
+def stamp_version(opened):
+    """The Crush version a workspace-open response reports, or exit."""
+    version = str(opened.get("version") or "").strip()
+    if not version or any(c.isspace() for c in version):
+        raise SystemExit(f"Crush reported no usable version when the workspace was opened: {opened.get('version')!r}")
+    return version
+
+
 def main(argv):
     if len(argv) < 5:
         raise SystemExit(__doc__)
@@ -395,7 +408,9 @@ def main(argv):
 
     client = str(uuid.uuid4())  # Crush requires a version 4 UUID
     env = [f"{k}={v}" for k, v in os.environ.items()]
-    ws = call(base, "POST", "/workspaces", {"path": cwd, "client_id": client, "env": env})["id"]
+    opened = call(base, "POST", "/workspaces", {"path": cwd, "client_id": client, "env": env})
+    ws = opened["id"]
+    version = stamp_version(opened)
 
     init = os.environ.get("RECORD_INIT")
     if init:
@@ -408,6 +423,7 @@ def main(argv):
     triggers = Triggers(os.environ.get("RECORD_ON", ""), base, ws, tree, times)
     turn_done, done, failure = threading.Event(), threading.Event(), []
     with open(out_path, "w", encoding="utf-8") as out:
+        out.write(f": crush-version {version}\n")
         t = threading.Thread(target=listen, daemon=True,
                              args=(base, ws, client, action, out, tree, turn_done, done, failure,
                                    times, triggers))

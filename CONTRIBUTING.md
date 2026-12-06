@@ -200,6 +200,8 @@ Every check also asserts ACP protocol invariants (no turn content or permissions
 
    Crush `v0.105.0` and later (after `v0.104.0`) build no agent on a fresh workspace until a client calls `POST …/agent/init`, so `RECORD_INIT=interactive` (or `RECORD_INIT=headless` to record a headless agent) is required on fresh workspaces. The action argument is `allow`, `allow_session`, or `deny`. Pass multiple prompt arguments for a multi-turn trace. `CRUSH_ACP_URL` also accepts `unix://` URLs; keep Unix socket paths under 100 bytes.
 
+   The first line of the trace is `: crush-version <version>`, the version Crush reports when the workspace opens (for example `v0.105.0`), so every trace says which Crush recorded it. It is an SSE comment: readers that take only `data:` lines skip it. The script stops without writing a trace when Crush reports no version.
+
 3. For subagent, headless, or timed scenarios, set additional environment variables (full syntax in `scripts/record-trace`):
 
    | Variable | Effect |
