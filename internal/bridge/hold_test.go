@@ -108,14 +108,14 @@ func TestPromptIsHeldUntilTheWorkItStartedHasFinished(t *testing.T) {
 func TestPromptWithoutSubagentsAnswersAfterTheQuietPeriod(t *testing.T) {
 	tr := loadTrace(t, "long-text-cancel.sse")
 	backend := newFakeCrush(tr.sessionID(t), tr.firstTurn(t, "end_turn"))
-	conn := connect(t, backend, &editor{}, bridge.WithHoldQuiet(bridge.HoldQuiet))
+	conn := connect(t, backend, &editor{}, bridge.WithTiming(func(tm *bridge.Timing) { tm.HoldQuiet = bridge.DefaultTiming().HoldQuiet }))
 	sid := start(t, conn)
 
 	began := time.Now()
 	resp := promptFor(t, conn, sid, 5*time.Second)
 
 	assert.Equal(t, acp.StopReasonEndTurn, resp.StopReason)
-	assert.GreaterOrEqual(t, time.Since(began), bridge.HoldQuiet)
+	assert.GreaterOrEqual(t, time.Since(began), bridge.DefaultTiming().HoldQuiet)
 	backend.mu.Lock()
 	defer backend.mu.Unlock()
 	assert.Equal(t, []string{tr.sessionID(t)}, backend.busyReads, "Crush confirms the root is idle")
@@ -161,7 +161,8 @@ func TestCancelStopsTheHeldSubagents(t *testing.T) {
 	backend.onCancelOf = map[string]trace{root: nil, child: tr[cut:]}
 	backend.cancelLatency, backend.cancelDelay = 20*time.Millisecond, 300*time.Millisecond
 	ed := &editor{onPermisson: allow}
-	conn := connect(t, backend, ed)
+	grace := 2 * time.Second
+	conn := connect(t, backend, ed, bridge.WithTiming(func(tm *bridge.Timing) { tm.CancelGrace = grace }))
 	sid := start(t, conn)
 
 	done := promptAsync(t, conn, sid, "go")
@@ -177,7 +178,7 @@ func TestCancelStopsTheHeldSubagents(t *testing.T) {
 	require.NoError(t, r.err)
 	assert.Equal(t, acp.StopReasonCancelled, r.resp.StopReason)
 	assert.GreaterOrEqual(t, time.Since(cancelled), backend.cancelDelay, "answered once the child's run ended")
-	assert.Less(t, time.Since(cancelled), bridge.CancelGrace, "not at the cancel grace")
+	assert.Less(t, time.Since(cancelled), grace, "not at the cancel grace")
 	backend.mu.Lock()
 	defer backend.mu.Unlock()
 	assert.Equal(t, []string{root, child}, backend.cancels)
@@ -191,7 +192,7 @@ func TestHoldLimitAnswersAHeldPromptAtTheLimit(t *testing.T) {
 	for _, c := range []struct {
 		name  string
 		limit time.Duration
-	}{{"limited", 300 * time.Millisecond}, {"unlimited", 0}} {
+	}{{"limited", 150 * time.Millisecond}, {"unlimited", 0}} {
 		t.Run(c.name, func(t *testing.T) {
 			backend := newFakeCrush(tr.sessionID(t), tr)
 			unanswered := make(chan struct{})
@@ -208,7 +209,7 @@ func TestHoldLimitAnswersAHeldPromptAtTheLimit(t *testing.T) {
 			done := promptAsync(t, conn, sid, "go")
 			receive(t, asked, "the child's permission request never reached the editor")
 			if c.limit == 0 {
-				assert.Never(t, func() bool { return len(done) > 0 }, time.Second, 10*time.Millisecond)
+				assert.Never(t, func() bool { return len(done) > 0 }, 300*time.Millisecond, 10*time.Millisecond)
 				return
 			}
 			r := awaitPrompt(t, done)

@@ -10,12 +10,6 @@ import (
 	"github.com/jamestelfer/acp-bridge/internal/translate"
 )
 
-// finishGrace bounds how long a prompt waits, after its run's run_complete,
-// for the finish of the message the run_complete names. Crush flushes a run's
-// messages before it publishes run_complete, but its event fan-in does not
-// keep the two in order, so the final message update can arrive just after.
-const finishGrace = time.Second
-
 // promptRun is the Crush run a waiting prompt started, identified by the run
 // ID the bridge sent with the prompt. The prompt ends on the run_complete
 // that carries that ID, not on the first finish in the session: a prompt
@@ -23,19 +17,22 @@ const finishGrace = time.Second
 // turn's finish first.
 type promptRun struct {
 	id string
+	// grace is how long the prompt waits, after run_complete, for the finish
+	// of the message it names.
+	grace time.Duration
 	// finishes holds how each assistant message's finish ended its turn, by
 	// message ID, for the finishes seen while the prompt waits.
 	finishes map[string]turnEnd
 	// complete is the run's run_complete while the finish of the message it
-	// names has not arrived; timer then ends the run after finishGrace.
+	// names has not arrived; timer then ends the run after grace.
 	complete *translate.Update
 	timer    *time.Timer
 	ended    bool
 }
 
 // beginRun starts tracking the run a prompt is about to start.
-func (s *session) beginRun(id string) *promptRun {
-	r := &promptRun{id: id, finishes: map[string]turnEnd{}}
+func (s *session) beginRun(id string, grace time.Duration) *promptRun {
+	r := &promptRun{id: id, grace: grace, finishes: map[string]turnEnd{}}
 	s.runMu.Lock()
 	defer s.runMu.Unlock()
 	s.run = r
@@ -91,7 +88,7 @@ func (s *session) runCompleted(u *translate.Update) {
 		s.settleLocked(r, &end)
 		return
 	}
-	r.timer = time.AfterFunc(finishGrace, func() {
+	r.timer = time.AfterFunc(r.grace, func() {
 		s.runMu.Lock()
 		defer s.runMu.Unlock()
 		if !r.ended {

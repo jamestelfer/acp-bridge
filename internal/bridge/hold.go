@@ -30,18 +30,6 @@ import (
 // subagent.Tracker reads 2–4 from the stream. The bridge does not yet emit
 // subagent_update, so every client gets the hold, whatever it advertises.
 
-const (
-	// holdQuiet is how long the held work must look finished before the REST
-	// check. A child's report follows its run_complete within 8–27 ms when it
-	// starts a turn at once (08 Q1).
-	holdQuiet = 400 * time.Millisecond
-	// restCheckWait bounds the REST check of a held prompt's sessions.
-	restCheckWait = 5 * time.Second
-	// handOffWait bounds how long a prompt waits for the held prompt it
-	// replaces to answer.
-	handOffWait = 5 * time.Second
-)
-
 // heldPrompt is a prompt that waits for the work it started.
 type heldPrompt struct {
 	work    *subagent.Hold
@@ -173,7 +161,7 @@ func (a *Agent) handOff(ctx context.Context, s *session) {
 	h.handing.Do(func() { close(h.handOff) })
 	select {
 	case <-h.done:
-	case <-time.After(handOffWait):
+	case <-time.After(a.timing.HandOffWait):
 		a.log.WarnContext(ctx, "held prompt did not answer before the new prompt")
 	}
 }
@@ -209,12 +197,12 @@ func (a *Agent) cancelHeld(ctx context.Context, s *session, backend Backend) {
 // later prompt, session/cancel, the limit or a lost stream ends it sooner.
 func (a *Agent) awaitWork(ctx context.Context, s *session, h *heldPrompt, sid string) turnEnd {
 	var bound <-chan time.Time
-	if a.holdLimit > 0 {
-		t := time.NewTimer(a.holdLimit)
+	if a.timing.HoldLimit > 0 {
+		t := time.NewTimer(a.timing.HoldLimit)
 		defer t.Stop()
 		bound = t.C
 	}
-	quiet := newQuietPeriod(a.holdQuiet)
+	quiet := newQuietPeriod(a.timing.HoldQuiet)
 	defer quiet.stop()
 	checks := 0
 	for {
@@ -236,7 +224,7 @@ func (a *Agent) awaitWork(ctx context.Context, s *session, h *heldPrompt, sid st
 			return h.soFar()
 		case <-bound:
 			a.log.WarnContext(ctx, "held prompt reached its limit; later work reaches the editor out of turn",
-				"limit", a.holdLimit, "waiting_on", why)
+				"limit", a.timing.HoldLimit, "waiting_on", why)
 			return h.soFar()
 		case <-ctx.Done():
 			return a.interrupted(ctx, s, h, sid)
@@ -309,7 +297,7 @@ func (a *Agent) restBusy(ctx context.Context, s *session, h *heldPrompt) string 
 	if backend == nil {
 		return ""
 	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), restCheckWait)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), a.timing.RestCheckWait)
 	defer cancel()
 	for _, id := range a.work.Sessions(h.work) {
 		busy, err := backend.SessionBusy(ctx, id)
@@ -331,7 +319,7 @@ func (a *Agent) restBusy(ctx context.Context, s *session, h *heldPrompt) string 
 // which. A handed-off prompt answers with its stop reason so far, not
 // cancelled (acp-go-sdk v0.20.0 agent.go L101–104; 08 Q11).
 func (a *Agent) interrupted(ctx context.Context, s *session, h *heldPrompt, sid string) turnEnd {
-	grace := time.NewTimer(cancelGrace)
+	grace := time.NewTimer(a.timing.CancelGrace)
 	defer grace.Stop()
 	select {
 	case <-h.handOff:

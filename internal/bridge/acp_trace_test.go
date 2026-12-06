@@ -43,7 +43,7 @@ func startRawWith(t *testing.T, open bridge.Opener, opts ...bridge.Option) *rawB
 	r := &rawBridge{t: t, in: inW, lines: make(chan string, 1024), rec: rec, done: make(chan struct{})}
 	go func() {
 		defer close(r.done)
-		_ = bridge.Serve(ctx, open, inR, outW, opts...)
+		_ = bridge.Serve(ctx, open, inR, outW, append([]bridge.Option{bridge.WithTiming(shortTiming)}, opts...)...)
 		_ = outW.Close()
 	}()
 	go func() {
@@ -250,7 +250,9 @@ func TestEOFAbandonsRequestsLeftUnanswered(t *testing.T) {
 	t.Cleanup(func() { close(backend.settable) })
 	logs := &logCapture{}
 	r := startRawWith(t, func(context.Context, string) (bridge.Backend, error) { return backend, nil },
-		bridge.WithReplyWait(50*time.Millisecond), bridge.WithLogger(logs.logger()))
+		bridge.WithTiming(func(tm *bridge.Timing) {
+			tm.ReplyWait, tm.CleanupWait = 50*time.Millisecond, 50*time.Millisecond
+		}), bridge.WithLogger(logs.logger()))
 	r.send(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}`)
 	r.next()
 	r.send(`{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/p","mcpServers":[]}}`)

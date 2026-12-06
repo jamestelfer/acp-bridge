@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"maps"
 	"slices"
-	"time"
 
 	"github.com/coder/acp-go-sdk"
 
@@ -42,10 +41,6 @@ func (a *Agent) rootOf(id string) (string, *session) {
 	return root, a.session(root)
 }
 
-// learnTreeWait bounds the REST walk up from a child the bridge meets before
-// any event named its parent.
-const learnTreeWait = 5 * time.Second
-
 // learnTree records the parent a session event names. For an event from a
 // child session the tree does not know, such as one created before this
 // client subscribed (after session/load, say), it reads the parents from
@@ -58,7 +53,7 @@ func (a *Agent) learnTree(cwd string, w *workspace, k translate.Keys) {
 	if k.SessionID == "" || !subagent.IsChild(k.SessionID) || a.tree.Known(k.SessionID) || a.owned(k.SessionID) {
 		return
 	}
-	ctx, cancel := context.WithTimeout(a.streamCtx(w), learnTreeWait)
+	ctx, cancel := context.WithTimeout(a.streamCtx(w), a.timing.LearnTreeWait)
 	defer cancel()
 	a.learnParents(ctx, a.backend(cwd), k.SessionID)
 }

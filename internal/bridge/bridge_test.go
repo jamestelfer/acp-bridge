@@ -26,9 +26,24 @@ import (
 	"github.com/jamestelfer/acp-bridge/internal/diag"
 )
 
-// testHoldQuiet is the quiet period of a held prompt in tests that do not
-// set their own.
-const testHoldQuiet = 20 * time.Millisecond
+// shortTiming makes the bridge wait for as little as a test can allow: long
+// enough that the doubles answer first, short enough that a wait the test is
+// about to run out costs a fraction of a second. A test about one wait sets
+// its own after this.
+func shortTiming(tm *bridge.Timing) {
+	tm.CleanupWait = 300 * time.Millisecond
+	tm.ReplyWait = 300 * time.Millisecond
+	tm.CancelGrace = 100 * time.Millisecond
+	tm.HoldQuiet = 20 * time.Millisecond
+	tm.RestCheckWait = time.Second
+	tm.HandOffWait = time.Second
+	tm.ResubscribeWait = time.Second
+	tm.ReconnectWait = 5 * time.Second
+	tm.ReconnectMin = 10 * time.Millisecond
+	tm.ReconnectMax = 100 * time.Millisecond
+	tm.LearnTreeWait = time.Second
+	tm.FinishGrace = 100 * time.Millisecond
+}
 
 // trace is a recorded Crush SSE stream.
 type trace [][]byte
@@ -685,9 +700,7 @@ func serveIn(t *testing.T, base context.Context, open bridge.Opener, ed *editor,
 	toAgentR, toAgentW := io.Pipe()
 	toEditorR, toEditorW := io.Pipe()
 
-	// Held prompts answer after a short quiet period, so that tests that
-	// replay whole turns run quickly; a test of the hold's timing sets its own.
-	opts = append([]bridge.Option{bridge.WithHoldQuiet(testHoldQuiet)}, opts...)
+	opts = append([]bridge.Option{bridge.WithTiming(shortTiming)}, opts...)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
