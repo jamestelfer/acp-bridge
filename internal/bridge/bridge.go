@@ -97,6 +97,7 @@ func Serve(ctx context.Context, open Opener, in io.Reader, out io.Writer, opts .
 		build:      buildinfo.Info{Version: "(devel)"},
 		timing:     defaultTiming(),
 		newRunID:   crush.NewRunID,
+		afterEvent: func() {},
 	}
 	for _, opt := range opts {
 		opt(a)
@@ -186,6 +187,9 @@ type Agent struct {
 	timing timing         // every duration the bridge waits for
 	// newRunID makes the run ID sent with each prompt.
 	newRunID func() string
+	// afterEvent runs once an event of a directory's stream has
+	// been forwarded. Tests use it to know the bridge has caught up.
+	afterEvent func()
 
 	mu         sync.Mutex
 	workspaces map[string]*workspace        // by directory
@@ -730,6 +734,7 @@ func (a *Agent) follow(events <-chan []byte, cwd string, w *workspace) {
 		for data := range events {
 			received = true
 			a.processEvent(cwd, w, &parser, data)
+			a.afterEvent()
 		}
 		// The stream's end ends the turns other clients were running on it.
 		for _, s := range a.sessionsIn(cwd) {

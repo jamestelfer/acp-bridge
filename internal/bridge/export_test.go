@@ -36,6 +36,12 @@ func WithTiming(set func(*Timing)) Option {
 	return func(a *Agent) { set(&a.timing) }
 }
 
+// WithEventProcessed calls f after each Crush event has been translated and
+// forwarded, so a test can wait for the bridge to catch up rather than for time.
+func WithEventProcessed(f func()) Option {
+	return func(a *Agent) { a.afterEvent = f }
+}
+
 // WithRunIDs replaces how the run ID sent with each prompt is made.
 func WithRunIDs(next func() string) Option {
 	return func(a *Agent) { a.newRunID = next }

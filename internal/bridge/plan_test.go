@@ -81,22 +81,26 @@ func TestEditorViewOfTodosTurn(t *testing.T) {
 func TestClearedTodoListSendsAnEmptyPlan(t *testing.T) {
 	backend := newFakeCrush("s1", nil)
 	ed := &editor{}
-	conn := connect(t, backend, ed)
+	var processed eventCounter
+	conn := connect(t, backend, ed, processed.option())
 	sid := start(t, conn)
 
-	backend.push(trace{
+	events := trace{
 		sessionUpdated(t, "s1", ""), // a session that never had todos has no plan to send
 		sessionUpdated(t, "s1", "", writeTodos...),
 		sessionUpdated(t, "s1", ""),
 		sessionUpdated(t, "s1", ""),
-	})
+	}
+	caughtUp := processed.next(len(events))
+	backend.push(events)
 
-	got := awaitPlans(t, ed, sid, 2)
+	caughtUp(t) // the last two events are the ones that must send nothing
+	processed.syncEditor(t, backend, ed, "s1")
+	got := plans(ed, sid)
+	require.Len(t, got, 2, "the editor's plan is already empty")
 	assert.Equal(t, writePlan, got[0])
 	assert.Empty(t, got[1])
 	assert.Contains(t, asJSON(t, ed.snapshot()), `"entries":[]`, "an empty plan still lists its entries")
-	time.Sleep(50 * time.Millisecond)
-	assert.Len(t, plans(ed, sid), 2, "the editor's plan is already empty")
 }
 
 func TestSubagentTodoListIsNotTheRootSessionsPlan(t *testing.T) {

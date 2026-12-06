@@ -247,18 +247,20 @@ func TestLoadDuringATurnShowsItsTextOnce(t *testing.T) {
 	backend := newFakeCrush(sid, turn[:midText]) // stored so far: a partial reply
 	backend.stored = []crush.Session{{ID: sid, MessageCount: 2}}
 	ed := &editor{}
-	conn := connect(t, backend, ed)
+	var processed eventCounter
+	conn := connect(t, backend, ed, processed.option())
 	initialize(t, conn)
 
 	_, err := load(t, conn, acp.SessionId(sid))
 	require.NoError(t, err)
 	require.NotEmpty(t, agentText(ed), "the replay showed the partial reply")
-	for _, data := range turn[midText:] { // the turn goes on in another client
+	rest := turn[midText:] // the turn goes on in another client
+	caughtUp := processed.next(len(rest))
+	for _, data := range rest {
 		backend.current() <- data
 	}
 
-	want := replyText(t, turn)
-	require.Eventually(t, func() bool { return len(agentText(ed)) >= len(want) }, 2*time.Second, 10*time.Millisecond)
-	time.Sleep(50 * time.Millisecond) // any duplicate would follow promptly
-	assert.Equal(t, want, agentText(ed))
+	caughtUp(t) // a duplicate would have been forwarded by now
+	processed.syncEditor(t, backend, ed, sid)
+	assert.Equal(t, replyText(t, turn), agentText(ed))
 }

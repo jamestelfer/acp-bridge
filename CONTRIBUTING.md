@@ -90,6 +90,14 @@ Every wait and deadline in `internal/bridge` (13 settings behind 14 sites, liste
 - `onPermission` answers permission requests and receives the request's context, so a test can answer when the request ends.
 - `holdUpdates` makes `SessionUpdate` block until the returned release is called or the update's context ends, and signals each update that reaches the gate. A held update delays the editor's handling of every later update, which the ACP library queues in order; the bridge's sends do not block. The client SDK closes the connection past 1024 queued notifications (`errNotificationQueueOverflow`), so a long replay under a held gate fails with a disconnect.
 
+### Waiting for the bridge in a test
+
+Do not sleep to show that something did not happen. Wait for something that happens after it, in order:
+
+- `eventCounter` (`bridge_test.go`) counts the Crush events the bridge has translated and forwarded. Call `next(k)` before pushing k events and the function it returns after: once it returns, everything the bridge did synchronously for those events has happened; work it started in a goroutine, such as a permission or question handler, may still be running. So an absence can be asserted only for what the bridge does while it forwards an event.
+- `awaitSpanEnd` and `awaitSpanStart` (`event_routing_test.go`) wait for a diagnostic span, such as the end of a question's ask, which follows the bridge's last act on the batch.
+- Only latency sleeps remain in the tests, where a double stands in for a slow server.
+
 ### Snapshots
 
 Golden tests use `go-snaps` and store snapshots in `__snapshots__/` directories beside the test files.

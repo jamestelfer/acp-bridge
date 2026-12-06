@@ -209,7 +209,7 @@ func TestWithdrawnFormIsCancelledInTheEditorAndNeverAnsweredLate(t *testing.T) {
 				close(withdrawn)
 				return acp.CreateElicitationResponse{}, ctx.Err()
 			}}
-			conn := connect(t, backend, ed)
+			conn, rec := diagServe(t, backend, ed)
 			sid := initWith(t, conn, formCaps)
 
 			_ = promptAsync(t, conn, sid, questionPrompt)
@@ -226,8 +226,7 @@ func TestWithdrawnFormIsCancelledInTheEditorAndNeverAnsweredLate(t *testing.T) {
 			case <-time.After(2 * time.Second):
 				require.FailNow(t, "the editor's request was not cancelled")
 			}
-			// Give a late call every chance to arrive.
-			time.Sleep(100 * time.Millisecond)
+			awaitSpanEnd(t, rec, "question") // the bridge has finished with the batch
 			assert.Empty(t, backend.answeredBatches())
 			assert.Empty(t, backend.cancelledBatches())
 		})
