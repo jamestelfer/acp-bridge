@@ -1807,7 +1807,7 @@ var smokeRunStamp = time.Now().Format("20060102-150405")
 // dist/ is not committed.
 func bridgeLogDir(t *testing.T) string {
 	n, _ := bridgeLogDirs.LoadOrStore(t.Name(), new(atomic.Int32))
-	name := strings.NewReplacer("/", "_", ":", "_", " ", "_").Replace(t.Name())
+	name := logDirName(t.Name())
 	dir, err := filepath.Abs(filepath.Join("..", "..", "dist", "smoke-logs", smokeRunStamp, "bridge", fmt.Sprintf("%s-%d", name, n.(*atomic.Int32).Add(1))))
 	if err != nil || os.MkdirAll(dir, 0o700) != nil {
 		return t.TempDir()
