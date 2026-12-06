@@ -191,33 +191,34 @@ type Choice struct {
 }
 
 // Translator turns a stream of Crush events into Updates. It is not safe for
-// concurrent use.
+// concurrent use. What it remembers it keeps per session: Crush's tool call
+// IDs are unique only within a session, so two sessions may share one.
 type Translator struct {
-	sentText    map[string]int
+	sessions map[string]*sessionState // created on first use
+}
+
+// sessionState is what the translator has seen, and what it has told the
+// editor, of one session.
+type sessionState struct {
+	sentText    map[string]int // by message ID
 	sentThought map[string]int
 	sentUser    map[string]int
-	startedTool map[string]bool
+	startedTool map[string]bool // by tool call ID
 	inputTool   map[string]bool
 	doneTool    map[string]bool
 	// input and params hold a running call's input and permission
 	// parameters until its result arrives.
 	input    map[string]jsontext.Value
 	params   map[string]jsontext.Value
-	ended    map[string]bool
-	reported map[string]bool   // messages whose report was emitted
-	usage    map[string]usage  // the last usage emitted, by session
-	plans    map[string][]Todo // each session's last non-empty todo list
-	titles   map[string]string // the title the editor has, by session
+	ended    map[string]bool // messages whose turn end was emitted
+	reported map[string]bool // messages whose report was emitted
+	usage    usage           // the last usage emitted
+	plan     []Todo          // the last non-empty todo list
+	title    string          // the title the editor has
 }
 
-type usage struct {
-	used int64
-	cost float64
-}
-
-// New returns a Translator with no history.
-func New() *Translator {
-	return &Translator{
+func newSessionState() *sessionState {
+	return &sessionState{
 		sentText:    map[string]int{},
 		sentThought: map[string]int{},
 		sentUser:    map[string]int{},
@@ -228,9 +229,36 @@ func New() *Translator {
 		params:      map[string]jsontext.Value{},
 		ended:       map[string]bool{},
 		reported:    map[string]bool{},
-		usage:       map[string]usage{},
-		plans:       map[string][]Todo{},
-		titles:      map[string]string{},
+	}
+}
+
+type usage struct {
+	used int64
+	cost float64
+}
+
+// New returns a Translator with no history.
+func New() *Translator {
+	return &Translator{sessions: map[string]*sessionState{}}
+}
+
+// state returns what the translator holds for the session, starting it when
+// there is none.
+func (t *Translator) state(id string) *sessionState {
+	s := t.sessions[id]
+	if s == nil {
+		s = newSessionState()
+		t.sessions[id] = s
+	}
+	return s
+}
+
+// Forget drops everything the translator recorded for the sessions. Events for
+// them that arrive later are translated as if the sessions were new. Nothing
+// calls it yet: the one teardown for a session does.
+func (t *Translator) Forget(ids ...string) {
+	for _, id := range ids {
+		delete(t.sessions, id)
 	}
 }
 
@@ -318,9 +346,9 @@ func (t *Translator) part(msg message, p part) ([]Update, error) {
 
 	switch p.Type {
 	case "tool_call":
-		return t.toolCall(p.Data)
+		return t.toolCall(msg.SessionID, p.Data)
 	case "tool_result":
-		return t.toolResult(p.Data)
+		return t.toolResult(msg.SessionID, p.Data)
 	case "finish":
 		if assistant {
 			return t.finish(msg, p.Data)
@@ -333,7 +361,7 @@ func (t *Translator) part(msg message, p part) ([]Update, error) {
 			if err := json.Unmarshal(p.Data, &d); err != nil {
 				return nil, err
 			}
-			return delta(MessageChunk, msg.ID, d.Text, t.sentText), nil
+			return delta(MessageChunk, msg.ID, d.Text, t.state(msg.SessionID).sentText), nil
 		}
 	case "reasoning":
 		if assistant {
@@ -343,7 +371,7 @@ func (t *Translator) part(msg message, p part) ([]Update, error) {
 			if err := json.Unmarshal(p.Data, &d); err != nil {
 				return nil, err
 			}
-			return delta(ThoughtChunk, msg.ID, d.Thinking, t.sentThought), nil
+			return delta(ThoughtChunk, msg.ID, d.Thinking, t.state(msg.SessionID).sentThought), nil
 		}
 	}
 	return nil, nil
@@ -366,7 +394,7 @@ func (t *Translator) userPart(msg message, p part) ([]Update, error) {
 		if d.Hidden {
 			return nil, nil
 		}
-		return delta(UserChunk, msg.ID, d.Text, t.sentUser), nil
+		return delta(UserChunk, msg.ID, d.Text, t.state(msg.SessionID).sentUser), nil
 	}
 	return nil, nil
 }
@@ -374,7 +402,8 @@ func (t *Translator) userPart(msg message, p part) ([]Update, error) {
 // report reads a sub_agent_report part: Crush posts it, in a user message, into
 // the session that dispatched or backgrounded the work when the work ends.
 func (t *Translator) report(msg message, data jsontext.Value) ([]Update, error) {
-	if t.reported[msg.ID] {
+	st := t.state(msg.SessionID)
+	if st.reported[msg.ID] {
 		return nil, nil
 	}
 	var d struct {
@@ -386,13 +415,13 @@ func (t *Translator) report(msg message, data jsontext.Value) ([]Update, error) 
 	if err := json.Unmarshal(data, &d); err != nil {
 		return nil, err
 	}
-	t.reported[msg.ID] = true
+	st.reported[msg.ID] = true
 	return []Update{{
 		Kind: SubagentReported, MessageID: msg.ID, Label: d.Label, Text: d.Output, IsError: d.Failed, Job: d.Job,
 	}}, nil
 }
 
-func (t *Translator) toolCall(data jsontext.Value) ([]Update, error) {
+func (t *Translator) toolCall(sessionID string, data jsontext.Value) ([]Update, error) {
 	var d struct {
 		ID       string `json:"id"`
 		Name     string `json:"name"`
@@ -403,14 +432,15 @@ func (t *Translator) toolCall(data jsontext.Value) ([]Update, error) {
 		return nil, err
 	}
 
+	st := t.state(sessionID)
 	var updates []Update
-	if !t.startedTool[d.ID] {
-		t.startedTool[d.ID] = true
+	if !st.startedTool[d.ID] {
+		st.startedTool[d.ID] = true
 		updates = append(updates, Update{Kind: ToolCallStarted, ToolCallID: d.ID, ToolName: d.Name})
 	}
-	if d.Finished && d.Input != "" && !t.inputTool[d.ID] {
-		t.inputTool[d.ID] = true
-		t.input[d.ID] = jsontext.Value(d.Input)
+	if d.Finished && d.Input != "" && !st.inputTool[d.ID] {
+		st.inputTool[d.ID] = true
+		st.input[d.ID] = jsontext.Value(d.Input)
 		updates = append(updates, Update{
 			Kind: ToolCallInput, ToolCallID: d.ID, ToolName: d.Name, RawInput: jsontext.Value(d.Input),
 		})
@@ -418,7 +448,7 @@ func (t *Translator) toolCall(data jsontext.Value) ([]Update, error) {
 	return updates, nil
 }
 
-func (t *Translator) toolResult(data jsontext.Value) ([]Update, error) {
+func (t *Translator) toolResult(sessionID string, data jsontext.Value) ([]Update, error) {
 	var d struct {
 		ToolCallID string `json:"tool_call_id"`
 		Name       string `json:"name"`
@@ -429,18 +459,19 @@ func (t *Translator) toolResult(data jsontext.Value) ([]Update, error) {
 	if err := json.Unmarshal(data, &d); err != nil {
 		return nil, err
 	}
-	if t.doneTool[d.ToolCallID] {
+	st := t.state(sessionID)
+	if st.doneTool[d.ToolCallID] {
 		return nil, nil
 	}
-	t.doneTool[d.ToolCallID] = true
+	st.doneTool[d.ToolCallID] = true
 
 	u := Update{
 		Kind: ToolCallFinished, ToolCallID: d.ToolCallID, ToolName: d.Name,
 		Output: d.Content, IsError: d.IsError,
-		RawInput: t.input[d.ToolCallID], RawParams: t.params[d.ToolCallID],
+		RawInput: st.input[d.ToolCallID], RawParams: st.params[d.ToolCallID],
 	}
-	delete(t.input, d.ToolCallID)
-	delete(t.params, d.ToolCallID)
+	delete(st.input, d.ToolCallID)
+	delete(st.params, d.ToolCallID)
 	// Crush stores the metadata as a JSON document inside a string.
 	if meta := jsontext.Value(d.Metadata); meta.IsValid() && len(meta) > 0 {
 		u.Metadata = meta
@@ -449,7 +480,8 @@ func (t *Translator) toolResult(data jsontext.Value) ([]Update, error) {
 }
 
 func (t *Translator) finish(msg message, data jsontext.Value) ([]Update, error) {
-	if t.ended[msg.ID] {
+	st := t.state(msg.SessionID)
+	if st.ended[msg.ID] {
 		return nil, nil
 	}
 	var d struct {
@@ -464,7 +496,7 @@ func (t *Translator) finish(msg message, data jsontext.Value) ([]Update, error) 
 	if !ok {
 		return nil, nil
 	}
-	t.ended[msg.ID] = true
+	st.ended[msg.ID] = true
 	u := Update{Kind: TurnEnded, MessageID: msg.ID, StopReason: reason, Provider: msg.Provider, Model: msg.Model}
 	if d.Reason == "error" {
 		u.ErrorTitle, u.ErrorDetail = stripEscapes(d.Message), stripEscapes(d.Details)
@@ -495,8 +527,8 @@ func (t *Translator) permission(raw jsontext.Value) ([]Update, error) {
 	if err := json.Unmarshal(raw, &d); err != nil {
 		return nil, fmt.Errorf("decode permission request: %w", err)
 	}
-	if len(d.Params) > 0 && !t.doneTool[d.ToolCallID] {
-		t.params[d.ToolCallID] = d.Params
+	if st := t.state(d.SessionID); len(d.Params) > 0 && !st.doneTool[d.ToolCallID] {
+		st.params[d.ToolCallID] = d.Params
 	}
 	return []Update{{
 		Kind: PermissionRequested, SessionID: d.SessionID, PermissionID: d.ID, ToolCallID: d.ToolCallID,
@@ -560,10 +592,11 @@ func runComplete(raw jsontext.Value) ([]Update, error) {
 func (t *Translator) Usage(sessionID string, promptTokens, completionTokens int64, cost float64) []Update {
 	used := promptTokens + completionTokens
 	u := usage{used, cost}
-	if t.usage[sessionID] == u {
+	st := t.state(sessionID)
+	if st.usage == u {
 		return nil
 	}
-	t.usage[sessionID] = u
+	st.usage = u
 	return []Update{{Kind: UsageUpdated, SessionID: sessionID, Used: used, Cost: cost}}
 }
 

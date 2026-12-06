@@ -29,9 +29,9 @@ func (t *Translator) session(change string, raw jsontext.Value) ([]Update, error
 		return nil, fmt.Errorf("decode session: %w", err)
 	}
 	if change == "deleted" {
-		delete(t.usage, s.ID)
-		delete(t.plans, s.ID)
-		delete(t.titles, s.ID)
+		if st := t.sessions[s.ID]; st != nil {
+			st.usage, st.plan, st.title = usage{}, nil, ""
+		}
 		return nil, nil
 	}
 	updates := t.title(change, &s)
@@ -42,12 +42,15 @@ func (t *Translator) session(change string, raw jsontext.Value) ([]Update, error
 // KnowTitle records title as the one the editor already has for the session,
 // so a session event that repeats it reports nothing.
 func (t *Translator) KnowTitle(sessionID, title string) {
-	t.titles[sessionID] = title
+	t.state(sessionID).title = title
 }
 
 // Title returns the session's title as the translator last saw or was told it.
 func (t *Translator) Title(sessionID string) string {
-	return t.titles[sessionID]
+	if st := t.sessions[sessionID]; st != nil {
+		return st.title
+	}
+	return ""
 }
 
 // title reads a session event's title. A created session's title is the one
@@ -71,9 +74,10 @@ func (t *Translator) title(change string, s *sessionPayload) []Update {
 // FeedTitle returns a SessionInfoChanged update for a top-level session's
 // title, unless the editor already has it. A zero updatedAt is no time.
 func (t *Translator) FeedTitle(sessionID, title string, updatedAt time.Time) []Update {
-	if title == "" || t.titles[sessionID] == title {
+	st := t.state(sessionID)
+	if title == "" || st.title == title {
 		return nil
 	}
-	t.titles[sessionID] = title
+	st.title = title
 	return []Update{{Kind: SessionInfoChanged, SessionID: sessionID, Title: title, UpdatedAt: updatedAt.UTC()}}
 }
