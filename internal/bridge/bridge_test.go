@@ -243,6 +243,7 @@ type fakeCrush struct {
 	grantBlocked    atomic.Int32      // Grant calls that waited for their context
 	grantRelease    chan struct{}     // closed to let the blocked Grant calls through; nil never lets them
 	grantAttempts   []crush.Action    // the answer of each Grant call, in order
+	callOrder       []string          // Cancel and landed Grant calls, in order
 	settledNotices  trace             // permission_notifications held until an answer arrives
 	parents         map[string]string // subagent sessions' parents, for Session
 	sessionReads    []string          // Session calls, in order
@@ -636,6 +637,7 @@ func (f *fakeCrush) Cancel(_ context.Context, sessionID string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.cancels = append(f.cancels, sessionID)
+	f.callOrder = append(f.callOrder, "cancel")
 	replay := f.onCancel
 	if tr, ok := f.onCancelOf[sessionID]; ok {
 		replay = tr
@@ -673,6 +675,7 @@ func (f *fakeCrush) Grant(ctx context.Context, p jsontext.Value, a crush.Action)
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.grants = append(f.grants, grant{p, a})
+	f.callOrder = append(f.callOrder, "grant:"+string(a))
 	if f.grantErr == nil && !f.grantLost && len(f.settledNotices) > 0 {
 		f.events <- f.settledNotices[0] // Crush reports the answer it just took
 		f.settledNotices = f.settledNotices[1:]

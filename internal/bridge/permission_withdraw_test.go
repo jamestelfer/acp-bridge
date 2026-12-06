@@ -3,8 +3,10 @@ package bridge_test
 import (
 	"bytes"
 	"context"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"fmt"
-	"github.com/jamestelfer/acp-bridge/internal/bridge"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -13,6 +15,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/jamestelfer/acp-bridge/internal/bridge"
+	"github.com/jamestelfer/acp-bridge/internal/crush"
 	"github.com/jamestelfer/acp-bridge/internal/diag/diagtest"
 )
 
@@ -245,4 +249,112 @@ func TestPermissionAskedAgainAfterARedeliveryCanBeWithdrawn(t *testing.T) {
 	}
 	awaitSpanEnd(t, rec, "permission")
 	assert.Equal(t, []string{"abandoned"}, permissionStatuses(rec))
+}
+
+func (f *fakeCrush) order() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.callOrder)
+}
+
+// session/cancel closes the editor's open permission dialogs (their context
+// ends) and, once Crush has been told to cancel, denies each request.
+func TestSessionCancelWithdrawsAHeldPermissionAndDeniesIt(t *testing.T) {
+	tr := loadTrace(t, "bash-permission.sse")
+	ask := permissionAskIndex(t, tr)
+	backend := newFakeCrush(tr.sessionID(t), tr[:ask+1])
+	ed, ended := holdingEditor()
+	conn, rec := diagServe(t, backend, ed)
+	sid := start(t, conn)
+
+	done := promptAsync(t, conn, sid, "run it")
+	require.Eventually(t, func() bool { return hasPermissionSpan(rec) }, 2*time.Second, 10*time.Millisecond)
+	require.NoError(t, conn.Cancel(t.Context(), acp.CancelNotification{SessionId: sid}))
+
+	select {
+	case <-ended:
+	case <-time.After(2 * time.Second):
+		require.FailNow(t, "the editor's request context never ended")
+	}
+	require.Eventually(t, func() bool { return len(backend.order()) == 2 }, 2*time.Second, 10*time.Millisecond)
+	assert.Equal(t, []string{"cancel", "grant:deny"}, backend.order(), "Crush is told to cancel, then the request is denied")
+	awaitSpanEnd(t, rec, "permission")
+	assert.Equal(t, []string{"abandoned"}, permissionStatuses(rec))
+	assert.Equal(t, []string{"cancelled by session/cancel"}, permissionReasons(rec))
+	var sent struct {
+		Payload struct {
+			Payload jsontext.Value `json:"payload"`
+		} `json:"payload"`
+	}
+	require.NoError(t, json.Unmarshal(tr[ask], &sent))
+	grants := backend.grantsMade()
+	require.Len(t, grants, 1)
+	assert.JSONEq(t, string(sent.Payload.Payload), string(grants[0].Permission), "Crush needs its request echoed exactly")
+	_ = done
+}
+
+// permissionReasons returns the reason each permission span was abandoned for.
+func permissionReasons(rec *diagtest.Capture) []string {
+	ops := map[string]bool{}
+	for _, r := range rec.Records() {
+		if r.Msg() == "span.start" && r.String("op") == "permission" {
+			ops[r.String("span_id")] = true
+		}
+	}
+	var out []string
+	for _, r := range rec.Records() {
+		if r.Msg() == "span.end" && ops[r.String("span_id")] {
+			out = append(out, r.String("reason"))
+		}
+	}
+	return out
+}
+
+// A request whose answer is already on its way to Crush is not withdrawn, and
+// is not denied over the answer.
+func TestSessionCancelDoesNotWithdrawAPermissionBeingAnswered(t *testing.T) {
+	tr := loadTrace(t, "bash-permission.sse")
+	ask := permissionAskIndex(t, tr)
+	backend := newFakeCrush(tr.sessionID(t), tr[:ask+1])
+	backend.grantBlocks.Store(true)
+	conn := connect(t, backend, &editor{onPermission: allow}, withTiming(func(tm *bridge.Timing) { tm.GrantWait = 300 * time.Millisecond }))
+	sid := start(t, conn)
+
+	_ = promptAsync(t, conn, sid, "run it")
+	require.Eventually(t, func() bool { return backend.grantBlocked.Load() == 1 }, 2*time.Second, 5*time.Millisecond)
+	require.NoError(t, conn.Cancel(t.Context(), acp.CancelNotification{SessionId: sid}))
+
+	time.Sleep(100 * time.Millisecond)
+	for _, a := range backend.attempts() {
+		assert.Equal(t, crush.Allow, a, "only the editor's answer goes to Crush")
+	}
+}
+
+// The same for a request a held subagent raised, which the editor holds in the
+// root session.
+func TestSessionCancelWithdrawsAChildsPermissionToo(t *testing.T) {
+	tr := loadTrace(t, "subagents/dispatch-write.sse")
+	ask := permissionAskIndex(t, tr)
+	backend := newFakeCrush(tr.sessionID(t), tr[:ask+1])
+	ed, ended := holdingEditor()
+	conn, rec := diagServe(t, backend, ed)
+	sid := start(t, conn)
+
+	_ = promptAsync(t, conn, sid, "dispatch a writer")
+	require.Eventually(t, func() bool { return hasPermissionSpan(rec) }, 2*time.Second, 10*time.Millisecond)
+	require.NoError(t, conn.Cancel(t.Context(), acp.CancelNotification{SessionId: sid}))
+
+	select {
+	case <-ended:
+	case <-time.After(2 * time.Second):
+		require.FailNow(t, "the editor's request context never ended")
+	}
+	require.Eventually(t, func() bool {
+		backend.mu.Lock()
+		defer backend.mu.Unlock()
+		return len(backend.grants) == 1
+	}, 2*time.Second, 10*time.Millisecond)
+	backend.mu.Lock()
+	assert.Equal(t, crush.Deny, backend.grants[0].Action)
+	backend.mu.Unlock()
 }
