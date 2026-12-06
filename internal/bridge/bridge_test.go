@@ -3,6 +3,7 @@ package bridge_test
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
@@ -12,6 +13,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -269,6 +271,14 @@ type fakeCrush struct {
 	runs    []string
 	runSess string
 
+	// scripts, for a session it has an entry for, replace script as what a
+	// prompt replays and what Messages stores.
+	scripts map[string]trace
+	// failures are the errors the next calls of an operation return, until
+	// healed: "messages", "busy", "sessions", "session", "events" and
+	// "cancel", or "messages:<session>" for one session's messages.
+	failures map[string]error
+
 	promptErr    error        // returned by Prompt when set, as Crush refusing the prompt
 	messageReads atomic.Int32 // Messages calls
 	onPing       func()       // called by Ping before it answers, when set
@@ -286,7 +296,42 @@ func (f *fakeCrush) Ping(context.Context) error {
 	return nil
 }
 
+// fail makes every call of op return err until heal. See failures for the ops.
+func (f *fakeCrush) fail(op string, err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.failures == nil {
+		f.failures = map[string]error{}
+	}
+	f.failures[op] = err
+}
+
+func (f *fakeCrush) heal(op string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.failures, op)
+}
+
+// failure is the error set for op, or nil.
+func (f *fakeCrush) failure(op string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.failures[op]
+}
+
+// scriptFor is what a prompt in the session replays: its own script, else the
+// shared one.
+func (f *fakeCrush) scriptFor(sessionID string) trace {
+	if s, ok := f.scripts[sessionID]; ok {
+		return s
+	}
+	return f.script
+}
+
 func (f *fakeCrush) Sessions(context.Context) ([]crush.Session, error) {
+	if err := f.failure("sessions"); err != nil {
+		return nil, err
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]crush.Session(nil), f.stored...), nil
@@ -297,9 +342,12 @@ func (f *fakeCrush) Sessions(context.Context) ([]crush.Session, error) {
 // appeared.
 func (f *fakeCrush) Messages(_ context.Context, sessionID string) ([]jsontext.Value, error) {
 	f.messageReads.Add(1)
+	if err := cmp.Or(f.failure("messages:"+sessionID), f.failure("messages")); err != nil {
+		return nil, err
+	}
 	var order []string
 	last := map[string]jsontext.Value{}
-	source := f.script
+	source := f.scriptFor(sessionID)
 	if f.history != nil {
 		source = f.history
 	}
@@ -424,6 +472,7 @@ func (f *fakeCrush) DeleteSession(_ context.Context, id string) error {
 		return f.deleteErr
 	}
 	f.deleted = append(f.deleted, id)
+	f.stored = slices.DeleteFunc(f.stored, func(s crush.Session) bool { return s.ID == id })
 	return nil
 }
 
@@ -434,6 +483,9 @@ func (f *fakeCrush) deletedSessions() []string {
 }
 
 func (f *fakeCrush) Events(context.Context) (<-chan []byte, error) {
+	if err := f.failure("events"); err != nil {
+		return nil, err
+	}
 	if f.gone.Load() {
 		return nil, errors.New("events: dial unix crush.sock: connect: connection refused")
 	}
@@ -463,6 +515,9 @@ func (f *fakeCrush) current() chan []byte {
 // but no longer knows the workspace until it is opened again.
 func (f *fakeCrush) restart() {
 	f.stale.Store(true)
+	f.mu.Lock()
+	clear(f.pins) // Crush keeps pins in memory, so a restart loses them
+	f.mu.Unlock()
 	f.drop()
 }
 
@@ -507,7 +562,7 @@ func (f *fakeCrush) Prompt(_ context.Context, sessionID string, p crush.Prompt) 
 	f.attachments = append(f.attachments, p.Attachments)
 	f.runs = append(f.runs, p.RunID)
 	f.runSess = sessionID
-	for _, data := range withRunID(f.script, sessionID, p.RunID) {
+	for _, data := range withRunID(f.scriptFor(sessionID), sessionID, p.RunID) {
 		f.events <- data
 	}
 	return nil
@@ -523,6 +578,9 @@ func (f *fakeCrush) lastRunLocked() string {
 }
 
 func (f *fakeCrush) Cancel(_ context.Context, sessionID string) error {
+	if err := f.failure("cancel"); err != nil {
+		return err
+	}
 	time.Sleep(f.cancelLatency)
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -557,6 +615,9 @@ func (f *fakeCrush) Grant(_ context.Context, p jsontext.Value, a crush.Action) (
 
 // SessionBusy reports Crush's is_busy for a session: what busy says, else idle.
 func (f *fakeCrush) SessionBusy(_ context.Context, id string) (bool, error) {
+	if err := f.failure("busy"); err != nil {
+		return false, err
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.busyReads = append(f.busyReads, id)
@@ -566,6 +627,9 @@ func (f *fakeCrush) SessionBusy(_ context.Context, id string) (bool, error) {
 // Session returns a stored session, with the parent recorded in parents for a
 // subagent's session.
 func (f *fakeCrush) Session(_ context.Context, id string) (crush.Session, error) {
+	if err := f.failure("session"); err != nil {
+		return crush.Session{}, err
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.sessionReads = append(f.sessionReads, id)
