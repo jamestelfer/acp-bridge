@@ -1449,6 +1449,12 @@ func (a *Agent) askAndGrant(ctx context.Context, k *ask, s *session, backend Bac
 			{OptionId: rejectOnce, Name: "Reject", Kind: acp.PermissionOptionKindRejectOnce},
 		},
 	})
+	if err != nil && a.editorGone() {
+		// The editor's connection closed: nobody can answer. Nothing is sent;
+		// the cancel after the disconnect makes Crush cancel the request.
+		s.withdrawSelf(k, causeDisconnected)
+		return err, crush.Deny, false, nil, true
+	}
 	action = crush.Deny
 	if err == nil && resp.Outcome.Selected != nil {
 		switch resp.Outcome.Selected.OptionId {
@@ -1481,9 +1487,20 @@ func (a *Agent) askAndGrant(ctx context.Context, k *ask, s *session, backend Bac
 // causeSettled and causeCancelled are why a permission request is withdrawn:
 // Crush settled it, or session/cancel stopped the work that asked.
 const (
-	causeSettled   = "settled by Crush"
-	causeCancelled = "cancelled by session/cancel"
+	causeSettled      = "settled by Crush"
+	causeCancelled    = "cancelled by session/cancel"
+	causeDisconnected = "the editor disconnected"
 )
+
+// editorGone reports whether the editor's connection has closed.
+func (a *Agent) editorGone() bool {
+	select {
+	case <-a.editor.conn.Done():
+		return true
+	default:
+		return false
+	}
+}
 
 // denyWithdrawn sends Crush a denial for each request session/cancel withdrew:
 // the editor was never going to answer them, and Crush keeps a request until

@@ -117,6 +117,18 @@ func (s *session) withdrawalCause(k *ask) string {
 	return k.cause
 }
 
+// withdrawSelf withdraws k on behalf of its own handler, for a cause the handler
+// learned of itself, such as the editor's connection closing.
+func (s *session) withdrawSelf(k *ask, cause string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if k.withdrawn {
+		return
+	}
+	k.withdrawn, k.cause = true, cause
+	delete(s.asks, k.run)
+}
+
 // forgetFailedGrant forgets the failed answer for toolCallID: the request is
 // settled, so it will not come again.
 func (s *session) forgetFailedGrant(toolCallID string) {

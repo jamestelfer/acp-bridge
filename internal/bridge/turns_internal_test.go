@@ -189,3 +189,19 @@ func TestToolCallFinishingAbandonsItsUnsettledAsksOnly(t *testing.T) {
 	assert.Equal(t, "ok", ends[1].String("status"))
 	assert.Equal(t, "ok", ends[2].String("status"))
 }
+
+// A request whose handler learned the editor is gone ends its span abandoned,
+// with that as the reason.
+func TestRequestWithdrawnByItsOwnHandlerRecordsTheDisconnect(t *testing.T) {
+	a, s, rec := newTurn(t)
+	k := openAsk(a, s, "perm-1", "call-1")
+
+	s.withdrawSelf(k, causeDisconnected)
+	s.endAsk(k, nil, s.withdrawalCause(k))
+	a.abandonOpen(s, "test over") // the turn's tool call
+
+	ends := endsOf(rec, "permission")
+	require.Len(t, ends, 1)
+	assert.Equal(t, "abandoned", ends[0].String("status"))
+	assert.Equal(t, "the editor disconnected", ends[0].String("reason"))
+}
