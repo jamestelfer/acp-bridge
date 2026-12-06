@@ -330,7 +330,7 @@ func TestPromptPathUpdatesAreAttributedToTheTurn(t *testing.T) {
 }
 
 func TestElicitationRequestIsAChildOfItsQuestionSpan(t *testing.T) {
-	ed := newFormEditor(accept(map[string]acp.ElicitationContentValue{"q0": str("fr")}), nil)
+	ed := newFormEditor(accept(map[string]acp.ElicitationContentValue{"q0": str("french")}), nil)
 	backend := questionBackend(t)
 	base, rec := diagtest.NewUnchecked(t)
 	open := func(context.Context, string) (bridge.Backend, error) { return backend.open(), nil }

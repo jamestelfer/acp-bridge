@@ -13,3 +13,6 @@ func (c *Client) SetWaits(call, open, streamHeader time.Duration) {
 // SetStreamIdle changes how long an event stream may be silent before the
 // client asks the server whether it is alive.
 func (c *Client) SetStreamIdle(d time.Duration) { c.waits.streamIdle = d }
+
+// CheckVersion exposes checkVersion to the external tests.
+var CheckVersion = checkVersion

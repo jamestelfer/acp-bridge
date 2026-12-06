@@ -69,7 +69,7 @@ func TestRecordedTodoListIsReportedOncePerChange(t *testing.T) {
 		Content: "Write a.txt containing 'a'", Status: translate.TodoInProgress, ActiveForm: "Writing a.txt containing 'a'",
 	}, plans[0].Todos[0])
 	for _, p := range plans {
-		assert.Equal(t, "3c0e7f1c-d0bb-4677-ba60-e6588e58545e", p.SessionID)
+		assert.Equal(t, "9b7c4a2d-6588-4d71-8a67-9e26a52d4a3d", p.SessionID)
 	}
 }
 

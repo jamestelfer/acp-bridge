@@ -70,7 +70,9 @@ func finalAssistantParts(t *testing.T, events [][]byte) (text, thought map[strin
 			case "text":
 				text[msg.ID] = p.Data.Text
 			case "reasoning":
-				thought[msg.ID] = p.Data.Thinking
+				if p.Data.Thinking != "" { // a model that shows no reasoning sends an empty part, which yields no chunk
+					thought[msg.ID] = p.Data.Thinking
+				}
 			}
 		}
 	}
@@ -297,7 +299,7 @@ func finished(t *testing.T, name string) map[string]translate.Update {
 }
 
 func TestFinishedToolCallCarriesItsInputAndResultMetadata(t *testing.T) {
-	edit := finished(t, "edit-permission.sse")["call_16713861530277631741"]
+	edit := finished(t, "edit-permission.sse")["call_11288469428380342705"]
 
 	require.Equal(t, "edit", edit.ToolName)
 	require.JSONEq(t, `{
@@ -313,11 +315,11 @@ func TestFinishedToolCallCarriesItsInputAndResultMetadata(t *testing.T) {
 func TestFinishedToolCallCarriesItsPermissionParameters(t *testing.T) {
 	calls := finished(t, "write-permission.sse")
 
-	asked := calls["call_8171991326521080277"]
+	asked := calls["call_17858471272148543369"]
 	require.JSONEq(t,
 		`{"file_path": "/tmp/crushlive/diffproj/notes.txt", "new_content": "one\ntwo\n"}`,
 		string(asked.RawParams))
-	unasked := calls["call_9574960797699994523"]
+	unasked := calls["call_2920355430764220041"]
 	require.Empty(t, unasked.RawParams, "Crush did not ask about the second write")
 }
 
@@ -343,27 +345,27 @@ func TestQuestionBatchIsSurfacedWithItsToolCall(t *testing.T) {
 	require.Len(t, asked, 1)
 
 	u := asked[0]
-	require.Equal(t, "ccacbfd4-687f-4a4b-a1fa-f1f46d38bac2", u.BatchID)
-	require.Equal(t, "a8cd137c-4786-4409-b86d-c64711797633", u.SessionID)
-	require.Equal(t, "call_5373993239042528834", u.ToolCallID)
-	require.Equal(t, "Ready to greet?", u.ConfirmTitle)
-	require.Equal(t, "We'll generate the appropriate greeting based on these preferences.", u.ConfirmDescription)
+	require.Equal(t, "dca7bcbe-e6fd-4a7a-9469-8477434fb92b", u.BatchID)
+	require.Equal(t, "0b161945-31e7-4514-8760-665e76f173a7", u.SessionID)
+	require.Equal(t, "call_11050021584769864839", u.ToolCallID)
+	require.Equal(t, "Confirm greeting choices?", u.ConfirmTitle)
+	require.Equal(t, "I will note your chosen language, punctuation preference, and name to summarize your greeting settings.", u.ConfirmDescription)
 	require.Equal(t, []translate.Question{
 		{
-			ID: "655fcadf-67d9-43c3-a9aa-dfa415d0d710", Type: translate.SingleChoice, Label: "Language",
+			ID: "ddd299d8-bdeb-49eb-b226-190ac92ace69", Type: translate.SingleChoice, Label: "Language",
 			Text:        "Should the greeting be in English or French?",
-			Description: "Select the language you want to use for the greeting.",
-			Choices:     []translate.Choice{{ID: "en", Label: "English"}, {ID: "fr", Label: "French"}},
+			Description: "Choose which language the greeting should use.",
+			Choices:     []translate.Choice{{ID: "english", Label: "English", Description: "Use an English greeting like Hello."}, {ID: "french", Label: "French", Description: "Use a French greeting like Bonjour."}},
 		},
 		{
-			ID: "d075d1c2-760e-41f3-bded-5413c53b1100", Type: translate.YesNo, Label: "Exclamation",
-			Text:        "Should we end it with an exclamation mark?",
-			Description: "Adds an enthusiastic exclamation mark at the end of the greeting.",
+			ID: "f39d8d65-7c4d-4898-9d80-50ed287e18ea", Type: translate.YesNo, Label: "Exclamation",
+			Text:        "Should the greeting end with an exclamation mark?",
+			Description: "Decide whether the greeting should end with an exclamation mark.",
 		},
 		{
-			ID: "1af14935-2e23-4757-a924-026a19dbdab6", Type: translate.FreeText, Label: "Name",
+			ID: "b4234e4b-2e42-417a-a1be-78f9516698a9", Type: translate.FreeText, Label: "Name",
 			Text:        "Whose name should be greeted?",
-			Description: "Provide the name of the person to be greeted.",
+			Description: "Enter the name of the person to greet.",
 		},
 	}, u.Questions)
 }
@@ -381,8 +383,8 @@ func TestQuestionBatchNotificationResolvesTheBatch(t *testing.T) {
 		}
 	}
 	require.Len(t, resolved, 1)
-	require.Equal(t, "ccacbfd4-687f-4a4b-a1fa-f1f46d38bac2", resolved[0].BatchID)
-	require.Equal(t, "a8cd137c-4786-4409-b86d-c64711797633", resolved[0].SessionID)
+	require.Equal(t, "dca7bcbe-e6fd-4a7a-9469-8477434fb92b", resolved[0].BatchID)
+	require.Equal(t, "0b161945-31e7-4514-8760-665e76f173a7", resolved[0].SessionID)
 }
 
 func TestQuestionToolCallFinishesWithTheAnswers(t *testing.T) {

@@ -3,30 +3,30 @@
 [
  {
   "cost": {
-   "amount": 0.000099,
+   "amount": 0.000213,
    "currency": "USD"
   },
   "sessionUpdate": "usage_update",
   "size": 1000000,
-  "used": 168
+  "used": 181
  },
  {
   "cost": {
-   "amount": 0.041841,
+   "amount": 0.000213,
    "currency": "USD"
   },
   "sessionUpdate": "usage_update",
   "size": 1000000,
-  "used": 20196
+  "used": 22254
  },
  {
   "cost": {
-   "amount": 0.0860834,
+   "amount": 0.000213,
    "currency": "USD"
   },
   "sessionUpdate": "usage_update",
   "size": 1000000,
-  "used": 38354
+  "used": 42408
  }
 ]
 ---

@@ -1,0 +1,78 @@
+    1.033	1	session	created	d4faeb6a-f999-4dba-84bd-8eef84e18bdd	parent=- busy=False title='trace'
+    1.033	-	root		d4faeb6a-f999-4dba-84bd-8eef84e18bdd	
+    1.034	-	prompt		d4faeb6a-f999-4dba-84bd-8eef84e18bdd	run_id=1fd8fceb-9728-4a24-bec7-98f580d2e7c6 Use the agent_dispatch tool to start one subagent 
+    1.034	2	client_session	updated	d4faeb6a-f999-4dba-84bd-8eef84e18bdd	
+    1.036	-	poll	busy	d4faeb6a-f999-4dba-84bd-8eef84e18bdd	False
+    1.036	-	poll	queued	d4faeb6a-f999-4dba-84bd-8eef84e18bdd	0
+    1.036	-	poll	ws_busy		True
+    1.048	3	message	created	d4faeb6a-f999-4dba-84bd-8eef84e18bdd	user text finish:stop
+    1.048	4	message	created	d4faeb6a-f999-4dba-84bd-8eef84e18bdd	assistant 
+    1.543	-	poll	busy	d4faeb6a-f999-4dba-84bd-8eef84e18bdd	True
+    2.432	5	session	updated	d4faeb6a-f999-4dba-84bd-8eef84e18bdd	parent=- busy=False title='Agent Dispatch File Creation Task'
+    7.229	6	message	updated	d4faeb6a-f999-4dba-84bd-8eef84e18bdd	assistant reasoning
+    7.229	7	message	updated	d4faeb6a-f999-4dba-84bd-8eef84e18bdd	assistant reasoning tool_call:agent_dispatch
+    7.229	8	message	updated	d4faeb6a-f999-4dba-84bd-8eef84e18bdd	assistant reasoning tool_call:agent_dispatch
+    7.230	9	session	created	34d5e0a4-c1f8-43dc-a567-4bf950fb3772$$call_2002331218855365775	parent=d4faeb6a-f999-4dba-84bd-8eef84e18bdd busy=False title='Subagent: pepper-create-notes'
+    7.230	10	message	created	d4faeb6a-f999-4dba-84bd-8eef84e18bdd	tool tool_result:agent_dispatch finish:stop
+    7.230	11	session	updated	d4faeb6a-f999-4dba-84bd-8eef84e18bdd	parent=- busy=False title='Agent Dispatch File Creation Task'
+    7.231	12	message	created	34d5e0a4-c1f8-43dc-a567-4bf950fb3772$$call_2002331218855365775	user text finish:stop
+    7.231	13	message	updated	d4faeb6a-f999-4dba-84bd-8eef84e18bdd	assistant reasoning tool_call:agent_dispatch finish:tool_use
+    7.231	14	message	created	34d5e0a4-c1f8-43dc-a567-4bf950fb3772$$call_2002331218855365775	assistant 
+    7.231	15	message	created	d4faeb6a-f999-4dba-84bd-8eef84e18bdd	assistant 
+    7.677	-	poll	busy	34d5e0a4-c1f8-43dc-a567-4bf950fb3772$$call_2002331218855365775	True
+    7.677	-	poll	queued	34d5e0a4-c1f8-43dc-a567-4bf950fb3772$$call_2002331218855365775	0
+    7.920	16	session	updated	34d5e0a4-c1f8-43dc-a567-4bf950fb3772$$call_2002331218855365775	parent=d4faeb6a-f999-4dba-84bd-8eef84e18bdd busy=False title='Create dispatch notes file with hi'
+   10.645	17	session	updated	d4faeb6a-f999-4dba-84bd-8eef84e18bdd	parent=- busy=False title='Agent Dispatch File Creation Task'
+   10.645	18	message	updated	d4faeb6a-f999-4dba-84bd-8eef84e18bdd	assistant text finish:end_turn
+   10.645	19	agent_event	created	d4faeb6a-f999-4dba-84bd-8eef84e18bdd	agent_finished
+   10.645	20	run_complete	updated	d4faeb6a-f999-4dba-84bd-8eef84e18bdd	run_id=1fd8fceb-9728-4a24-bec7-98f580d2e7c6 cancelled=False error=- 'dispatched'
+   10.738	-	poll	busy	d4faeb6a-f999-4dba-84bd-8eef84e18bdd	False
+   10.738	-	poll	ws_busy		False
+   11.306	21	message	updated	34d5e0a4-c1f8-43dc-a567-4bf950fb3772$$call_2002331218855365775	assistant reasoning
+   11.307	22	message	updated	34d5e0a4-c1f8-43dc-a567-4bf950fb3772$$call_2002331218855365775	assistant reasoning tool_call:ls
+   11.307	23	message	updated	34d5e0a4-c1f8-43dc-a567-4bf950fb3772$$call_2002331218855365775	assistant reasoning tool_call:ls
+   11.307	24	message	created	34d5e0a4-c1f8-43dc-a567-4bf950fb3772$$call_2002331218855365775	tool tool_result:ls finish:stop
+   11.307	25	session	updated	34d5e0a4-c1f8-43dc-a567-4bf950fb3772$$call_2002331218855365775	parent=d4faeb6a-f999-4dba-84bd-8eef84e18bdd busy=False title='Create dispatch notes file with hi'
+   11.307	26	message	updated	34d5e0a4-c1f8-43dc-a567-4bf950fb3772$$call_2002331218855365775	assistant reasoning tool_call:ls finish:tool_use
+   11.308	27	message	created	34d5e0a4-c1f8-43dc-a567-4bf950fb3772$$call_2002331218855365775	assistant 
+   14.191	28	message	updated	34d5e0a4-c1f8-43dc-a567-4bf950fb3772$$call_2002331218855365775	assistant reasoning
+   14.191	29	message	updated	34d5e0a4-c1f8-43dc-a567-4bf950fb3772$$call_2002331218855365775	assistant reasoning tool_call:write
+   14.191	30	message	updated	34d5e0a4-c1f8-43dc-a567-4bf950fb3772$$call_2002331218855365775	assistant reasoning tool_call:write
+   14.191	31	permission_notification	created	34d5e0a4-c1f8-43dc-a567-4bf950fb3772$$call_2002331218855365775	 granted=False denied=False
+   14.191	32	permission_request	created	34d5e0a4-c1f8-43dc-a567-4bf950fb3772$$call_2002331218855365775	write granted= denied=
+   14.192	33	permission_notification	created	34d5e0a4-c1f8-43dc-a567-4bf950fb3772$$call_2002331218855365775	 granted=True denied=False
+   14.192	34	file	created	34d5e0a4-c1f8-43dc-a567-4bf950fb3772$$call_2002331218855365775	
+   14.192	35	file	created	34d5e0a4-c1f8-43dc-a567-4bf950fb3772$$call_2002331218855365775	
+   14.192	36	message	created	34d5e0a4-c1f8-43dc-a567-4bf950fb3772$$call_2002331218855365775	tool tool_result:write finish:stop
+   14.192	37	session	updated	34d5e0a4-c1f8-43dc-a567-4bf950fb3772$$call_2002331218855365775	parent=d4faeb6a-f999-4dba-84bd-8eef84e18bdd busy=False title='Create dispatch notes file with hi'
+   14.192	38	message	updated	34d5e0a4-c1f8-43dc-a567-4bf950fb3772$$call_2002331218855365775	assistant reasoning tool_call:write finish:tool_use
+   14.193	39	message	created	34d5e0a4-c1f8-43dc-a567-4bf950fb3772$$call_2002331218855365775	assistant 
+   17.557	40	message	updated	34d5e0a4-c1f8-43dc-a567-4bf950fb3772$$call_2002331218855365775	assistant reasoning
+   17.557	41	message	updated	34d5e0a4-c1f8-43dc-a567-4bf950fb3772$$call_2002331218855365775	assistant reasoning tool_call:view
+   17.558	42	message	updated	34d5e0a4-c1f8-43dc-a567-4bf950fb3772$$call_2002331218855365775	assistant reasoning tool_call:view
+   17.559	43	message	created	34d5e0a4-c1f8-43dc-a567-4bf950fb3772$$call_2002331218855365775	tool tool_result:view finish:stop
+   17.559	44	session	updated	34d5e0a4-c1f8-43dc-a567-4bf950fb3772$$call_2002331218855365775	parent=d4faeb6a-f999-4dba-84bd-8eef84e18bdd busy=False title='Create dispatch notes file with hi'
+   17.560	45	message	updated	34d5e0a4-c1f8-43dc-a567-4bf950fb3772$$call_2002331218855365775	assistant reasoning tool_call:view finish:tool_use
+   17.560	46	message	created	34d5e0a4-c1f8-43dc-a567-4bf950fb3772$$call_2002331218855365775	assistant 
+   20.520	47	session	updated	34d5e0a4-c1f8-43dc-a567-4bf950fb3772$$call_2002331218855365775	parent=d4faeb6a-f999-4dba-84bd-8eef84e18bdd busy=False title='Create dispatch notes file with hi'
+   20.520	48	message	updated	34d5e0a4-c1f8-43dc-a567-4bf950fb3772$$call_2002331218855365775	assistant text finish:end_turn
+   20.520	49	run_complete	updated	34d5e0a4-c1f8-43dc-a567-4bf950fb3772$$call_2002331218855365775	run_id=- cancelled=False error=- 'Created `/tmp/crushtrace/dispatch/notes.txt` with '
+   20.521	50	session	updated	d4faeb6a-f999-4dba-84bd-8eef84e18bdd	parent=- busy=False title='Agent Dispatch File Creation Task'
+   20.528	51	message	created	d4faeb6a-f999-4dba-84bd-8eef84e18bdd	user sub_agent_report:pepper-create-notes finish:stop
+   20.528	52	message	created	d4faeb6a-f999-4dba-84bd-8eef84e18bdd	assistant 
+   20.922	-	poll	busy	d4faeb6a-f999-4dba-84bd-8eef84e18bdd	True
+   20.922	-	poll	busy	34d5e0a4-c1f8-43dc-a567-4bf950fb3772$$call_2002331218855365775	False
+   20.922	-	poll	ws_busy		True
+   23.893	53	message	updated	d4faeb6a-f999-4dba-84bd-8eef84e18bdd	assistant reasoning
+   23.893	54	message	updated	d4faeb6a-f999-4dba-84bd-8eef84e18bdd	assistant reasoning tool_call:view
+   23.893	55	message	updated	d4faeb6a-f999-4dba-84bd-8eef84e18bdd	assistant reasoning tool_call:view
+   23.894	56	message	created	d4faeb6a-f999-4dba-84bd-8eef84e18bdd	tool tool_result:view finish:stop
+   23.895	57	session	updated	d4faeb6a-f999-4dba-84bd-8eef84e18bdd	parent=- busy=False title='Agent Dispatch File Creation Task'
+   23.895	58	message	updated	d4faeb6a-f999-4dba-84bd-8eef84e18bdd	assistant reasoning tool_call:view finish:tool_use
+   23.895	59	message	created	d4faeb6a-f999-4dba-84bd-8eef84e18bdd	assistant 
+   25.977	60	session	updated	d4faeb6a-f999-4dba-84bd-8eef84e18bdd	parent=- busy=False title='Agent Dispatch File Creation Task'
+   25.978	61	message	updated	d4faeb6a-f999-4dba-84bd-8eef84e18bdd	assistant text finish:end_turn
+   25.978	62	agent_event	created	d4faeb6a-f999-4dba-84bd-8eef84e18bdd	agent_finished
+   25.978	63	run_complete	updated	d4faeb6a-f999-4dba-84bd-8eef84e18bdd	run_id=- cancelled=False error=- 'Done: `/tmp/crushtrace/dispatch/notes.txt` was cre'
+   26.049	-	poll	busy	d4faeb6a-f999-4dba-84bd-8eef84e18bdd	False
+   26.049	-	poll	ws_busy		False

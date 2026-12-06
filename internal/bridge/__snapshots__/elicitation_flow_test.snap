@@ -1,19 +1,21 @@
 
 [TestFormEditorGetsTheWholeBatchAsOneForm - 1]
 {
- "message": "Ready to greet?\n\nWe'll generate the appropriate greeting based on these preferences.",
+ "message": "Confirm greeting choices?\n\nI will note your chosen language, punctuation preference, and name to summarize your greeting settings.",
  "mode": "form",
  "requestedSchema": {
   "properties": {
    "q0": {
-    "description": "Should the greeting be in English or French?\n\nSelect the language you want to use for the greeting.",
+    "description": "Should the greeting be in English or French?\n\nChoose which language the greeting should use.",
     "oneOf": [
      {
-      "const": "en",
+      "const": "english",
+      "description": "Use an English greeting like Hello.",
       "title": "English"
      },
      {
-      "const": "fr",
+      "const": "french",
+      "description": "Use a French greeting like Bonjour.",
       "title": "French"
      }
     ],
@@ -25,7 +27,7 @@
     "type": "string"
    },
    "q1": {
-    "description": "Should we end it with an exclamation mark?\n\nAdds an enthusiastic exclamation mark at the end of the greeting.",
+    "description": "Should the greeting end with an exclamation mark?\n\nDecide whether the greeting should end with an exclamation mark.",
     "oneOf": [
      {
       "const": "yes",
@@ -40,34 +42,36 @@
     "type": "string"
    },
    "q2": {
-    "description": "Whose name should be greeted?\n\nProvide the name of the person to be greeted.",
+    "description": "Whose name should be greeted?\n\nEnter the name of the person to greet.",
     "title": "Name",
     "type": "string"
    }
   },
   "type": "object"
  },
- "sessionId": "a8cd137c-4786-4409-b86d-c64711797633",
- "toolCallId": "call_5373993239042528834"
+ "sessionId": "0b161945-31e7-4514-8760-665e76f173a7",
+ "toolCallId": "call_11050021584769864839"
 }
 ---
 
 [TestFormForMultiChoiceAndYesNoBatch - 1]
 {
- "message": "Ready to greet?\n\nWe'll generate the appropriate greeting based on these preferences.",
+ "message": "Confirm greeting choices?\n\nI will note your chosen language, punctuation preference, and name to summarize your greeting settings.",
  "mode": "form",
  "requestedSchema": {
   "properties": {
    "q0": {
-    "description": "Should the greeting be in English or French?\n\nSelect the language you want to use for the greeting.",
+    "description": "Should the greeting be in English or French?\n\nChoose which language the greeting should use.",
     "items": {
      "anyOf": [
       {
-       "const": "en",
+       "const": "english",
+       "description": "Use an English greeting like Hello.",
        "title": "English"
       },
       {
-       "const": "fr",
+       "const": "french",
+       "description": "Use a French greeting like Bonjour.",
        "title": "French"
       }
      ]
@@ -80,7 +84,7 @@
     "type": "string"
    },
    "q1": {
-    "description": "Should we end it with an exclamation mark?\n\nAdds an enthusiastic exclamation mark at the end of the greeting.",
+    "description": "Should the greeting end with an exclamation mark?\n\nDecide whether the greeting should end with an exclamation mark.",
     "oneOf": [
      {
       "const": "yes",
@@ -95,14 +99,14 @@
     "type": "string"
    },
    "q2": {
-    "description": "Whose name should be greeted?\n\nProvide the name of the person to be greeted.",
+    "description": "Whose name should be greeted?\n\nEnter the name of the person to greet.",
     "title": "Name",
     "type": "string"
    }
   },
   "type": "object"
  },
- "sessionId": "a8cd137c-4786-4409-b86d-c64711797633",
- "toolCallId": "call_5373993239042528834"
+ "sessionId": "0b161945-31e7-4514-8760-665e76f173a7",
+ "toolCallId": "call_11050021584769864839"
 }
 ---

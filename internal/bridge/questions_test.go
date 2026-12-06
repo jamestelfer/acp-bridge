@@ -19,10 +19,10 @@ import (
 )
 
 const (
-	questionBatch = "ccacbfd4-687f-4a4b-a1fa-f1f46d38bac2"
-	languageQ     = "655fcadf-67d9-43c3-a9aa-dfa415d0d710"
-	exclaimQ      = "d075d1c2-760e-41f3-bded-5413c53b1100"
-	nameQ         = "1af14935-2e23-4757-a924-026a19dbdab6"
+	questionBatch = "dca7bcbe-e6fd-4a7a-9469-8477434fb92b"
+	languageQ     = "ddd299d8-bdeb-49eb-b226-190ac92ace69"
+	exclaimQ      = "f39d8d65-7c4d-4898-9d80-50ed287e18ea"
+	nameQ         = "b4234e4b-2e42-417a-a1be-78f9516698a9"
 )
 
 // questionPrompt is the prompt question-batch.sse was recorded with.

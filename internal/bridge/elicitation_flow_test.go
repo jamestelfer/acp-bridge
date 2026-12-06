@@ -73,7 +73,7 @@ func backendFor(t *testing.T, tr trace) *fakeCrush {
 func TestFormEditorGetsTheWholeBatchAsOneForm(t *testing.T) {
 	yes := true
 	ed := newFormEditor(accept(map[string]acp.ElicitationContentValue{
-		"q0": str("fr"), "q0_custom": str("with a smile"), "q1": str("yes"), "q2": str("Ada"),
+		"q0": str("french"), "q0_custom": str("with a smile"), "q1": str("yes"), "q2": str("Ada"),
 	}), nil)
 	var perms int
 	ed.onPermission = func(_ context.Context, r acp.RequestPermissionRequest) acp.RequestPermissionResponse {
@@ -98,7 +98,7 @@ func TestFormEditorGetsTheWholeBatchAsOneForm(t *testing.T) {
 	got := backend.answeredBatches()
 	require.Len(t, got, 1)
 	assert.Equal(t, []crush.QuestionAnswer{
-		{QuestionID: languageQ, SelectedIDs: []string{"fr"}, Notes: map[string]string{crush.QuestionNoteKey: "with a smile"}},
+		{QuestionID: languageQ, SelectedIDs: []string{"french"}, Notes: map[string]string{crush.QuestionNoteKey: "with a smile"}},
 		{QuestionID: exclaimQ, Yes: &yes},
 		{QuestionID: nameQ, FillInText: "Ada"},
 	}, got[0].Answers)
@@ -107,7 +107,7 @@ func TestFormEditorGetsTheWholeBatchAsOneForm(t *testing.T) {
 
 func TestFormForMultiChoiceAndYesNoBatch(t *testing.T) {
 	tr := withReplacement(loadTrace(t, "question-batch.sse"), `"type":"single_choice"`, `"type":"multi_choice"`)
-	ed := newFormEditor(accept(map[string]acp.ElicitationContentValue{"q0": strs("en", "fr")}), nil)
+	ed := newFormEditor(accept(map[string]acp.ElicitationContentValue{"q0": strs("english", "french")}), nil)
 	backend := backendFor(t, tr)
 	conn := connect(t, backend, ed.editor)
 	sid := initWith(t, conn, formCaps)
@@ -119,7 +119,7 @@ func TestFormForMultiChoiceAndYesNoBatch(t *testing.T) {
 	snaps.MatchJSON(t, out)
 	got := backend.answeredBatches()
 	require.Len(t, got, 1)
-	assert.Equal(t, []string{"en", "fr"}, got[0].Answers[0].SelectedIDs)
+	assert.Equal(t, []string{"english", "french"}, got[0].Answers[0].SelectedIDs)
 }
 
 func TestCredentialBatchGoesToChatWithoutAForm(t *testing.T) {
@@ -236,7 +236,7 @@ func TestWithdrawnFormIsCancelledInTheEditorAndNeverAnsweredLate(t *testing.T) {
 func TestEditorErrorOnAnEmptyFieldFallsBackToChat(t *testing.T) {
 	// The SDK cannot encode a content value with no variant, so this editor
 	// answers with an error instead: the batch must still reach the model.
-	ed := newFormEditor(accept(map[string]acp.ElicitationContentValue{"q0": str("fr"), "q2": {}}), nil)
+	ed := newFormEditor(accept(map[string]acp.ElicitationContentValue{"q0": str("french"), "q2": {}}), nil)
 	backend := questionBackend(t)
 	conn := connect(t, backend, ed.editor)
 	sid := initWith(t, conn, formCaps)
@@ -254,7 +254,7 @@ func TestEditorErrorOnAnEmptyFieldFallsBackToChat(t *testing.T) {
 func TestNullFieldOnTheWireFallsBackToChat(t *testing.T) {
 	// An editor that sends null for a cleared field makes the agent-side SDK
 	// reject the whole response; the user must land in chat, not lose the turn.
-	ed := newFormEditor(accept(map[string]acp.ElicitationContentValue{"q0": str("fr"), "q2": str("Ada")}), nil)
+	ed := newFormEditor(accept(map[string]acp.ElicitationContentValue{"q0": str("french"), "q2": str("Ada")}), nil)
 	backend := questionBackend(t)
 	nullify := func(line []byte) []byte {
 		if bytes.Contains(line, []byte(`"action":"accept"`)) {

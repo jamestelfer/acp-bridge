@@ -21,10 +21,10 @@ import (
 
 // Tool calls in the edit and write traces.
 const (
-	editCall      acp.ToolCallId = "call_16713861530277631741"
-	multiEditCall acp.ToolCallId = "call_5185534490520432532"
-	newFileCall   acp.ToolCallId = "call_8171991326521080277"
-	overwriteCall acp.ToolCallId = "call_9574960797699994523"
+	editCall      acp.ToolCallId = "call_11288469428380342705"
+	multiEditCall acp.ToolCallId = "call_1433895364319916640"
+	newFileCall   acp.ToolCallId = "call_17858471272148543369"
+	overwriteCall acp.ToolCallId = "call_2920355430764220041"
 )
 
 // asked records the permission requests an editor receives, and what the
@@ -156,8 +156,8 @@ func TestEditShowsTheChangedTextBeforeCrushAsks(t *testing.T) {
 	}
 	path := "/tmp/crushlive/diffproj/greek.txt"
 	assert.Equal(t, []acp.ToolCallContentDiff{
-		{Type: "diff", Path: path, OldText: new("BETA\ngamma\ndelta"), NewText: "BETA\nGAMMA\ndelta"},
-		{Type: "diff", Path: path, OldText: new("BETA\nGAMMA\ndelta"), NewText: "BETA\nGAMMA\nDELTA"},
+		{Type: "diff", Path: path, OldText: new("gamma"), NewText: "GAMMA"},
+		{Type: "diff", Path: path, OldText: new("delta"), NewText: "DELTA"},
 	}, diffs(input, multiEditCall), "each edit's own text, until Crush supplies the file")
 }
 
