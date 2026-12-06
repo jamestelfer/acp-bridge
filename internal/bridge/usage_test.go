@@ -71,9 +71,9 @@ func TestTurnReportsContextUsageAndCost(t *testing.T) {
 	// the session's creation, has none.
 	got := awaitUsage(t, ed, 3)
 	assert.Equal(t, []usageUpdate{
-		{Session: sid, Used: 168, Size: 1_000_000, Cost: usd(0.000099)},
-		{Session: sid, Used: 20196, Size: 1_000_000, Cost: usd(0.041841)},
-		{Session: sid, Used: 38354, Size: 1_000_000, Cost: usd(0.0860834)},
+		{Session: sid, Used: 181, Size: 1_000_000, Cost: usd(0.000213)},
+		{Session: sid, Used: 22254, Size: 1_000_000, Cost: usd(0.000213)},
+		{Session: sid, Used: 42408, Size: 1_000_000, Cost: usd(0.000213)},
 	}, got)
 	var wire []acp.SessionUpdate
 	for _, u := range ed.snapshot() {
@@ -111,19 +111,20 @@ func TestSubagentUsageIsNotReportedAsTheRoots(t *testing.T) {
 
 	const size = 1_000_000
 	assert.Equal(t, []usageUpdate{
-		{Session: sid, Used: 239, Size: size, Cost: usd(0.0004305)},
-		{Session: sid, Used: 22222, Size: size, Cost: usd(0.0695085)},
-		{Session: sid, Used: 42271, Size: size, Cost: usd(0.1396041)},
-		{Session: sid, Used: 42271, Size: size, Cost: usd(0.1857321)},
-		{Session: sid, Used: 22822, Size: size, Cost: usd(0.2547981)},
-	}, awaitUsage(t, ed, 5))
+		{Session: sid, Used: 213, Size: size, Cost: usd(0.000249)},
+		{Session: sid, Used: 22397, Size: size, Cost: usd(0.000249)},
+		{Session: sid, Used: 42630, Size: size, Cost: usd(0.000249)},
+		{Session: sid, Used: 42630, Size: size, Cost: usd(0.00047)},
+		{Session: sid, Used: 42648, Size: size, Cost: usd(0.00047)},
+		{Session: sid, Used: 42892, Size: size, Cost: usd(0.00047)},
+	}, awaitUsage(t, ed, 6))
 }
 
 func TestLoadReportsTheStoredSessionsUsage(t *testing.T) {
 	tr := loadTrace(t, "bash-permission.sse")
 	sid := tr.sessionID(t)
 	backend := withWindows(newFakeCrush(sid, tr))
-	backend.stored = []crush.Session{{ID: sid, MessageCount: 4, PromptTokens: 38335, CompletionTokens: 19, Cost: 0.0860834}}
+	backend.stored = []crush.Session{{ID: sid, MessageCount: 4, PromptTokens: 42398, CompletionTokens: 10, Cost: 0.000213}}
 	ed := &editor{}
 	conn := connect(t, backend, ed)
 	initialize(t, conn)
@@ -134,7 +135,7 @@ func TestLoadReportsTheStoredSessionsUsage(t *testing.T) {
 	updates := ed.snapshot()
 	require.NotEmpty(t, updates)
 	assert.NotNil(t, updates[len(updates)-1].UsageUpdate, "usage follows the replayed history")
-	assert.Equal(t, []usageUpdate{{Session: acp.SessionId(sid), Used: 38354, Size: 1_000_000, Cost: usd(0.0860834)}}, ed.usageUpdates())
+	assert.Equal(t, []usageUpdate{{Session: acp.SessionId(sid), Used: 42408, Size: 1_000_000, Cost: usd(0.000213)}}, ed.usageUpdates())
 }
 
 func TestLoadOfASessionWithoutUsageReportsNone(t *testing.T) {
@@ -179,7 +180,7 @@ func TestModelChangeReportsUsageAgainstTheNewWindow(t *testing.T) {
 	require.NoError(t, err)
 
 	got := awaitUsage(t, ed, 4)
-	assert.Equal(t, usageUpdate{Session: sid, Used: 38354, Size: 200_000, Cost: usd(0.0860834)}, got[len(got)-1])
+	assert.Equal(t, usageUpdate{Session: sid, Used: 42408, Size: 200_000, Cost: usd(0.000213)}, got[len(got)-1])
 
 	_, err = setModel(t, conn, sid, "anthropic/claude-sonnet-4-6")
 	require.NoError(t, err)

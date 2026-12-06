@@ -83,8 +83,8 @@ func awaitStatus(t *testing.T, ed *editor, id acp.ToolCallId) acp.ToolCallStatus
 
 // dispatchChild is the subagent session of dispatch-write.sse and its write.
 const (
-	dispatchChild = "9f5eb832-fe64-4991-915f-faf40a1cd099$$call_9637016987247353631"
-	dispatchWrite = dispatchChild + ":call_16002550767813994964"
+	dispatchChild = "34d5e0a4-c1f8-43dc-a567-4bf950fb3772$$call_2002331218855365775"
+	dispatchWrite = dispatchChild + ":call_846600534403047186"
 )
 
 // A write subagent asks for permission in a session of its own, which the
@@ -116,13 +116,12 @@ func TestChildPermissionIsAskedThroughTheRootSession(t *testing.T) {
 	snaps.MatchJSON(t, out)
 }
 
-// A denied child still reports, failed, and its report starts a turn in which
-// the parent carries on (08 Q3, child-denied.sse). The child's tool call fails
-// in the root session.
+// A denied child still reports, failed, and its report starts a turn (08 Q3,
+// child-denied.sse). The child's tool call fails in the root session.
 func TestDeniedChildPermissionFailsItsToolCall(t *testing.T) {
 	const (
-		child = "99b5bee8-cbbc-4ad6-afc1-b0e8a307fb18$$call_11820160581529044855"
-		write = child + ":call_7454119934370213767"
+		child = "4cd9e230-0491-432f-9ba5-51e333538ea6$$call_18329506582550697006"
+		write = child + ":call_9041620383055405684"
 	)
 	tr := loadTrace(t, "subagents/child-denied.sse")
 	backend := newFakeCrush(tr.sessionID(t), tr)
@@ -133,8 +132,7 @@ func TestDeniedChildPermissionFailsItsToolCall(t *testing.T) {
 
 	prompt(t, conn, sid, "dispatch a writer")
 
-	// The child's request, then the root's own write in the report turn.
-	grants := backend.awaitGrants(t, 2)
+	grants := backend.awaitGrants(t, 1)
 	require.Equal(t, acp.ToolCallStatusFailed, awaitStatus(t, ed, write))
 	for _, g := range grants {
 		assert.Equal(t, crush.Deny, g.Action)
@@ -143,10 +141,7 @@ func TestDeniedChildPermissionFailsItsToolCall(t *testing.T) {
 	for _, r := range perms.all() {
 		ids[r.ToolCall.ToolCallId] = r.SessionId
 	}
-	assert.Equal(t, map[acp.ToolCallId]acp.SessionId{
-		write:                       sid, // the child's, through the root
-		"call_10406268813114484530": sid, // the root's own, under its own ID
-	}, ids)
+	assert.Equal(t, map[acp.ToolCallId]acp.SessionId{write: sid}, ids, "the child's request, asked through the root")
 }
 
 // withoutChildStart drops the session events of the child session id and the

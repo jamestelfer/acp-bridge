@@ -1,117 +1,101 @@
-    0.995	1	mcp_event	updated		
-    1.060	2	session	created	31bdbd8f-7479-4f49-a4fe-7d27dd2881a2	parent=- busy=False title='trace'
-    1.060	-	root		31bdbd8f-7479-4f49-a4fe-7d27dd2881a2	
-    1.062	-	prompt		31bdbd8f-7479-4f49-a4fe-7d27dd2881a2	run_id=- Call the agent_dispatch tool twice in one message 
-    1.062	3	client_session	updated	31bdbd8f-7479-4f49-a4fe-7d27dd2881a2	
-    1.065	-	poll	busy	31bdbd8f-7479-4f49-a4fe-7d27dd2881a2	False
-    1.065	-	poll	queued	31bdbd8f-7479-4f49-a4fe-7d27dd2881a2	0
-    1.065	-	poll	ws_busy		True
-    1.077	4	message	created	31bdbd8f-7479-4f49-a4fe-7d27dd2881a2	user text finish:stop
-    1.078	5	message	created	31bdbd8f-7479-4f49-a4fe-7d27dd2881a2	assistant 
-    1.567	-	poll	busy	31bdbd8f-7479-4f49-a4fe-7d27dd2881a2	True
-    2.573	6	session	updated	31bdbd8f-7479-4f49-a4fe-7d27dd2881a2	parent=- busy=False title='Parallel Subagent File Creation Title Request'
-    5.540	7	message	updated	31bdbd8f-7479-4f49-a4fe-7d27dd2881a2	assistant reasoning
-    6.349	8	message	updated	31bdbd8f-7479-4f49-a4fe-7d27dd2881a2	assistant reasoning
-    6.349	9	message	updated	31bdbd8f-7479-4f49-a4fe-7d27dd2881a2	assistant reasoning tool_call:agent_dispatch
-    6.986	10	message	updated	31bdbd8f-7479-4f49-a4fe-7d27dd2881a2	assistant reasoning tool_call:agent_dispatch tool_call:agent_dispatch
-    8.780	11	message	updated	31bdbd8f-7479-4f49-a4fe-7d27dd2881a2	assistant reasoning tool_call:agent_dispatch tool_call:agent_dispatch
-    8.780	12	message	updated	31bdbd8f-7479-4f49-a4fe-7d27dd2881a2	assistant reasoning tool_call:agent_dispatch tool_call:agent_dispatch
-    8.781	13	message	created	31bdbd8f-7479-4f49-a4fe-7d27dd2881a2	tool tool_result:agent_dispatch finish:stop
-    8.781	14	message	created	31bdbd8f-7479-4f49-a4fe-7d27dd2881a2	tool tool_result:agent_dispatch finish:stop
-    8.782	15	session	created	27745cac-d1f4-42ab-ad18-58d5527120ba$$call_7005169886382090870	parent=31bdbd8f-7479-4f49-a4fe-7d27dd2881a2 busy=False title='Subagent: luka-create-a'
-    8.782	16	session	created	27745cac-d1f4-42ab-ad18-58d5527120ba$$call_7005169886382091351	parent=31bdbd8f-7479-4f49-a4fe-7d27dd2881a2 busy=False title='Subagent: nancy-create-b'
-    8.783	17	session	updated	31bdbd8f-7479-4f49-a4fe-7d27dd2881a2	parent=- busy=False title='Parallel Subagent File Creation Title Request'
-    8.784	18	message	updated	31bdbd8f-7479-4f49-a4fe-7d27dd2881a2	assistant reasoning tool_call:agent_dispatch tool_call:agent_dispatch finish:tool_use
-    8.784	19	message	created	27745cac-d1f4-42ab-ad18-58d5527120ba$$call_7005169886382091351	user text finish:stop
-    8.785	20	message	created	31bdbd8f-7479-4f49-a4fe-7d27dd2881a2	assistant 
-    8.786	21	message	created	27745cac-d1f4-42ab-ad18-58d5527120ba$$call_7005169886382090870	user text finish:stop
-    8.786	22	message	created	27745cac-d1f4-42ab-ad18-58d5527120ba$$call_7005169886382091351	assistant 
-    8.787	23	message	created	27745cac-d1f4-42ab-ad18-58d5527120ba$$call_7005169886382090870	assistant 
-    9.103	-	poll	busy	27745cac-d1f4-42ab-ad18-58d5527120ba$$call_7005169886382090870	True
-    9.104	-	poll	queued	27745cac-d1f4-42ab-ad18-58d5527120ba$$call_7005169886382090870	0
-    9.104	-	poll	busy	27745cac-d1f4-42ab-ad18-58d5527120ba$$call_7005169886382091351	True
-    9.104	-	poll	queued	27745cac-d1f4-42ab-ad18-58d5527120ba$$call_7005169886382091351	0
-    9.982	24	session	updated	27745cac-d1f4-42ab-ad18-58d5527120ba$$call_7005169886382091351	parent=31bdbd8f-7479-4f49-a4fe-7d27dd2881a2 busy=False title='Create and verify b.txt in /tmp/spk/m-gemini-4-neon/'
-   10.048	25	session	updated	27745cac-d1f4-42ab-ad18-58d5527120ba$$call_7005169886382090870	parent=31bdbd8f-7479-4f49-a4fe-7d27dd2881a2 busy=False title='Create file /tmp/spk/m-gemini-4-neon/a.txt'
-   11.930	26	message	updated	31bdbd8f-7479-4f49-a4fe-7d27dd2881a2	assistant text
-   11.994	27	run_complete	updated	31bdbd8f-7479-4f49-a4fe-7d27dd2881a2	run_id=- cancelled=False error=- 'dispatched'
-   11.994	28	session	updated	31bdbd8f-7479-4f49-a4fe-7d27dd2881a2	parent=- busy=False title='Parallel Subagent File Creation Title Request'
-   11.994	29	message	updated	31bdbd8f-7479-4f49-a4fe-7d27dd2881a2	assistant text finish:end_turn
-   11.994	30	agent_event	created	31bdbd8f-7479-4f49-a4fe-7d27dd2881a2	agent_finished
-   12.142	-	poll	busy	31bdbd8f-7479-4f49-a4fe-7d27dd2881a2	False
-   12.142	-	poll	ws_busy		False
-   12.228	31	message	updated	27745cac-d1f4-42ab-ad18-58d5527120ba$$call_7005169886382091351	assistant reasoning
-   12.490	32	message	updated	27745cac-d1f4-42ab-ad18-58d5527120ba$$call_7005169886382091351	assistant reasoning
-   12.490	33	message	updated	27745cac-d1f4-42ab-ad18-58d5527120ba$$call_7005169886382091351	assistant reasoning tool_call:write
-   12.500	34	message	updated	27745cac-d1f4-42ab-ad18-58d5527120ba$$call_7005169886382090870	assistant reasoning
-   12.745	35	message	updated	27745cac-d1f4-42ab-ad18-58d5527120ba$$call_7005169886382091351	assistant reasoning tool_call:write
-   12.745	36	permission_notification	created	27745cac-d1f4-42ab-ad18-58d5527120ba$$call_7005169886382091351	 granted=False denied=False
-   12.745	37	permission_request	created	27745cac-d1f4-42ab-ad18-58d5527120ba$$call_7005169886382091351	write granted= denied=
-   12.746	38	permission_notification	created	27745cac-d1f4-42ab-ad18-58d5527120ba$$call_7005169886382091351	 granted=True denied=False
-   12.747	39	file	created	27745cac-d1f4-42ab-ad18-58d5527120ba$$call_7005169886382091351	
-   12.747	40	file	created	27745cac-d1f4-42ab-ad18-58d5527120ba$$call_7005169886382091351	
-   12.750	41	message	created	27745cac-d1f4-42ab-ad18-58d5527120ba$$call_7005169886382091351	tool tool_result:write finish:stop
-   12.751	42	session	updated	27745cac-d1f4-42ab-ad18-58d5527120ba$$call_7005169886382091351	parent=31bdbd8f-7479-4f49-a4fe-7d27dd2881a2 busy=False title='Create and verify b.txt in /tmp/spk/m-gemini-4-neon/'
-   12.751	43	message	updated	27745cac-d1f4-42ab-ad18-58d5527120ba$$call_7005169886382091351	assistant reasoning tool_call:write finish:tool_use
-   12.751	44	message	created	27745cac-d1f4-42ab-ad18-58d5527120ba$$call_7005169886382091351	assistant 
-   12.797	45	message	updated	27745cac-d1f4-42ab-ad18-58d5527120ba$$call_7005169886382090870	assistant reasoning
-   12.798	46	message	updated	27745cac-d1f4-42ab-ad18-58d5527120ba$$call_7005169886382090870	assistant reasoning tool_call:write
-   13.058	47	message	updated	27745cac-d1f4-42ab-ad18-58d5527120ba$$call_7005169886382090870	assistant reasoning tool_call:write
-   13.058	48	permission_notification	created	27745cac-d1f4-42ab-ad18-58d5527120ba$$call_7005169886382090870	 granted=False denied=False
-   13.058	49	permission_request	created	27745cac-d1f4-42ab-ad18-58d5527120ba$$call_7005169886382090870	write granted= denied=
-   13.059	50	permission_notification	created	27745cac-d1f4-42ab-ad18-58d5527120ba$$call_7005169886382090870	 granted=True denied=False
-   13.060	51	file	created	27745cac-d1f4-42ab-ad18-58d5527120ba$$call_7005169886382090870	
-   13.060	52	file	created	27745cac-d1f4-42ab-ad18-58d5527120ba$$call_7005169886382090870	
-   13.063	53	message	created	27745cac-d1f4-42ab-ad18-58d5527120ba$$call_7005169886382090870	tool tool_result:write finish:stop
-   13.063	54	session	updated	27745cac-d1f4-42ab-ad18-58d5527120ba$$call_7005169886382090870	parent=31bdbd8f-7479-4f49-a4fe-7d27dd2881a2 busy=False title='Create file /tmp/spk/m-gemini-4-neon/a.txt'
-   13.063	55	message	updated	27745cac-d1f4-42ab-ad18-58d5527120ba$$call_7005169886382090870	assistant reasoning tool_call:write finish:tool_use
-   13.064	56	message	created	27745cac-d1f4-42ab-ad18-58d5527120ba$$call_7005169886382090870	assistant 
-   15.280	57	message	updated	27745cac-d1f4-42ab-ad18-58d5527120ba$$call_7005169886382091351	assistant reasoning
-   15.280	58	message	updated	27745cac-d1f4-42ab-ad18-58d5527120ba$$call_7005169886382091351	assistant reasoning tool_call:view
-   15.362	59	message	updated	27745cac-d1f4-42ab-ad18-58d5527120ba$$call_7005169886382091351	assistant reasoning tool_call:view
-   15.363	60	message	created	27745cac-d1f4-42ab-ad18-58d5527120ba$$call_7005169886382091351	tool tool_result:view finish:stop
-   15.363	61	session	updated	27745cac-d1f4-42ab-ad18-58d5527120ba$$call_7005169886382091351	parent=31bdbd8f-7479-4f49-a4fe-7d27dd2881a2 busy=False title='Create and verify b.txt in /tmp/spk/m-gemini-4-neon/'
-   15.363	62	message	updated	27745cac-d1f4-42ab-ad18-58d5527120ba$$call_7005169886382091351	assistant reasoning tool_call:view finish:tool_use
-   15.363	63	message	created	27745cac-d1f4-42ab-ad18-58d5527120ba$$call_7005169886382091351	assistant 
-   15.794	64	message	updated	27745cac-d1f4-42ab-ad18-58d5527120ba$$call_7005169886382090870	assistant reasoning
-   15.794	65	message	updated	27745cac-d1f4-42ab-ad18-58d5527120ba$$call_7005169886382090870	assistant reasoning tool_call:view
-   15.976	66	message	updated	27745cac-d1f4-42ab-ad18-58d5527120ba$$call_7005169886382090870	assistant reasoning tool_call:view
-   15.977	67	message	created	27745cac-d1f4-42ab-ad18-58d5527120ba$$call_7005169886382090870	tool tool_result:view finish:stop
-   15.977	68	session	updated	27745cac-d1f4-42ab-ad18-58d5527120ba$$call_7005169886382090870	parent=31bdbd8f-7479-4f49-a4fe-7d27dd2881a2 busy=False title='Create file /tmp/spk/m-gemini-4-neon/a.txt'
-   15.977	69	message	updated	27745cac-d1f4-42ab-ad18-58d5527120ba$$call_7005169886382090870	assistant reasoning tool_call:view finish:tool_use
-   15.977	70	message	created	27745cac-d1f4-42ab-ad18-58d5527120ba$$call_7005169886382090870	assistant 
-   17.167	71	message	updated	27745cac-d1f4-42ab-ad18-58d5527120ba$$call_7005169886382091351	assistant text
-   17.304	72	message	updated	27745cac-d1f4-42ab-ad18-58d5527120ba$$call_7005169886382091351	assistant text
-   17.371	73	session	updated	27745cac-d1f4-42ab-ad18-58d5527120ba$$call_7005169886382091351	parent=31bdbd8f-7479-4f49-a4fe-7d27dd2881a2 busy=False title='Create and verify b.txt in /tmp/spk/m-gemini-4-neon/'
-   17.371	74	message	updated	27745cac-d1f4-42ab-ad18-58d5527120ba$$call_7005169886382091351	assistant text finish:end_turn
-   17.371	75	run_complete	updated	27745cac-d1f4-42ab-ad18-58d5527120ba$$call_7005169886382091351	run_id=- cancelled=False error=- 'Created and verified `/tmp/spk/m-gemini-4-neon/b.t'
-   17.371	76	session	updated	31bdbd8f-7479-4f49-a4fe-7d27dd2881a2	parent=- busy=False title='Parallel Subagent File Creation Title Request'
-   17.387	77	message	created	31bdbd8f-7479-4f49-a4fe-7d27dd2881a2	user sub_agent_report:nancy-create-b finish:stop
-   17.388	78	message	created	31bdbd8f-7479-4f49-a4fe-7d27dd2881a2	assistant 
-   17.703	-	poll	busy	31bdbd8f-7479-4f49-a4fe-7d27dd2881a2	True
-   17.703	-	poll	busy	27745cac-d1f4-42ab-ad18-58d5527120ba$$call_7005169886382091351	False
-   17.703	-	poll	ws_busy		True
-   18.560	79	message	updated	27745cac-d1f4-42ab-ad18-58d5527120ba$$call_7005169886382090870	assistant text
-   18.649	80	message	updated	27745cac-d1f4-42ab-ad18-58d5527120ba$$call_7005169886382090870	assistant text
-   18.700	81	session	updated	27745cac-d1f4-42ab-ad18-58d5527120ba$$call_7005169886382090870	parent=31bdbd8f-7479-4f49-a4fe-7d27dd2881a2 busy=False title='Create file /tmp/spk/m-gemini-4-neon/a.txt'
-   18.701	82	message	updated	27745cac-d1f4-42ab-ad18-58d5527120ba$$call_7005169886382090870	assistant text finish:end_turn
-   18.701	83	run_complete	updated	27745cac-d1f4-42ab-ad18-58d5527120ba$$call_7005169886382090870	run_id=- cancelled=False error=- 'Created and verified `/tmp/spk/m-gemini-4-neon/a.t'
-   18.701	84	session	updated	31bdbd8f-7479-4f49-a4fe-7d27dd2881a2	parent=- busy=False title='Parallel Subagent File Creation Title Request'
-   18.718	-	poll	queued	31bdbd8f-7479-4f49-a4fe-7d27dd2881a2	1
-   18.718	-	poll	busy	27745cac-d1f4-42ab-ad18-58d5527120ba$$call_7005169886382090870	False
-   22.022	85	message	updated	31bdbd8f-7479-4f49-a4fe-7d27dd2881a2	assistant reasoning
-   22.569	86	message	updated	31bdbd8f-7479-4f49-a4fe-7d27dd2881a2	assistant reasoning
-   22.582	87	session	updated	31bdbd8f-7479-4f49-a4fe-7d27dd2881a2	parent=- busy=False title='Parallel Subagent File Creation Title Request'
-   22.582	88	message	updated	31bdbd8f-7479-4f49-a4fe-7d27dd2881a2	assistant reasoning text finish:end_turn
-   22.582	89	agent_event	created	31bdbd8f-7479-4f49-a4fe-7d27dd2881a2	agent_finished
-   22.583	90	message	created	31bdbd8f-7479-4f49-a4fe-7d27dd2881a2	user sub_agent_report:luka-create-a finish:stop
-   22.583	91	message	created	31bdbd8f-7479-4f49-a4fe-7d27dd2881a2	assistant 
-   22.751	-	poll	queued	31bdbd8f-7479-4f49-a4fe-7d27dd2881a2	0
-   26.446	92	message	updated	31bdbd8f-7479-4f49-a4fe-7d27dd2881a2	assistant text
-   26.525	93	message	updated	31bdbd8f-7479-4f49-a4fe-7d27dd2881a2	assistant text
-   26.589	94	session	updated	31bdbd8f-7479-4f49-a4fe-7d27dd2881a2	parent=- busy=False title='Parallel Subagent File Creation Title Request'
-   26.590	95	message	updated	31bdbd8f-7479-4f49-a4fe-7d27dd2881a2	assistant text finish:end_turn
-   26.590	96	agent_event	created	31bdbd8f-7479-4f49-a4fe-7d27dd2881a2	agent_finished
-   26.590	97	run_complete	updated	31bdbd8f-7479-4f49-a4fe-7d27dd2881a2	run_id=- cancelled=False error=- 'Done. Created `a.txt` (`a`) and `b.txt` (`b`).'
-   26.798	-	poll	busy	31bdbd8f-7479-4f49-a4fe-7d27dd2881a2	False
-   26.798	-	poll	ws_busy		False
+    1.035	-	root		fce84dc4-fff2-4b56-8a3e-38c062059e82	
+    1.036	1	session	created	fce84dc4-fff2-4b56-8a3e-38c062059e82	parent=- busy=False title='trace'
+    1.037	2	client_session	updated	fce84dc4-fff2-4b56-8a3e-38c062059e82	
+    1.037	-	prompt		fce84dc4-fff2-4b56-8a3e-38c062059e82	run_id=92e5311d-872e-4db0-96fb-fa7f18365dbc Call the agent_dispatch tool twice in one message 
+    1.041	-	poll	busy	fce84dc4-fff2-4b56-8a3e-38c062059e82	False
+    1.041	-	poll	queued	fce84dc4-fff2-4b56-8a3e-38c062059e82	0
+    1.041	-	poll	ws_busy		True
+    1.057	3	message	created	fce84dc4-fff2-4b56-8a3e-38c062059e82	user text finish:stop
+    1.057	4	message	created	fce84dc4-fff2-4b56-8a3e-38c062059e82	assistant 
+    1.550	-	poll	busy	fce84dc4-fff2-4b56-8a3e-38c062059e82	True
+    2.443	5	session	updated	fce84dc4-fff2-4b56-8a3e-38c062059e82	parent=- busy=False title='Parallel file creation with agent dispatch'
+   12.062	6	message	updated	fce84dc4-fff2-4b56-8a3e-38c062059e82	assistant reasoning
+   12.062	7	message	updated	fce84dc4-fff2-4b56-8a3e-38c062059e82	assistant reasoning tool_call:agent_dispatch
+   12.062	8	message	updated	fce84dc4-fff2-4b56-8a3e-38c062059e82	assistant reasoning tool_call:agent_dispatch tool_call:agent_dispatch
+   12.062	9	message	updated	fce84dc4-fff2-4b56-8a3e-38c062059e82	assistant reasoning tool_call:agent_dispatch tool_call:agent_dispatch
+   12.062	10	message	updated	fce84dc4-fff2-4b56-8a3e-38c062059e82	assistant reasoning tool_call:agent_dispatch tool_call:agent_dispatch
+   12.063	11	session	created	476caa19-65a0-40a8-bc9f-cd17af36cf89$$call_5329193558724408772	parent=fce84dc4-fff2-4b56-8a3e-38c062059e82 busy=False title='Subagent: linda-create-b'
+   12.063	12	message	created	fce84dc4-fff2-4b56-8a3e-38c062059e82	tool tool_result:agent_dispatch finish:stop
+   12.063	13	session	created	476caa19-65a0-40a8-bc9f-cd17af36cf89$$call_5329193558724408343	parent=fce84dc4-fff2-4b56-8a3e-38c062059e82 busy=False title='Subagent: bjorn-create-a'
+   12.063	14	message	created	fce84dc4-fff2-4b56-8a3e-38c062059e82	tool tool_result:agent_dispatch finish:stop
+   12.063	15	session	updated	fce84dc4-fff2-4b56-8a3e-38c062059e82	parent=- busy=False title='Parallel file creation with agent dispatch'
+   12.063	16	message	created	476caa19-65a0-40a8-bc9f-cd17af36cf89$$call_5329193558724408343	user text finish:stop
+   12.063	17	message	updated	fce84dc4-fff2-4b56-8a3e-38c062059e82	assistant reasoning tool_call:agent_dispatch tool_call:agent_dispatch finish:tool_use
+   12.064	18	message	created	476caa19-65a0-40a8-bc9f-cd17af36cf89$$call_5329193558724408772	user text finish:stop
+   12.064	19	message	created	476caa19-65a0-40a8-bc9f-cd17af36cf89$$call_5329193558724408343	assistant 
+   12.064	20	message	created	fce84dc4-fff2-4b56-8a3e-38c062059e82	assistant 
+   12.064	21	message	created	476caa19-65a0-40a8-bc9f-cd17af36cf89$$call_5329193558724408772	assistant 
+   12.245	-	poll	busy	476caa19-65a0-40a8-bc9f-cd17af36cf89$$call_5329193558724408772	True
+   12.245	-	poll	queued	476caa19-65a0-40a8-bc9f-cd17af36cf89$$call_5329193558724408772	0
+   12.245	-	poll	busy	476caa19-65a0-40a8-bc9f-cd17af36cf89$$call_5329193558724408343	True
+   12.245	-	poll	queued	476caa19-65a0-40a8-bc9f-cd17af36cf89$$call_5329193558724408343	0
+   12.836	22	session	updated	476caa19-65a0-40a8-bc9f-cd17af36cf89$$call_5329193558724408343	parent=fce84dc4-fff2-4b56-8a3e-38c062059e82 busy=False title='Create file with single character a'
+   12.975	23	session	updated	476caa19-65a0-40a8-bc9f-cd17af36cf89$$call_5329193558724408772	parent=fce84dc4-fff2-4b56-8a3e-38c062059e82 busy=False title='Create a file with single letter b'
+   15.645	24	message	updated	476caa19-65a0-40a8-bc9f-cd17af36cf89$$call_5329193558724408772	assistant reasoning
+   15.645	25	message	updated	476caa19-65a0-40a8-bc9f-cd17af36cf89$$call_5329193558724408772	assistant reasoning tool_call:write
+   15.645	26	message	updated	476caa19-65a0-40a8-bc9f-cd17af36cf89$$call_5329193558724408772	assistant reasoning tool_call:write
+   15.645	27	permission_notification	created	476caa19-65a0-40a8-bc9f-cd17af36cf89$$call_5329193558724408772	 granted=False denied=False
+   15.645	28	permission_request	created	476caa19-65a0-40a8-bc9f-cd17af36cf89$$call_5329193558724408772	write granted= denied=
+   15.647	29	permission_notification	created	476caa19-65a0-40a8-bc9f-cd17af36cf89$$call_5329193558724408772	 granted=True denied=False
+   15.647	30	file	created	476caa19-65a0-40a8-bc9f-cd17af36cf89$$call_5329193558724408772	
+   15.647	31	file	created	476caa19-65a0-40a8-bc9f-cd17af36cf89$$call_5329193558724408772	
+   15.648	32	message	created	476caa19-65a0-40a8-bc9f-cd17af36cf89$$call_5329193558724408772	tool tool_result:write finish:stop
+   15.648	33	session	updated	476caa19-65a0-40a8-bc9f-cd17af36cf89$$call_5329193558724408772	parent=fce84dc4-fff2-4b56-8a3e-38c062059e82 busy=False title='Create a file with single letter b'
+   15.648	34	message	updated	476caa19-65a0-40a8-bc9f-cd17af36cf89$$call_5329193558724408772	assistant reasoning tool_call:write finish:tool_use
+   15.649	35	message	created	476caa19-65a0-40a8-bc9f-cd17af36cf89$$call_5329193558724408772	assistant 
+   20.409	36	session	updated	476caa19-65a0-40a8-bc9f-cd17af36cf89$$call_5329193558724408772	parent=fce84dc4-fff2-4b56-8a3e-38c062059e82 busy=False title='Create a file with single letter b'
+   20.409	37	message	updated	476caa19-65a0-40a8-bc9f-cd17af36cf89$$call_5329193558724408772	assistant text finish:end_turn
+   20.409	38	run_complete	updated	476caa19-65a0-40a8-bc9f-cd17af36cf89$$call_5329193558724408772	run_id=- cancelled=False error=- 'Created `/tmp/crushtrace/p/model-gemini-4-neon-two'
+   20.409	39	session	updated	fce84dc4-fff2-4b56-8a3e-38c062059e82	parent=- busy=False title='Parallel file creation with agent dispatch'
+   20.458	-	poll	queued	fce84dc4-fff2-4b56-8a3e-38c062059e82	1
+   20.458	-	poll	busy	476caa19-65a0-40a8-bc9f-cd17af36cf89$$call_5329193558724408772	False
+   26.602	40	session	updated	fce84dc4-fff2-4b56-8a3e-38c062059e82	parent=- busy=False title='Parallel file creation with agent dispatch'
+   26.602	41	message	updated	fce84dc4-fff2-4b56-8a3e-38c062059e82	assistant text finish:end_turn
+   26.602	42	agent_event	created	fce84dc4-fff2-4b56-8a3e-38c062059e82	agent_finished
+   26.602	43	message	created	fce84dc4-fff2-4b56-8a3e-38c062059e82	user sub_agent_report:linda-create-b finish:stop
+   26.602	44	message	created	fce84dc4-fff2-4b56-8a3e-38c062059e82	assistant 
+   26.611	-	poll	queued	fce84dc4-fff2-4b56-8a3e-38c062059e82	0
+   30.664	45	session	updated	fce84dc4-fff2-4b56-8a3e-38c062059e82	parent=- busy=False title='Parallel file creation with agent dispatch'
+   30.664	46	agent_event	created	fce84dc4-fff2-4b56-8a3e-38c062059e82	agent_finished
+   30.664	47	message	updated	fce84dc4-fff2-4b56-8a3e-38c062059e82	assistant text finish:end_turn
+   30.664	48	run_complete	updated	fce84dc4-fff2-4b56-8a3e-38c062059e82	run_id=- cancelled=False error=- 'Waiting for `bjorn-create-a`.'
+   30.664	49	run_complete	updated	fce84dc4-fff2-4b56-8a3e-38c062059e82	run_id=92e5311d-872e-4db0-96fb-fa7f18365dbc cancelled=False error=- 'dispatched'
+   30.667	-	poll	busy	fce84dc4-fff2-4b56-8a3e-38c062059e82	False
+   30.667	-	poll	ws_busy		False
+   31.546	50	message	updated	476caa19-65a0-40a8-bc9f-cd17af36cf89$$call_5329193558724408343	assistant reasoning
+   31.546	51	message	updated	476caa19-65a0-40a8-bc9f-cd17af36cf89$$call_5329193558724408343	assistant reasoning tool_call:write
+   31.546	52	message	updated	476caa19-65a0-40a8-bc9f-cd17af36cf89$$call_5329193558724408343	assistant reasoning tool_call:write
+   31.546	53	permission_request	created	476caa19-65a0-40a8-bc9f-cd17af36cf89$$call_5329193558724408343	write granted= denied=
+   31.546	54	permission_notification	created	476caa19-65a0-40a8-bc9f-cd17af36cf89$$call_5329193558724408343	 granted=False denied=False
+   31.546	55	permission_notification	created	476caa19-65a0-40a8-bc9f-cd17af36cf89$$call_5329193558724408343	 granted=True denied=False
+   31.547	56	file	created	476caa19-65a0-40a8-bc9f-cd17af36cf89$$call_5329193558724408343	
+   31.547	57	file	created	476caa19-65a0-40a8-bc9f-cd17af36cf89$$call_5329193558724408343	
+   31.547	58	message	created	476caa19-65a0-40a8-bc9f-cd17af36cf89$$call_5329193558724408343	tool tool_result:write finish:stop
+   31.547	59	session	updated	476caa19-65a0-40a8-bc9f-cd17af36cf89$$call_5329193558724408343	parent=fce84dc4-fff2-4b56-8a3e-38c062059e82 busy=False title='Create file with single character a'
+   31.547	60	message	updated	476caa19-65a0-40a8-bc9f-cd17af36cf89$$call_5329193558724408343	assistant reasoning tool_call:write finish:tool_use
+   31.547	61	message	created	476caa19-65a0-40a8-bc9f-cd17af36cf89$$call_5329193558724408343	assistant 
+   34.132	62	session	updated	476caa19-65a0-40a8-bc9f-cd17af36cf89$$call_5329193558724408343	parent=fce84dc4-fff2-4b56-8a3e-38c062059e82 busy=False title='Create file with single character a'
+   34.132	63	message	updated	476caa19-65a0-40a8-bc9f-cd17af36cf89$$call_5329193558724408343	assistant text finish:end_turn
+   34.132	64	run_complete	updated	476caa19-65a0-40a8-bc9f-cd17af36cf89$$call_5329193558724408343	run_id=- cancelled=False error=- 'Created `/tmp/crushtrace/p/model-gemini-4-neon-two'
+   34.132	65	session	updated	fce84dc4-fff2-4b56-8a3e-38c062059e82	parent=- busy=False title='Parallel file creation with agent dispatch'
+   34.144	66	message	created	fce84dc4-fff2-4b56-8a3e-38c062059e82	user sub_agent_report:bjorn-create-a finish:stop
+   34.145	67	message	created	fce84dc4-fff2-4b56-8a3e-38c062059e82	assistant 
+   34.247	-	poll	busy	fce84dc4-fff2-4b56-8a3e-38c062059e82	True
+   34.247	-	poll	busy	476caa19-65a0-40a8-bc9f-cd17af36cf89$$call_5329193558724408343	False
+   34.247	-	poll	ws_busy		True
+   37.615	68	message	updated	fce84dc4-fff2-4b56-8a3e-38c062059e82	assistant reasoning
+   37.615	69	message	updated	fce84dc4-fff2-4b56-8a3e-38c062059e82	assistant reasoning tool_call:view
+   37.615	70	message	updated	fce84dc4-fff2-4b56-8a3e-38c062059e82	assistant reasoning tool_call:view tool_call:view
+   37.615	71	message	updated	fce84dc4-fff2-4b56-8a3e-38c062059e82	assistant reasoning tool_call:view tool_call:view
+   37.615	72	message	updated	fce84dc4-fff2-4b56-8a3e-38c062059e82	assistant reasoning tool_call:view tool_call:view
+   37.615	73	message	created	fce84dc4-fff2-4b56-8a3e-38c062059e82	tool tool_result:view finish:stop
+   37.615	74	message	created	fce84dc4-fff2-4b56-8a3e-38c062059e82	tool tool_result:view finish:stop
+   37.615	75	session	updated	fce84dc4-fff2-4b56-8a3e-38c062059e82	parent=- busy=False title='Parallel file creation with agent dispatch'
+   37.615	76	message	updated	fce84dc4-fff2-4b56-8a3e-38c062059e82	assistant reasoning tool_call:view tool_call:view finish:tool_use
+   37.616	77	message	created	fce84dc4-fff2-4b56-8a3e-38c062059e82	assistant 
+   41.354	78	session	updated	fce84dc4-fff2-4b56-8a3e-38c062059e82	parent=- busy=False title='Parallel file creation with agent dispatch'
+   41.354	79	message	updated	fce84dc4-fff2-4b56-8a3e-38c062059e82	assistant text finish:end_turn
+   41.355	80	agent_event	created	fce84dc4-fff2-4b56-8a3e-38c062059e82	agent_finished
+   41.355	81	run_complete	updated	fce84dc4-fff2-4b56-8a3e-38c062059e82	run_id=- cancelled=False error=- 'Done. Created `a.txt` (`a`) and `b.txt` (`b`).'
+   41.383	-	poll	busy	fce84dc4-fff2-4b56-8a3e-38c062059e82	False
+   41.383	-	poll	ws_busy		False

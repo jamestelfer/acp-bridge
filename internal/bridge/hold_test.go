@@ -3,6 +3,7 @@ package bridge_test
 import (
 	"context"
 	"encoding/json/v2"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -14,27 +15,47 @@ import (
 	"github.com/jamestelfer/acp-bridge/internal/bridge"
 )
 
-// lastRootText is the text of the last run_complete of the trace's session:
-// the reply of the last run the prompt's work started.
+// lastRootText is the reply of the last assistant message created in the
+// trace's session that a run_complete reports: the reply of the last turn the
+// prompt's work started. A run_complete is not always the last event of its
+// turn: Crush reports the run that drained a queued report turn after it.
 func lastRootText(t *testing.T, tr trace) string {
 	t.Helper()
-	sid, last := tr.sessionID(t), ""
+	sid := tr.sessionID(t)
+	replies := map[string]string{}
+	var order []string
 	for _, data := range tr {
 		var ev struct {
 			Type    string `json:"type"`
 			Payload struct {
+				Type    string `json:"type"`
 				Payload struct {
+					ID        string `json:"id"`
+					Role      string `json:"role"`
 					SessionID string `json:"session_id"`
+					MessageID string `json:"message_id"`
 					Text      string `json:"text"`
 				} `json:"payload"`
 			} `json:"payload"`
 		}
 		require.NoError(t, json.Unmarshal(data, &ev))
-		if ev.Type == "run_complete" && ev.Payload.Payload.SessionID == sid && ev.Payload.Payload.Text != "" {
-			last = ev.Payload.Payload.Text
+		p := ev.Payload.Payload
+		if p.SessionID != sid {
+			continue
+		}
+		switch {
+		case ev.Type == "run_complete" && p.Text != "":
+			replies[p.MessageID] = p.Text
+		case ev.Type == "message" && ev.Payload.Type == "created" && p.Role == "assistant":
+			order = append(order, p.ID)
 		}
 	}
-	return last
+	for _, id := range slices.Backward(order) {
+		if text, ok := replies[id]; ok {
+			return text
+		}
+	}
+	return ""
 }
 
 // eventIndex returns the index of the first event of tr that contains every
@@ -153,7 +174,7 @@ func TestCrushStillBusyKeepsThePromptHeld(t *testing.T) {
 // cancelled. The prompt answers cancelled once the child's run has ended,
 // without waiting for its Stopped report (08 Q3, Q11).
 func TestCancelStopsTheHeldSubagents(t *testing.T) {
-	const child = "4df985d8-d1d7-4caa-9269-58e077ab8416$$call_13430429040962670829"
+	const child = "ab7f3c30-b27b-4622-a6dd-eb3098203c63$$call_5831698945219865582"
 	tr := loadTrace(t, "subagents/child-cancelled.sse")
 	root := tr.sessionID(t)
 	cut := eventIndex(t, tr, `"tool_result"`, `"Error: user cancelled assistant tool calling"`)
@@ -255,5 +276,5 @@ func TestHoldIsRebuiltAfterTheStreamDrops(t *testing.T) {
 	r := awaitPrompt(t, done)
 	require.NoError(t, r.err)
 	assert.Equal(t, acp.StopReasonEndTurn, r.resp.StopReason)
-	assert.Equal(t, "dispatchedDone. Created `/tmp/crushtrace/dispatch/notes.txt`.", agentText(ed))
+	assert.Equal(t, "dispatchedDone: `/tmp/crushtrace/dispatch/notes.txt` was created containing `hi`.", agentText(ed))
 }

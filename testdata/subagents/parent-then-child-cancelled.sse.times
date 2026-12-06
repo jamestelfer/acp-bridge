@@ -1,64 +1,51 @@
-    0.254	1	mcp_event	updated		
-    0.296	2	mcp_event	updated		
-    0.341	3	mcp_event	updated		
-    0.560	4	update_available	updated		
-    1.132	5	mcp_event	updated		
-    1.138	6	mcp_event	updated		
-    1.194	7	mcp_event	updated		
-    1.205	-	root		a70d74d5-8fd7-4dc3-8867-6a0beece23db	
-    1.205	8	session	created	a70d74d5-8fd7-4dc3-8867-6a0beece23db	parent=- busy=False title='trace'
-    1.206	-	prompt		a70d74d5-8fd7-4dc3-8867-6a0beece23db	Use the agent_dispatch tool with access write to start one s
-    1.207	9	client_session	updated	a70d74d5-8fd7-4dc3-8867-6a0beece23db	
-    1.212	-	poll	busy	a70d74d5-8fd7-4dc3-8867-6a0beece23db	False
-    1.212	-	poll	queued	a70d74d5-8fd7-4dc3-8867-6a0beece23db	0
-    1.212	-	poll	ws_busy		True
-    1.218	10	message	created	a70d74d5-8fd7-4dc3-8867-6a0beece23db	user text finish:stop
-    1.218	11	message	created	a70d74d5-8fd7-4dc3-8867-6a0beece23db	assistant 
-    1.224	12	mcp_event	updated		
-    1.281	13	mcp_event	updated		
-    1.714	-	poll	busy	a70d74d5-8fd7-4dc3-8867-6a0beece23db	True
-    2.676	14	session	updated	a70d74d5-8fd7-4dc3-8867-6a0beece23db	parent=- busy=False title='Dispatch subagent for bash tasks and reply done'
-    4.785	15	message	updated	a70d74d5-8fd7-4dc3-8867-6a0beece23db	assistant reasoning
-    7.778	16	message	updated	a70d74d5-8fd7-4dc3-8867-6a0beece23db	assistant reasoning
-   11.543	17	message	updated	a70d74d5-8fd7-4dc3-8867-6a0beece23db	assistant reasoning
-   13.488	18	message	updated	a70d74d5-8fd7-4dc3-8867-6a0beece23db	assistant reasoning
-   13.488	19	message	updated	a70d74d5-8fd7-4dc3-8867-6a0beece23db	assistant reasoning tool_call:agent_dispatch
-   13.689	20	message	updated	a70d74d5-8fd7-4dc3-8867-6a0beece23db	assistant reasoning tool_call:agent_dispatch
-   13.690	21	message	created	a70d74d5-8fd7-4dc3-8867-6a0beece23db	tool tool_result:agent_dispatch finish:stop
-   13.690	22	session	created	b5a74e96-f7a2-4515-ad50-6bd3fe3655ed$$call_520104018409571501	parent=a70d74d5-8fd7-4dc3-8867-6a0beece23db busy=False title='Subagent: benedict-sleeper'
-   13.691	23	session	updated	a70d74d5-8fd7-4dc3-8867-6a0beece23db	parent=- busy=False title='Dispatch subagent for bash tasks and reply done'
-   13.691	24	message	updated	a70d74d5-8fd7-4dc3-8867-6a0beece23db	assistant reasoning tool_call:agent_dispatch finish:tool_use
-   13.692	25	message	created	b5a74e96-f7a2-4515-ad50-6bd3fe3655ed$$call_520104018409571501	user text finish:stop
-   13.693	26	message	created	a70d74d5-8fd7-4dc3-8867-6a0beece23db	assistant 
-   13.702	27	message	created	b5a74e96-f7a2-4515-ad50-6bd3fe3655ed$$call_520104018409571501	assistant 
-   13.773	-	poll	busy	b5a74e96-f7a2-4515-ad50-6bd3fe3655ed$$call_520104018409571501	True
-   13.773	-	poll	queued	b5a74e96-f7a2-4515-ad50-6bd3fe3655ed$$call_520104018409571501	0
-   15.847	28	session	updated	b5a74e96-f7a2-4515-ad50-6bd3fe3655ed$$call_520104018409571501	parent=a70d74d5-8fd7-4dc3-8867-6a0beece23db busy=False title='Sleep command and file creation in Bash'
-   16.102	29	message	updated	a70d74d5-8fd7-4dc3-8867-6a0beece23db	assistant reasoning
-   16.102	30	message	updated	a70d74d5-8fd7-4dc3-8867-6a0beece23db	assistant reasoning tool_call:bash
-   16.200	31	message	updated	a70d74d5-8fd7-4dc3-8867-6a0beece23db	assistant reasoning tool_call:bash
-   16.200	32	permission_notification	created	a70d74d5-8fd7-4dc3-8867-6a0beece23db	 granted=False denied=False
-   16.200	33	permission_request	created	a70d74d5-8fd7-4dc3-8867-6a0beece23db	bash granted= denied=
-   16.202	34	permission_notification	created	a70d74d5-8fd7-4dc3-8867-6a0beece23db	 granted=True denied=False
-   16.709	35	message	updated	b5a74e96-f7a2-4515-ad50-6bd3fe3655ed$$call_520104018409571501	assistant reasoning
-   17.643	36	message	updated	b5a74e96-f7a2-4515-ad50-6bd3fe3655ed$$call_520104018409571501	assistant reasoning
-   17.643	37	message	updated	b5a74e96-f7a2-4515-ad50-6bd3fe3655ed$$call_520104018409571501	assistant reasoning tool_call:bash
-   17.742	38	message	updated	b5a74e96-f7a2-4515-ad50-6bd3fe3655ed$$call_520104018409571501	assistant reasoning tool_call:bash
-   17.742	39	permission_notification	created	b5a74e96-f7a2-4515-ad50-6bd3fe3655ed$$call_520104018409571501	 granted=False denied=False
-   17.742	40	permission_request	created	b5a74e96-f7a2-4515-ad50-6bd3fe3655ed$$call_520104018409571501	bash granted= denied=
-   17.743	41	permission_notification	created	b5a74e96-f7a2-4515-ad50-6bd3fe3655ed$$call_520104018409571501	 granted=True denied=False
-   20.643	-	action	child_tool		cancel_root
-   20.644	-	action_done	child_tool		cancel_root
-   20.645	42	message	created	a70d74d5-8fd7-4dc3-8867-6a0beece23db	tool tool_result:bash finish:stop
-   20.646	43	run_complete	updated	a70d74d5-8fd7-4dc3-8867-6a0beece23db	''
-   20.646	44	message	updated	a70d74d5-8fd7-4dc3-8867-6a0beece23db	assistant reasoning tool_call:bash finish:canceled
-   20.835	-	poll	busy	a70d74d5-8fd7-4dc3-8867-6a0beece23db	False
-   20.835	-	poll	ws_busy		False
-   25.643	-	action	child_tool		cancel_child
-   25.645	-	action_done	child_tool		cancel_child
-   25.645	45	message	created	b5a74e96-f7a2-4515-ad50-6bd3fe3655ed$$call_520104018409571501	tool tool_result:bash finish:stop
-   25.646	46	message	updated	b5a74e96-f7a2-4515-ad50-6bd3fe3655ed$$call_520104018409571501	assistant reasoning tool_call:bash finish:canceled
-   25.646	47	run_complete	updated	b5a74e96-f7a2-4515-ad50-6bd3fe3655ed$$call_520104018409571501	''
-   25.646	48	session	updated	a70d74d5-8fd7-4dc3-8867-6a0beece23db	parent=- busy=False title='Dispatch subagent for bash tasks and reply done'
-   25.647	49	message	created	a70d74d5-8fd7-4dc3-8867-6a0beece23db	user sub_agent_report:benedict-sleeper finish:stop
-   25.882	-	poll	busy	b5a74e96-f7a2-4515-ad50-6bd3fe3655ed$$call_520104018409571501	False
+    1.040	-	root		f6033e2b-fb13-4e2d-9d0c-bda89b6ba835	
+    1.040	1	session	created	f6033e2b-fb13-4e2d-9d0c-bda89b6ba835	parent=- busy=False title='trace'
+    1.041	2	client_session	updated	f6033e2b-fb13-4e2d-9d0c-bda89b6ba835	
+    1.041	-	prompt		f6033e2b-fb13-4e2d-9d0c-bda89b6ba835	run_id=169f8b6f-cf69-4fa4-86e9-a70459195481 Use the agent_dispatch tool with access write to s
+    1.043	-	poll	busy	f6033e2b-fb13-4e2d-9d0c-bda89b6ba835	False
+    1.043	-	poll	queued	f6033e2b-fb13-4e2d-9d0c-bda89b6ba835	0
+    1.043	-	poll	ws_busy		True
+    1.049	3	message	created	f6033e2b-fb13-4e2d-9d0c-bda89b6ba835	user text finish:stop
+    1.049	4	message	created	f6033e2b-fb13-4e2d-9d0c-bda89b6ba835	assistant 
+    1.552	-	poll	busy	f6033e2b-fb13-4e2d-9d0c-bda89b6ba835	True
+    2.371	5	session	updated	f6033e2b-fb13-4e2d-9d0c-bda89b6ba835	parent=- busy=False title='Subagent sleep and file creation with delayed completion'
+   28.622	6	message	updated	f6033e2b-fb13-4e2d-9d0c-bda89b6ba835	assistant reasoning
+   28.622	7	message	updated	f6033e2b-fb13-4e2d-9d0c-bda89b6ba835	assistant reasoning tool_call:agent_dispatch
+   28.622	8	message	updated	f6033e2b-fb13-4e2d-9d0c-bda89b6ba835	assistant reasoning tool_call:agent_dispatch
+   28.622	9	session	created	c1eb0df1-43a7-46a2-b592-b0612da9b448$$call_9275057318992126204	parent=f6033e2b-fb13-4e2d-9d0c-bda89b6ba835 busy=False title='Subagent: cleo-late-writer'
+   28.622	10	message	created	f6033e2b-fb13-4e2d-9d0c-bda89b6ba835	tool tool_result:agent_dispatch finish:stop
+   28.623	11	session	updated	f6033e2b-fb13-4e2d-9d0c-bda89b6ba835	parent=- busy=False title='Subagent sleep and file creation with delayed completion'
+   28.623	12	message	created	c1eb0df1-43a7-46a2-b592-b0612da9b448$$call_9275057318992126204	user text finish:stop
+   28.623	13	message	updated	f6033e2b-fb13-4e2d-9d0c-bda89b6ba835	assistant reasoning tool_call:agent_dispatch finish:tool_use
+   28.623	14	message	created	c1eb0df1-43a7-46a2-b592-b0612da9b448$$call_9275057318992126204	assistant 
+   28.624	15	message	created	f6033e2b-fb13-4e2d-9d0c-bda89b6ba835	assistant 
+   28.899	-	poll	busy	c1eb0df1-43a7-46a2-b592-b0612da9b448$$call_9275057318992126204	True
+   28.899	-	poll	queued	c1eb0df1-43a7-46a2-b592-b0612da9b448$$call_9275057318992126204	0
+   29.350	16	session	updated	c1eb0df1-43a7-46a2-b592-b0612da9b448$$call_9275057318992126204	parent=f6033e2b-fb13-4e2d-9d0c-bda89b6ba835 busy=False title='Bash sleep then create delayed file'
+   60.317	17	message	updated	c1eb0df1-43a7-46a2-b592-b0612da9b448$$call_9275057318992126204	assistant reasoning
+   60.317	18	message	updated	c1eb0df1-43a7-46a2-b592-b0612da9b448$$call_9275057318992126204	assistant reasoning tool_call:bash
+   60.317	19	message	updated	c1eb0df1-43a7-46a2-b592-b0612da9b448$$call_9275057318992126204	assistant reasoning tool_call:bash
+   60.317	20	permission_notification	created	c1eb0df1-43a7-46a2-b592-b0612da9b448$$call_9275057318992126204	 granted=False denied=False
+   60.317	21	permission_request	created	c1eb0df1-43a7-46a2-b592-b0612da9b448$$call_9275057318992126204	bash granted= denied=
+   60.318	22	permission_notification	created	c1eb0df1-43a7-46a2-b592-b0612da9b448$$call_9275057318992126204	 granted=True denied=False
+   60.449	23	message	updated	f6033e2b-fb13-4e2d-9d0c-bda89b6ba835	assistant reasoning
+   60.449	24	message	updated	f6033e2b-fb13-4e2d-9d0c-bda89b6ba835	assistant reasoning tool_call:bash
+   60.449	25	message	updated	f6033e2b-fb13-4e2d-9d0c-bda89b6ba835	assistant reasoning tool_call:bash
+   60.449	26	permission_notification	created	f6033e2b-fb13-4e2d-9d0c-bda89b6ba835	 granted=False denied=False
+   60.449	27	permission_request	created	f6033e2b-fb13-4e2d-9d0c-bda89b6ba835	bash granted= denied=
+   60.450	28	permission_notification	created	f6033e2b-fb13-4e2d-9d0c-bda89b6ba835	 granted=True denied=False
+   63.327	-	action	child_tool		cancel_root
+   63.328	-	action_done	child_tool		cancel_root
+   63.328	29	message	created	f6033e2b-fb13-4e2d-9d0c-bda89b6ba835	tool tool_result:bash finish:stop
+   63.328	30	message	updated	f6033e2b-fb13-4e2d-9d0c-bda89b6ba835	assistant reasoning tool_call:bash finish:canceled
+   63.328	31	run_complete	updated	f6033e2b-fb13-4e2d-9d0c-bda89b6ba835	run_id=169f8b6f-cf69-4fa4-86e9-a70459195481 cancelled=True error=context canceled ''
+   63.436	-	poll	busy	f6033e2b-fb13-4e2d-9d0c-bda89b6ba835	False
+   63.436	-	poll	ws_busy		False
+   68.317	-	action	child_tool		cancel_child
+   68.318	-	action_done	child_tool		cancel_child
+   68.318	32	message	created	c1eb0df1-43a7-46a2-b592-b0612da9b448$$call_9275057318992126204	tool tool_result:bash finish:stop
+   68.318	33	message	updated	c1eb0df1-43a7-46a2-b592-b0612da9b448$$call_9275057318992126204	assistant reasoning tool_call:bash finish:canceled
+   68.319	34	run_complete	updated	c1eb0df1-43a7-46a2-b592-b0612da9b448$$call_9275057318992126204	run_id=- cancelled=True error=context canceled ''
+   68.319	35	session	updated	f6033e2b-fb13-4e2d-9d0c-bda89b6ba835	parent=- busy=False title='Subagent sleep and file creation with delayed completion'
+   68.319	36	message	created	f6033e2b-fb13-4e2d-9d0c-bda89b6ba835	user sub_agent_report:cleo-late-writer finish:stop
+   68.530	-	poll	busy	c1eb0df1-43a7-46a2-b592-b0612da9b448$$call_9275057318992126204	False

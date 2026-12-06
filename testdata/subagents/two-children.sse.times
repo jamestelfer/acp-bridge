@@ -1,110 +1,93 @@
-    0.499	1	update_available	updated		
-    1.085	2	mcp_event	updated		
-    1.108	3	session	created	2e3ab812-46f3-4258-945b-2ec8867d1782	parent=- busy=False title='trace'
-    1.108	-	root		2e3ab812-46f3-4258-945b-2ec8867d1782	
-    1.110	4	client_session	updated	2e3ab812-46f3-4258-945b-2ec8867d1782	
-    1.110	-	prompt		2e3ab812-46f3-4258-945b-2ec8867d1782	Call the agent_dispatch tool twice in one message to start t
-    1.116	-	poll	busy	2e3ab812-46f3-4258-945b-2ec8867d1782	False
-    1.117	-	poll	queued	2e3ab812-46f3-4258-945b-2ec8867d1782	0
-    1.117	-	poll	ws_busy		True
-    1.129	5	message	created	2e3ab812-46f3-4258-945b-2ec8867d1782	user text finish:stop
-    1.129	6	message	created	2e3ab812-46f3-4258-945b-2ec8867d1782	assistant 
-    1.620	-	poll	busy	2e3ab812-46f3-4258-945b-2ec8867d1782	True
-    5.963	7	message	updated	2e3ab812-46f3-4258-945b-2ec8867d1782	assistant reasoning
-    6.343	8	session	updated	2e3ab812-46f3-4258-945b-2ec8867d1782	parent=- busy=False title='Parallel Agent Dispatch for File Creation'
-   12.012	9	message	updated	2e3ab812-46f3-4258-945b-2ec8867d1782	assistant reasoning
-   13.257	10	message	updated	2e3ab812-46f3-4258-945b-2ec8867d1782	assistant reasoning
-   13.257	11	message	updated	2e3ab812-46f3-4258-945b-2ec8867d1782	assistant reasoning tool_call:agent_dispatch
-   13.454	12	message	updated	2e3ab812-46f3-4258-945b-2ec8867d1782	assistant reasoning tool_call:agent_dispatch tool_call:agent_dispatch
-   13.765	13	message	updated	2e3ab812-46f3-4258-945b-2ec8867d1782	assistant reasoning tool_call:agent_dispatch tool_call:agent_dispatch
-   13.765	14	message	updated	2e3ab812-46f3-4258-945b-2ec8867d1782	assistant reasoning tool_call:agent_dispatch tool_call:agent_dispatch
-   13.766	15	session	created	722a7e66-c30f-4d26-9724-7b3d7f61c809$$call_4986776870894331801	parent=2e3ab812-46f3-4258-945b-2ec8867d1782 busy=False title='Subagent: amy-create-a'
-   13.768	16	message	created	2e3ab812-46f3-4258-945b-2ec8867d1782	tool tool_result:agent_dispatch finish:stop
-   13.769	17	session	created	722a7e66-c30f-4d26-9724-7b3d7f61c809$$call_4986776870894333044	parent=2e3ab812-46f3-4258-945b-2ec8867d1782 busy=False title='Subagent: saskia-create-b'
-   13.769	18	message	created	2e3ab812-46f3-4258-945b-2ec8867d1782	tool tool_result:agent_dispatch finish:stop
-   13.769	19	message	created	722a7e66-c30f-4d26-9724-7b3d7f61c809$$call_4986776870894333044	user text finish:stop
-   13.769	20	session	updated	2e3ab812-46f3-4258-945b-2ec8867d1782	parent=- busy=False title='Parallel Agent Dispatch for File Creation'
-   13.770	21	message	created	722a7e66-c30f-4d26-9724-7b3d7f61c809$$call_4986776870894331801	user text finish:stop
-   13.771	22	message	created	722a7e66-c30f-4d26-9724-7b3d7f61c809$$call_4986776870894333044	assistant 
-   13.771	23	message	updated	2e3ab812-46f3-4258-945b-2ec8867d1782	assistant reasoning tool_call:agent_dispatch tool_call:agent_dispatch finish:tool_use
-   13.774	24	message	created	722a7e66-c30f-4d26-9724-7b3d7f61c809$$call_4986776870894331801	assistant 
-   13.774	25	message	created	2e3ab812-46f3-4258-945b-2ec8867d1782	assistant 
-   14.199	-	poll	busy	722a7e66-c30f-4d26-9724-7b3d7f61c809$$call_4986776870894331801	True
-   14.199	-	poll	queued	722a7e66-c30f-4d26-9724-7b3d7f61c809$$call_4986776870894331801	0
-   14.199	-	poll	busy	722a7e66-c30f-4d26-9724-7b3d7f61c809$$call_4986776870894333044	True
-   14.199	-	poll	queued	722a7e66-c30f-4d26-9724-7b3d7f61c809$$call_4986776870894333044	0
-   14.740	26	session	updated	722a7e66-c30f-4d26-9724-7b3d7f61c809$$call_4986776870894333044	parent=2e3ab812-46f3-4258-945b-2ec8867d1782 busy=False title='Create a file named b.txt containing b'
-   15.578	27	session	updated	722a7e66-c30f-4d26-9724-7b3d7f61c809$$call_4986776870894331801	parent=2e3ab812-46f3-4258-945b-2ec8867d1782 busy=False title='Create a text file named a.txt'
-   16.632	28	message	updated	2e3ab812-46f3-4258-945b-2ec8867d1782	assistant text
-   16.703	29	session	updated	2e3ab812-46f3-4258-945b-2ec8867d1782	parent=- busy=False title='Parallel Agent Dispatch for File Creation'
-   16.703	30	message	updated	2e3ab812-46f3-4258-945b-2ec8867d1782	assistant text finish:end_turn
-   16.703	31	agent_event	created	2e3ab812-46f3-4258-945b-2ec8867d1782	agent_finished
-   16.703	32	run_complete	updated	2e3ab812-46f3-4258-945b-2ec8867d1782	'dispatched'
-   16.725	-	poll	busy	2e3ab812-46f3-4258-945b-2ec8867d1782	False
-   16.725	-	poll	ws_busy		False
-   17.284	33	message	updated	722a7e66-c30f-4d26-9724-7b3d7f61c809$$call_4986776870894333044	assistant reasoning
-   17.634	34	message	updated	722a7e66-c30f-4d26-9724-7b3d7f61c809$$call_4986776870894331801	assistant reasoning
-   17.952	35	message	updated	722a7e66-c30f-4d26-9724-7b3d7f61c809$$call_4986776870894333044	assistant reasoning
-   17.952	36	message	updated	722a7e66-c30f-4d26-9724-7b3d7f61c809$$call_4986776870894333044	assistant reasoning tool_call:write
-   18.046	37	message	updated	722a7e66-c30f-4d26-9724-7b3d7f61c809$$call_4986776870894333044	assistant reasoning tool_call:write
-   18.046	38	permission_notification	created	722a7e66-c30f-4d26-9724-7b3d7f61c809$$call_4986776870894333044	 granted=False denied=False
-   18.046	39	permission_request	created	722a7e66-c30f-4d26-9724-7b3d7f61c809$$call_4986776870894333044	write granted= denied=
-   18.047	40	permission_notification	created	722a7e66-c30f-4d26-9724-7b3d7f61c809$$call_4986776870894333044	 granted=True denied=False
-   18.048	41	file	created	722a7e66-c30f-4d26-9724-7b3d7f61c809$$call_4986776870894333044	
-   18.048	42	file	created	722a7e66-c30f-4d26-9724-7b3d7f61c809$$call_4986776870894333044	
-   18.051	43	message	created	722a7e66-c30f-4d26-9724-7b3d7f61c809$$call_4986776870894333044	tool tool_result:write finish:stop
-   18.051	44	session	updated	722a7e66-c30f-4d26-9724-7b3d7f61c809$$call_4986776870894333044	parent=2e3ab812-46f3-4258-945b-2ec8867d1782 busy=False title='Create a file named b.txt containing b'
-   18.052	45	message	updated	722a7e66-c30f-4d26-9724-7b3d7f61c809$$call_4986776870894333044	assistant reasoning tool_call:write finish:tool_use
-   18.052	46	message	created	722a7e66-c30f-4d26-9724-7b3d7f61c809$$call_4986776870894333044	assistant 
-   18.563	47	message	updated	722a7e66-c30f-4d26-9724-7b3d7f61c809$$call_4986776870894331801	assistant reasoning
-   18.563	48	message	updated	722a7e66-c30f-4d26-9724-7b3d7f61c809$$call_4986776870894331801	assistant reasoning tool_call:write
-   18.642	49	message	updated	722a7e66-c30f-4d26-9724-7b3d7f61c809$$call_4986776870894331801	assistant reasoning tool_call:write
-   18.642	50	permission_notification	created	722a7e66-c30f-4d26-9724-7b3d7f61c809$$call_4986776870894331801	 granted=False denied=False
-   18.642	51	permission_request	created	722a7e66-c30f-4d26-9724-7b3d7f61c809$$call_4986776870894331801	write granted= denied=
-   18.643	52	permission_notification	created	722a7e66-c30f-4d26-9724-7b3d7f61c809$$call_4986776870894331801	 granted=True denied=False
-   18.644	53	file	created	722a7e66-c30f-4d26-9724-7b3d7f61c809$$call_4986776870894331801	
-   18.646	54	file	created	722a7e66-c30f-4d26-9724-7b3d7f61c809$$call_4986776870894331801	
-   18.646	55	message	created	722a7e66-c30f-4d26-9724-7b3d7f61c809$$call_4986776870894331801	tool tool_result:write finish:stop
-   18.647	56	session	updated	722a7e66-c30f-4d26-9724-7b3d7f61c809$$call_4986776870894331801	parent=2e3ab812-46f3-4258-945b-2ec8867d1782 busy=False title='Create a text file named a.txt'
-   18.647	57	message	updated	722a7e66-c30f-4d26-9724-7b3d7f61c809$$call_4986776870894331801	assistant reasoning tool_call:write finish:tool_use
-   18.647	58	message	created	722a7e66-c30f-4d26-9724-7b3d7f61c809$$call_4986776870894331801	assistant 
-   20.612	59	message	updated	722a7e66-c30f-4d26-9724-7b3d7f61c809$$call_4986776870894333044	assistant text
-   20.782	60	message	updated	722a7e66-c30f-4d26-9724-7b3d7f61c809$$call_4986776870894333044	assistant text
-   20.830	61	message	updated	722a7e66-c30f-4d26-9724-7b3d7f61c809$$call_4986776870894331801	assistant text
-   20.839	62	message	updated	722a7e66-c30f-4d26-9724-7b3d7f61c809$$call_4986776870894333044	assistant text
-   20.869	63	session	updated	722a7e66-c30f-4d26-9724-7b3d7f61c809$$call_4986776870894333044	parent=2e3ab812-46f3-4258-945b-2ec8867d1782 busy=False title='Create a file named b.txt containing b'
-   20.869	64	message	updated	722a7e66-c30f-4d26-9724-7b3d7f61c809$$call_4986776870894333044	assistant text finish:end_turn
-   20.869	65	run_complete	updated	722a7e66-c30f-4d26-9724-7b3d7f61c809$$call_4986776870894333044	'Created the file `/tmp/crushtrace/s113-two-children/b.txt` c'
-   20.870	66	session	updated	2e3ab812-46f3-4258-945b-2ec8867d1782	parent=- busy=False title='Parallel Agent Dispatch for File Creation'
-   20.888	67	message	created	2e3ab812-46f3-4258-945b-2ec8867d1782	user sub_agent_report:saskia-create-b finish:stop
-   20.888	68	message	created	2e3ab812-46f3-4258-945b-2ec8867d1782	assistant 
-   21.107	69	message	updated	722a7e66-c30f-4d26-9724-7b3d7f61c809$$call_4986776870894331801	assistant text
-   21.224	70	message	updated	722a7e66-c30f-4d26-9724-7b3d7f61c809$$call_4986776870894331801	assistant text
-   21.234	71	session	updated	722a7e66-c30f-4d26-9724-7b3d7f61c809$$call_4986776870894331801	parent=2e3ab812-46f3-4258-945b-2ec8867d1782 busy=False title='Create a text file named a.txt'
-   21.235	72	message	updated	722a7e66-c30f-4d26-9724-7b3d7f61c809$$call_4986776870894331801	assistant text finish:end_turn
-   21.235	73	run_complete	updated	722a7e66-c30f-4d26-9724-7b3d7f61c809$$call_4986776870894331801	'The file has been successfully created.\n\nFile path: `/tmp/cr'
-   21.235	74	session	updated	2e3ab812-46f3-4258-945b-2ec8867d1782	parent=- busy=False title='Parallel Agent Dispatch for File Creation'
-   21.268	-	poll	busy	2e3ab812-46f3-4258-945b-2ec8867d1782	True
-   21.268	-	poll	queued	2e3ab812-46f3-4258-945b-2ec8867d1782	1
-   21.268	-	poll	busy	722a7e66-c30f-4d26-9724-7b3d7f61c809$$call_4986776870894331801	False
-   21.268	-	poll	busy	722a7e66-c30f-4d26-9724-7b3d7f61c809$$call_4986776870894333044	False
-   21.268	-	poll	ws_busy		True
-   24.548	75	message	updated	2e3ab812-46f3-4258-945b-2ec8867d1782	assistant reasoning
-   24.719	76	message	updated	2e3ab812-46f3-4258-945b-2ec8867d1782	assistant reasoning
-   24.753	77	message	updated	2e3ab812-46f3-4258-945b-2ec8867d1782	assistant reasoning text
-   24.854	78	message	updated	2e3ab812-46f3-4258-945b-2ec8867d1782	assistant reasoning text
-   24.914	79	session	updated	2e3ab812-46f3-4258-945b-2ec8867d1782	parent=- busy=False title='Parallel Agent Dispatch for File Creation'
-   24.915	80	message	updated	2e3ab812-46f3-4258-945b-2ec8867d1782	assistant reasoning text finish:end_turn
-   24.915	81	agent_event	created	2e3ab812-46f3-4258-945b-2ec8867d1782	agent_finished
-   24.916	82	message	created	2e3ab812-46f3-4258-945b-2ec8867d1782	user sub_agent_report:amy-create-a finish:stop
-   24.916	83	message	created	2e3ab812-46f3-4258-945b-2ec8867d1782	assistant 
-   25.314	-	poll	queued	2e3ab812-46f3-4258-945b-2ec8867d1782	0
-   28.330	84	message	updated	2e3ab812-46f3-4258-945b-2ec8867d1782	assistant reasoning
-   29.662	85	message	updated	2e3ab812-46f3-4258-945b-2ec8867d1782	assistant reasoning
-   29.695	86	message	updated	2e3ab812-46f3-4258-945b-2ec8867d1782	assistant reasoning text
-   29.750	87	session	updated	2e3ab812-46f3-4258-945b-2ec8867d1782	parent=- busy=False title='Parallel Agent Dispatch for File Creation'
-   29.751	88	message	updated	2e3ab812-46f3-4258-945b-2ec8867d1782	assistant reasoning text finish:end_turn
-   29.751	89	agent_event	created	2e3ab812-46f3-4258-945b-2ec8867d1782	agent_finished
-   29.751	90	run_complete	updated	2e3ab812-46f3-4258-945b-2ec8867d1782	'Both files have been created successfully.'
-   29.873	-	poll	busy	2e3ab812-46f3-4258-945b-2ec8867d1782	False
-   29.873	-	poll	ws_busy		False
+    1.029	-	root		24abf996-1931-49cf-a841-773dff46ae05	
+    1.030	1	session	created	24abf996-1931-49cf-a841-773dff46ae05	parent=- busy=False title='trace'
+    1.032	-	prompt		24abf996-1931-49cf-a841-773dff46ae05	run_id=44c87176-4e3c-40e1-966e-6b454d046172 Call the agent_dispatch tool twice in one message 
+    1.032	2	client_session	updated	24abf996-1931-49cf-a841-773dff46ae05	
+    1.035	-	poll	busy	24abf996-1931-49cf-a841-773dff46ae05	False
+    1.035	-	poll	queued	24abf996-1931-49cf-a841-773dff46ae05	0
+    1.035	-	poll	ws_busy		True
+    1.052	3	message	created	24abf996-1931-49cf-a841-773dff46ae05	user text finish:stop
+    1.052	4	message	created	24abf996-1931-49cf-a841-773dff46ae05	assistant 
+    1.546	-	poll	busy	24abf996-1931-49cf-a841-773dff46ae05	True
+    2.855	5	session	updated	24abf996-1931-49cf-a841-773dff46ae05	parent=- busy=False title='Parallel file creation with agent dispatch'
+   11.384	6	message	updated	24abf996-1931-49cf-a841-773dff46ae05	assistant reasoning
+   11.384	7	message	updated	24abf996-1931-49cf-a841-773dff46ae05	assistant reasoning tool_call:agent_dispatch
+   11.384	8	message	updated	24abf996-1931-49cf-a841-773dff46ae05	assistant reasoning tool_call:agent_dispatch tool_call:agent_dispatch
+   11.384	9	message	updated	24abf996-1931-49cf-a841-773dff46ae05	assistant reasoning tool_call:agent_dispatch tool_call:agent_dispatch
+   11.384	10	message	updated	24abf996-1931-49cf-a841-773dff46ae05	assistant reasoning tool_call:agent_dispatch tool_call:agent_dispatch
+   11.385	11	message	created	24abf996-1931-49cf-a841-773dff46ae05	tool tool_result:agent_dispatch finish:stop
+   11.385	12	session	created	828f59c9-5bbc-47ff-9a44-14e6a1836696$$call_16371662391913404388	parent=24abf996-1931-49cf-a841-773dff46ae05 busy=False title='Subagent: roberto-create-a'
+   11.385	13	session	created	828f59c9-5bbc-47ff-9a44-14e6a1836696$$call_16371662391913405577	parent=24abf996-1931-49cf-a841-773dff46ae05 busy=False title='Subagent: connie-create-b'
+   11.385	14	message	created	24abf996-1931-49cf-a841-773dff46ae05	tool tool_result:agent_dispatch finish:stop
+   11.385	15	message	created	828f59c9-5bbc-47ff-9a44-14e6a1836696$$call_16371662391913404388	user text finish:stop
+   11.386	16	session	updated	24abf996-1931-49cf-a841-773dff46ae05	parent=- busy=False title='Parallel file creation with agent dispatch'
+   11.386	17	message	created	828f59c9-5bbc-47ff-9a44-14e6a1836696$$call_16371662391913405577	user text finish:stop
+   11.386	18	message	updated	24abf996-1931-49cf-a841-773dff46ae05	assistant reasoning tool_call:agent_dispatch tool_call:agent_dispatch finish:tool_use
+   11.386	19	message	created	828f59c9-5bbc-47ff-9a44-14e6a1836696$$call_16371662391913404388	assistant 
+   11.386	20	message	created	828f59c9-5bbc-47ff-9a44-14e6a1836696$$call_16371662391913405577	assistant 
+   11.386	21	message	created	24abf996-1931-49cf-a841-773dff46ae05	assistant 
+   11.725	-	poll	busy	828f59c9-5bbc-47ff-9a44-14e6a1836696$$call_16371662391913404388	True
+   11.725	-	poll	queued	828f59c9-5bbc-47ff-9a44-14e6a1836696$$call_16371662391913404388	0
+   11.725	-	poll	busy	828f59c9-5bbc-47ff-9a44-14e6a1836696$$call_16371662391913405577	True
+   11.725	-	poll	queued	828f59c9-5bbc-47ff-9a44-14e6a1836696$$call_16371662391913405577	0
+   12.164	22	session	updated	828f59c9-5bbc-47ff-9a44-14e6a1836696$$call_16371662391913405577	parent=24abf996-1931-49cf-a841-773dff46ae05 busy=False title='Create file with word b in tmp directory'
+   12.260	23	session	updated	828f59c9-5bbc-47ff-9a44-14e6a1836696$$call_16371662391913404388	parent=24abf996-1931-49cf-a841-773dff46ae05 busy=False title='Create file with word a in crushtrace'
+   15.947	24	message	updated	828f59c9-5bbc-47ff-9a44-14e6a1836696$$call_16371662391913404388	assistant reasoning
+   15.947	25	message	updated	828f59c9-5bbc-47ff-9a44-14e6a1836696$$call_16371662391913404388	assistant reasoning tool_call:write
+   15.947	26	message	updated	828f59c9-5bbc-47ff-9a44-14e6a1836696$$call_16371662391913404388	assistant reasoning tool_call:write
+   15.948	27	permission_notification	created	828f59c9-5bbc-47ff-9a44-14e6a1836696$$call_16371662391913404388	 granted=False denied=False
+   15.948	28	permission_request	created	828f59c9-5bbc-47ff-9a44-14e6a1836696$$call_16371662391913404388	write granted= denied=
+   15.949	29	permission_notification	created	828f59c9-5bbc-47ff-9a44-14e6a1836696$$call_16371662391913404388	 granted=True denied=False
+   15.950	30	file	created	828f59c9-5bbc-47ff-9a44-14e6a1836696$$call_16371662391913404388	
+   15.951	31	file	created	828f59c9-5bbc-47ff-9a44-14e6a1836696$$call_16371662391913404388	
+   15.952	32	message	created	828f59c9-5bbc-47ff-9a44-14e6a1836696$$call_16371662391913404388	tool tool_result:write finish:stop
+   15.952	33	session	updated	828f59c9-5bbc-47ff-9a44-14e6a1836696$$call_16371662391913404388	parent=24abf996-1931-49cf-a841-773dff46ae05 busy=False title='Create file with word a in crushtrace'
+   15.952	34	message	updated	828f59c9-5bbc-47ff-9a44-14e6a1836696$$call_16371662391913404388	assistant reasoning tool_call:write finish:tool_use
+   15.953	35	message	created	828f59c9-5bbc-47ff-9a44-14e6a1836696$$call_16371662391913404388	assistant 
+   51.581	36	session	updated	24abf996-1931-49cf-a841-773dff46ae05	parent=- busy=False title='Parallel file creation with agent dispatch'
+   51.582	37	message	updated	24abf996-1931-49cf-a841-773dff46ae05	assistant text finish:end_turn
+   51.582	38	agent_event	created	24abf996-1931-49cf-a841-773dff46ae05	agent_finished
+   51.582	39	run_complete	updated	24abf996-1931-49cf-a841-773dff46ae05	run_id=44c87176-4e3c-40e1-966e-6b454d046172 cancelled=False error=- 'dispatched'
+   51.769	-	poll	busy	24abf996-1931-49cf-a841-773dff46ae05	False
+   51.769	-	poll	ws_busy		False
+   57.720	40	session	updated	828f59c9-5bbc-47ff-9a44-14e6a1836696$$call_16371662391913404388	parent=24abf996-1931-49cf-a841-773dff46ae05 busy=False title='Create file with word a in crushtrace'
+   57.720	41	message	updated	828f59c9-5bbc-47ff-9a44-14e6a1836696$$call_16371662391913404388	assistant text finish:end_turn
+   57.720	42	run_complete	updated	828f59c9-5bbc-47ff-9a44-14e6a1836696$$call_16371662391913404388	run_id=- cancelled=False error=- 'Created `/tmp/crushtrace/p/two-children/a.txt` wit'
+   57.720	43	session	updated	24abf996-1931-49cf-a841-773dff46ae05	parent=- busy=False title='Parallel file creation with agent dispatch'
+   57.740	44	message	created	24abf996-1931-49cf-a841-773dff46ae05	user sub_agent_report:roberto-create-a finish:stop
+   57.740	45	message	created	24abf996-1931-49cf-a841-773dff46ae05	assistant 
+   57.917	-	poll	busy	24abf996-1931-49cf-a841-773dff46ae05	True
+   57.917	-	poll	busy	828f59c9-5bbc-47ff-9a44-14e6a1836696$$call_16371662391913404388	False
+   57.917	-	poll	ws_busy		True
+   59.870	46	message	updated	828f59c9-5bbc-47ff-9a44-14e6a1836696$$call_16371662391913405577	assistant reasoning
+   59.870	47	message	updated	828f59c9-5bbc-47ff-9a44-14e6a1836696$$call_16371662391913405577	assistant reasoning tool_call:write
+   59.870	48	message	updated	828f59c9-5bbc-47ff-9a44-14e6a1836696$$call_16371662391913405577	assistant reasoning tool_call:write
+   59.870	49	permission_notification	created	828f59c9-5bbc-47ff-9a44-14e6a1836696$$call_16371662391913405577	 granted=False denied=False
+   59.870	50	permission_request	created	828f59c9-5bbc-47ff-9a44-14e6a1836696$$call_16371662391913405577	write granted= denied=
+   59.872	51	permission_notification	created	828f59c9-5bbc-47ff-9a44-14e6a1836696$$call_16371662391913405577	 granted=True denied=False
+   59.873	52	file	created	828f59c9-5bbc-47ff-9a44-14e6a1836696$$call_16371662391913405577	
+   59.873	53	file	created	828f59c9-5bbc-47ff-9a44-14e6a1836696$$call_16371662391913405577	
+   59.874	54	message	created	828f59c9-5bbc-47ff-9a44-14e6a1836696$$call_16371662391913405577	tool tool_result:write finish:stop
+   59.875	55	session	updated	828f59c9-5bbc-47ff-9a44-14e6a1836696$$call_16371662391913405577	parent=24abf996-1931-49cf-a841-773dff46ae05 busy=False title='Create file with word b in tmp directory'
+   59.875	56	message	updated	828f59c9-5bbc-47ff-9a44-14e6a1836696$$call_16371662391913405577	assistant reasoning tool_call:write finish:tool_use
+   59.875	57	message	created	828f59c9-5bbc-47ff-9a44-14e6a1836696$$call_16371662391913405577	assistant 
+   80.302	58	session	updated	24abf996-1931-49cf-a841-773dff46ae05	parent=- busy=False title='Parallel file creation with agent dispatch'
+   80.302	59	message	updated	24abf996-1931-49cf-a841-773dff46ae05	assistant text finish:end_turn
+   80.302	60	agent_event	created	24abf996-1931-49cf-a841-773dff46ae05	agent_finished
+   80.302	61	run_complete	updated	24abf996-1931-49cf-a841-773dff46ae05	run_id=- cancelled=False error=- 'Waiting for `connie-create-b`.'
+   80.481	-	poll	busy	24abf996-1931-49cf-a841-773dff46ae05	False
+   80.481	-	poll	ws_busy		False
+   88.715	62	session	updated	828f59c9-5bbc-47ff-9a44-14e6a1836696$$call_16371662391913405577	parent=24abf996-1931-49cf-a841-773dff46ae05 busy=False title='Create file with word b in tmp directory'
+   88.715	63	message	updated	828f59c9-5bbc-47ff-9a44-14e6a1836696$$call_16371662391913405577	assistant text finish:end_turn
+   88.715	64	run_complete	updated	828f59c9-5bbc-47ff-9a44-14e6a1836696$$call_16371662391913405577	run_id=- cancelled=False error=- 'Created `/tmp/crushtrace/p/two-children/b.txt` wit'
+   88.715	65	session	updated	24abf996-1931-49cf-a841-773dff46ae05	parent=- busy=False title='Parallel file creation with agent dispatch'
+   88.733	66	message	created	24abf996-1931-49cf-a841-773dff46ae05	user sub_agent_report:connie-create-b finish:stop
+   88.733	67	message	created	24abf996-1931-49cf-a841-773dff46ae05	assistant 
+   89.193	-	poll	busy	24abf996-1931-49cf-a841-773dff46ae05	True
+   89.193	-	poll	busy	828f59c9-5bbc-47ff-9a44-14e6a1836696$$call_16371662391913405577	False
+   89.193	-	poll	ws_busy		True
+  117.429	68	session	updated	24abf996-1931-49cf-a841-773dff46ae05	parent=- busy=False title='Parallel file creation with agent dispatch'
+  117.429	69	message	updated	24abf996-1931-49cf-a841-773dff46ae05	assistant text finish:end_turn
+  117.430	-	poll	ws_busy		False
+  117.430	70	run_complete	updated	24abf996-1931-49cf-a841-773dff46ae05	run_id=- cancelled=False error=- 'Both files (`a.txt` and `b.txt`) have been created'
+  117.430	71	agent_event	created	24abf996-1931-49cf-a841-773dff46ae05	agent_finished
+  117.937	-	poll	busy	24abf996-1931-49cf-a841-773dff46ae05	False

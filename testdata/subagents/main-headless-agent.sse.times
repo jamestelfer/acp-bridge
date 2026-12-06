@@ -1,56 +1,55 @@
-    0.529	1	update_available	updated		
-    1.047	2	mcp_event	updated		
-    1.123	-	root		eb2c13e0-954e-4cb7-8fde-d47adda6a487	
-    1.123	3	session	created	eb2c13e0-954e-4cb7-8fde-d47adda6a487	parent=- busy=False title='trace'
-    1.129	4	client_session	updated	eb2c13e0-954e-4cb7-8fde-d47adda6a487	
-    1.129	-	prompt		eb2c13e0-954e-4cb7-8fde-d47adda6a487	run_id=- Use the agent tool with access write to run one su
-    1.138	-	poll	busy	eb2c13e0-954e-4cb7-8fde-d47adda6a487	False
-    1.138	-	poll	queued	eb2c13e0-954e-4cb7-8fde-d47adda6a487	0
-    1.138	-	poll	ws_busy		True
-    1.160	5	message	created	eb2c13e0-954e-4cb7-8fde-d47adda6a487	user text finish:stop
-    1.162	6	message	created	eb2c13e0-954e-4cb7-8fde-d47adda6a487	assistant 
-    1.660	-	poll	busy	eb2c13e0-954e-4cb7-8fde-d47adda6a487	True
-    3.830	7	session	updated	eb2c13e0-954e-4cb7-8fde-d47adda6a487	parent=- busy=False title='Create notes.txt via subagent'
-    5.202	8	message	updated	eb2c13e0-954e-4cb7-8fde-d47adda6a487	assistant reasoning
-    5.923	9	message	updated	eb2c13e0-954e-4cb7-8fde-d47adda6a487	assistant reasoning
-    5.923	10	message	updated	eb2c13e0-954e-4cb7-8fde-d47adda6a487	assistant reasoning tool_call:agent
-    6.188	11	message	updated	eb2c13e0-954e-4cb7-8fde-d47adda6a487	assistant reasoning tool_call:agent
-    6.189	12	session	created	3b05abde-5baf-4fb8-9de4-5dd589da8ac6$$call_14136034541864202460	parent=eb2c13e0-954e-4cb7-8fde-d47adda6a487 busy=False title='New Agent Session'
-    6.189	13	message	created	3b05abde-5baf-4fb8-9de4-5dd589da8ac6$$call_14136034541864202460	user text finish:stop
-    6.190	14	message	created	3b05abde-5baf-4fb8-9de4-5dd589da8ac6$$call_14136034541864202460	assistant 
-    6.252	-	poll	busy	3b05abde-5baf-4fb8-9de4-5dd589da8ac6$$call_14136034541864202460	True
-    6.252	-	poll	queued	3b05abde-5baf-4fb8-9de4-5dd589da8ac6$$call_14136034541864202460	0
-    8.503	15	session	updated	3b05abde-5baf-4fb8-9de4-5dd589da8ac6$$call_14136034541864202460	parent=eb2c13e0-954e-4cb7-8fde-d47adda6a487 busy=False title='Create notes.txt with hi'
-    8.864	16	message	updated	3b05abde-5baf-4fb8-9de4-5dd589da8ac6$$call_14136034541864202460	assistant reasoning
-    8.864	17	message	updated	3b05abde-5baf-4fb8-9de4-5dd589da8ac6$$call_14136034541864202460	assistant reasoning tool_call:write
-    8.909	18	message	updated	3b05abde-5baf-4fb8-9de4-5dd589da8ac6$$call_14136034541864202460	assistant reasoning tool_call:write
-    8.909	19	permission_notification	created	3b05abde-5baf-4fb8-9de4-5dd589da8ac6$$call_14136034541864202460	 granted=False denied=False
-    8.909	20	permission_request	created	3b05abde-5baf-4fb8-9de4-5dd589da8ac6$$call_14136034541864202460	write granted= denied=
-    8.910	21	permission_notification	created	3b05abde-5baf-4fb8-9de4-5dd589da8ac6$$call_14136034541864202460	 granted=True denied=False
-    8.911	22	file	created	3b05abde-5baf-4fb8-9de4-5dd589da8ac6$$call_14136034541864202460	
-    8.911	23	file	created	3b05abde-5baf-4fb8-9de4-5dd589da8ac6$$call_14136034541864202460	
-    8.912	24	message	created	3b05abde-5baf-4fb8-9de4-5dd589da8ac6$$call_14136034541864202460	tool tool_result:write finish:stop
-    8.915	25	session	updated	3b05abde-5baf-4fb8-9de4-5dd589da8ac6$$call_14136034541864202460	parent=eb2c13e0-954e-4cb7-8fde-d47adda6a487 busy=False title='Create notes.txt with hi'
-    8.915	26	message	updated	3b05abde-5baf-4fb8-9de4-5dd589da8ac6$$call_14136034541864202460	assistant reasoning tool_call:write finish:tool_use
-    8.915	27	message	created	3b05abde-5baf-4fb8-9de4-5dd589da8ac6$$call_14136034541864202460	assistant 
-   11.279	28	message	updated	3b05abde-5baf-4fb8-9de4-5dd589da8ac6$$call_14136034541864202460	assistant text
-   11.404	29	message	updated	3b05abde-5baf-4fb8-9de4-5dd589da8ac6$$call_14136034541864202460	assistant text
-   11.486	30	session	updated	3b05abde-5baf-4fb8-9de4-5dd589da8ac6$$call_14136034541864202460	parent=eb2c13e0-954e-4cb7-8fde-d47adda6a487 busy=False title='Create notes.txt with hi'
-   11.487	31	message	updated	3b05abde-5baf-4fb8-9de4-5dd589da8ac6$$call_14136034541864202460	assistant text finish:end_turn
-   11.488	32	run_complete	updated	3b05abde-5baf-4fb8-9de4-5dd589da8ac6$$call_14136034541864202460	run_id=- cancelled=False error=- 'I have created the file `/tmp/crushtrace/s113-main'
-   11.488	33	session	updated	eb2c13e0-954e-4cb7-8fde-d47adda6a487	parent=- busy=False title='Create notes.txt via subagent'
-   11.488	34	message	created	eb2c13e0-954e-4cb7-8fde-d47adda6a487	tool tool_result:agent finish:stop
-   11.489	35	session	updated	eb2c13e0-954e-4cb7-8fde-d47adda6a487	parent=- busy=False title='Create notes.txt via subagent'
-   11.489	36	message	updated	eb2c13e0-954e-4cb7-8fde-d47adda6a487	assistant reasoning tool_call:agent finish:tool_use
-   11.489	37	message	created	eb2c13e0-954e-4cb7-8fde-d47adda6a487	assistant 
-   11.803	-	poll	busy	3b05abde-5baf-4fb8-9de4-5dd589da8ac6$$call_14136034541864202460	False
-   13.676	38	message	updated	eb2c13e0-954e-4cb7-8fde-d47adda6a487	assistant text
-   13.727	39	message	updated	eb2c13e0-954e-4cb7-8fde-d47adda6a487	assistant text
-   13.771	40	session	updated	eb2c13e0-954e-4cb7-8fde-d47adda6a487	parent=- busy=False title='Create notes.txt via subagent'
-   13.771	41	message	updated	eb2c13e0-954e-4cb7-8fde-d47adda6a487	assistant text finish:end_turn
-   13.771	42	run_complete	updated	eb2c13e0-954e-4cb7-8fde-d47adda6a487	run_id=- cancelled=False error=- 'Done.'
-   13.771	43	agent_event	created	eb2c13e0-954e-4cb7-8fde-d47adda6a487	agent_finished
-   13.817	-	poll	busy	eb2c13e0-954e-4cb7-8fde-d47adda6a487	False
-   13.818	-	poll	ws_busy		False
-   21.855	44	mcp_event	updated		
-   22.784	45	mcp_event	updated		
+    1.031	-	root		33aff8f5-fe01-4291-8742-cad8a21d1b42	
+    1.032	1	session	created	33aff8f5-fe01-4291-8742-cad8a21d1b42	parent=- busy=False title='trace'
+    1.033	-	prompt		33aff8f5-fe01-4291-8742-cad8a21d1b42	run_id=4483b595-772a-4507-8e67-f104ebf2d5ab Use the agent tool with access write to run one su
+    1.033	2	client_session	updated	33aff8f5-fe01-4291-8742-cad8a21d1b42	
+    1.034	-	poll	busy	33aff8f5-fe01-4291-8742-cad8a21d1b42	False
+    1.034	-	poll	queued	33aff8f5-fe01-4291-8742-cad8a21d1b42	0
+    1.034	-	poll	ws_busy		True
+    1.046	3	message	created	33aff8f5-fe01-4291-8742-cad8a21d1b42	user text finish:stop
+    1.046	4	message	created	33aff8f5-fe01-4291-8742-cad8a21d1b42	assistant 
+    1.541	-	poll	busy	33aff8f5-fe01-4291-8742-cad8a21d1b42	True
+    2.387	5	session	updated	33aff8f5-fe01-4291-8742-cad8a21d1b42	parent=- busy=False title='Run subagent to create notes.txt file'
+  301.085	6	message	updated	33aff8f5-fe01-4291-8742-cad8a21d1b42	assistant 
+  314.879	7	message	updated	33aff8f5-fe01-4291-8742-cad8a21d1b42	assistant reasoning
+  314.879	8	message	updated	33aff8f5-fe01-4291-8742-cad8a21d1b42	assistant reasoning tool_call:agent
+  314.879	9	message	updated	33aff8f5-fe01-4291-8742-cad8a21d1b42	assistant reasoning tool_call:agent
+  314.879	10	session	created	95f623ec-db9c-4c3b-91dd-8936e57ab5a5$$call_4154626054687617813	parent=33aff8f5-fe01-4291-8742-cad8a21d1b42 busy=False title='New Agent Session'
+  314.880	11	message	created	95f623ec-db9c-4c3b-91dd-8936e57ab5a5$$call_4154626054687617813	user text finish:stop
+  314.881	12	message	created	95f623ec-db9c-4c3b-91dd-8936e57ab5a5$$call_4154626054687617813	assistant 
+  315.142	-	poll	busy	95f623ec-db9c-4c3b-91dd-8936e57ab5a5$$call_4154626054687617813	True
+  315.142	-	poll	queued	95f623ec-db9c-4c3b-91dd-8936e57ab5a5$$call_4154626054687617813	0
+  316.264	13	session	updated	95f623ec-db9c-4c3b-91dd-8936e57ab5a5$$call_4154626054687617813	parent=33aff8f5-fe01-4291-8742-cad8a21d1b42 busy=False title='Create file with single word hi'
+  318.724	14	message	updated	95f623ec-db9c-4c3b-91dd-8936e57ab5a5$$call_4154626054687617813	assistant reasoning
+  318.724	15	message	updated	95f623ec-db9c-4c3b-91dd-8936e57ab5a5$$call_4154626054687617813	assistant reasoning tool_call:write
+  318.724	16	message	updated	95f623ec-db9c-4c3b-91dd-8936e57ab5a5$$call_4154626054687617813	assistant reasoning tool_call:write
+  318.724	17	permission_notification	created	95f623ec-db9c-4c3b-91dd-8936e57ab5a5$$call_4154626054687617813	 granted=False denied=False
+  318.724	18	permission_request	created	95f623ec-db9c-4c3b-91dd-8936e57ab5a5$$call_4154626054687617813	write granted= denied=
+  318.726	19	permission_notification	created	95f623ec-db9c-4c3b-91dd-8936e57ab5a5$$call_4154626054687617813	 granted=True denied=False
+  318.727	20	file	created	95f623ec-db9c-4c3b-91dd-8936e57ab5a5$$call_4154626054687617813	
+  318.727	21	file	created	95f623ec-db9c-4c3b-91dd-8936e57ab5a5$$call_4154626054687617813	
+  318.728	22	message	created	95f623ec-db9c-4c3b-91dd-8936e57ab5a5$$call_4154626054687617813	tool tool_result:write finish:stop
+  318.728	23	session	updated	95f623ec-db9c-4c3b-91dd-8936e57ab5a5$$call_4154626054687617813	parent=33aff8f5-fe01-4291-8742-cad8a21d1b42 busy=False title='Create file with single word hi'
+  318.728	24	message	updated	95f623ec-db9c-4c3b-91dd-8936e57ab5a5$$call_4154626054687617813	assistant reasoning tool_call:write finish:tool_use
+  318.729	25	message	created	95f623ec-db9c-4c3b-91dd-8936e57ab5a5$$call_4154626054687617813	assistant 
+  321.086	26	message	updated	95f623ec-db9c-4c3b-91dd-8936e57ab5a5$$call_4154626054687617813	assistant reasoning
+  321.086	27	message	updated	95f623ec-db9c-4c3b-91dd-8936e57ab5a5$$call_4154626054687617813	assistant reasoning tool_call:view
+  321.087	28	message	updated	95f623ec-db9c-4c3b-91dd-8936e57ab5a5$$call_4154626054687617813	assistant reasoning tool_call:view
+  321.088	29	message	created	95f623ec-db9c-4c3b-91dd-8936e57ab5a5$$call_4154626054687617813	tool tool_result:view finish:stop
+  321.088	30	session	updated	95f623ec-db9c-4c3b-91dd-8936e57ab5a5$$call_4154626054687617813	parent=33aff8f5-fe01-4291-8742-cad8a21d1b42 busy=False title='Create file with single word hi'
+  321.089	31	message	updated	95f623ec-db9c-4c3b-91dd-8936e57ab5a5$$call_4154626054687617813	assistant reasoning tool_call:view finish:tool_use
+  321.089	32	message	created	95f623ec-db9c-4c3b-91dd-8936e57ab5a5$$call_4154626054687617813	assistant 
+  329.762	33	session	updated	95f623ec-db9c-4c3b-91dd-8936e57ab5a5$$call_4154626054687617813	parent=33aff8f5-fe01-4291-8742-cad8a21d1b42 busy=False title='Create file with single word hi'
+  329.762	34	message	updated	95f623ec-db9c-4c3b-91dd-8936e57ab5a5$$call_4154626054687617813	assistant text finish:end_turn
+  329.762	35	run_complete	updated	95f623ec-db9c-4c3b-91dd-8936e57ab5a5$$call_4154626054687617813	run_id=- cancelled=False error=- 'Created `/tmp/crushtrace/p/main-headless-agent/not'
+  329.762	36	session	updated	33aff8f5-fe01-4291-8742-cad8a21d1b42	parent=- busy=False title='Run subagent to create notes.txt file'
+  329.762	37	message	created	33aff8f5-fe01-4291-8742-cad8a21d1b42	tool tool_result:agent finish:stop
+  329.763	38	session	updated	33aff8f5-fe01-4291-8742-cad8a21d1b42	parent=- busy=False title='Run subagent to create notes.txt file'
+  329.763	39	message	updated	33aff8f5-fe01-4291-8742-cad8a21d1b42	assistant reasoning tool_call:agent finish:tool_use
+  329.763	40	message	created	33aff8f5-fe01-4291-8742-cad8a21d1b42	assistant 
+  329.960	-	poll	busy	95f623ec-db9c-4c3b-91dd-8936e57ab5a5$$call_4154626054687617813	False
+  338.696	41	session	updated	33aff8f5-fe01-4291-8742-cad8a21d1b42	parent=- busy=False title='Run subagent to create notes.txt file'
+  338.696	42	message	updated	33aff8f5-fe01-4291-8742-cad8a21d1b42	assistant text finish:end_turn
+  338.697	43	agent_event	created	33aff8f5-fe01-4291-8742-cad8a21d1b42	agent_finished
+  338.697	44	run_complete	updated	33aff8f5-fe01-4291-8742-cad8a21d1b42	run_id=4483b595-772a-4507-8e67-f104ebf2d5ab cancelled=False error=- 'done'
+  339.164	-	poll	busy	33aff8f5-fe01-4291-8742-cad8a21d1b42	False
+  339.164	-	poll	ws_busy		False

@@ -21,7 +21,7 @@
   ]
  },
  {
-  "end.session_id": "8ab86d06-37c1-4cda-9223-f7ec4b294ff4",
+  "end.session_id": "6fef36eb-82ff-4707-ace2-6a34f0f502f4",
   "end.status": "ok",
   "op": "acp.in",
   "rpc.id": 2,
@@ -58,7 +58,7 @@
       "end.resolved": true,
       "end.status": "ok",
       "op": "permission",
-      "permission_id": "2d214e05-9a31-4a43-bd87-9eeb0ffce057",
+      "permission_id": "3b0a9a29-7fb0-4c1e-b5c0-82792a823ee2",
       "tool_name": "bash",
       "wire": [
        "acp out session/request_permission"
@@ -68,7 +68,7 @@
     "end.outcome": "completed",
     "end.status": "ok",
     "op": "tool_call",
-    "tool_call_id": "call_878649355015837418",
+    "tool_call_id": "call_16289287363430000951",
     "tool_name": "bash",
     "wire": [
      "acp out session/update",
@@ -80,7 +80,7 @@
     ]
    }
   ],
-  "end.model": "gemini-3.1-pro-preview",
+  "end.model": "gemini-4-neon",
   "end.provider": "vertexai",
   "end.run_id": "run-1",
   "end.status": "ok",
@@ -91,7 +91,7 @@
   "op": "acp.in",
   "rpc.id": 3,
   "rpc.method": "session/prompt",
-  "session_id": "8ab86d06-37c1-4cda-9223-f7ec4b294ff4",
+  "session_id": "6fef36eb-82ff-4707-ace2-6a34f0f502f4",
   "wire": [
    "acp in session/prompt",
    "crush_sse in session.created",
@@ -99,17 +99,15 @@
    "crush_sse in message.created x2",
    "crush_sse in session.updated",
    "acp out session/update",
-   "crush_sse in message.updated",
-   "acp out session/update",
    "crush_sse in message.updated x2",
    "crush_sse in permission_notification.created x2",
    "crush_sse in session.updated",
    "crush_sse in message.updated",
    "crush_sse in message.created",
-   "crush_sse in message.updated",
-   "acp out session/update",
    "crush_sse in session.updated",
    "crush_sse in message.updated",
+   "acp out session/update",
+   "crush_sse in agent_event.created",
    "crush_sse in run_complete.updated",
    "acp out response"
   ]
@@ -139,7 +137,7 @@
   ]
  },
  {
-  "end.session_id": "a8cd137c-4786-4409-b86d-c64711797633",
+  "end.session_id": "0b161945-31e7-4514-8760-665e76f173a7",
   "end.status": "ok",
   "op": "acp.in",
   "rpc.id": 2,
@@ -161,7 +159,7 @@
    {
     "children": [
      {
-      "batch_id": "ccacbfd4-687f-4a4b-a1fa-f1f46d38bac2",
+      "batch_id": "dca7bcbe-e6fd-4a7a-9469-8477434fb92b",
       "end.outcome": "answered",
       "end.resolved": true,
       "end.status": "ok",
@@ -172,7 +170,7 @@
     "end.outcome": "completed",
     "end.status": "ok",
     "op": "tool_call",
-    "tool_call_id": "call_5373993239042528834",
+    "tool_call_id": "call_11050021584769864839",
     "tool_name": "question",
     "wire": [
      "acp out session/update",
@@ -185,7 +183,7 @@
     ]
    }
   ],
-  "end.model": "gemini-3.1-pro-preview",
+  "end.model": "gemini-4-neon",
   "end.provider": "vertexai",
   "end.run_id": "run-1",
   "end.status": "ok",
@@ -196,7 +194,7 @@
   "op": "acp.in",
   "rpc.id": 3,
   "rpc.method": "session/prompt",
-  "session_id": "a8cd137c-4786-4409-b86d-c64711797633",
+  "session_id": "0b161945-31e7-4514-8760-665e76f173a7",
   "wire": [
    "acp in session/prompt",
    "crush_sse in session.created",
@@ -207,19 +205,15 @@
    "crush_sse in message.updated",
    "acp out session/update",
    "crush_sse in message.updated",
-   "acp out session/update",
-   "crush_sse in message.updated x2",
    "crush_sse in question_batch_notification.created",
    "crush_sse in session.updated",
    "crush_sse in message.updated",
    "crush_sse in message.created",
-   "crush_sse in message.updated",
-   "acp out session/update",
-   "crush_sse in message.updated",
-   "acp out session/update",
    "crush_sse in session.updated",
-   "crush_sse in run_complete.updated",
    "crush_sse in message.updated",
+   "acp out session/update",
+   "crush_sse in agent_event.created",
+   "crush_sse in run_complete.updated",
    "acp out response"
   ]
  }
@@ -248,7 +242,7 @@
   ]
  },
  {
-  "end.session_id": "8ab86d06-37c1-4cda-9223-f7ec4b294ff4",
+  "end.session_id": "6fef36eb-82ff-4707-ace2-6a34f0f502f4",
   "end.status": "ok",
   "op": "acp.in",
   "rpc.id": 2,
@@ -284,7 +278,7 @@
       "end.reason": "turn ended",
       "end.status": "abandoned",
       "op": "permission",
-      "permission_id": "2d214e05-9a31-4a43-bd87-9eeb0ffce057",
+      "permission_id": "3b0a9a29-7fb0-4c1e-b5c0-82792a823ee2",
       "tool_name": "bash",
       "wire": [
        "acp out session/request_permission"
@@ -294,7 +288,7 @@
     "end.reason": "turn ended",
     "end.status": "abandoned",
     "op": "tool_call",
-    "tool_call_id": "call_878649355015837418",
+    "tool_call_id": "call_16289287363430000951",
     "tool_name": "bash",
     "wire": [
      "acp out session/update",
@@ -305,7 +299,7 @@
     ]
    }
   ],
-  "end.model": "gemini-3.1-pro-preview",
+  "end.model": "gemini-4-neon",
   "end.provider": "vertexai",
   "end.run_id": "run-1",
   "end.status": "ok",
@@ -316,7 +310,7 @@
   "op": "acp.in",
   "rpc.id": 3,
   "rpc.method": "session/prompt",
-  "session_id": "8ab86d06-37c1-4cda-9223-f7ec4b294ff4",
+  "session_id": "6fef36eb-82ff-4707-ace2-6a34f0f502f4",
   "wire": [
    "acp in session/prompt",
    "crush_sse in session.created",
@@ -324,16 +318,14 @@
    "crush_sse in message.created x2",
    "crush_sse in session.updated",
    "acp out session/update",
-   "crush_sse in message.updated",
-   "acp out session/update",
    "crush_sse in message.updated x2",
    "crush_sse in permission_notification.created x2",
    "crush_sse in session.updated",
    "crush_sse in message.created",
-   "crush_sse in message.updated",
-   "acp out session/update",
    "crush_sse in session.updated",
    "crush_sse in message.updated",
+   "acp out session/update",
+   "crush_sse in agent_event.created",
    "crush_sse in run_complete.updated",
    "acp out response"
   ]
@@ -363,7 +355,7 @@
   ]
  },
  {
-  "end.session_id": "8ab86d06-37c1-4cda-9223-f7ec4b294ff4",
+  "end.session_id": "6fef36eb-82ff-4707-ace2-6a34f0f502f4",
   "end.status": "ok",
   "op": "acp.in",
   "rpc.id": 2,
@@ -404,7 +396,7 @@
       "end.resolved": true,
       "end.status": "ok",
       "op": "permission",
-      "permission_id": "2d214e05-9a31-4a43-bd87-9eeb0ffce057",
+      "permission_id": "3b0a9a29-7fb0-4c1e-b5c0-82792a823ee2",
       "tool_name": "bash",
       "wire": [
        "acp out session/request_permission"
@@ -414,7 +406,7 @@
     "end.outcome": "completed",
     "end.status": "ok",
     "op": "tool_call",
-    "tool_call_id": "call_878649355015837418",
+    "tool_call_id": "call_16289287363430000951",
     "tool_name": "bash",
     "wire": [
      "acp out session/update",
@@ -426,7 +418,7 @@
     ]
    }
   ],
-  "end.model": "gemini-3.1-pro-preview",
+  "end.model": "gemini-4-neon",
   "end.provider": "vertexai",
   "end.status": "ok",
   "end.stop_reason": "end_turn",
@@ -434,24 +426,22 @@
    "crush.subscribe"
   ],
   "op": "crush.turn",
-  "session_id": "8ab86d06-37c1-4cda-9223-f7ec4b294ff4",
+  "session_id": "6fef36eb-82ff-4707-ace2-6a34f0f502f4",
   "wire": [
    "crush_sse in message.created",
    "acp out session/update",
    "crush_sse in message.created",
    "crush_sse in session.updated",
    "acp out session/update",
-   "crush_sse in message.updated",
-   "acp out session/update",
    "crush_sse in message.updated x2",
    "crush_sse in permission_notification.created x2",
    "crush_sse in session.updated",
    "crush_sse in message.updated",
    "crush_sse in message.created",
-   "crush_sse in message.updated",
-   "acp out session/update",
    "crush_sse in session.updated",
    "crush_sse in message.updated",
+   "acp out session/update",
+   "crush_sse in agent_event.created",
    "crush_sse in run_complete.updated"
   ]
  }

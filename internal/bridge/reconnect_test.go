@@ -23,8 +23,8 @@ import (
 )
 
 // midText splits the first turn of long-text-cancel.sse part way through the
-// assistant's text, which starts at event 20.
-const midText = 28
+// assistant's text, which starts at event 6.
+const midText = 14
 
 // promptAsync starts a prompt and returns a channel with its outcome.
 func promptAsync(t *testing.T, conn *acp.ClientSideConnection, sid acp.SessionId, text string) <-chan promptResult {

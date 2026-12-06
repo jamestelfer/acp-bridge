@@ -61,7 +61,7 @@ func assertToolCallOrder(t *testing.T, updates []acp.SessionUpdate, wantID acp.T
 }
 
 func TestQuestionBatchBeforeToolCallStartAnnouncesFirst(t *testing.T) {
-	const callID acp.ToolCallId = "call_5373993239042528834"
+	const callID acp.ToolCallId = "call_11050021584769864839"
 
 	tr := loadTrace(t, "question-batch.sse").firstTurn(t, "end_turn")
 	before, after := splitAtBatch(t, tr)
@@ -116,7 +116,7 @@ func TestPermissionBeforeToolCallStartAnnouncesFirst(t *testing.T) {
 	})
 
 	t.Run("bash_without_diff", func(t *testing.T) {
-		const callID acp.ToolCallId = "call_878649355015837418"
+		const callID acp.ToolCallId = "call_16289287363430000951"
 
 		tr, before, after := splitAtPermission(t)
 		before = moveBeforeToolCall(t, before, "permission_request", string(callID))
@@ -147,7 +147,7 @@ func TestPermissionBeforeToolCallStartAnnouncesFirst(t *testing.T) {
 }
 
 func TestReloadOnSameBridgeReannouncesToolCalls(t *testing.T) {
-	const callID acp.ToolCallId = "call_878649355015837418"
+	const callID acp.ToolCallId = "call_16289287363430000951"
 
 	tr := loadTrace(t, "bash-permission.sse")
 	sid := tr.sessionID(t)

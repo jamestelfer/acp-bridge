@@ -196,7 +196,7 @@ func TestSessionThatCannotBeReportedAfterAResubscribeIsLogged(t *testing.T) {
 // cancelHeld: a held child that Crush will not cancel is logged, and the prompt
 // still answers cancelled once the child's run ends.
 func TestCancelOfAHeldChildThatFailsIsLogged(t *testing.T) {
-	const child = "4df985d8-d1d7-4caa-9269-58e077ab8416$$call_13430429040962670829"
+	const child = "ab7f3c30-b27b-4622-a6dd-eb3098203c63$$call_5831698945219865582"
 	tr := loadTrace(t, "subagents/child-cancelled.sse")
 	root := tr.sessionID(t)
 	cut := eventIndex(t, tr, `"tool_result"`, `"Error: user cancelled assistant tool calling"`)

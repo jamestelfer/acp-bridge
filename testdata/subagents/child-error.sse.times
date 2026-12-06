@@ -1,26 +1,24 @@
-    1.006	-	root		5b43f443-9f09-45a3-97f5-6157ade1db59	
-    1.007	1	session	created	5b43f443-9f09-45a3-97f5-6157ade1db59	parent=- busy=False title='trace'
-    1.007	2	client_session	updated	5b43f443-9f09-45a3-97f5-6157ade1db59	
-    1.008	-	prompt		5b43f443-9f09-45a3-97f5-6157ade1db59	run_id=- Call the agent_dispatch tool with access read, pro
-    1.012	-	poll	busy	5b43f443-9f09-45a3-97f5-6157ade1db59	False
-    1.012	-	poll	queued	5b43f443-9f09-45a3-97f5-6157ade1db59	0
-    1.012	-	poll	ws_busy		True
-    1.025	3	message	created	5b43f443-9f09-45a3-97f5-6157ade1db59	user text finish:stop
-    1.025	4	message	created	5b43f443-9f09-45a3-97f5-6157ade1db59	assistant 
-    1.515	-	poll	busy	5b43f443-9f09-45a3-97f5-6157ade1db59	True
-    4.668	5	message	updated	5b43f443-9f09-45a3-97f5-6157ade1db59	assistant reasoning
-    6.098	6	message	updated	5b43f443-9f09-45a3-97f5-6157ade1db59	assistant reasoning
-    6.098	7	message	updated	5b43f443-9f09-45a3-97f5-6157ade1db59	assistant reasoning tool_call:agent_dispatch
-    6.185	8	message	updated	5b43f443-9f09-45a3-97f5-6157ade1db59	assistant reasoning tool_call:agent_dispatch
-    6.186	9	message	created	5b43f443-9f09-45a3-97f5-6157ade1db59	tool tool_result:agent_dispatch finish:stop
-    6.186	10	session	updated	5b43f443-9f09-45a3-97f5-6157ade1db59	parent=- busy=False title='trace'
-    6.186	11	message	updated	5b43f443-9f09-45a3-97f5-6157ade1db59	assistant reasoning tool_call:agent_dispatch finish:tool_use
-    6.187	12	message	created	5b43f443-9f09-45a3-97f5-6157ade1db59	assistant 
-    6.805	13	session	updated	5b43f443-9f09-45a3-97f5-6157ade1db59	parent=- busy=False title='Agent dispatch tool call instructions'
-    9.111	14	message	updated	5b43f443-9f09-45a3-97f5-6157ade1db59	assistant text
-    9.218	15	session	updated	5b43f443-9f09-45a3-97f5-6157ade1db59	parent=- busy=False title='Agent dispatch tool call instructions'
-    9.218	16	run_complete	updated	5b43f443-9f09-45a3-97f5-6157ade1db59	run_id=- cancelled=False error=- 'provider "broken" is not available; use one of: ve'
-    9.218	17	message	updated	5b43f443-9f09-45a3-97f5-6157ade1db59	assistant text finish:end_turn
-    9.218	18	agent_event	created	5b43f443-9f09-45a3-97f5-6157ade1db59	agent_finished
-    9.555	-	poll	busy	5b43f443-9f09-45a3-97f5-6157ade1db59	False
-    9.555	-	poll	ws_busy		False
+    1.037	-	root		d88bebaf-bc0c-42d9-8e3d-713d460119fd	
+    1.037	1	session	created	d88bebaf-bc0c-42d9-8e3d-713d460119fd	parent=- busy=False title='trace'
+    1.038	2	client_session	updated	d88bebaf-bc0c-42d9-8e3d-713d460119fd	
+    1.038	-	prompt		d88bebaf-bc0c-42d9-8e3d-713d460119fd	run_id=a9ec5655-24c7-45ba-995b-73e9661ba477 Call the agent_dispatch tool with access read, pro
+    1.042	-	poll	busy	d88bebaf-bc0c-42d9-8e3d-713d460119fd	False
+    1.042	-	poll	queued	d88bebaf-bc0c-42d9-8e3d-713d460119fd	0
+    1.043	-	poll	ws_busy		True
+    1.057	3	message	created	d88bebaf-bc0c-42d9-8e3d-713d460119fd	user text finish:stop
+    1.057	4	message	created	d88bebaf-bc0c-42d9-8e3d-713d460119fd	assistant 
+    1.546	-	poll	busy	d88bebaf-bc0c-42d9-8e3d-713d460119fd	True
+    2.392	5	session	updated	d88bebaf-bc0c-42d9-8e3d-713d460119fd	parent=- busy=False title='Dispatch subagent to say hello'
+   10.156	6	message	updated	d88bebaf-bc0c-42d9-8e3d-713d460119fd	assistant reasoning
+   10.156	7	message	updated	d88bebaf-bc0c-42d9-8e3d-713d460119fd	assistant reasoning tool_call:agent_dispatch
+   10.156	8	message	updated	d88bebaf-bc0c-42d9-8e3d-713d460119fd	assistant reasoning tool_call:agent_dispatch
+   10.157	9	message	created	d88bebaf-bc0c-42d9-8e3d-713d460119fd	tool tool_result:agent_dispatch finish:stop
+   10.157	10	session	updated	d88bebaf-bc0c-42d9-8e3d-713d460119fd	parent=- busy=False title='Dispatch subagent to say hello'
+   10.157	11	message	updated	d88bebaf-bc0c-42d9-8e3d-713d460119fd	assistant reasoning tool_call:agent_dispatch finish:tool_use
+   10.158	12	message	created	d88bebaf-bc0c-42d9-8e3d-713d460119fd	assistant 
+   15.079	13	session	updated	d88bebaf-bc0c-42d9-8e3d-713d460119fd	parent=- busy=False title='Dispatch subagent to say hello'
+   15.079	14	message	updated	d88bebaf-bc0c-42d9-8e3d-713d460119fd	assistant text finish:end_turn
+   15.079	15	agent_event	created	d88bebaf-bc0c-42d9-8e3d-713d460119fd	agent_finished
+   15.080	16	run_complete	updated	d88bebaf-bc0c-42d9-8e3d-713d460119fd	run_id=a9ec5655-24c7-45ba-995b-73e9661ba477 cancelled=False error=- 'provider "broken" is not available; use one of: be'
+   15.335	-	poll	busy	d88bebaf-bc0c-42d9-8e3d-713d460119fd	False
+   15.335	-	poll	ws_busy		False

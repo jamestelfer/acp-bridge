@@ -3,32 +3,26 @@
 [
  {
   "kind": "user_chunk",
-  "message_id": "672adaba-a13d-468a-b224-f1a8ad7cda71",
-  "session_id": "c38ab493-fa44-4d8c-9cf2-081dde7ab647",
+  "message_id": "ded069f8-5051-4907-ae81-6ddc98618e17",
+  "session_id": "1bb335a6-6371-442b-a3c4-45cbb510c542",
   "text": "Run the shell command 'echo hello > out.txt' and then say done."
  },
  {
   "kind": "session_info_changed",
-  "session_id": "c38ab493-fa44-4d8c-9cf2-081dde7ab647",
-  "title": "Run shell command and output result",
-  "updated_at": "2026-11-24T09:15:34Z"
+  "session_id": "1bb335a6-6371-442b-a3c4-45cbb510c542",
+  "title": "Shell echo command to file",
+  "updated_at": "2026-12-06T07:58:41Z"
  },
  {
-  "cost": 0.000099,
+  "cost": 0.000213,
   "kind": "usage_updated",
-  "session_id": "c38ab493-fa44-4d8c-9cf2-081dde7ab647",
-  "used": 168
- },
- {
-  "kind": "thought_chunk",
-  "message_id": "c8b8c72c-5b7e-4b5c-b86e-927c0573492c",
-  "session_id": "c38ab493-fa44-4d8c-9cf2-081dde7ab647",
-  "text": "**Executing Command**\n\nI'm currently working on executing the `echo hello > out.txt` command. My focus is on ensuring this step is handled correctly before proceeding to the final \"done.\" output.\n\n"
+  "session_id": "1bb335a6-6371-442b-a3c4-45cbb510c542",
+  "used": 181
  },
  {
   "kind": "tool_call_started",
-  "session_id": "c38ab493-fa44-4d8c-9cf2-081dde7ab647",
-  "tool_call_id": "call_2929761212474195576",
+  "session_id": "1bb335a6-6371-442b-a3c4-45cbb510c542",
+  "tool_call_id": "call_2914140004598126635",
   "tool_name": "bash"
  },
  {
@@ -37,14 +31,14 @@
    "command": "echo hello > out.txt",
    "description": "Write hello to out.txt"
   },
-  "session_id": "c38ab493-fa44-4d8c-9cf2-081dde7ab647",
-  "tool_call_id": "call_2929761212474195576",
+  "session_id": "1bb335a6-6371-442b-a3c4-45cbb510c542",
+  "tool_call_id": "call_2914140004598126635",
   "tool_name": "bash"
  },
  {
   "description": "Execute command: echo hello > out.txt",
   "kind": "permission_requested",
-  "permission_id": "5ab457d7-030a-4206-b481-a9df6d96bbc9",
+  "permission_id": "06ac0120-c363-48b3-b8e2-fe9f5d7a4a7d",
   "raw_params": {
    "auto_background_after": 0,
    "command": "echo hello > out.txt",
@@ -55,7 +49,7 @@
   "raw_permission": {
    "action": "execute",
    "description": "Execute command: echo hello > out.txt",
-   "id": "5ab457d7-030a-4206-b481-a9df6d96bbc9",
+   "id": "06ac0120-c363-48b3-b8e2-fe9f5d7a4a7d",
    "params": {
     "auto_background_after": 0,
     "command": "echo hello > out.txt",
@@ -63,23 +57,23 @@
     "run_in_background": false,
     "working_dir": ""
    },
-   "path": "/tmp/crushtrace/http",
-   "session_id": "c38ab493-fa44-4d8c-9cf2-081dde7ab647",
-   "tool_call_id": "call_2929761212474195576",
+   "path": "/tmp/crushtrace/p/http-bash-allow",
+   "session_id": "1bb335a6-6371-442b-a3c4-45cbb510c542",
+   "tool_call_id": "call_2914140004598126635",
    "tool_name": "bash"
   },
-  "session_id": "c38ab493-fa44-4d8c-9cf2-081dde7ab647",
-  "tool_call_id": "call_2929761212474195576",
+  "session_id": "1bb335a6-6371-442b-a3c4-45cbb510c542",
+  "tool_call_id": "call_2914140004598126635",
   "tool_name": "bash"
  },
  {
   "kind": "tool_call_finished",
   "metadata": {
    "description": "Write hello to out.txt",
-   "end_time": 1795511736765,
+   "end_time": 1796543931449,
    "output": "",
-   "start_time": 1795511736765,
-   "working_directory": "/tmp/crushtrace/http"
+   "start_time": 1796543931449,
+   "working_directory": "/tmp/crushtrace/p/http-bash-allow"
   },
   "output": "no output",
   "raw_input": {
@@ -93,38 +87,39 @@
    "run_in_background": false,
    "working_dir": ""
   },
-  "session_id": "c38ab493-fa44-4d8c-9cf2-081dde7ab647",
-  "tool_call_id": "call_2929761212474195576",
+  "session_id": "1bb335a6-6371-442b-a3c4-45cbb510c542",
+  "tool_call_id": "call_2914140004598126635",
   "tool_name": "bash"
  },
  {
-  "cost": 0.042083,
+  "cost": 0.000213,
   "kind": "usage_updated",
-  "session_id": "c38ab493-fa44-4d8c-9cf2-081dde7ab647",
-  "used": 20217
+  "session_id": "1bb335a6-6371-442b-a3c4-45cbb510c542",
+  "used": 22285
+ },
+ {
+  "cost": 0.000213,
+  "kind": "usage_updated",
+  "session_id": "1bb335a6-6371-442b-a3c4-45cbb510c542",
+  "used": 42441
  },
  {
   "kind": "message_chunk",
-  "message_id": "4a86d4eb-5fd9-44fe-86cf-9d4afd91a29b",
-  "session_id": "c38ab493-fa44-4d8c-9cf2-081dde7ab647",
-  "text": "done."
- },
- {
-  "cost": 0.0857036,
-  "kind": "usage_updated",
-  "session_id": "c38ab493-fa44-4d8c-9cf2-081dde7ab647",
-  "used": 35410
- },
- {
-  "kind": "run_completed",
-  "message_id": "4a86d4eb-5fd9-44fe-86cf-9d4afd91a29b",
-  "session_id": "c38ab493-fa44-4d8c-9cf2-081dde7ab647"
+  "message_id": "e2d8a95e-6e47-485b-ac39-f458863ade87",
+  "session_id": "1bb335a6-6371-442b-a3c4-45cbb510c542",
+  "text": "done"
  },
  {
   "kind": "turn_ended",
-  "message_id": "4a86d4eb-5fd9-44fe-86cf-9d4afd91a29b",
-  "session_id": "c38ab493-fa44-4d8c-9cf2-081dde7ab647",
+  "message_id": "e2d8a95e-6e47-485b-ac39-f458863ade87",
+  "session_id": "1bb335a6-6371-442b-a3c4-45cbb510c542",
   "stop_reason": "end_turn"
+ },
+ {
+  "kind": "run_completed",
+  "message_id": "e2d8a95e-6e47-485b-ac39-f458863ade87",
+  "run_id": "8b1d39b1-d3c3-4527-b944-c4015ebce8d8",
+  "session_id": "1bb335a6-6371-442b-a3c4-45cbb510c542"
  }
 ]
 ---
@@ -133,252 +128,249 @@
 [
  {
   "kind": "user_chunk",
-  "message_id": "466ef854-e9e9-4d5e-883a-e46e14b0fac8",
-  "session_id": "a8cd137c-4786-4409-b86d-c64711797633",
+  "message_id": "aad1d963-6c6e-49f0-8ed4-75e3ea4c294e",
+  "session_id": "0b161945-31e7-4514-8760-665e76f173a7",
   "text": "Use the question tool once, with a single batch of three questions: a single_choice question asking whether a greeting should be in English or French, a yes_no question asking whether to end it with an exclamation mark, and a free_text question asking whose name to greet. Do not create or edit any file. After I answer, reply with one sentence that states my three answers."
  },
  {
   "kind": "session_info_changed",
-  "session_id": "a8cd137c-4786-4409-b86d-c64711797633",
-  "title": "Greeting Customization Tool Request",
-  "updated_at": "2026-11-24T09:49:34Z"
+  "session_id": "0b161945-31e7-4514-8760-665e76f173a7",
+  "title": "Greeting Language Choice and Personalization",
+  "updated_at": "2026-12-06T07:59:28Z"
  },
  {
-  "cost": 0.000127,
+  "cost": 0.000292,
   "kind": "usage_updated",
-  "session_id": "a8cd137c-4786-4409-b86d-c64711797633",
-  "used": 229
+  "session_id": "0b161945-31e7-4514-8760-665e76f173a7",
+  "used": 248
  },
  {
   "kind": "thought_chunk",
-  "message_id": "0126980a-e44e-47c9-904f-266aed7fc7f0",
-  "session_id": "a8cd137c-4786-4409-b86d-c64711797633",
-  "text": "**Answering User Request**\n\nI am focusing on fulfilling your specific request to utilize the `question` tool. My current processing involves formulating the precise set of three questions, starting with a single-choice option for language, as you've outlined.\n\n"
- },
- {
-  "kind": "thought_chunk",
-  "message_id": "0126980a-e44e-47c9-904f-266aed7fc7f0",
-  "session_id": "a8cd137c-4786-4409-b86d-c64711797633",
-  "text": "**Developing Greeting Logic**\n\nI'm refining the structure for the `question` tool call. My focus is on assembling the `questions` array, specifically defining the parameters for the `single_choice` language selection and the `yes_no` punctuation query. I'm also considering the prompt for the free-text name input.\n\n"
+  "message_id": "f4eec00e-c72e-4327-a091-b7ec52fbb32e",
+  "session_id": "0b161945-31e7-4514-8760-665e76f173a7",
+  "text": "**Drafting Greeting Options**\n\nI'm currently processing the user's request to determine the greeting. I'll be asking about the language, whether to use an exclamation mark, and whose name to include, before generating the final output.\n\n"
  },
  {
   "kind": "tool_call_started",
-  "session_id": "a8cd137c-4786-4409-b86d-c64711797633",
-  "tool_call_id": "call_5373993239042528834",
+  "session_id": "0b161945-31e7-4514-8760-665e76f173a7",
+  "tool_call_id": "call_11050021584769864839",
   "tool_name": "question"
  },
  {
   "kind": "tool_call_input",
   "raw_input": {
-   "confirm_description": "We'll generate the appropriate greeting based on these preferences.",
-   "confirm_title": "Ready to greet?",
+   "confirm_description": "I will note your chosen language, punctuation preference, and name to summarize your greeting settings.",
+   "confirm_title": "Confirm greeting choices?",
    "questions": [
     {
      "choices": [
       {
-       "id": "en",
+       "description": "Use an English greeting like Hello.",
+       "id": "english",
        "label": "English"
       },
       {
-       "id": "fr",
+       "description": "Use a French greeting like Bonjour.",
+       "id": "french",
        "label": "French"
       }
      ],
-     "description": "Select the language you want to use for the greeting.",
+     "description": "Choose which language the greeting should use.",
      "label": "Language",
      "question": "Should the greeting be in English or French?",
      "type": "single_choice"
     },
     {
-     "description": "Adds an enthusiastic exclamation mark at the end of the greeting.",
+     "description": "Decide whether the greeting should end with an exclamation mark.",
      "label": "Exclamation",
-     "question": "Should we end it with an exclamation mark?",
+     "question": "Should the greeting end with an exclamation mark?",
      "type": "yes_no"
     },
     {
-     "description": "Provide the name of the person to be greeted.",
+     "description": "Enter the name of the person to greet.",
      "label": "Name",
      "question": "Whose name should be greeted?",
      "type": "free_text"
     }
    ]
   },
-  "session_id": "a8cd137c-4786-4409-b86d-c64711797633",
-  "tool_call_id": "call_5373993239042528834",
+  "session_id": "0b161945-31e7-4514-8760-665e76f173a7",
+  "tool_call_id": "call_11050021584769864839",
   "tool_name": "question"
  },
  {
-  "batch_id": "ccacbfd4-687f-4a4b-a1fa-f1f46d38bac2",
-  "confirm_description": "We'll generate the appropriate greeting based on these preferences.",
-  "confirm_title": "Ready to greet?",
+  "batch_id": "dca7bcbe-e6fd-4a7a-9469-8477434fb92b",
+  "confirm_description": "I will note your chosen language, punctuation preference, and name to summarize your greeting settings.",
+  "confirm_title": "Confirm greeting choices?",
   "kind": "question_asked",
   "questions": [
    {
     "choices": [
      {
-      "id": "en",
+      "description": "Use an English greeting like Hello.",
+      "id": "english",
       "label": "English"
      },
      {
-      "id": "fr",
+      "description": "Use a French greeting like Bonjour.",
+      "id": "french",
       "label": "French"
      }
     ],
-    "description": "Select the language you want to use for the greeting.",
-    "id": "655fcadf-67d9-43c3-a9aa-dfa415d0d710",
+    "description": "Choose which language the greeting should use.",
+    "id": "ddd299d8-bdeb-49eb-b226-190ac92ace69",
     "label": "Language",
     "question": "Should the greeting be in English or French?",
     "type": "single_choice"
    },
    {
-    "description": "Adds an enthusiastic exclamation mark at the end of the greeting.",
-    "id": "d075d1c2-760e-41f3-bded-5413c53b1100",
+    "description": "Decide whether the greeting should end with an exclamation mark.",
+    "id": "f39d8d65-7c4d-4898-9d80-50ed287e18ea",
     "label": "Exclamation",
-    "question": "Should we end it with an exclamation mark?",
+    "question": "Should the greeting end with an exclamation mark?",
     "type": "yes_no"
    },
    {
-    "description": "Provide the name of the person to be greeted.",
-    "id": "1af14935-2e23-4757-a924-026a19dbdab6",
+    "description": "Enter the name of the person to greet.",
+    "id": "b4234e4b-2e42-417a-a1be-78f9516698a9",
     "label": "Name",
     "question": "Whose name should be greeted?",
     "type": "free_text"
    }
   ],
-  "session_id": "a8cd137c-4786-4409-b86d-c64711797633",
-  "tool_call_id": "call_5373993239042528834"
+  "session_id": "0b161945-31e7-4514-8760-665e76f173a7",
+  "tool_call_id": "call_11050021584769864839"
  },
  {
-  "batch_id": "ccacbfd4-687f-4a4b-a1fa-f1f46d38bac2",
+  "batch_id": "dca7bcbe-e6fd-4a7a-9469-8477434fb92b",
   "kind": "question_resolved",
-  "session_id": "a8cd137c-4786-4409-b86d-c64711797633"
+  "session_id": "0b161945-31e7-4514-8760-665e76f173a7"
  },
  {
   "kind": "tool_call_finished",
   "metadata": {
    "answers": [
     {
-     "question_id": "655fcadf-67d9-43c3-a9aa-dfa415d0d710",
+     "question_id": "ddd299d8-bdeb-49eb-b226-190ac92ace69",
      "selected_ids": [
-      "en"
+      "english"
      ]
     },
     {
-     "question_id": "d075d1c2-760e-41f3-bded-5413c53b1100",
+     "question_id": "f39d8d65-7c4d-4898-9d80-50ed287e18ea",
      "yes": true
     },
     {
      "fill_in_text": "Recorded answer",
-     "question_id": "1af14935-2e23-4757-a924-026a19dbdab6"
+     "question_id": "b4234e4b-2e42-417a-a1be-78f9516698a9"
     }
    ],
    "questions": [
     {
      "choices": [
       {
-       "id": "en",
+       "description": "Use an English greeting like Hello.",
+       "id": "english",
        "label": "English"
       },
       {
-       "id": "fr",
+       "description": "Use a French greeting like Bonjour.",
+       "id": "french",
        "label": "French"
       }
      ],
-     "description": "Select the language you want to use for the greeting.",
-     "id": "655fcadf-67d9-43c3-a9aa-dfa415d0d710",
+     "description": "Choose which language the greeting should use.",
+     "id": "ddd299d8-bdeb-49eb-b226-190ac92ace69",
      "label": "Language",
      "question": "Should the greeting be in English or French?",
      "type": "single_choice"
     },
     {
-     "description": "Adds an enthusiastic exclamation mark at the end of the greeting.",
-     "id": "d075d1c2-760e-41f3-bded-5413c53b1100",
+     "description": "Decide whether the greeting should end with an exclamation mark.",
+     "id": "f39d8d65-7c4d-4898-9d80-50ed287e18ea",
      "label": "Exclamation",
-     "question": "Should we end it with an exclamation mark?",
+     "question": "Should the greeting end with an exclamation mark?",
      "type": "yes_no"
     },
     {
-     "description": "Provide the name of the person to be greeted.",
-     "id": "1af14935-2e23-4757-a924-026a19dbdab6",
+     "description": "Enter the name of the person to greet.",
+     "id": "b4234e4b-2e42-417a-a1be-78f9516698a9",
      "label": "Name",
      "question": "Whose name should be greeted?",
      "type": "free_text"
     }
    ]
   },
-  "output": "Q1: Should the greeting be in English or French?\nUser selected: [\"en\"]\n\nQ2: Should we end it with an exclamation mark?\nUser answered: yes\n\nQ3: Whose name should be greeted?\nUser provided: Recorded answer",
+  "output": "Q1: Should the greeting be in English or French?\nUser selected: [\"english\"]\n\nQ2: Should the greeting end with an exclamation mark?\nUser answered: yes\n\nQ3: Whose name should be greeted?\nUser provided: Recorded answer",
   "raw_input": {
-   "confirm_description": "We'll generate the appropriate greeting based on these preferences.",
-   "confirm_title": "Ready to greet?",
+   "confirm_description": "I will note your chosen language, punctuation preference, and name to summarize your greeting settings.",
+   "confirm_title": "Confirm greeting choices?",
    "questions": [
     {
      "choices": [
       {
-       "id": "en",
+       "description": "Use an English greeting like Hello.",
+       "id": "english",
        "label": "English"
       },
       {
-       "id": "fr",
+       "description": "Use a French greeting like Bonjour.",
+       "id": "french",
        "label": "French"
       }
      ],
-     "description": "Select the language you want to use for the greeting.",
+     "description": "Choose which language the greeting should use.",
      "label": "Language",
      "question": "Should the greeting be in English or French?",
      "type": "single_choice"
     },
     {
-     "description": "Adds an enthusiastic exclamation mark at the end of the greeting.",
+     "description": "Decide whether the greeting should end with an exclamation mark.",
      "label": "Exclamation",
-     "question": "Should we end it with an exclamation mark?",
+     "question": "Should the greeting end with an exclamation mark?",
      "type": "yes_no"
     },
     {
-     "description": "Provide the name of the person to be greeted.",
+     "description": "Enter the name of the person to greet.",
      "label": "Name",
      "question": "Whose name should be greeted?",
      "type": "free_text"
     }
    ]
   },
-  "session_id": "a8cd137c-4786-4409-b86d-c64711797633",
-  "tool_call_id": "call_5373993239042528834",
+  "session_id": "0b161945-31e7-4514-8760-665e76f173a7",
+  "tool_call_id": "call_11050021584769864839",
   "tool_name": "question"
  },
  {
-  "cost": 0.048171,
+  "cost": 0.000292,
   "kind": "usage_updated",
-  "session_id": "a8cd137c-4786-4409-b86d-c64711797633",
-  "used": 20772
+  "session_id": "0b161945-31e7-4514-8760-665e76f173a7",
+  "used": 22751
+ },
+ {
+  "cost": 0.000292,
+  "kind": "usage_updated",
+  "session_id": "0b161945-31e7-4514-8760-665e76f173a7",
+  "used": 43104
  },
  {
   "kind": "message_chunk",
-  "message_id": "135c6b1f-431c-48bc-a809-9c5aad5d63a8",
-  "session_id": "a8cd137c-4786-4409-b86d-c64711797633",
-  "text": "You selected English for the greeting, opted to include an exclamation mark,"
- },
- {
-  "kind": "message_chunk",
-  "message_id": "135c6b1f-431c-48bc-a809-9c5aad5d63a8",
-  "session_id": "a8cd137c-4786-4409-b86d-c64711797633",
-  "text": " and specified \"Recorded answer\" as the name to greet."
- },
- {
-  "cost": 0.09469079999999999,
-  "kind": "usage_updated",
-  "session_id": "a8cd137c-4786-4409-b86d-c64711797633",
-  "used": 39046
- },
- {
-  "kind": "run_completed",
-  "message_id": "135c6b1f-431c-48bc-a809-9c5aad5d63a8",
-  "session_id": "a8cd137c-4786-4409-b86d-c64711797633"
+  "message_id": "03dc532b-e895-47a0-bbf8-bbaf7031614a",
+  "session_id": "0b161945-31e7-4514-8760-665e76f173a7",
+  "text": "You chose English for the greeting, answered yes to ending it with an exclamation mark, and provided \"Recorded answer\" as the name to greet."
  },
  {
   "kind": "turn_ended",
-  "message_id": "135c6b1f-431c-48bc-a809-9c5aad5d63a8",
-  "session_id": "a8cd137c-4786-4409-b86d-c64711797633",
+  "message_id": "03dc532b-e895-47a0-bbf8-bbaf7031614a",
+  "session_id": "0b161945-31e7-4514-8760-665e76f173a7",
   "stop_reason": "end_turn"
+ },
+ {
+  "kind": "run_completed",
+  "message_id": "03dc532b-e895-47a0-bbf8-bbaf7031614a",
+  "run_id": "e495de75-5a85-4db1-ab0a-3605f5330483",
+  "session_id": "0b161945-31e7-4514-8760-665e76f173a7"
  }
 ]
 ---
@@ -387,73 +379,67 @@
 [
  {
   "kind": "user_chunk",
-  "message_id": "6762f79c-d1f9-4da1-a4a2-496457f6f0a9",
-  "session_id": "f3602434-50d2-4972-9b00-4762e2fb7c4b",
+  "message_id": "47dd6401-037a-4f99-a00d-9a7bb8787039",
+  "session_id": "f23d8623-73de-41e8-92f7-d908468a5732",
   "text": "Run the shell command 'echo hello > out.txt'. If it is refused, say refused and stop."
  },
  {
   "kind": "session_info_changed",
-  "session_id": "f3602434-50d2-4972-9b00-4762e2fb7c4b",
-  "title": "Shell Command Execution Title Rules",
-  "updated_at": "2026-11-24T09:15:42Z"
+  "session_id": "f23d8623-73de-41e8-92f7-d908468a5732",
+  "title": "Shell command execution request",
+  "updated_at": "2026-12-06T07:59:13Z"
  },
  {
-  "cost": 0.0000985,
+  "cost": 0.000213,
   "kind": "usage_updated",
-  "session_id": "f3602434-50d2-4972-9b00-4762e2fb7c4b",
-  "used": 172
- },
- {
-  "kind": "thought_chunk",
-  "message_id": "c4cd84a7-ff9a-4d95-8c46-47a1bdba3df9",
-  "session_id": "f3602434-50d2-4972-9b00-4762e2fb7c4b",
-  "text": "**Executing Simple Command**\n\nI'm currently working on executing the `echo hello > out.txt` command. My focus is on ensuring the correct implementation and output for this straightforward operation.\n\n"
+  "session_id": "f23d8623-73de-41e8-92f7-d908468a5732",
+  "used": 185
  },
  {
   "kind": "tool_call_started",
-  "session_id": "f3602434-50d2-4972-9b00-4762e2fb7c4b",
-  "tool_call_id": "call_5030410186967221474",
+  "session_id": "f23d8623-73de-41e8-92f7-d908468a5732",
+  "tool_call_id": "call_4546262019942813032",
   "tool_name": "bash"
  },
  {
   "kind": "tool_call_input",
   "raw_input": {
    "command": "echo hello > out.txt",
-   "description": "Run echo command"
+   "description": "Write hello to out.txt"
   },
-  "session_id": "f3602434-50d2-4972-9b00-4762e2fb7c4b",
-  "tool_call_id": "call_5030410186967221474",
+  "session_id": "f23d8623-73de-41e8-92f7-d908468a5732",
+  "tool_call_id": "call_4546262019942813032",
   "tool_name": "bash"
  },
  {
   "description": "Execute command: echo hello > out.txt",
   "kind": "permission_requested",
-  "permission_id": "2c5c2fc5-83e5-450e-b8ab-712ddfbb5fa4",
+  "permission_id": "2c53af46-fff4-4dfc-9808-7a120bada63a",
   "raw_params": {
    "auto_background_after": 0,
    "command": "echo hello > out.txt",
-   "description": "Run echo command",
+   "description": "Write hello to out.txt",
    "run_in_background": false,
    "working_dir": ""
   },
   "raw_permission": {
    "action": "execute",
    "description": "Execute command: echo hello > out.txt",
-   "id": "2c5c2fc5-83e5-450e-b8ab-712ddfbb5fa4",
+   "id": "2c53af46-fff4-4dfc-9808-7a120bada63a",
    "params": {
     "auto_background_after": 0,
     "command": "echo hello > out.txt",
-    "description": "Run echo command",
+    "description": "Write hello to out.txt",
     "run_in_background": false,
     "working_dir": ""
    },
-   "path": "/tmp/crushtrace/unix",
-   "session_id": "f3602434-50d2-4972-9b00-4762e2fb7c4b",
-   "tool_call_id": "call_5030410186967221474",
+   "path": "/tmp/crushtrace/p/unix-bash-deny",
+   "session_id": "f23d8623-73de-41e8-92f7-d908468a5732",
+   "tool_call_id": "call_4546262019942813032",
    "tool_name": "bash"
   },
-  "session_id": "f3602434-50d2-4972-9b00-4762e2fb7c4b",
-  "tool_call_id": "call_5030410186967221474",
+  "session_id": "f23d8623-73de-41e8-92f7-d908468a5732",
+  "tool_call_id": "call_4546262019942813032",
   "tool_name": "bash"
  },
  {
@@ -462,70 +448,66 @@
   "output": "User denied permission",
   "raw_input": {
    "command": "echo hello > out.txt",
-   "description": "Run echo command"
+   "description": "Write hello to out.txt"
   },
   "raw_params": {
    "auto_background_after": 0,
    "command": "echo hello > out.txt",
-   "description": "Run echo command",
+   "description": "Write hello to out.txt",
    "run_in_background": false,
    "working_dir": ""
   },
-  "session_id": "f3602434-50d2-4972-9b00-4762e2fb7c4b",
-  "tool_call_id": "call_5030410186967221474",
+  "session_id": "f23d8623-73de-41e8-92f7-d908468a5732",
+  "tool_call_id": "call_4546262019942813032",
   "tool_name": "bash"
  },
  {
-  "cost": 0.0421765,
+  "cost": 0.000213,
   "kind": "usage_updated",
-  "session_id": "f3602434-50d2-4972-9b00-4762e2fb7c4b",
-  "used": 20229
+  "session_id": "f23d8623-73de-41e8-92f7-d908468a5732",
+  "used": 22265
  },
  {
   "kind": "turn_ended",
-  "message_id": "c4cd84a7-ff9a-4d95-8c46-47a1bdba3df9",
-  "session_id": "f3602434-50d2-4972-9b00-4762e2fb7c4b",
+  "message_id": "7952d380-a229-4059-bc8e-3ec66db799df",
+  "session_id": "f23d8623-73de-41e8-92f7-d908468a5732",
   "stop_reason": "end_turn"
  },
  {
   "kind": "run_completed",
-  "message_id": "c4cd84a7-ff9a-4d95-8c46-47a1bdba3df9",
-  "session_id": "f3602434-50d2-4972-9b00-4762e2fb7c4b"
+  "message_id": "7952d380-a229-4059-bc8e-3ec66db799df",
+  "run_id": "29ae3ad4-6f36-4f74-aa74-1864a4cc13a7",
+  "session_id": "f23d8623-73de-41e8-92f7-d908468a5732"
  },
  {
   "kind": "user_chunk",
-  "message_id": "a543aa58-651e-4995-9808-7b1da60c8f98",
-  "session_id": "f3602434-50d2-4972-9b00-4762e2fb7c4b",
+  "message_id": "deab09a3-93c1-497b-917c-6933ce8c7687",
+  "session_id": "f23d8623-73de-41e8-92f7-d908468a5732",
   "text": "Now just say bye."
  },
  {
-  "kind": "thought_chunk",
-  "message_id": "b73b0744-a61b-498a-a3a2-c50e02b72938",
-  "session_id": "f3602434-50d2-4972-9b00-4762e2fb7c4b",
-  "text": "**Recognizing Refusal**\n\nI understand now. The system explicitly denied permission for that command execution. I will not attempt it again.\n\n"
+  "cost": 0.000213,
+  "kind": "usage_updated",
+  "session_id": "f23d8623-73de-41e8-92f7-d908468a5732",
+  "used": 42405
  },
  {
   "kind": "message_chunk",
-  "message_id": "b73b0744-a61b-498a-a3a2-c50e02b72938",
-  "session_id": "f3602434-50d2-4972-9b00-4762e2fb7c4b",
-  "text": "Refused. Bye."
- },
- {
-  "cost": 0.0887577,
-  "kind": "usage_updated",
-  "session_id": "f3602434-50d2-4972-9b00-4762e2fb7c4b",
-  "used": 38463
+  "message_id": "6a952c65-1368-493d-a663-a9a8667efc35",
+  "session_id": "f23d8623-73de-41e8-92f7-d908468a5732",
+  "text": "bye"
  },
  {
   "kind": "turn_ended",
-  "message_id": "b73b0744-a61b-498a-a3a2-c50e02b72938",
-  "session_id": "f3602434-50d2-4972-9b00-4762e2fb7c4b",
+  "message_id": "6a952c65-1368-493d-a663-a9a8667efc35",
+  "session_id": "f23d8623-73de-41e8-92f7-d908468a5732",
   "stop_reason": "end_turn"
  },
  {
   "kind": "run_completed",
-  "message_id": "b73b0744-a61b-498a-a3a2-c50e02b72938",
-  "session_id": "f3602434-50d2-4972-9b00-4762e2fb7c4b"
+  "message_id": "6a952c65-1368-493d-a663-a9a8667efc35",
+  "run_id": "dd4ec676-7ffd-4548-97ee-d38e080c010b",
+  "session_id": "f23d8623-73de-41e8-92f7-d908468a5732"
  }
 ]
 ---
