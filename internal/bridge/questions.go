@@ -135,16 +135,17 @@ func (r *settleRecorder) end() []slog.Attr {
 	return []slog.Attr{slog.String("outcome", r.outcome), slog.Bool("resolved", r.resolved)}
 }
 
+// questionHandler is the strategy for one batch: the override, when one was
+// set, else asking the editor a form if its first initialize offered one, else
+// asking in chat.
 func (a *Agent) questionHandler() questionHandler {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	return a.questions
-}
-
-func (a *Agent) setQuestionHandler(h questionHandler) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.questions = h
+	switch {
+	case a.questions != nil:
+		return a.questions
+	case a.clientCaps().elicitationForm:
+		return &elicitationQuestionHandler{conn: a.editor, log: a.log, fallback: chatFallbackQuestionHandler{}}
+	}
+	return chatFallbackQuestionHandler{}
 }
 
 // beginBatch returns the context a batch runs under. A batch stays registered

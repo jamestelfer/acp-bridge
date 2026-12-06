@@ -101,11 +101,14 @@
 // request ends when its response is written (status from result or error); one
 // for a notification ends when its handler returns; one still open at shutdown
 // ends abandoned with reason "connection closed". The initialize span's end
-// record has what the editor offered: protocol_version, elicitation_form,
-// client.capabilities and client.info. A session/cancel span links to the
-// session's prompt span. An editor's traceparent in _meta continues its trace
-// (remote_parent); the bridge adds its own to messages only between its taps
-// and strips it before the editor sees them.
+// record has what the editor offered: protocol_version, the four gates the
+// bridge reads (elicitation_form, session_compaction, config_boolean and
+// subagents, as the first initialize set them), client.capabilities and
+// client.info; a repeated initialize adds initialize_repeated: true. A
+// session/cancel span links to the session's prompt span. An editor's
+// traceparent in _meta continues its trace (remote_parent); the bridge adds its
+// own to messages only between its taps and strips it before the editor sees
+// them.
 //
 // Crush events (protocol crush_sse, direction "in", payload the event as sent)
 // are recorded once each, as they arrive, on the most specific span they belong

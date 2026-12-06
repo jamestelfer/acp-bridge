@@ -132,7 +132,7 @@ jq -c 'select((.msg=="span.start" and .op=="bridge.start") or (.msg=="span.end" 
   | del(.time,.trace_id,.span_id,.msg,.level,.duration_ms)' "$F"
 ```
 
-Four kinds of line come out: the start-up record (`flags.<name>` for every flag, with hyphens as underscores, e.g. `flags.log_level`; `crush.mode`; `version`; `release`), its end (Crush URL, Crush version), the `initialize` end (what the editor offered: `client.capabilities`, `elicitation_form`, `client.info`), and the turn's end (`provider`, `model`, `stop_reason`). The line with `cwd` and `crush.version` is the `workspace opened` record: the Crush version.
+Four kinds of line come out: the start-up record (`flags.<name>` for every flag, with hyphens as underscores, e.g. `flags.log_level`; `crush.mode`; `version`; `release`), its end (Crush URL, Crush version), the `initialize` end (what the editor offered: `client.capabilities`, the four gates `elicitation_form`, `session_compaction`, `config_boolean` and `subagents`, `client.info`; a repeated initialize has `initialize_repeated`), and the turn's end (`provider`, `model`, `stop_reason`). The line with `cwd` and `crush.version` is the `workspace opened` record: the Crush version.
 
 ## 4. Answering the usual questions about one prompt turn
 

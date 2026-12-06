@@ -93,7 +93,6 @@ func Serve(ctx context.Context, open Opener, in io.Reader, out io.Writer, opts .
 		work:       subagent.NewTracker(tree),
 		asking:     map[string]bool{},
 		batches:    map[string]batchRun{},
-		questions:  chatFallbackQuestionHandler{},
 		serveCtx:   ctx,
 		log:        slog.New(slog.DiscardHandler),
 		build:      buildinfo.Info{Version: "(devel)"},
@@ -185,8 +184,11 @@ type Agent struct {
 	asking     map[string]bool     // permission requests and question batches in progress, by ID
 	batches    map[string]batchRun // active question batches, by batch ID
 	batchRuns  uint64              // registrations of batches so far
-	// questions settles question batches; Initialize may choose another.
+	// questions, when set (by WithQuestionHandler), settles every question
+	// batch; otherwise the strategy follows the client's capabilities.
 	questions questionHandler
+	// caps are what the editor's first initialize offered; nil before it.
+	caps atomic.Pointer[clientCaps]
 
 	// closing is set once Serve starts deleting empty sessions. From then on
 	// no prompt starts and no session is created, so none is deleted after
@@ -355,18 +357,46 @@ func (s *session) resetAnnounced() {
 	clear(s.announced)
 }
 
+// clientCaps are the optional capabilities the editor's first initialize
+// offered, which the bridge gates its renderings on. Before initialize, and for
+// anything the editor did not offer, the ACP v1 baseline applies: none.
+type clientCaps struct {
+	elicitationForm   bool // question batches can be asked as one form
+	sessionCompaction bool // session.compaction (#156)
+	configBoolean     bool // session.configOptions.boolean (#160)
+	subagents         bool // subagents (#149)
+}
+
+func capsOf(c acp.ClientCapabilities) clientCaps {
+	return clientCaps{
+		elicitationForm:   c.Elicitation != nil && c.Elicitation.Form != nil,
+		sessionCompaction: c.Session != nil && c.Session.Compaction != nil,
+		configBoolean:     c.Session != nil && c.Session.ConfigOptions != nil && c.Session.ConfigOptions.Boolean != nil,
+		subagents:         c.Subagents != nil,
+	}
+}
+
+// clientCaps returns the capabilities in effect: the first initialize's, or
+// none before it.
+func (a *Agent) clientCaps() clientCaps {
+	if c := a.caps.Load(); c != nil {
+		return *c
+	}
+	return clientCaps{}
+}
+
 var _ acp.Agent = (*Agent)(nil)
 
 // Initialize negotiates capabilities.
 func (a *Agent) Initialize(ctx context.Context, req acp.InitializeRequest) (acp.InitializeResponse, error) {
 	ctx = a.adopt(ctx, req.Meta)
-	form := req.ClientCapabilities.Elicitation != nil && req.ClientCapabilities.Elicitation.Form != nil
-	if form {
-		a.setQuestionHandler(&elicitationQuestionHandler{
-			conn: a.editor, log: a.log, fallback: chatFallbackQuestionHandler{},
-		})
+	offered := capsOf(req.ClientCapabilities)
+	first := a.caps.CompareAndSwap(nil, &offered)
+	in := a.clientCaps() // the first initialize's, which a repeat does not change
+	if !first {
+		a.log.WarnContext(ctx, "initialize repeated; the first one's capabilities stay in effect")
 	}
-	a.recordNegotiation(ctx, req, form)
+	a.recordNegotiation(ctx, req, in, !first)
 	return acp.InitializeResponse{
 		ProtocolVersion: acp.ProtocolVersionNumber,
 		AgentInfo:       &acp.Implementation{Name: "acp-bridge", Version: a.build.Version},
