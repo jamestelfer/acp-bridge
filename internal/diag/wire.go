@@ -30,6 +30,9 @@ type WireRecord struct {
 	Protocol  Protocol
 	Direction Direction
 	Payload   []byte
+	// Valid says the payload is already known to be valid JSON, as one the
+	// bridge parsed is, so it is not scanned again to find out.
+	Valid bool
 	// Attrs are extra fields of the record, such as an HTTP method and path.
 	Attrs []slog.Attr
 	// Unattributed says why the payload is on this span although it does not
@@ -47,7 +50,7 @@ func Wire(ctx context.Context, w WireRecord) {
 		slog.String("protocol", string(w.Protocol)),
 		slog.String("direction", string(w.Direction)),
 		slog.Int("bytes", len(w.Payload)),
-		payloadAttr(w.Payload),
+		payloadAttr(w.Payload, w.Valid),
 	}
 	attrs = append(attrs, w.Attrs...)
 	if w.Unattributed != "" {
@@ -56,8 +59,8 @@ func Wire(ctx context.Context, w WireRecord) {
 	l.LogAttrs(ctx, slog.LevelDebug, "wire", attrs...)
 }
 
-func payloadAttr(b []byte) slog.Attr {
-	if v := jsontext.Value(b); v.IsValid() {
+func payloadAttr(b []byte, valid bool) slog.Attr {
+	if v := jsontext.Value(b); valid || v.IsValid() {
 		return slog.Any("payload", v.Clone())
 	}
 	return slog.String("payload", string(b))

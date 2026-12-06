@@ -55,25 +55,24 @@ type fileChange struct {
 
 // inputDiffs returns diff content for an edit tool's input: each replaced
 // fragment of an edit or multiedit. A write's earlier content is unknown, so
-// it has none.
-func inputDiffs(name, cwd string, input jsontext.Value) []acp.ToolCallContent {
-	var in editInput
-	if json.Unmarshal(input, &in) != nil || in.FilePath == "" {
+// it has none. Only these tools' input is decoded here.
+func inputDiffs(name, cwd string, in *toolInput) []acp.ToolCallContent {
+	if name != "edit" && name != "multiedit" {
 		return nil
 	}
-	p := absolute(cwd, in.FilePath)
-	switch name {
-	case "edit":
-		return []acp.ToolCallContent{acp.ToolDiffContent(p, in.NewString, in.OldString)}
-	case "multiedit":
-		var out []acp.ToolCallContent
-		for _, e := range in.Edits {
-			out = append(out, acp.ToolDiffContent(p, e.NewString, e.OldString))
-		}
-		return out
-	default:
+	var e editInput
+	if json.Unmarshal(in.raw, &e) != nil || e.FilePath == "" {
 		return nil
 	}
+	p := absolute(cwd, e.FilePath)
+	if name == "edit" {
+		return []acp.ToolCallContent{acp.ToolDiffContent(p, e.NewString, e.OldString)}
+	}
+	var out []acp.ToolCallContent
+	for _, ed := range e.Edits {
+		out = append(out, acp.ToolDiffContent(p, ed.NewString, ed.OldString))
+	}
+	return out
 }
 
 // permissionDiffs returns diff content for the whole file an edit tool's

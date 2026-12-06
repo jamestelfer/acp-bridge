@@ -23,7 +23,7 @@ func (t *Tracker) keys() map[string]int {
 	return map[string]int{
 		"toolName": len(t.toolName), "callMsg": len(t.callMsg), "callChild": len(t.callChild),
 		"callSession": len(t.callSession), "labelChild": len(t.labelChild), "fetch": len(t.fetch),
-		"busy": len(t.busy), "holds": len(t.holds),
+		"busy": len(t.busy), "holds": len(t.holds), "results": len(t.results),
 	}
 }
 
@@ -155,4 +155,33 @@ func TestObserveKeepsTheOtherPartsOfAMessageWithAMalformedOne(t *testing.T) {
 	defer tr.mu.Unlock()
 	assert.Equal(t, "bash", tr.toolName["call_1"])
 	assert.True(t, tr.busy["s1"], "the assistant message still starts a run")
+}
+
+// A tool result's metadata is read once: later snapshots of the same message
+// repeat the result, and what the first reading learned stands.
+func TestToolResultMetadataIsReadOnceNotWithEverySnapshot(t *testing.T) {
+	tr := NewTracker(NewTree())
+	h := tr.Begin("root")
+	call := "call_1"
+	observe(tr, msgEvent("root", "msg-1", "assistant", fmt.Sprintf(`{"type":"tool_call","data":{"id":%q,"name":"agentic_fetch"}}`, call)))
+	observe(tr, sessionEvent("created", ChildID("msg-1", call), "root"))
+	result := func(metadata string) []byte {
+		return msgEvent("root", "msg-2", "tool", fmt.Sprintf(
+			`{"type":"tool_result","data":{"tool_call_id":%q,"name":"agentic_fetch","metadata":%q}}`, call, metadata))
+	}
+
+	observe(tr, result(`{"label":"job","backgrounded":true}`))
+	observe(tr, runComplete("root"))
+	idle, why := tr.Idle(h)
+	assert.False(t, idle, "the report owed from the first reading")
+	assert.Equal(t, "report owed: job", why)
+
+	observe(tr, result(`not json at all`)) // a later snapshot that would not read
+	observe(tr, result(`{"label":"other","backgrounded":true}`))
+
+	_, why = tr.Idle(h)
+	assert.Equal(t, "report owed: job", why, "the first reading stands: one debt, under the first label")
+	tr.mu.Lock()
+	defer tr.mu.Unlock()
+	assert.Len(t, tr.results, 1)
 }

@@ -807,7 +807,8 @@ func (a *Agent) processEvent(cwd string, w *workspace, parser *crushevent.Parser
 		a.log.WarnContext(ctx, "crush event not translated", "error", err)
 	}
 	diag.Wire(ctx, diag.WireRecord{
-		Protocol: diag.ProtocolCrushSSE, Direction: diag.In, Payload: data, Unattributed: unattributed, Attrs: attrs,
+		Protocol: diag.ProtocolCrushSSE, Direction: diag.In, Payload: data, Valid: keysErr == nil,
+		Unattributed: unattributed, Attrs: attrs,
 	})
 	var roots []string
 	if keysErr == nil {
@@ -1190,13 +1191,14 @@ func (a *Agent) showUserChunk(ctx context.Context, s *session, sid acp.SessionId
 func (a *Agent) toolCallInput(s *session, sid acp.SessionId, u *translate.Update) {
 	id := acp.ToolCallId(u.ToolCallID)
 	a.ensureToolCall(s, sid, id, u.ToolName, acp.ToolCallStatusInProgress)
-	title, locs := describeTool(u.ToolName, u.RawInput)
+	input := parseToolInput(u.RawInput) // the arguments are decoded once, for the title
+	title, locs := describeTool(u.ToolName, input)
 	opts := []acp.ToolCallUpdateOpt{
 		acp.WithUpdateTitle(s.viewOf(id).title(title)),
 		acp.WithUpdateLocations(locs),
 		acp.WithUpdateRawInput(u.RawInput),
 	}
-	if d := inputDiffs(u.ToolName, s.cwd, u.RawInput); d != nil {
+	if d := inputDiffs(u.ToolName, s.cwd, input); d != nil {
 		opts = append(opts, acp.WithUpdateContent(d))
 	}
 	tool, _ := a.ctxFor(s, "", u.ToolCallID)

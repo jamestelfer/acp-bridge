@@ -282,11 +282,11 @@ func (t *Translator) FeedMessage(msg *crushevent.Message) ([]Update, error) {
 func (t *Translator) message(msg *crushevent.Message) ([]Update, error) {
 	var updates []Update
 	for i := range msg.Parts {
-		u, err := t.part(msg, &msg.Parts[i])
+		var err error
+		updates, err = t.part(updates, msg, &msg.Parts[i])
 		if err != nil {
 			return nil, fmt.Errorf("decode %s part: %w", msg.Parts[i].Type, err)
 		}
-		updates = append(updates, u...)
 	}
 	for i := range updates {
 		updates[i].SessionID = msg.SessionID
@@ -294,95 +294,94 @@ func (t *Translator) message(msg *crushevent.Message) ([]Update, error) {
 	return updates, nil
 }
 
-// part translates the part of msg it reads for the message's role. A part that
-// did not decode is an error only when it is one this role reads.
-func (t *Translator) part(msg *crushevent.Message, p *crushevent.Part) ([]Update, error) {
+// part appends the updates of the part of msg it reads for the message's role.
+// A part that did not decode is an error only when it is one this role reads.
+func (t *Translator) part(out []Update, msg *crushevent.Message, p *crushevent.Part) ([]Update, error) {
 	if msg.Role == "user" {
-		return t.userPart(msg, p)
+		return t.userPart(out, msg, p)
 	}
 	assistant := msg.Role == "assistant"
 	switch p.Type {
 	case "tool_call", "tool_result":
 	case "finish", "text", "reasoning":
 		if !assistant {
-			return nil, nil
+			return out, nil
 		}
 	default:
-		return nil, nil
+		return out, nil
 	}
 	if p.Err != nil {
-		return nil, p.Err
+		return out, p.Err
 	}
 	switch p.Type {
 	case "tool_call":
-		return t.toolCall(msg.SessionID, p.ToolCall)
+		return t.toolCall(out, msg.SessionID, p.ToolCall), nil
 	case "tool_result":
-		return t.toolResult(msg.SessionID, p.ToolResult)
+		return t.toolResult(out, msg.SessionID, p.ToolResult), nil
 	case "finish":
-		return t.finish(msg, p.Finish)
+		return t.finish(out, msg, p.Finish), nil
 	case "text":
-		return delta(MessageChunk, msg.ID, p.Text.Text, t.state(msg.SessionID).sentText), nil
+		return delta(out, MessageChunk, msg.ID, p.Text.Text, t.state(msg.SessionID).sentText), nil
 	case "reasoning":
-		return delta(ThoughtChunk, msg.ID, p.Reasoning.Thinking, t.state(msg.SessionID).sentThought), nil
+		return delta(out, ThoughtChunk, msg.ID, p.Reasoning.Thinking, t.state(msg.SessionID).sentThought), nil
 	}
-	return nil, nil
+	return out, nil
 }
 
 // userPart reads a part of a user message: its visible text, or a subagent's
 // report that Crush posted as the message.
-func (t *Translator) userPart(msg *crushevent.Message, p *crushevent.Part) ([]Update, error) {
+func (t *Translator) userPart(out []Update, msg *crushevent.Message, p *crushevent.Part) ([]Update, error) {
 	switch p.Type {
 	case "sub_agent_report":
 		if p.Err != nil {
-			return nil, p.Err
+			return out, p.Err
 		}
-		return t.report(msg, p.Report), nil
+		return t.report(out, msg, p.Report), nil
 	case "text":
 		if p.Err != nil {
-			return nil, p.Err
+			return out, p.Err
 		}
 		if p.Text.Hidden {
-			return nil, nil
+			return out, nil
 		}
-		return delta(UserChunk, msg.ID, p.Text.Text, t.state(msg.SessionID).sentUser), nil
+		return delta(out, UserChunk, msg.ID, p.Text.Text, t.state(msg.SessionID).sentUser), nil
 	}
-	return nil, nil
+	return out, nil
 }
 
 // report reads a sub_agent_report part: Crush posts it, in a user message, into
 // the session that dispatched or backgrounded the work when the work ends.
-func (t *Translator) report(msg *crushevent.Message, d *crushevent.Report) []Update {
+func (t *Translator) report(out []Update, msg *crushevent.Message, d *crushevent.Report) []Update {
 	st := t.state(msg.SessionID)
 	if st.reported[msg.ID] {
-		return nil
+		return out
 	}
 	st.reported[msg.ID] = true
-	return []Update{{
+	return append(out, Update{
 		Kind: SubagentReported, MessageID: msg.ID, Label: d.Label, Text: d.Output, IsError: d.Failed, Job: d.Job,
-	}}
+	})
 }
 
-func (t *Translator) toolCall(sessionID string, d *crushevent.ToolCall) ([]Update, error) {
+func (t *Translator) toolCall(out []Update, sessionID string, d *crushevent.ToolCall) []Update {
 	st := t.state(sessionID)
-	var updates []Update
 	if !st.startedTool[d.ID] {
 		st.startedTool[d.ID] = true
-		updates = append(updates, Update{Kind: ToolCallStarted, ToolCallID: d.ID, ToolName: d.Name})
+		out = append(out, Update{Kind: ToolCallStarted, ToolCallID: d.ID, ToolName: d.Name})
 	}
 	if d.Finished && d.Input != "" && !st.inputTool[d.ID] {
 		st.inputTool[d.ID] = true
 		st.input[d.ID] = jsontext.Value(d.Input)
-		updates = append(updates, Update{
+		out = append(out, Update{
 			Kind: ToolCallInput, ToolCallID: d.ID, ToolName: d.Name, RawInput: jsontext.Value(d.Input),
 		})
 	}
-	return updates, nil
+	return out
 }
 
-func (t *Translator) toolResult(sessionID string, d *crushevent.ToolResult) ([]Update, error) {
+func (t *Translator) toolResult(out []Update, sessionID string, d *crushevent.ToolResult) []Update {
 	st := t.state(sessionID)
 	if st.doneTool[d.ToolCallID] {
-		return nil, nil
+		return out
 	}
 	st.doneTool[d.ToolCallID] = true
 
@@ -397,24 +396,24 @@ func (t *Translator) toolResult(sessionID string, d *crushevent.ToolResult) ([]U
 	if meta := jsontext.Value(d.Metadata); meta.IsValid() && len(meta) > 0 {
 		u.Metadata = meta
 	}
-	return []Update{u}, nil
+	return append(out, u)
 }
 
-func (t *Translator) finish(msg *crushevent.Message, d *crushevent.Finish) ([]Update, error) {
+func (t *Translator) finish(out []Update, msg *crushevent.Message, d *crushevent.Finish) []Update {
 	st := t.state(msg.SessionID)
 	if st.ended[msg.ID] {
-		return nil, nil
+		return out
 	}
 	reason, ok := stopReason(d.Reason)
 	if !ok {
-		return nil, nil
+		return out
 	}
 	st.ended[msg.ID] = true
 	u := Update{Kind: TurnEnded, MessageID: msg.ID, StopReason: reason, Provider: msg.Provider, Model: msg.Model}
 	if d.Reason == "error" {
 		u.ErrorTitle, u.ErrorDetail = stripEscapes(d.Message), stripEscapes(d.Details)
 	}
-	return []Update{u}, nil
+	return append(out, u)
 }
 
 // escapes matches terminal escape sequences: OSC strings such as hyperlinks,
@@ -475,13 +474,13 @@ func (t *Translator) Usage(sessionID string, promptTokens, completionTokens int6
 }
 
 // delta returns the part of full not yet emitted for id, and records it as sent.
-func delta(kind Kind, id, full string, sent map[string]int) []Update {
+func delta(out []Update, kind Kind, id, full string, sent map[string]int) []Update {
 	n := sent[id]
 	if n >= len(full) {
-		return nil
+		return out
 	}
 	sent[id] = len(full)
-	return []Update{{Kind: kind, MessageID: id, Text: full[n:]}}
+	return append(out, Update{Kind: kind, MessageID: id, Text: full[n:]})
 }
 
 // stopReason maps a Crush finish reason to an ACP stop reason. The second
