@@ -74,6 +74,15 @@ Key codebase rules enforced by lint and review:
 
 Packages that spawn a `crush` process (`internal/crushserver` and `cmd/acp-bridge`) call `fakecrush.MaybeRunAsServer()` first in `TestMain`, then spawn `os.Args[0]` with `CRUSH_FAKE_SERVER` set to `serve`, `exit`, or `silent`. No external `crush` binary is needed for unit tests on any CI platform.
 
+### Timing
+
+Every wait and deadline in `internal/bridge` (13 settings behind 14 sites, listed on `timing` in `internal/bridge/timing.go`) is one duration in a `timing` value on the agent. Production runs with `defaultTiming`. Tests shorten them:
+
+- `serveIn` and `startRawWith` apply `shortTiming` (`bridge_test.go`), so a test that never reaches a wait does not slow down.
+- A test about one wait sets it with `bridge.WithTiming(func(tm *bridge.Timing) { tm.CancelGrace = 150 * time.Millisecond })`. Options apply in order, so this goes after the default. Prove the wait is what ended the call with a bound well under the production default, as the tests in `timing_test.go` do.
+- Keep every test under 1 s. A test that needs a real delay, such as a server that restarts, uses the shortest one that still shows the ordering.
+- A wait is a duration, not a fake clock: six of the sites are `context.WithTimeout` deadlines, five of them on Crush calls, which a fake clock would not reach (`awaitReplies` waits on the editor). To make a call outlast its deadline, wrap the backend so the call returns when its context ends (`stallingCrush` in `timing_test.go`).
+
 ### Snapshots
 
 Golden tests use `go-snaps` and store snapshots in `__snapshots__/` directories beside the test files.

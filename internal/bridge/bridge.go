@@ -69,7 +69,7 @@ func WithLogger(l *slog.Logger) Option {
 // with its stop reason so far, and later work reaches the editor out of turn.
 // Zero, the default, holds without a limit.
 func WithHoldLimit(d time.Duration) Option {
-	return func(a *Agent) { a.holdLimit = d }
+	return func(a *Agent) { a.timing.HoldLimit = d }
 }
 
 // WithBuild sets the build the bridge reports to the editor. The default is
@@ -91,14 +91,13 @@ func Serve(ctx context.Context, open Opener, in io.Reader, out io.Writer, opts .
 		sessions:   map[string]*session{},
 		tree:       tree,
 		work:       subagent.NewTracker(tree),
-		holdQuiet:  holdQuiet,
 		asking:     map[string]bool{},
 		batches:    map[string]batchRun{},
 		questions:  chatFallbackQuestionHandler{},
 		serveCtx:   ctx,
 		log:        slog.New(slog.DiscardHandler),
 		build:      buildinfo.Info{Version: "(devel)"},
-		replyWait:  replyWait,
+		timing:     defaultTiming(),
 		newRunID:   crush.NewRunID,
 	}
 	for _, opt := range opts {
@@ -126,7 +125,7 @@ func Serve(ctx context.Context, open Opener, in io.Reader, out io.Writer, opts .
 	a.abandonAllTurns("the bridge is stopping")
 	// ctx may already be cancelled by a signal; clean-up still gets a bounded
 	// chance to reach Crush.
-	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupWait)
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), a.timing.CleanupWait)
 	defer cancel()
 	cleanup, span := diag.Start(cleanup, diag.OpCleanup)
 	a.deleteEmpty(cleanup)
@@ -144,20 +143,12 @@ func Serve(ctx context.Context, open Opener, in io.Reader, out io.Writer, opts .
 // pipe does, still reads stdout and expects an answer to each. The SDK has
 // cancelled the handlers' contexts, so they finish promptly.
 func (a *Agent) awaitReplies(ctx context.Context) {
-	wait, cancel := context.WithTimeout(context.WithoutCancel(ctx), a.replyWait)
+	wait, cancel := context.WithTimeout(context.WithoutCancel(ctx), a.timing.ReplyWait)
 	defer cancel()
 	if n := a.tap.awaitReplies(wait); n > 0 {
-		a.log.WarnContext(ctx, "requests left unanswered at disconnect", "count", n, "waited", a.replyWait)
+		a.log.WarnContext(ctx, "requests left unanswered at disconnect", "count", n, "waited", a.timing.ReplyWait)
 	}
 }
-
-const (
-	// cleanupWait bounds how long Serve spends deleting empty sessions.
-	cleanupWait = 5 * time.Second
-	// replyWait bounds how long Serve waits, after the editor closes stdin,
-	// for the requests it already sent to be answered.
-	replyWait = 5 * time.Second
-)
 
 // gatedReader holds every Read until open closes.
 type gatedReader struct {
@@ -180,8 +171,7 @@ type Agent struct {
 	serveCtx context.Context
 	log      *slog.Logger
 	build    buildinfo.Info // reported in Initialize
-	// replyWait bounds how long Serve waits for answers after a disconnect.
-	replyWait time.Duration
+	timing   timing         // every duration the bridge waits for
 	// newRunID makes the run ID sent with each prompt.
 	newRunID func() string
 
@@ -190,14 +180,11 @@ type Agent struct {
 	reconnects map[string]chan struct{}     // closed when a directory reconnects
 	modes      map[string]acp.SessionModeId // Crush's active agent, by directory
 	sessions   map[string]*session
-	tree       *subagent.Tree    // which session each subagent's session descends from
-	work       *subagent.Tracker // the subagent work held prompts wait for
-	// holdQuiet is how long held work must look finished before the REST
-	// check; holdLimit bounds a hold, or is zero for none.
-	holdQuiet, holdLimit time.Duration
-	asking               map[string]bool     // permission requests and question batches in progress, by ID
-	batches              map[string]batchRun // active question batches, by batch ID
-	batchRuns            uint64              // registrations of batches so far
+	tree       *subagent.Tree      // which session each subagent's session descends from
+	work       *subagent.Tracker   // the subagent work held prompts wait for
+	asking     map[string]bool     // permission requests and question batches in progress, by ID
+	batches    map[string]batchRun // active question batches, by batch ID
+	batchRuns  uint64              // registrations of batches so far
 	// questions settles question batches; Initialize may choose another.
 	questions questionHandler
 
@@ -422,7 +409,7 @@ func (a *Agent) NewSession(ctx context.Context, req acp.NewSessionRequest) (acp.
 	modes, err := a.attach(ctx, backend, id, req.Cwd)
 	if err != nil {
 		// The editor never learns the ID, so nothing can use the session.
-		dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupWait)
+		dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), a.timing.CleanupWait)
 		defer cancel()
 		if derr := backend.DeleteSession(dctx, id); derr != nil {
 			a.log.WarnContext(ctx, "empty session not deleted", "session_id", id, "cwd", req.Cwd, "error", derr)
@@ -496,7 +483,7 @@ func (a *Agent) Prompt(ctx context.Context, req acp.PromptRequest) (acp.PromptRe
 	s.setSent(p.Text)
 	defer s.setSent("")
 	p.RunID = a.newRunID()
-	defer s.finishRun(s.beginRun(p.RunID))
+	defer s.finishRun(s.beginRun(p.RunID, a.timing.FinishGrace))
 	a.tap.addEndAttrs(ctx, slog.String("run_id", p.RunID))
 	s.active.Store(true)
 	defer s.active.Store(false)
@@ -553,12 +540,6 @@ func (a *Agent) recordTurnEnd(ctx context.Context, end turnEnd) {
 	a.tap.addEndAttrs(ctx, slog.String("provider", end.provider), slog.String("model", end.model),
 		slog.String("stop_reason", reason))
 }
-
-// cancelGrace bounds how long Prompt waits, after session/cancel, for Crush to
-// end the cancelled runs before answering the editor anyway. ACP expects a
-// normal response with the cancelled stop reason, sent after the updates Crush
-// still has in flight.
-const cancelGrace = 2 * time.Second
 
 // Cancel stops the running turn, and the held subagents with a run in flight.
 // The prompt answers StopReasonCancelled once Crush has ended those runs.
@@ -746,7 +727,7 @@ func streamOf(b Backend, ctx context.Context) diag.SpanContext {
 // directory's translator spans both, so text the editor already has is not
 // sent again when Crush resends a message.
 func (a *Agent) follow(events <-chan []byte, cwd string, w *workspace) {
-	delay := reconnectMin
+	delay := a.timing.ReconnectMin
 	for {
 		received := false
 		for data := range events {
@@ -796,9 +777,9 @@ func (a *Agent) follow(events <-chan []byte, cwd string, w *workspace) {
 		// A stream that ends again before it delivers anything backs off, so
 		// a server that accepts and drops at once is not hammered.
 		if received {
-			delay = reconnectMin
+			delay = a.timing.ReconnectMin
 		} else {
-			delay = min(2*delay, reconnectMax)
+			delay = min(2*delay, a.timing.ReconnectMax)
 		}
 		select {
 		case <-a.serveCtx.Done():
@@ -823,9 +804,6 @@ func (a *Agent) follow(events <-chan []byte, cwd string, w *workspace) {
 	}
 }
 
-// resubscribeWait bounds the health check and catch-up of a resubscribe.
-const resubscribeWait = 5 * time.Second
-
 // resubscribe subscribes to cwd's events again with the current backend, as
 // the same client, when the server still answers and still serves the
 // workspace. It reports the directory's sessions again and catches up on the
@@ -839,7 +817,7 @@ func (a *Agent) resubscribe(cwd string, w *workspace) <-chan []byte {
 		opts = append(opts, diag.Links(*lost))
 	}
 	sctx, span := diag.Start(a.serveCtx, diag.OpSubscribe, opts...)
-	ctx, cancel := context.WithTimeout(sctx, resubscribeWait)
+	ctx, cancel := context.WithTimeout(sctx, a.timing.ResubscribeWait)
 	defer cancel()
 	if err := b.Ping(ctx); err != nil {
 		a.log.WarnContext(sctx, "crush unreachable after the event stream closed", "cwd", cwd, "error", err)
@@ -1050,9 +1028,6 @@ func (a *Agent) sessionsIn(cwd string) map[string]*session {
 	return out
 }
 
-// reconnectWait bounds how long a prompt waits for its directory to reconnect.
-const reconnectWait = 30 * time.Second
-
 // awaitConnected waits while cwd is reconnecting, so a prompt sent just after
 // a lost connection reaches the new server instead of the dead one.
 func (a *Agent) awaitConnected(ctx context.Context, cwd string) error {
@@ -1067,17 +1042,10 @@ func (a *Agent) awaitConnected(ctx context.Context, cwd string) error {
 		return nil
 	case <-ctx.Done():
 		return ctx.Err()
-	case <-time.After(reconnectWait):
+	case <-time.After(a.timing.ReconnectWait):
 		return internalError("crush is unreachable; the bridge is still reconnecting")
 	}
 }
-
-// Reconnect backoff: the first retry is quick, as a dropped stream is the
-// common case; later ones wait up to reconnectMax while the server restarts.
-const (
-	reconnectMin = 100 * time.Millisecond
-	reconnectMax = 5 * time.Second
-)
 
 // reconnect reopens cwd until it succeeds or the bridge stops, then reports
 // the directory's sessions to Crush again and returns the new event stream.
@@ -1090,7 +1058,7 @@ func (a *Agent) reconnect(cwd string, w *workspace) <-chan []byte {
 	}
 	rctx, span := diag.Start(a.serveCtx, diag.OpReconnect, opts...)
 
-	delay := reconnectMin
+	delay := a.timing.ReconnectMin
 	for attempt := 1; ; attempt++ {
 		select {
 		case <-a.serveCtx.Done():
@@ -1098,7 +1066,7 @@ func (a *Agent) reconnect(cwd string, w *workspace) <-chan []byte {
 			return nil
 		case <-time.After(delay):
 		}
-		delay = min(2*delay, reconnectMax)
+		delay = min(2*delay, a.timing.ReconnectMax)
 
 		b, events, stream, err := a.connect(rctx, cwd, false)
 		if err != nil {

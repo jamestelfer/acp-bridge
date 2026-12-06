@@ -398,7 +398,7 @@ func TestPromptDuringAReconnectWaitsForIt(t *testing.T) {
 	var opens atomic.Int32
 	open := func(context.Context, string) (bridge.Backend, error) {
 		if opens.Add(1) > 1 {
-			time.Sleep(time.Second) // a shared server restarting
+			time.Sleep(200 * time.Millisecond) // a shared server restarting
 		}
 		return backend.open(), nil
 	}

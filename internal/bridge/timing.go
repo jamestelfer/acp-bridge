@@ -1,0 +1,65 @@
+package bridge
+
+import "time"
+
+// timing holds every duration the bridge waits for. The defaults are what
+// production runs with; tests shorten them through the Agent's timing field.
+type timing struct {
+	// CleanupWait bounds how long Serve spends deleting empty sessions.
+	CleanupWait time.Duration
+	// ReplyWait bounds how long Serve waits, after the editor closes stdin,
+	// for the requests it already sent to be answered.
+	ReplyWait time.Duration
+	// CancelGrace bounds how long a held prompt waits, after session/cancel,
+	// for Crush to end the cancelled runs before answering the editor anyway.
+	// ACP expects a normal response with the cancelled stop reason, sent after
+	// the updates Crush still has in flight.
+	CancelGrace time.Duration
+	// HoldQuiet is how long held work must look finished before the REST
+	// check. A child's report follows its run_complete within 8–27 ms when it
+	// starts a turn at once (08 Q1).
+	HoldQuiet time.Duration
+	// HoldLimit bounds a hold, or is zero for none.
+	HoldLimit time.Duration
+	// RestCheckWait bounds the REST check of a held prompt's sessions.
+	RestCheckWait time.Duration
+	// HandOffWait bounds how long a prompt waits for the held prompt it
+	// replaces to answer.
+	HandOffWait time.Duration
+	// ResubscribeWait bounds the health check and catch-up of a resubscribe.
+	ResubscribeWait time.Duration
+	// ReconnectWait bounds how long a prompt waits for its directory to
+	// reconnect.
+	ReconnectWait time.Duration
+	// ReconnectMin and ReconnectMax bound the backoff between attempts to
+	// reopen a lost stream: the first retry is quick, as a dropped stream is
+	// the common case; later ones wait up to ReconnectMax while the server
+	// restarts.
+	ReconnectMin, ReconnectMax time.Duration
+	// LearnTreeWait bounds the REST walk up from a child the bridge meets
+	// before any event named its parent.
+	LearnTreeWait time.Duration
+	// FinishGrace bounds how long a prompt waits, after its run's
+	// run_complete, for the finish of the message the run_complete names.
+	// Crush flushes a run's messages before it publishes run_complete, but its
+	// event fan-in does not keep the two in order, so the final message update
+	// can arrive just after.
+	FinishGrace time.Duration
+}
+
+func defaultTiming() timing {
+	return timing{
+		CleanupWait:     5 * time.Second,
+		ReplyWait:       5 * time.Second,
+		CancelGrace:     2 * time.Second,
+		HoldQuiet:       400 * time.Millisecond,
+		RestCheckWait:   5 * time.Second,
+		HandOffWait:     5 * time.Second,
+		ResubscribeWait: 5 * time.Second,
+		ReconnectWait:   30 * time.Second,
+		ReconnectMin:    100 * time.Millisecond,
+		ReconnectMax:    5 * time.Second,
+		LearnTreeWait:   5 * time.Second,
+		FinishGrace:     time.Second,
+	}
+}

@@ -3,7 +3,6 @@ package bridge
 import (
 	"context"
 	"io"
-	"time"
 
 	"github.com/coder/acp-go-sdk"
 
@@ -24,27 +23,23 @@ func WithQuestionHandler(h QuestionHandler) Option {
 	return func(a *Agent) { a.questions = h }
 }
 
-// WithReplyWait bounds how long Serve waits for answers after a disconnect.
-func WithReplyWait(d time.Duration) Option {
-	return func(a *Agent) { a.replyWait = d }
+// Timing is every duration the bridge waits for.
+type Timing = timing
+
+// DefaultTiming is what production runs with.
+func DefaultTiming() Timing { return defaultTiming() }
+
+// WithTiming changes the durations the bridge waits for. set receives the
+// current values, so a test changes only the waits it is about; options apply
+// in order.
+func WithTiming(set func(*Timing)) Option {
+	return func(a *Agent) { set(&a.timing) }
 }
 
 // WithRunIDs replaces how the run ID sent with each prompt is made.
 func WithRunIDs(next func() string) Option {
 	return func(a *Agent) { a.newRunID = next }
 }
-
-// WithHoldQuiet replaces how long held work must look finished before the
-// bridge checks with Crush and answers (ADR 15's 400 ms).
-func WithHoldQuiet(d time.Duration) Option {
-	return func(a *Agent) { a.holdQuiet = d }
-}
-
-// HoldQuiet is ADR 15's quiet period.
-const HoldQuiet = holdQuiet
-
-// CancelGrace bounds how long a cancelled prompt waits for Crush.
-const CancelGrace = cancelGrace
 
 // ACPTap is the ACP line tap, exported for tests.
 type ACPTap = acpTap
