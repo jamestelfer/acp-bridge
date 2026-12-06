@@ -227,10 +227,10 @@ type workspace struct {
 	tr   *translate.Translator
 }
 
-// session tracks one in-flight turn.
+// session is an ACP session this bridge has attached: created, loaded or
+// resumed.
 type session struct {
-	cwd  string
-	turn chan turnEnd
+	cwd string
 
 	// created is set when this bridge created the session in Crush, and
 	// prompted once the editor sends it a prompt. Serve deletes a session it
@@ -239,33 +239,19 @@ type session struct {
 	prompted atomic.Bool
 	// trace holds the spans of the turn the session is in.
 	trace sessionTrace
-	// asks are the permission requests and question batches shown in the
-	// session, by registration number, and askSpans those whose span is open.
-	// mu guards both. It is a leaf: nothing is sent and no call is made under it.
+
+	// mu guards the turn state: the phase, the prompt, and the asks. Turns
+	// started by other clients (the Crush TUI) also end in this session; their
+	// ends must not complete a later prompt, which is why the prompt is its own
+	// value. mu is a leaf: nothing is sent, no call is made and no channel
+	// operation can block under it.
 	mu       sync.Mutex
-	asks     map[uint64]*ask
-	askSpans map[uint64]*ask
+	phase    phase
+	gens     uint64          // prompts begun in the session
+	prompt   *prompt         // the prompt of this editor in the session; nil in phaseIdle and phaseExternal
+	asks     map[uint64]*ask // the pending permission requests and question batches, by registration number
+	askSpans map[uint64]*ask // those of them whose span is open
 	askRuns  uint64
-	// active is set while a Prompt call waits for its turn. Turns started by
-	// other clients (the Crush TUI) also end in this session; their ends must
-	// not complete a later prompt.
-	active atomic.Bool
-
-	// sent is the text of the prompt this editor just submitted. Crush echoes
-	// it back as a user message; the editor already shows it, so the echo is
-	// dropped. Other clients' user messages are forwarded. ownMessage is the
-	// ID of that echo, the prompt's own user message, once it has arrived.
-	sentMu     sync.Mutex
-	sent       string
-	ownMessage string
-
-	// run is the Crush run of the prompt that waits in the session.
-	runMu sync.Mutex
-	run   *promptRun
-
-	// hold is the prompt in the session that waits for the work it started.
-	holdMu sync.Mutex
-	hold   *heldPrompt
 
 	// views holds how the subagents' tool calls shown in the session appear,
 	// by ACP tool call ID, and childOpen those of them not yet finished.
@@ -300,18 +286,6 @@ type turnEnd struct {
 // arrive.
 var errStreamLost = errors.New("lost the connection to crush during the turn; the bridge is reconnecting, so send the prompt again")
 
-// end completes the session's waiting turn. It does nothing when no prompt
-// waits, or when an end is already pending.
-func (s *session) end(e turnEnd) {
-	if !s.active.Load() {
-		return
-	}
-	select {
-	case s.turn <- e:
-	default:
-	}
-}
-
 // refusedError is the editor's error for a prompt Crush refused with a 409. It
 // says what Crush said, without the HTTP request, and that the prompt did not
 // run.
@@ -326,40 +300,6 @@ func refusedError(cause error) error {
 // internalError is a JSON-RPC internal error carrying msg for the editor.
 func internalError(msg string) error {
 	return acp.NewRequestError(-32603, msg, nil)
-}
-
-// takeSent reports whether text, from user message messageID, is the echo of
-// the editor's own prompt, and consumes the record if so.
-func (s *session) takeSent(text, messageID string) bool {
-	s.sentMu.Lock()
-	defer s.sentMu.Unlock()
-	if s.sent == "" || s.sent != text {
-		return false
-	}
-	s.sent, s.ownMessage = "", messageID
-	return true
-}
-
-// ownMessageID returns the ID of the prompt's own user message, or "" before
-// Crush has echoed it.
-func (s *session) ownMessageID() string {
-	s.sentMu.Lock()
-	defer s.sentMu.Unlock()
-	return s.ownMessage
-}
-
-// pendingSent returns the text of the editor's prompt while Crush has not yet
-// echoed it back.
-func (s *session) pendingSent() string {
-	s.sentMu.Lock()
-	defer s.sentMu.Unlock()
-	return s.sent
-}
-
-func (s *session) setSent(text string) {
-	s.sentMu.Lock()
-	defer s.sentMu.Unlock()
-	s.sent, s.ownMessage = text, ""
 }
 
 // announce records id as announced in s and reports whether this was the first
@@ -500,7 +440,7 @@ func (a *Agent) attach(ctx context.Context, backend Backend, id, cwd string) (*a
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if _, ok := a.sessions[id]; !ok {
-		a.sessions[id] = &session{cwd: cwd, turn: make(chan turnEnd, 1)}
+		a.sessions[id] = &session{cwd: cwd}
 	}
 	return modeState(a.modeLocked(cwd)), nil
 }
@@ -530,25 +470,20 @@ func (a *Agent) Prompt(ctx context.Context, req acp.PromptRequest) (acp.PromptRe
 		return acp.PromptResponse{}, err
 	}
 	sid := string(req.SessionId)
-	h := a.beginHold(s, sid)
+	// The prompt owns its echo record, its run, what it holds for and its end,
+	// from here until it returns, so a catch-up that sees the session running
+	// also sees which prompt it waits for, and a later prompt in the session
+	// never touches this one's. Crush stores the prompt text without its
+	// attachments. The echo check lasts until the prompt returns: a prompt
+	// queued behind another turn is echoed only when its own run starts.
+	p.RunID = a.newRunID()
+	h, err := a.beginHold(s, sid, p.Text, p.RunID)
+	if err != nil {
+		return acp.PromptResponse{}, err
+	}
 	defer a.endHold(s, h) // last: the session is idle again
 	defer a.spans.trackTurn(ctx, s)()
-	// sent and the run are set before active, so a catch-up that sees the
-	// turn active also sees which prompt it waits for. Crush stores the
-	// prompt text without its attachments. The echo check lasts until the
-	// prompt returns: a prompt queued behind another turn is echoed only
-	// when its own run starts.
-	s.setSent(p.Text)
-	defer s.setSent("")
-	p.RunID = a.newRunID()
-	defer s.finishRun(s.beginRun(p.RunID, a.timing.FinishGrace))
 	a.tap.addEndAttrs(ctx, slog.String("run_id", p.RunID))
-	s.active.Store(true)
-	defer s.active.Store(false)
-	select { // discard a signal left over from a turn that ended after its prompt gave up
-	case <-s.turn:
-	default:
-	}
 	a.log.InfoContext(ctx, "prompt started")
 	backend := a.backend(s.cwd)
 	if cause := backend.Prompt(ctx, string(req.SessionId), p); cause != nil {
@@ -561,10 +496,11 @@ func (a *Agent) Prompt(ctx context.Context, req acp.PromptRequest) (acp.PromptRe
 		a.log.ErrorContext(ctx, "prompt rejected by crush", "error", err, "cause", cause)
 		return acp.PromptResponse{}, err
 	}
+	s.promptPosted(h)
 
 	var end turnEnd
 	select {
-	case end = <-s.turn:
+	case end = <-h.ended:
 		if end.err == nil {
 			end = a.awaitWork(ctx, s, h, sid)
 		}
@@ -933,16 +869,17 @@ func (a *Agent) linkTurnsToStream(cwd string, stream diag.SpanContext) {
 // A held prompt's work is rebuilt as well (rebuildHold).
 func (a *Agent) catchUp(ctx context.Context, b Backend, cwd string, w *workspace) {
 	for id, s := range a.sessionsIn(cwd) {
-		if !s.active.Load() {
+		st := s.status()
+		if !st.active() {
 			continue
 		}
-		h := s.currentHold()
+		h := st.prompt
 		messages, err := b.Messages(ctx, id)
 		if err != nil {
 			a.log.WarnContext(ctx, "turn not caught up after the event stream closed", "session_id", id, "error", err)
 			continue
 		}
-		if turn, ok := ownTurn(a.parseStored(ctx, id, messages), s.ownMessageID(), s.pendingSent()); ok {
+		if turn, ok := ownTurn(a.parseStored(ctx, id, messages), st.Own, st.Pending); ok {
 			a.catchUpTurn(ctx, w, s, id, turn)
 		}
 		// Otherwise Crush has not stored the editor's prompt yet: it is
@@ -987,7 +924,7 @@ func (a *Agent) catchUpTurn(ctx context.Context, w *workspace, s *session, id st
 // catchUpTurn fed to the tracker for the root; the held children's stored
 // messages are read and fed the same way, and reach the editor through the
 // root; the runs in flight come from Crush's REST is_busy.
-func (a *Agent) rebuildHold(ctx context.Context, b Backend, w *workspace, h *heldPrompt) {
+func (a *Agent) rebuildHold(ctx context.Context, b Backend, w *workspace, h *prompt) {
 	for _, child := range a.work.Held(h.work) {
 		messages, err := b.Messages(ctx, child)
 		if err != nil {

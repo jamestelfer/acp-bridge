@@ -3,12 +3,9 @@ package bridge
 import (
 	"context"
 	"slices"
-	"sync"
 	"time"
 
 	"github.com/coder/acp-go-sdk"
-
-	"github.com/jamestelfer/acp-bridge/internal/subagent"
 )
 
 // A prompt is held until the work it started has finished (ADR 15). Crush's
@@ -30,119 +27,32 @@ import (
 // subagent.Tracker reads 2–4 from the stream. The bridge does not yet emit
 // subagent_update, so every client gets the hold, whatever it advertises.
 
-// heldPrompt is a prompt that waits for the work it started.
-type heldPrompt struct {
-	work    *subagent.Hold
-	changed chan struct{} // receives when the held work may have changed
-	handOff chan struct{} // closed when a later prompt in the session takes over
-	cancel  chan struct{} // closed on session/cancel
-	done    chan struct{} // closed when the Prompt call has returned
-
-	mu        sync.Mutex
-	end       turnEnd  // how the prompt ends if it ends now
-	ownEnded  bool     // the prompt's own run has ended
-	ownLast   string   // the last message of the prompt's own run
-	cancelled []string // held children that session/cancel stopped
-	closing   sync.Once
-	handing   sync.Once
-	stopping  sync.Once
-}
-
-// poke wakes the prompt to look at its work again.
-func (h *heldPrompt) poke() {
-	select {
-	case h.changed <- struct{}{}:
-	default:
-	}
-}
-
-// soFar returns how the prompt ends if it ends now.
-func (h *heldPrompt) soFar() turnEnd {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	return h.end
-}
-
-func (h *heldPrompt) ownRunEnded() bool {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	return h.ownEnded
-}
-
-// currentHold returns the prompt held in s, or nil.
-func (s *session) currentHold() *heldPrompt {
-	s.holdMu.Lock()
-	defer s.holdMu.Unlock()
-	return s.hold
-}
-
-// noteOwnEnd records how the prompt's own run ended, in its last message
-// messageID: the stop reason so far.
-func (s *session) noteOwnEnd(end turnEnd, messageID string) {
-	s.holdMu.Lock()
-	h := s.hold
-	s.holdMu.Unlock()
-	if h == nil {
-		return
-	}
-	h.mu.Lock()
-	h.ownEnded, h.end, h.ownLast = true, end, messageID
-	h.mu.Unlock()
-	h.poke()
-}
-
-// noteRootTurn records how a later turn in the root ended, in its message
-// messageID, such as the turn a subagent's report started. The held prompt
-// answers with the last one.
-func (s *session) noteRootTurn(end turnEnd, messageID string) {
-	s.holdMu.Lock()
-	h := s.hold
-	s.holdMu.Unlock()
-	if h == nil {
-		return
-	}
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if h.ownEnded && messageID != h.ownLast {
-		h.end = end
-	}
-}
-
 // beginHold starts holding the prompt about to be sent in s, before Crush
 // sees it, so the work its run starts is counted.
-func (a *Agent) beginHold(s *session, root string) *heldPrompt {
-	h := &heldPrompt{
-		work:    a.work.Begin(root),
-		changed: make(chan struct{}, 1),
-		handOff: make(chan struct{}),
-		cancel:  make(chan struct{}),
-		done:    make(chan struct{}),
-		end:     turnEnd{reason: acp.StopReasonEndTurn},
+func (a *Agent) beginHold(s *session, root, text, runID string) (*prompt, error) {
+	p := a.newPrompt(s, text, a.work.Begin(root), runID)
+	if err := s.beginPrompt(p); err != nil {
+		a.work.End(p.work)
+		return nil, err
 	}
-	s.holdMu.Lock()
-	defer s.holdMu.Unlock()
-	s.hold = h
-	return h
+	return p, nil
 }
 
-// endHold stops holding h once its Prompt call has returned. The work it
+// endHold stops holding p once its Prompt call has returned. The work it
 // started carries on; what it does from here reaches the editor out of turn.
-func (a *Agent) endHold(s *session, h *heldPrompt) {
-	a.work.End(h.work)
-	s.holdMu.Lock()
-	if s.hold == h {
-		s.hold = nil
-	}
-	s.holdMu.Unlock()
-	h.closing.Do(func() { close(h.done) })
+// It does nothing to the session if a later prompt has taken it over.
+func (a *Agent) endHold(s *session, p *prompt) {
+	a.work.End(p.work)
+	s.finishPrompt(p)
+	s.closeDone(p)
 }
 
 // pokeHolds wakes the held prompts of the roots whose work an event changed.
 func (a *Agent) pokeHolds(roots []string) {
 	for _, root := range roots {
 		if s := a.session(root); s != nil {
-			if h := s.currentHold(); h != nil {
-				h.poke()
+			if p := s.currentPrompt(); p != nil {
+				p.poke()
 			}
 		}
 	}
@@ -153,14 +63,13 @@ func (a *Agent) pokeHolds(roots []string) {
 // it started carries on without it (claude-agent-acp's hand-off). It waits,
 // boundedly, for that prompt to return.
 func (a *Agent) handOff(ctx context.Context, s *session) {
-	h := s.currentHold()
-	if h == nil {
+	p := s.handOffPrompt()
+	if p == nil {
 		return
 	}
 	a.log.InfoContext(ctx, "held prompt handed off to a new prompt")
-	h.handing.Do(func() { close(h.handOff) })
 	select {
-	case <-h.done:
+	case <-p.done:
 	case <-time.After(a.timing.HandOffWait):
 		a.log.WarnContext(ctx, "held prompt did not answer before the new prompt")
 	}
@@ -170,18 +79,14 @@ func (a *Agent) handOff(ctx context.Context, s *session) {
 // s that have a run in flight. Crush leaves them running when the parent alone
 // is cancelled (coordinator.go L1670–1681 at v0.103.0).
 func (a *Agent) cancelHeld(ctx context.Context, s *session, backend Backend) {
-	h := s.currentHold()
-	if h == nil {
+	p := s.cancelPrompt()
+	if p == nil {
 		return
 	}
-	h.handing.Do(func() {}) // a cancelled prompt is not handed off
 	// The prompt waits for these children's runs to end, so they are
 	// recorded before it is told of the cancel.
-	children := a.work.BusyChildren(h.work)
-	h.mu.Lock()
-	h.cancelled = append(h.cancelled, children...)
-	h.mu.Unlock()
-	h.stopping.Do(func() { close(h.cancel) })
+	children := a.work.BusyChildren(p.work)
+	s.stopPrompt(p, children)
 	for _, child := range children {
 		a.log.InfoContext(ctx, "cancelling held subagent", "child_session_id", child)
 		if err := backend.Cancel(ctx, child); err != nil {
@@ -189,13 +94,13 @@ func (a *Agent) cancelHeld(ctx context.Context, s *session, backend Backend) {
 			a.log.WarnContext(ctx, "held subagent not cancelled", "child_session_id", child, "error", err)
 		}
 	}
-	h.poke()
+	p.poke()
 }
 
 // awaitWork holds the prompt until the work it started has finished, then
 // returns how the prompt ends: the stop reason of the root's last turn. A
 // later prompt, session/cancel, the limit or a lost stream ends it sooner.
-func (a *Agent) awaitWork(ctx context.Context, s *session, h *heldPrompt, sid string) turnEnd {
+func (a *Agent) awaitWork(ctx context.Context, s *session, p *prompt, sid string) turnEnd {
 	var bound <-chan time.Time
 	if a.timing.HoldLimit > 0 {
 		t := time.NewTimer(a.timing.HoldLimit)
@@ -206,28 +111,28 @@ func (a *Agent) awaitWork(ctx context.Context, s *session, h *heldPrompt, sid st
 	defer quiet.stop()
 	checks := 0
 	for {
-		idle, why := a.work.Idle(h.work)
+		idle, why := a.work.Idle(p.work)
 		quiet.follow(idle)
 		select {
-		case <-h.changed:
+		case <-p.changed:
 			quiet.restart() // a change to the work restarts the quiet period
 		case <-quiet.C():
 			quiet.fired()
-			if end, ok := a.confirmIdle(ctx, s, h, idle, &checks); ok {
+			if end, ok := a.confirmIdle(ctx, s, p, idle, &checks); ok {
 				return end
 			}
-		case end := <-s.turn:
+		case end := <-p.ended:
 			if end.err != nil {
 				return end // the stream was lost
 			}
-		case <-h.handOff:
-			return h.soFar()
+		case <-p.handOff:
+			return p.soFar()
 		case <-bound:
 			a.log.WarnContext(ctx, "held prompt reached its limit; later work reaches the editor out of turn",
 				"limit", a.timing.HoldLimit, "waiting_on", why)
-			return h.soFar()
+			return p.soFar()
 		case <-ctx.Done():
-			return a.interrupted(ctx, s, h, sid)
+			return a.interrupted(ctx, s, p, sid)
 		}
 	}
 }
@@ -235,17 +140,17 @@ func (a *Agent) awaitWork(ctx context.Context, s *session, h *heldPrompt, sid st
 // confirmIdle checks with Crush, once the held work has looked finished for
 // the quiet period, that none of its sessions is busy. It reports the end of
 // the prompt when none is.
-func (a *Agent) confirmIdle(ctx context.Context, s *session, h *heldPrompt, idle bool, checks *int) (turnEnd, bool) {
+func (a *Agent) confirmIdle(ctx context.Context, s *session, p *prompt, idle bool, checks *int) (turnEnd, bool) {
 	if !idle {
 		return turnEnd{}, false
 	}
-	if busy := a.restBusy(ctx, s, h); busy != "" {
+	if busy := a.restBusy(ctx, s, p); busy != "" {
 		*checks++
 		a.log.DebugContext(ctx, "held work still busy in crush", "busy_session_id", busy)
 		return turnEnd{}, false
 	}
-	a.log.InfoContext(ctx, "held prompt settled", "rest_checks_busy", *checks, "held_children", len(a.work.Held(h.work)))
-	return h.soFar(), true
+	a.log.InfoContext(ctx, "held prompt settled", "rest_checks_busy", *checks, "held_children", len(a.work.Held(p.work)))
+	return p.soFar(), true
 }
 
 // quietPeriod times how long held work has looked finished.
@@ -292,14 +197,14 @@ func (q *quietPeriod) stop() { q.t.Stop() }
 // restBusy returns the first of the held prompt's sessions that Crush reports
 // busy, or "". A failed check is logged and counts as idle: it backs up the
 // stream's account, which already shows the work finished.
-func (a *Agent) restBusy(ctx context.Context, s *session, h *heldPrompt) string {
+func (a *Agent) restBusy(ctx context.Context, s *session, p *prompt) string {
 	backend := a.backend(s.cwd)
 	if backend == nil {
 		return ""
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), a.timing.RestCheckWait)
 	defer cancel()
-	for _, id := range a.work.Sessions(h.work) {
+	for _, id := range a.work.Sessions(p.work) {
 		busy, err := backend.SessionBusy(ctx, id)
 		if err != nil {
 			a.log.WarnContext(ctx, "held session's state not read from crush", "busy_session_id", id, "error", err)
@@ -318,20 +223,20 @@ func (a *Agent) restBusy(ctx context.Context, s *session, h *heldPrompt) string 
 // the cancel or the newer prompt runs, so the prompt waits briefly to learn
 // which. A handed-off prompt answers with its stop reason so far, not
 // cancelled (acp-go-sdk v0.20.0 agent.go L101–104; 08 Q11).
-func (a *Agent) interrupted(ctx context.Context, s *session, h *heldPrompt, sid string) turnEnd {
+func (a *Agent) interrupted(ctx context.Context, s *session, p *prompt, sid string) turnEnd {
 	grace := time.NewTimer(a.timing.CancelGrace)
 	defer grace.Stop()
 	select {
-	case <-h.handOff:
-		return h.soFar()
-	case <-h.cancel:
+	case <-p.handOff:
+		return p.soFar()
+	case <-p.cancel:
 	case <-a.editor.conn.Done():
 		return turnEnd{reason: acp.StopReasonCancelled}
 	case <-grace.C:
 		a.log.WarnContext(ctx, "crush did not confirm the cancelled turn")
 		return turnEnd{reason: acp.StopReasonCancelled}
 	}
-	return a.awaitCancelled(ctx, s, h, sid, grace.C)
+	return a.awaitCancelled(ctx, s, p, sid, grace.C)
 }
 
 // awaitCancelled waits, after session/cancel, until the root has no run in
@@ -340,17 +245,17 @@ func (a *Agent) interrupted(ctx context.Context, s *session, h *heldPrompt, sid 
 // children's reports: a cancelled child reports without starting a turn
 // (08 Q3, Q4). ACP wants the updates Crush still has in flight before the
 // cancelled response.
-func (a *Agent) awaitCancelled(ctx context.Context, s *session, h *heldPrompt, sid string, grace <-chan time.Time) turnEnd {
+func (a *Agent) awaitCancelled(ctx context.Context, s *session, p *prompt, sid string, grace <-chan time.Time) turnEnd {
 	cancelled := turnEnd{reason: acp.StopReasonCancelled}
 	for {
-		if h.ownRunEnded() && !a.work.Busy(sid) && !a.anyBusy(h) {
-			end := h.soFar()
+		if p.ownRunEnded() && !a.work.Busy(sid) && !a.anyBusy(p) {
+			end := p.soFar()
 			cancelled.provider, cancelled.model = end.provider, end.model
 			return cancelled
 		}
 		select {
-		case <-h.changed:
-		case <-s.turn:
+		case <-p.changed:
+		case <-p.ended:
 		case <-a.editor.conn.Done():
 			return cancelled
 		case <-grace:
@@ -362,9 +267,6 @@ func (a *Agent) awaitCancelled(ctx context.Context, s *session, h *heldPrompt, s
 
 // anyBusy reports whether a held child that session/cancel stopped still has a
 // run in flight.
-func (a *Agent) anyBusy(h *heldPrompt) bool {
-	h.mu.Lock()
-	children := append([]string(nil), h.cancelled...)
-	h.mu.Unlock()
-	return slices.ContainsFunc(children, a.work.Busy)
+func (a *Agent) anyBusy(p *prompt) bool {
+	return slices.ContainsFunc(p.cancelledChildren(), a.work.Busy)
 }

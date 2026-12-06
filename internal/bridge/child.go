@@ -155,8 +155,8 @@ func (a *Agent) relayChild(s *session, sid acp.SessionId, id acp.ToolCallId, c *
 // prompt is held in s, and child is one of its held children or descends from
 // one.
 func (a *Agent) showsChild(s *session, child string) bool {
-	h := s.currentHold()
-	if h == nil || !s.active.Load() {
+	h := s.currentPrompt()
+	if h == nil {
 		return false
 	}
 	held := a.work.Held(h.work)
@@ -299,7 +299,7 @@ func reportID(messageID string) acp.ToolCallId { return acp.ToolCallId("report:"
 // inside a prompt or a load; one that arrives between prompts, such as a
 // Stopped report after a cancel, is not shown.
 func (a *Agent) showReport(s *session, sid acp.SessionId, u *translate.Update) {
-	if !s.active.Load() && !s.loading.Load() {
+	if !s.status().active() && !s.loading.Load() {
 		return
 	}
 	id := reportID(u.MessageID)
