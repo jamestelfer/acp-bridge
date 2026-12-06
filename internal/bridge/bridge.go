@@ -266,6 +266,7 @@ type session struct {
 	// operation can block under it.
 	mu       sync.Mutex
 	phase    phase
+	stale    bool            // the event stream dropped and the session has not caught up since
 	gens     uint64          // prompts begun in the session
 	prompt   *prompt         // the prompt of this editor in the session; nil in phaseIdle and phaseExternal
 	asks     map[uint64]*ask // the pending permission requests and question batches, by registration number
@@ -783,7 +784,9 @@ func (a *Agent) follow(events <-chan []byte, cwd string, w *workspace) {
 		// The stream's end ends the turns other clients were running on it.
 		w.trMu.Lock() // a parked event's drain must not interleave with the stream's end
 		for _, s := range a.sessionsIn(cwd) {
-			a.spans.endExternalTurn(s, "stream ended", true)
+			if tr, ok := s.streamEnded(); ok {
+				a.spans.transitioned(s, w, "", tr)
+			}
 		}
 		w.trMu.Unlock()
 		if a.serveCtx.Err() != nil {
@@ -914,9 +917,15 @@ func (a *Agent) resubscribe(cwd string, w *workspace) <-chan []byte {
 	stream := streamOf(b, sctx)
 	w.stream.Store(&stream)
 	a.linkTurnsToStream(cwd, stream)
-	a.reportSessions(ctx, b, cwd)
-	a.catchUp(ctx, b, cwd, w)
-	a.catchUpSessions(ctx, b, cwd, w)
+	unreported := a.reportSessions(ctx, b, cwd)
+	behind := a.catchUp(ctx, b, cwd, w)
+	if a.catchUpSessions(ctx, b, cwd, w) {
+		for id, s := range a.sessionsIn(cwd) {
+			if !behind[id] && !slices.Contains(unreported, id) {
+				s.caughtUp()
+			}
+		}
+	}
 	a.log.InfoContext(sctx, "crush event stream resumed", "cwd", cwd)
 	span.End()
 	return events
@@ -935,8 +944,10 @@ func (a *Agent) linkTurnsToStream(cwd string, stream diag.SpanContext) {
 // catchUp feeds the stored messages of each turn in flight in cwd through the
 // directory's translator. Events sent while the stream was down are lost, so
 // this delivers what the editor missed, and a turn that ended in the gap ends.
-// A held prompt's work is rebuilt as well (rebuildHold).
-func (a *Agent) catchUp(ctx context.Context, b Backend, cwd string, w *workspace) {
+// A held prompt's work is rebuilt as well (rebuildHold). It returns the
+// sessions whose turn it could not read, which stay stale.
+func (a *Agent) catchUp(ctx context.Context, b Backend, cwd string, w *workspace) (behind map[string]bool) {
+	behind = map[string]bool{}
 	for id, s := range a.sessionsIn(cwd) {
 		st := s.status()
 		if !st.active() {
@@ -946,6 +957,7 @@ func (a *Agent) catchUp(ctx context.Context, b Backend, cwd string, w *workspace
 		messages, err := b.Messages(ctx, id)
 		if err != nil {
 			a.log.WarnContext(ctx, "turn not caught up after the event stream closed", "session_id", id, "error", err)
+			behind[id] = true
 			continue
 		}
 		if turn, ok := ownTurn(a.parseStored(ctx, id, messages), st.Own, st.Pending); ok {
@@ -957,6 +969,7 @@ func (a *Agent) catchUp(ctx context.Context, b Backend, cwd string, w *workspace
 			a.rebuildHold(ctx, b, w, h)
 		}
 	}
+	return behind
 }
 
 // catchUpTurn feeds turn, the stored messages from the prompt's own user
@@ -1195,6 +1208,13 @@ func (a *Agent) catchUpAfterReconnect(ctx context.Context, b Backend, cwd string
 	defer cancel()
 	unreported := a.reportSessions(ctx, b, cwd)
 	caughtUp := a.catchUpSessions(ctx, b, cwd, w)
+	if caughtUp {
+		for id, s := range a.sessionsIn(cwd) {
+			if !slices.Contains(unreported, id) {
+				s.caughtUp()
+			}
+		}
+	}
 	if len(unreported) > 0 || !caughtUp {
 		a.log.WarnContext(ctx, "sessions not all reached after the reconnect",
 			"cwd", cwd, "not_reported", unreported, "caught_up", caughtUp, "limit", a.timing.CatchUpWait)
@@ -1255,13 +1275,14 @@ func (a *Agent) forward(u *translate.Update) {
 		a.questionEvent(s, u)
 	case translate.TurnEnded:
 		s.withdrawQuestions(func(k *ask) bool { return k.origin == u.SessionID })
-		a.spans.endTurn(s, u)
+		_, wasExternal := s.externalEnded(u)
+		a.spans.endTurn(s, u, wasExternal)
 		s.recordFinish(u)
 		s.noteRootTurn(turnEndOf(u), u.MessageID)
 	case translate.RunCompleted:
 		s.runCompleted(u)
 	case translate.SubagentReported:
-		a.showReport(s, sid, u)
+		a.showReport(turn, s, sid, u)
 	case translate.UsageUpdated, translate.PlanUpdated, translate.SessionInfoChanged:
 		a.showSessionRecord(turn, s, sid, u)
 	}
@@ -1274,7 +1295,7 @@ func (a *Agent) showSessionRecord(ctx context.Context, s *session, sid acp.Sessi
 	case translate.UsageUpdated:
 		a.sendUsage(ctx, s, sid, usage{u.Used, u.Cost})
 	case translate.PlanUpdated:
-		a.showPlan(s, sid, u)
+		a.showPlan(ctx, sid, u)
 	case translate.SessionInfoChanged:
 		a.send(ctx, sid, sessionInfo(u))
 	}
@@ -1293,7 +1314,7 @@ func (a *Agent) showUserChunk(ctx context.Context, s *session, sid acp.SessionId
 // any diff the input describes.
 func (a *Agent) toolCallInput(s *session, sid acp.SessionId, u *translate.Update) {
 	id := acp.ToolCallId(u.ToolCallID)
-	a.ensureToolCall(s, sid, id, u.ToolName, acp.ToolCallStatusInProgress)
+	tool := a.ensureToolCall(s, sid, id, u.ToolName, acp.ToolCallStatusInProgress)
 	input := parseToolInput(u.RawInput) // the arguments are decoded once, for the title
 	title, locs := describeTool(u.ToolName, input)
 	opts := []acp.ToolCallUpdateOpt{
@@ -1304,7 +1325,6 @@ func (a *Agent) toolCallInput(s *session, sid acp.SessionId, u *translate.Update
 	if d := inputDiffs(u.ToolName, s.cwd, input); d != nil {
 		opts = append(opts, acp.WithUpdateContent(d))
 	}
-	tool, _ := a.spans.ctxFor(s, "", u.ToolCallID)
 	a.send(tool, sid, acp.UpdateToolCall(id, opts...))
 }
 
@@ -1312,7 +1332,7 @@ func (a *Agent) toolCallInput(s *session, sid acp.SessionId, u *translate.Update
 func (a *Agent) finishToolCall(s *session, sid acp.SessionId, u *translate.Update) {
 	s.withdrawQuestions(func(k *ask) bool { return k.toolCallID == u.ToolCallID })
 	id := acp.ToolCallId(u.ToolCallID)
-	a.ensureToolCall(s, sid, id, u.ToolName, acp.ToolCallStatusInProgress)
+	tool := a.ensureToolCall(s, sid, id, u.ToolName, acp.ToolCallStatusInProgress)
 	status := acp.ToolCallStatusCompleted
 	content := []acp.ToolCallContent{acp.ToolContent(acp.TextBlock(u.Output))}
 	if u.IsError {
@@ -1322,7 +1342,6 @@ func (a *Agent) finishToolCall(s *session, sid acp.SessionId, u *translate.Updat
 		// diff replaces Crush's confirmation message.
 		content = d
 	}
-	tool, _ := a.spans.ctxFor(s, "", u.ToolCallID)
 	a.send(tool, sid, acp.UpdateToolCall(
 		id,
 		acp.WithUpdateStatus(status),
@@ -1347,8 +1366,7 @@ func turnEndOf(u *translate.Update) turnEnd {
 func (a *Agent) startToolCall(s *session, sid acp.SessionId, u *translate.Update) {
 	id := acp.ToolCallId(u.ToolCallID)
 	name := cmp.Or(u.ToolName, "tool")
-	a.spans.startTool(s, u)
-	tool, _ := a.spans.ctxFor(s, "", u.ToolCallID)
+	tool := a.spans.startTool(s, u)
 	if s.announce(id) {
 		a.send(tool, sid, acp.StartToolCall(
 			id, s.viewOf(id).title(name),
@@ -1366,20 +1384,22 @@ func (a *Agent) startToolCall(s *session, sid acp.SessionId, u *translate.Update
 }
 
 // ensureToolCall announces id to the editor with a tool_call notification when
-// s has not announced it yet, opening its diagnostic span first.
-func (a *Agent) ensureToolCall(s *session, sid acp.SessionId, id acp.ToolCallId, toolName string, status acp.ToolCallStatus) {
+// s has not announced it yet, opening its diagnostic span first. It returns the
+// context the tool call's updates go on: its span's, once it has one.
+func (a *Agent) ensureToolCall(s *session, sid acp.SessionId, id acp.ToolCallId, toolName string, status acp.ToolCallStatus) context.Context {
 	if id == "" || !s.announce(id) {
-		return
+		ctx, _ := a.spans.ctxFor(s, "", string(id))
+		return ctx
 	}
 	name := cmp.Or(toolName, "tool")
-	a.spans.startToolSpan(s, string(id), name)
-	tool, _ := a.spans.ctxFor(s, "", string(id))
+	tool := a.spans.startToolSpan(s, string(id), name)
 	a.send(tool, sid, acp.StartToolCall(
 		id, s.viewOf(id).title(name),
 		acp.WithStartKind(toolKind(name)),
 		acp.WithStartStatus(status),
 		s.viewOf(id).meta(),
 	))
+	return tool
 }
 
 // requestPermission starts asking the editor about a Crush permission
@@ -1397,16 +1417,15 @@ func (a *Agent) requestPermission(s *session, u *translate.Update, attrs ...slog
 		a.send(turn, sid, acp.UpdateAgentMessageText(repeatNotice(u.ToolName)))
 	}
 	id := acp.ToolCallId(u.ToolCallID)
-	a.ensureToolCall(s, sid, id, u.ToolName, acp.ToolCallStatusPending)
+	tool := a.ensureToolCall(s, sid, id, u.ToolName, acp.ToolCallStatusPending)
 	diffs := permissionDiffs(u.ToolName, s.cwd, u.RawParams)
 	if diffs != nil {
 		// Paseo shows the tool call as it already holds it, not the copy in
 		// the request, so the diff goes to the tool call first.
-		tool, _ := a.spans.ctxFor(s, "", u.ToolCallID)
 		a.send(tool, sid, acp.UpdateToolCall(id, acp.WithUpdateContent(diffs)))
 	}
 	attrs = append([]slog.Attr{slog.String("permission_id", u.PermissionID), slog.String("tool_name", u.ToolName)}, attrs...)
-	ctx := a.spans.startAsk(s, k, diag.OpPermission, attrs...)
+	ctx := a.spans.startAsk(tool, s, k, diag.OpPermission, attrs...)
 	// The editor may take minutes to answer; do not stall the event loop.
 	go a.askPermission(ctx, k, s, a.backend(s.cwd), *u, diffs)
 }

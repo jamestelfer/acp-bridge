@@ -7,6 +7,7 @@ import (
 	"github.com/coder/acp-go-sdk"
 
 	"github.com/jamestelfer/acp-bridge/internal/subagent"
+	"github.com/jamestelfer/acp-bridge/internal/translate"
 )
 
 // phase is where a session's turn is. session.mu guards it.
@@ -14,9 +15,10 @@ type phase uint8
 
 const (
 	phaseIdle phase = iota // no turn this bridge knows of
-	// phaseExternal is another Crush client's turn. The bridge still records
-	// it as a span (sessionTrace); this phase is set when #179 PR 5 moves that
-	// record here.
+	// phaseExternal is another Crush client's turn. The session is in it from
+	// the first update that shows the turn until the turn ends, a prompt of this
+	// editor starts, or the event stream ends. turnTrace records the turn as a
+	// crush.turn span when the phase changes.
 	phaseExternal
 	phaseRunning    // this editor's prompt waits for its own run
 	phaseHeld       // its own run ended; the prompt waits for the work it started (ADR 15)
@@ -279,6 +281,69 @@ func (s *session) noteRootTurn(end turnEnd, messageID string) {
 	}
 }
 
+// transition is a change of a session's phase, passed to turnTrace once the
+// session's lock is released. The state machine decides nothing from the spans
+// the observer keeps.
+type transition struct {
+	from, to phase
+	cause    string
+	update   *translate.Update // the update that caused it, when one did
+}
+
+// What ends or abandons an external turn, for the spans' ended_by or reason.
+const (
+	causeTurnEnded    = "turn ended"
+	causeStreamEnded  = "stream ended"
+	causePromptBegan  = "a prompt started"
+	causeExternalWork = "another client's turn began"
+)
+
+// externalWork records that another client's turn is under way, when it is the
+// first sign of one. It reports whether the session moved from idle to external.
+func (s *session) externalWork() (transition, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.phase != phaseIdle {
+		return transition{}, false
+	}
+	s.phase = phaseExternal
+	return transition{from: phaseIdle, to: phaseExternal, cause: causeExternalWork}, true
+}
+
+// externalEnded records that the other client's turn ended. It reports whether
+// the session was in one.
+func (s *session) externalEnded(u *translate.Update) (transition, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.phase != phaseExternal {
+		return transition{}, false
+	}
+	s.phase = phaseIdle
+	return transition{from: phaseExternal, to: phaseIdle, cause: causeTurnEnded, update: u}, true
+}
+
+// streamEnded records that the directory's event stream ended: another client's
+// turn is over for good, since its remaining events were lost, and what the
+// session knows may be out of date until it has caught up.
+func (s *session) streamEnded() (transition, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.stale = true
+	if s.phase != phaseExternal {
+		return transition{}, false
+	}
+	s.phase = phaseIdle
+	return transition{from: phaseExternal, to: phaseIdle, cause: causeStreamEnded}, true
+}
+
+// caughtUp records that the session's state was read again from Crush after the
+// stream dropped.
+func (s *session) caughtUp() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.stale = false
+}
+
 // turnStatus is a snapshot of where a session's turn is, read under one lock.
 type turnStatus struct {
 	Phase phase
@@ -291,8 +356,7 @@ type turnStatus struct {
 	// Asks are the permission requests and question batches pending in the
 	// session, by registration.
 	Asks []askRef
-	// Stale: the event stream dropped and the session has not caught up. Set by
-	// #179 PR 5; false until then.
+	// Stale: the event stream dropped and the session has not caught up since.
 	Stale bool
 	// Own is the ID of the prompt's own user message, once Crush echoed it, and
 	// Pending its text while it has not.
@@ -312,7 +376,7 @@ type askRef struct {
 func (s *session) status() turnStatus {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	st := turnStatus{Phase: s.phase, prompt: s.prompt}
+	st := turnStatus{Phase: s.phase, Stale: s.stale, prompt: s.prompt}
 	if p := s.prompt; p != nil {
 		st.Posted, st.Own, st.Pending = p.posted, p.echo, p.text
 	}

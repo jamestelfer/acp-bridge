@@ -1,6 +1,7 @@
 package bridge
 
 import (
+	"context"
 	"sync"
 	"testing"
 
@@ -26,7 +27,7 @@ func TestPromptStartingEndsAnExternalTurnInOneStep(t *testing.T) {
 
 	turn, _ := s.trace.turnContext()
 	assert.Equal(t, prompt.Context(), turn, "the prompt is the current turn")
-	assert.Nil(t, s.trace.external, "the other client's turn is over")
+	assert.Nil(t, s.trace.crushTurn, "the other client's turn is over")
 	ends := rec.Find("span.end")
 	require.Len(t, ends, 1)
 	assert.Equal(t, external.SpanID, ends[0].String("span_id"))
@@ -51,7 +52,7 @@ func TestExternalTurnNeverSurvivesUnderAPromptsTurn(t *testing.T) {
 		wg.Wait()
 
 		s.trace.mu.Lock()
-		turn, external := s.trace.turn, s.trace.external
+		turn, external := s.trace.turn, s.trace.crushTurn
 		s.trace.mu.Unlock()
 		if turn != nil && *turn == prompt.Context() {
 			require.Nil(t, external, "an external turn is left under the prompt's turn")
@@ -78,7 +79,7 @@ func newTurn(t *testing.T) (*turnTrace, *session, *diagtest.Capture) {
 func openAsk(a *turnTrace, s *session, id, toolCallID string) *ask {
 	k := &ask{kind: askPermission, id: id, toolCallID: toolCallID}
 	s.addAsk(k)
-	a.startAsk(s, k, diag.OpPermission)
+	a.startAsk(parentOf(a, s, toolCallID), s, k, diag.OpPermission)
 	return k
 }
 
@@ -148,7 +149,7 @@ func TestRootTurnEndingLeavesASubagentsSpansOpen(t *testing.T) {
 	a.startToolSpan(s, child, "write")
 	k := openAsk(a, s, "perm-9", child)
 
-	a.endTurn(s, &translate.Update{Kind: translate.TurnEnded, StopReason: "end_turn"})
+	a.endTurn(s, &translate.Update{Kind: translate.TurnEnded, StopReason: "end_turn"}, false)
 
 	tools := endsOf(rec, "tool_call")
 	require.Len(t, tools, 1, "only the root's own tool call is abandoned")
@@ -188,6 +189,12 @@ func TestToolCallFinishingAbandonsItsUnsettledAsksOnly(t *testing.T) {
 	require.Len(t, ends, 3)
 	assert.Equal(t, "ok", ends[1].String("status"))
 	assert.Equal(t, "ok", ends[2].String("status"))
+}
+
+// parentOf is the context an ask under toolCallID starts from.
+func parentOf(a *turnTrace, s *session, toolCallID string) context.Context {
+	ctx, _ := a.ctxFor(s, "", toolCallID)
+	return ctx
 }
 
 // A request whose handler learned the editor is gone ends its span abandoned,
