@@ -59,3 +59,60 @@ func TestRootStopsOnACycle(t *testing.T) {
 
 	assert.Empty(t, tree.Root("a$$1", func(string) bool { return false }))
 }
+
+func TestSubtreeIsASessionAndItsDescendantsNearestFirst(t *testing.T) {
+	tree := subagent.NewTree()
+	tree.Learn("root", "")
+	tree.Learn("a", "root")
+	tree.Learn("b", "root")
+	tree.Learn("a1", "a")
+
+	assert.Equal(t, []string{"root", "a", "b", "a1"}, tree.Subtree("root", nil))
+	assert.Equal(t, []string{"a", "a1"}, tree.Subtree("a", nil))
+	assert.Equal(t, []string{"lone"}, tree.Subtree("lone", nil), "a session the tree does not know has no descendants")
+}
+
+func TestSubtreeStopsAtAnotherRootWithEverythingUnderIt(t *testing.T) {
+	tree := subagent.NewTree()
+	tree.Learn("root", "")
+	tree.Learn("child", "root")
+	tree.Learn("other", "child") // a session of its own below the child
+	tree.Learn("under-other", "other")
+
+	got := tree.Subtree("root", func(id string) bool { return id == "other" })
+
+	assert.Equal(t, []string{"root", "child"}, got)
+	assert.Equal(t, []string{"other", "under-other"}, tree.Subtree("other", func(id string) bool { return id == "other" }),
+		"the session asked about is always in its own subtree")
+}
+
+func TestReparentingMovesTheChildBetweenSubtrees(t *testing.T) {
+	tree := subagent.NewTree()
+	tree.Learn("x", "")
+	tree.Learn("y", "")
+	tree.Learn("c", "x")
+	tree.Learn("c", "y")
+
+	assert.Equal(t, []string{"x"}, tree.Subtree("x", nil))
+	assert.Equal(t, []string{"y", "c"}, tree.Subtree("y", nil))
+}
+
+func TestSubtreeSurvivesACycle(t *testing.T) {
+	tree := subagent.NewTree()
+	tree.Learn("p", "q")
+	tree.Learn("q", "p")
+
+	assert.ElementsMatch(t, []string{"p", "q"}, tree.Subtree("p", nil))
+}
+
+func TestForgetDropsTheSessionAndItsPlaceUnderItsParent(t *testing.T) {
+	tree := subagent.NewTree()
+	tree.Learn("root", "")
+	tree.Learn("child", "root")
+
+	tree.Forget("child")
+
+	assert.False(t, tree.Known("child"))
+	assert.Equal(t, []string{"root"}, tree.Subtree("root", nil), "the parent no longer lists it")
+	assert.True(t, tree.Known("root"))
+}

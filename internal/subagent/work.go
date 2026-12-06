@@ -32,6 +32,8 @@ type Tracker struct {
 	toolName  map[string]string // tool call ID -> tool name
 	callMsg   map[string]string // tool call ID -> the assistant message that made it
 	callChild map[string]string // tool call ID -> the child session it started
+	// callSession is the session whose message made each tool call.
+	callSession map[string]string
 	// labelChild is the child session each (caller, label) started, for an
 	// agent_send that reopens it later.
 	labelChild map[Debt]string
@@ -50,15 +52,15 @@ type Hold struct {
 	held    map[string]bool // held children
 	calls   map[string]bool // tool calls whose child session is held, once it appears
 	debts   map[Debt]int
-	counted map[string]bool // tool results already counted, by tool call ID
-	paid    map[string]bool // report messages already counted, by message ID
+	counted map[string]bool   // tool results already counted, by tool call ID
+	paid    map[string]string // report messages already counted, by message ID: the session each landed in
 }
 
 // NewTracker returns a tracker that reads parents from tree.
 func NewTracker(tree *Tree) *Tracker {
 	return &Tracker{
 		tree:     tree,
-		toolName: map[string]string{}, callMsg: map[string]string{}, callChild: map[string]string{},
+		toolName: map[string]string{}, callMsg: map[string]string{}, callChild: map[string]string{}, callSession: map[string]string{},
 		labelChild: map[Debt]string{}, fetch: map[string]bool{}, busy: map[string]bool{},
 		holds: map[string]*Hold{},
 	}
@@ -68,7 +70,7 @@ func NewTracker(tree *Tree) *Tracker {
 func (t *Tracker) Begin(root string) *Hold {
 	h := &Hold{
 		root: root, held: map[string]bool{}, calls: map[string]bool{}, debts: map[Debt]int{},
-		counted: map[string]bool{}, paid: map[string]bool{},
+		counted: map[string]bool{}, paid: map[string]string{},
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -270,6 +272,74 @@ func (t *Tracker) holdOfLocked(id string) *Hold {
 	return t.holds[root]
 }
 
+// Forget drops the holds rooted at, and every record keyed by or naming, the
+// given sessions: their runs in flight, the fetches among them, the labels of
+// the work they started or it started, and the tool calls they made. It does
+// not touch the Tree.
+func (t *Tracker) Forget(ids ...string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.forgetLocked(ids)
+}
+
+func (t *Tracker) forgetLocked(ids []string) {
+	gone := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		gone[id] = true
+		delete(t.holds, id)
+		delete(t.busy, id)
+		delete(t.fetch, id)
+	}
+	// The surviving holds are cleaned before the records they are read against.
+	for _, h := range t.holds {
+		t.forgetFromHoldLocked(h, gone)
+	}
+	for d, child := range t.labelChild {
+		if gone[d.Session] || gone[child] {
+			delete(t.labelChild, d)
+		}
+	}
+	for call, session := range t.callSession {
+		if gone[session] {
+			delete(t.toolName, call)
+			delete(t.callMsg, call)
+			delete(t.callChild, call)
+			delete(t.callSession, call)
+		}
+	}
+	for call, child := range t.callChild {
+		if gone[child] {
+			delete(t.callChild, call)
+		}
+	}
+}
+
+// forgetFromHoldLocked drops what h holds of the gone sessions. A debt is
+// settled when the session that owed the report is gone, or when the work it
+// waits on ran in a session that is: that report will not come, and a hold
+// must not wait for it. counted stays: it is what keeps a replayed tool result,
+// from the stream or the stored messages, from owing the report again.
+func (t *Tracker) forgetFromHoldLocked(h *Hold, gone map[string]bool) {
+	for id := range gone {
+		delete(h.held, id)
+	}
+	for d := range h.debts {
+		if gone[d.Session] || gone[t.labelChild[d]] {
+			delete(h.debts, d)
+		}
+	}
+	for call := range h.calls {
+		if gone[t.callSession[call]] || gone[t.callChild[call]] {
+			delete(h.calls, call)
+		}
+	}
+	for msg, session := range h.paid {
+		if gone[session] {
+			delete(h.paid, msg)
+		}
+	}
+}
+
 func (t *Tracker) observeSession(id string) []string {
 	call, ok := ToolCallOf(id)
 	if !ok {
@@ -333,6 +403,7 @@ func (t *Tracker) observePartLocked(h *Hold, m *message, i int) {
 	case "tool_call":
 		t.toolName[p.Data.ID] = p.Data.Name
 		t.callMsg[p.Data.ID] = m.ID
+		t.callSession[p.Data.ID] = m.SessionID
 		if c := t.callChild[p.Data.ID]; c != "" && p.Data.Name == "agentic_fetch" {
 			t.fetch[c] = true
 		}
@@ -342,12 +413,12 @@ func (t *Tracker) observePartLocked(h *Hold, m *message, i int) {
 		// A report from a background job (job set) is not held for, and
 		// one with no matching debt, from a child of an earlier prompt,
 		// pays nothing.
-		if h == nil || p.Data.Job != "" || h.paid[m.ID] {
+		if h == nil || p.Data.Job != "" || h.paid[m.ID] != "" {
 			return
 		}
 		if d := (Debt{m.SessionID, p.Data.Label}); h.debts[d] > 0 {
 			h.debts[d]--
-			h.paid[m.ID] = true
+			h.paid[m.ID] = m.SessionID
 		}
 	case "finish":
 		if m.Role == "assistant" && t.fetch[m.SessionID] && fetchEnds(p.Data.Reason) {
