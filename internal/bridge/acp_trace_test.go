@@ -212,7 +212,8 @@ func TestMalformedLineIsAOneRecordTrace(t *testing.T) {
 }
 
 // A prompt in flight when the editor closes stdin is answered as cancelled
-// straight away: the bridge asked Crush for no cancellation to wait for.
+// straight away. Crush is told to cancel its run, but the bridge does not wait
+// for it to confirm.
 func TestEOFAnswersThePromptStillInFlight(t *testing.T) {
 	backend := newFakeCrush("sess-1", nil) // a prompt that Crush never finishes
 	r := startRaw(t, backend)
@@ -227,11 +228,14 @@ func TestEOFAnswersThePromptStillInFlight(t *testing.T) {
 		return len(backend.prompts) == 1
 	}, 3*time.Second, 5*time.Millisecond)
 
+	echoPrompt(backend, "sess-1", "hi")
+
 	began := time.Now()
 	require.NoError(t, r.in.Close())
 	<-r.done
 
-	assert.Less(t, time.Since(began), time.Second, "no wait for a cancellation Crush was never asked for")
+	assert.Less(t, time.Since(began), time.Second, "no wait for Crush to confirm the cancellation")
+	assert.Equal(t, []string{"sess-1"}, backend.cancelled(), "the run the prompt started is cancelled")
 	var reply string
 	for line := range r.lines {
 		if strings.Contains(line, `"id":3`) {

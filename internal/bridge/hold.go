@@ -234,12 +234,41 @@ func (a *Agent) interrupted(ctx context.Context, s *session, p *prompt, sid stri
 		return p.soFar()
 	case <-p.cancel:
 	case <-a.editor.conn.Done():
+		a.cancelAfterDisconnect(ctx, s, p, sid)
 		return turnEnd{reason: acp.StopReasonCancelled}
 	case <-grace.C:
 		a.log.WarnContext(ctx, "crush did not confirm the cancelled turn")
 		return turnEnd{reason: acp.StopReasonCancelled}
 	}
 	return a.awaitCancelled(ctx, s, p, sid, grace.C)
+}
+
+// cancelAfterDisconnect tells Crush to stop the work the prompt started when the
+// editor goes away mid-turn: the root's run, if the prompt's own run has started
+// (Crush echoed the prompt) and is still in flight or the root is busy, and each
+// held child with a run in flight. A prompt queued behind another client's turn
+// has no run yet, and cancelling the session would stop that client's turn. Nobody is
+// left to see their output, and a run that kept going would spend tokens (and,
+// in --shared or --crush-url mode, would go on in a Crush another client uses).
+// It does not wait for Crush to confirm, and is bounded by CleanupWait.
+func (a *Agent) cancelAfterDisconnect(ctx context.Context, s *session, p *prompt, sid string) {
+	backend := a.backend(s.cwd)
+	if backend == nil {
+		return
+	}
+	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), a.timing.CleanupWait)
+	defer cancel()
+	var targets []string
+	if s.status().Own != "" && (!p.ownRunEnded() || a.work.Busy(sid)) {
+		targets = append(targets, sid)
+	}
+	targets = append(targets, a.work.BusyChildren(p.work)...)
+	for _, id := range targets {
+		a.log.InfoContext(ctx, "cancelling a run after the editor disconnected", "session_id", id)
+		if err := backend.Cancel(cctx, id); err != nil {
+			a.log.WarnContext(ctx, "run not cancelled after the editor disconnected", "session_id", id, "error", err)
+		}
+	}
 }
 
 // awaitCancelled waits, after session/cancel, until the root has no run in
