@@ -101,7 +101,7 @@ func modeValue(mode acp.SessionModeId, seq uint64) dirValue {
 // tellMode records, under the directory's lock, that the session's attach
 // response carries mode.
 func (a *Agent) tellMode(id string, mode acp.SessionModeId) {
-	s := a.session(id)
+	s := a.visibleSession(id)
 	if s == nil {
 		return
 	}
@@ -117,7 +117,7 @@ func (a *Agent) tellMode(id string, mode acp.SessionModeId) {
 // showSession makes the directory's values the session has not seen reach the
 // editor, once the editor knows the session.
 func (a *Agent) showSession(id string) {
-	s := a.session(id)
+	s := a.visibleSession(id)
 	if s == nil {
 		return
 	}
@@ -150,7 +150,7 @@ func (a *Agent) publishMode(ctx context.Context, cwd, origin string, mode acp.Se
 // directory's lock held: it records that the response carries mode and sends
 // the editor the other values it has not seen, before the response.
 func (a *Agent) showDirectory(w *workspace, id string, mode acp.SessionModeId) {
-	s := a.session(id)
+	s := a.visibleSession(id)
 	if s == nil || a.dir(s.cwd) != w {
 		return // the session belongs to another directory's lock
 	}

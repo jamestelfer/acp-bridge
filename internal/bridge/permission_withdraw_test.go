@@ -358,3 +358,30 @@ func TestSessionCancelWithdrawsAChildsPermissionToo(t *testing.T) {
 	assert.Equal(t, crush.Deny, backend.grants[0].Action)
 	backend.mu.Unlock()
 }
+
+// A session that is dropped withdraws the requests the editor holds, closes the
+// editor's dialogs, and sends Crush nothing: the cause is the session's end, not
+// anyone's answer.
+func TestDroppedSessionWithdrawsItsHeldPermissionAndSendsNothing(t *testing.T) {
+	tr := loadTrace(t, "bash-permission.sse")
+	ask := permissionAskIndex(t, tr)
+	backend := newFakeCrush(tr.sessionID(t), tr[:ask+1])
+	ed, ended := holdingEditor()
+	var agent atomic.Pointer[bridge.Agent]
+	conn, rec := diagServe(t, backend, ed, bridge.WithAgent(func(a *bridge.Agent) { agent.Store(a) }))
+	sid := start(t, conn)
+	_ = promptAsync(t, conn, sid, "run it")
+	require.Eventually(t, func() bool { return hasPermissionSpan(rec) }, 2*time.Second, 10*time.Millisecond)
+
+	agent.Load().DropSession(string(sid), "session closed")
+
+	select {
+	case <-ended:
+	case <-time.After(2 * time.Second):
+		require.FailNow(t, "the editor's request context never ended")
+	}
+	awaitSpanEnd(t, rec, "permission")
+	assert.Equal(t, []string{"abandoned"}, permissionStatuses(rec))
+	assert.Equal(t, []string{"session closed"}, permissionReasons(rec))
+	assert.EqualValues(t, 0, backend.grantCalls.Load(), "nothing is sent to Crush")
+}

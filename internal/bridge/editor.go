@@ -111,7 +111,7 @@ func (a *Agent) recordNegotiation(ctx context.Context, req acp.InitializeRequest
 // turnLinks is what a new request links to: a session/cancel to the turn it
 // cancels, and a session/prompt to the directory's current event stream.
 func (a *Agent) turnLinks(method, sessionID string) []diag.SpanContext {
-	s := a.session(sessionID)
+	s := a.visibleSession(sessionID)
 	if s == nil {
 		return nil
 	}

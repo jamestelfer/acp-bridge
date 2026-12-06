@@ -2,6 +2,7 @@ package bridge
 
 import (
 	"context"
+	"maps"
 	"slices"
 
 	"github.com/jamestelfer/acp-bridge/internal/crush"
@@ -12,10 +13,10 @@ import (
 // they never use, such as Paseo's provider probes; without this, each one
 // stays in Crush's history. Another client may have used such a session, so
 // Crush's count decides, and any doubt keeps the session.
-func (a *Agent) deleteEmpty(ctx context.Context) {
-	a.mu.Lock()
-	a.closing = true
-	a.mu.Unlock()
+//
+// dropped are the sessions the shutdown has already dropped. Sessions a
+// session/new still in flight adds after that are found in Agent.sessions.
+func (a *Agent) deleteEmpty(ctx context.Context, dropped map[string]*session) {
 	// A session/new still in flight creates a session the editor never sees.
 	created := make(chan struct{})
 	go func() {
@@ -29,12 +30,13 @@ func (a *Agent) deleteEmpty(ctx context.Context) {
 
 	candidates := map[string][]string{} // session IDs by directory
 	a.mu.Lock()
-	for id, s := range a.sessions {
+	maps.Copy(dropped, a.sessions)
+	a.mu.Unlock()
+	for id, s := range dropped {
 		if s.created && !s.prompted.Load() {
 			candidates[s.cwd] = append(candidates[s.cwd], id)
 		}
 	}
-	a.mu.Unlock()
 
 	for cwd, ids := range candidates {
 		backend := a.backend(cwd)

@@ -23,7 +23,7 @@ const (
 	phaseRunning    // this editor's prompt waits for its own run
 	phaseHeld       // its own run ended; the prompt waits for the work it started (ADR 15)
 	phaseCancelling // session/cancel, or the SDK cancelled the prompt; waiting for Crush to confirm
-	phaseClosed     // the session was dropped; every transition refuses (set by #179 PR 6)
+	phaseClosed     // dropSession closed the session; no prompt begins and no transition leaves it
 )
 
 func (p phase) String() string {

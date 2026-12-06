@@ -377,13 +377,6 @@ func (t *turnTrace) abandonOpen(s *session, reason string) {
 	s.takeOpen(false, allToolCalls).abandon(reason)
 }
 
-// abandonAll is abandonOpen for a shutdown: it takes the asks that are being
-// settled too, because the process is stopping and their handlers may not get
-// to end them.
-func (t *turnTrace) abandonAll(s *session, reason string) {
-	s.takeOpen(true, allToolCalls).abandon(reason)
-}
-
 // endTurn ends the session's turn at TurnEnded: an external crush.turn ends
 // here; a prompt's span ends with its response, when its run completes, and
 // records how the run ended then. Anything still open under it is abandoned,
@@ -414,11 +407,10 @@ func (t *turnTrace) endTurn(s *session, u *translate.Update, wasExternal bool) {
 	}
 }
 
-// abandonAllTurns ends every external turn and abandons every open span of the
-// sessions, at shutdown, when nothing more will arrive to end them.
-func (t *turnTrace) abandonAllTurns(sessions []*session, reason string) {
-	for _, s := range sessions {
-		t.endExternalTurn(s, reason, true)
-		t.abandonAll(s, reason)
-	}
+// abandonSession ends the session's external turn and abandons every open span
+// of it, asks being settled included, when the session is dropped and nothing
+// more will arrive to end them.
+func (t *turnTrace) abandonSession(s *session, reason string) {
+	t.endExternalTurn(s, reason, true)
+	s.takeOpen(true, allToolCalls).abandon(reason)
 }

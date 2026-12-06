@@ -29,7 +29,7 @@ func childToolCallID(sessionID, toolCallID string) string {
 }
 
 // owned reports whether id is an ACP session this bridge tracks.
-func (a *Agent) owned(id string) bool { return a.session(id) != nil }
+func (a *Agent) owned(id string) bool { return a.rootSession(id) != nil }
 
 // rootOf returns the ACP session that the child session id descends from, or
 // nil when id is not a known descendant of one.
@@ -38,7 +38,7 @@ func (a *Agent) rootOf(id string) (string, *session) {
 	if root == "" || root == id {
 		return "", nil
 	}
-	return root, a.session(root)
+	return root, a.rootSession(root)
 }
 
 // learnParents walks up from id through GET …/sessions/{id} until it reaches a

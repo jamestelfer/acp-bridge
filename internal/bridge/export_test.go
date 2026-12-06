@@ -101,3 +101,6 @@ func (a *Agent) SessionStale(id string) bool {
 	s := a.session(id)
 	return s != nil && s.status().Stale
 }
+
+// DropSession is the one teardown for a session, as the shutdown runs it.
+func (a *Agent) DropSession(id, reason string) { a.dropSession(id, reason) }
