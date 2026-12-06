@@ -3,7 +3,9 @@ package bridge_test
 import (
 	"context"
 	"encoding/base64"
+	"fmt"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -286,4 +288,50 @@ func TestImageIsCheckedAgainstTheSessionsOwnModel(t *testing.T) {
 
 	requireInvalidParams(t, err, "Text Only")
 	assert.Empty(t, backend.prompts, "the directory's default sees images, but this session's model does not")
+}
+
+// A prompt Crush refuses with a 409 reaches the editor as an internal error
+// that says Crush refused it, why, and that it did not run, without the HTTP
+// request.
+func TestPromptCrushRefusesAsBusyIsExplainedWithoutTheHTTPPath(t *testing.T) {
+	tr := loadTrace(t, "long-text-cancel.sse")
+	backend := newFakeCrush(tr.sessionID(t), tr.firstTurn(t, "end_turn"))
+	backend.promptErr = fmt.Errorf("prompt: %w", &crush.BusyError{
+		Method: "POST", Path: "/workspaces/ws-1/agent", Message: "workspace is closing",
+	})
+	conn := connect(t, backend, &editor{})
+	sid := start(t, conn)
+
+	reqErr := promptError(t, conn, sid)
+
+	assert.Equal(t, -32603, reqErr.Code)
+	assert.True(t, strings.HasPrefix(reqErr.Message, "crush refused the prompt: workspace is closing"), reqErr.Message)
+	assert.Contains(t, reqErr.Message, "send it again")
+	assert.NotContains(t, reqErr.Message, "/workspaces")
+	assert.NotContains(t, reqErr.Message, "POST")
+}
+
+func TestPromptCrushRefusesAsBusyWithNoReasonSaysTheSessionIsBusy(t *testing.T) {
+	tr := loadTrace(t, "long-text-cancel.sse")
+	backend := newFakeCrush(tr.sessionID(t), tr.firstTurn(t, "end_turn"))
+	backend.promptErr = fmt.Errorf("prompt: %w", crush.ErrBusy)
+	conn := connect(t, backend, &editor{})
+	sid := start(t, conn)
+
+	reqErr := promptError(t, conn, sid)
+
+	assert.Equal(t, "crush refused the prompt: the session is busy. The prompt did not run; send it again.", reqErr.Message)
+}
+
+// Crush's reason may end in a full stop; the sentence after it must not double it.
+func TestPromptCrushRefusalReasonEndingInAFullStopIsNotDoubled(t *testing.T) {
+	tr := loadTrace(t, "long-text-cancel.sse")
+	backend := newFakeCrush(tr.sessionID(t), tr.firstTurn(t, "end_turn"))
+	backend.promptErr = fmt.Errorf("prompt: %w", &crush.BusyError{Message: "workspace is closing."})
+	conn := connect(t, backend, &editor{})
+	sid := start(t, conn)
+
+	reqErr := promptError(t, conn, sid)
+
+	assert.Equal(t, "crush refused the prompt: workspace is closing. The prompt did not run; send it again.", reqErr.Message)
 }

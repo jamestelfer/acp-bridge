@@ -295,6 +295,17 @@ func (s *session) end(e turnEnd) {
 	}
 }
 
+// refusedError is the editor's error for a prompt Crush refused with a 409. It
+// says what Crush said, without the HTTP request, and that the prompt did not
+// run.
+func refusedError(cause error) error {
+	reason := "the session is busy"
+	if busy, ok := errors.AsType[*crush.BusyError](cause); ok && busy.Message != "" {
+		reason = busy.Message
+	}
+	return internalError("crush refused the prompt: " + strings.TrimSuffix(reason, ".") + ". The prompt did not run; send it again.")
+}
+
 // internalError is a JSON-RPC internal error carrying msg for the editor.
 func internalError(msg string) error {
 	return acp.NewRequestError(-32603, msg, nil)
@@ -527,6 +538,8 @@ func (a *Agent) Prompt(ctx context.Context, req acp.PromptRequest) (acp.PromptRe
 		err := cause
 		if errors.Is(cause, crush.ErrNoProvider) {
 			err = a.noProviderError(ctx, backend)
+		} else if errors.Is(cause, crush.ErrBusy) {
+			err = refusedError(cause)
 		}
 		a.log.ErrorContext(ctx, "prompt rejected by crush", "error", err, "cause", cause)
 		return acp.PromptResponse{}, err

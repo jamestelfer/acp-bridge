@@ -765,3 +765,26 @@ func TestEventStreamOutlivesTheStreamHeaderWait(t *testing.T) {
 		require.FailNow(t, "the stream did not outlive the header wait")
 	}
 }
+
+// A 409 keeps the reason Crush gave, and still matches ErrBusy.
+func TestBusyErrorKeepsCrushsReason(t *testing.T) {
+	ws, _ := openFake(t, map[string]http.HandlerFunc{
+		"POST /v1/workspaces/ws-1/agent": func(w http.ResponseWriter, _ *http.Request) {
+			http.Error(w, `{"message":"workspace is closing"}`, http.StatusConflict)
+		},
+	})
+
+	err := ws.Prompt(t.Context(), "sess-9", crush.Prompt{Text: "hello"})
+
+	require.ErrorIs(t, err, crush.ErrBusy)
+	var busy *crush.BusyError
+	require.ErrorAs(t, err, &busy)
+	assert.Equal(t, "workspace is closing", busy.Message)
+	assert.Equal(t, "prompt: POST /workspaces/ws-1/agent: workspace is closing (409)", err.Error(), "a reason that is not busyness is not called busy")
+}
+
+func TestBusyErrorWithNoReasonSaysTheSessionIsBusy(t *testing.T) {
+	err := &crush.BusyError{Method: "POST", Path: "/p"}
+
+	assert.Equal(t, "POST /p: session is busy (409)", err.Error())
+}
