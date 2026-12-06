@@ -26,13 +26,14 @@ type Todo struct {
 // last one seen for the session. A session never seen with todos has an empty
 // list, so an empty list is reported only when it clears a non-empty one.
 func (t *Translator) FeedPlan(sessionID string, todos []Todo) []Update {
-	if slices.Equal(t.plans[sessionID], todos) {
+	st := t.state(sessionID)
+	if slices.Equal(st.plan, todos) {
 		return nil
 	}
 	if len(todos) == 0 {
-		delete(t.plans, sessionID)
+		st.plan = nil
 	} else {
-		t.plans[sessionID] = slices.Clone(todos)
+		st.plan = slices.Clone(todos)
 	}
 	return []Update{{Kind: PlanUpdated, SessionID: sessionID, Todos: slices.Clone(todos)}}
 }
