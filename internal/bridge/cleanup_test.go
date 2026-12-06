@@ -15,6 +15,7 @@ import (
 
 	"github.com/jamestelfer/acp-bridge/internal/bridge"
 	"github.com/jamestelfer/acp-bridge/internal/crush"
+	"github.com/jamestelfer/acp-bridge/internal/diag/diagtest"
 )
 
 // serveOne serves the bridge with a single backend for every directory.
@@ -263,7 +264,8 @@ func TestSessionCreatedDuringCleanUpIsDeleted(t *testing.T) {
 	backend := newGatedCrush(newFakeCrush("sess-1", nil))
 	backend.stored = []crush.Session{{ID: "sess-1"}}
 	close(backend.listed)
-	srv := serveOne(t, backend)
+	base, rec := diagtest.NewUnchecked(t)
+	srv := serveIn(t, base, func(context.Context, string) (bridge.Backend, error) { return backend, nil }, &editor{}, nil)
 	initialize(t, srv.conn)
 	answered := make(chan struct{})
 	go func() {
@@ -274,8 +276,7 @@ func TestSessionCreatedDuringCleanUpIsDeleted(t *testing.T) {
 	receive(t, backend.setting, "session/new never reached Crush")
 
 	srv.cancel()
-	// Give clean-up time to start before session/new completes.
-	time.Sleep(100 * time.Millisecond)
+	awaitSpanStart(t, rec, "cleanup") // clean-up has started, before session/new completes
 	close(backend.settable)
 	srv.wait(t)
 

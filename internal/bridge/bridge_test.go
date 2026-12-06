@@ -47,6 +47,58 @@ func shortTiming(tm *bridge.Timing) {
 	tm.FinishGrace = 100 * time.Millisecond
 }
 
+// eventCounter counts the Crush events the bridge has processed, which gives a
+// test an ordered point to wait for: once n more events are counted, the
+// bridge has handled everything before them, so a check that something did not
+// happen needs no sleep.
+type eventCounter struct {
+	n     atomic.Int64
+	marks atomic.Int64 // markers sent by syncEditor
+}
+
+func (c *eventCounter) option() bridge.Option {
+	return bridge.WithEventProcessed(func() { c.n.Add(1) })
+}
+
+// next is called before the test sends k events. The function it returns
+// waits until the bridge has processed them.
+func (c *eventCounter) next(k int) func(t *testing.T) {
+	want := c.n.Load() + int64(k)
+	return func(t *testing.T) {
+		t.Helper()
+		require.Eventually(t, func() bool { return c.n.Load() >= want }, 5*time.Second, time.Millisecond,
+			"the bridge processed %d of the %d events it was sent", c.n.Load(), want)
+	}
+}
+
+// syncEditor waits until the editor has received every update the bridge sent
+// before it. next only says the bridge has handled its events; the client SDK
+// delivers updates to the editor on a queue of its own, in order, so a check on
+// what the editor holds can still run before an earlier update lands. A
+// session event with a title no other event carries makes the bridge send a
+// session_info_update that the editor double takes out of its record and
+// reports, and every update before it has arrived by then.
+func (c *eventCounter) syncEditor(t *testing.T, backend *fakeCrush, ed *editor, sessionID string) {
+	t.Helper()
+	title := fmt.Sprintf("%s%d", syncMarker, c.marks.Add(1))
+	arrived := ed.expectMarker(title)
+	processed := c.next(1)
+	out, err := json.Marshal(map[string]any{"type": "session", "payload": map[string]any{
+		"type": "updated", "payload": map[string]any{"id": sessionID, "title": title, "message_count": 2},
+	}})
+	require.NoError(t, err)
+	backend.push(trace{out})
+	processed(t)
+	select {
+	case <-arrived:
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, "the editor never received the marker the bridge sent after its updates")
+	}
+}
+
+// syncMarker starts the title of the session event syncEditor sends.
+const syncMarker = "sync-marker-"
+
 // trace is a recorded Crush SSE stream.
 type trace [][]byte
 
@@ -566,8 +618,12 @@ type editor struct {
 	onPermission func(context.Context, acp.RequestPermissionRequest) acp.RequestPermissionResponse
 	// gate, once holdUpdates has set it, stalls every SessionUpdate until it
 	// closes or the update's context ends; arrived receives each stalled one.
-	gateMu   sync.Mutex
-	gate     chan struct{}
+	gateMu sync.Mutex
+	gate   chan struct{}
+	// markers are the syncEditor titles the editor waits for, each with the
+	// channel to close when its update arrives.
+	markerMu sync.Mutex
+	markers  map[string]chan struct{}
 	arrived  chan struct{}
 	elicited atomic.Int32 // elicitation requests received
 	// onElicit answers elicitation requests; without it the editor refuses
@@ -592,6 +648,40 @@ func (e *editor) holdUpdates() (release func(), arrived <-chan struct{}) {
 	return func() { once.Do(func() { close(gate) }) }, ch
 }
 
+// expectMarker returns a channel that closes when the editor receives the
+// session_info_update that carries title.
+func (e *editor) expectMarker(title string) <-chan struct{} {
+	e.markerMu.Lock()
+	defer e.markerMu.Unlock()
+	if e.markers == nil {
+		e.markers = map[string]chan struct{}{}
+	}
+	ch := make(chan struct{})
+	e.markers[title] = ch
+	return ch
+}
+
+// takeMarker reports whether u is a syncEditor marker, which it removes from
+// the editor's record, and releases whoever waits for it.
+func (e *editor) takeMarker(u acp.SessionUpdate) bool {
+	if u.SessionInfoUpdate == nil {
+		return false
+	}
+	raw, err := json.Marshal(u.SessionInfoUpdate)
+	if err != nil || !strings.Contains(string(raw), syncMarker) {
+		return false
+	}
+	e.markerMu.Lock()
+	defer e.markerMu.Unlock()
+	for title, ch := range e.markers {
+		if strings.Contains(string(raw), title) {
+			delete(e.markers, title)
+			close(ch)
+		}
+	}
+	return true
+}
+
 func (e *editor) waitAtGate(ctx context.Context) {
 	e.gateMu.Lock()
 	gate, arrived := e.gate, e.arrived
@@ -611,6 +701,9 @@ func (e *editor) waitAtGate(ctx context.Context) {
 
 func (e *editor) SessionUpdate(ctx context.Context, n acp.SessionNotification) error {
 	e.waitAtGate(ctx)
+	if e.takeMarker(n.Update) {
+		return nil
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.updates = append(e.updates, n.Update)
@@ -1007,15 +1100,17 @@ func TestEarlierTurnByAnotherClientDoesNotEndNextPrompt(t *testing.T) {
 	backend := newFakeCrush(tr.sessionID(t), before)
 	backend.onCancel = atCancel
 	ed := &editor{}
-	conn := connect(t, backend, ed)
+	var processed eventCounter
+	conn := connect(t, backend, ed, processed.option())
 	sid := start(t, conn)
 
 	// Another client's turn runs to completion.
-	for _, data := range tr.firstTurn(t, "end_turn") {
+	turn := tr.firstTurn(t, "end_turn")
+	caughtUp := processed.next(len(turn))
+	for _, data := range turn {
 		backend.events <- data
 	}
-	require.Eventually(t, func() bool { return len(ed.snapshot()) > 0 }, 2*time.Second, 10*time.Millisecond)
-	time.Sleep(100 * time.Millisecond) // let the end-of-turn event be processed
+	caughtUp(t)
 
 	result := make(chan acp.PromptResponse, 1)
 	go func() {

@@ -30,6 +30,51 @@ func diagServe(t *testing.T, backend *fakeCrush, ed *editor, opts ...bridge.Opti
 	return serveIn(t, base, open, ed, nil, append([]bridge.Option{runIDs}, opts...)...).conn, rec
 }
 
+// awaitSpanEnd waits for a span of the given op to end. The ask of a question
+// ends after the bridge has settled it, so what the bridge was going to do for
+// the batch has been done by then.
+func awaitSpanEnd(t *testing.T, rec *diagtest.Capture, op string) {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		started := map[string]bool{}
+		for _, r := range rec.Records() {
+			if r.Msg() == "span.start" && r.String("op") == op {
+				started[r.String("span_id")] = true
+			}
+		}
+		for _, r := range rec.Records() {
+			if r.Msg() == "span.end" && started[r.String("span_id")] {
+				return true
+			}
+		}
+		return false
+	}, 5*time.Second, time.Millisecond, "no %s span ended", op)
+}
+
+// spanStarts returns the start records of the spans of the given op.
+func spanStarts(rec *diagtest.Capture, op string) []diagtest.Record {
+	var out []diagtest.Record
+	for _, r := range rec.Records() {
+		if r.Msg() == "span.start" && r.String("op") == op {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// awaitSpanStart waits for a span of the given op to start.
+func awaitSpanStart(t *testing.T, rec *diagtest.Capture, op string) {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		for _, r := range rec.Records() {
+			if r.Msg() == "span.start" && r.String("op") == op {
+				return true
+			}
+		}
+		return false
+	}, 5*time.Second, time.Millisecond, "no %s span started", op)
+}
+
 // settled waits for the asynchronous spans (a permission waiting on its grant)
 // to end, then returns what the capture helper still objects to.
 func settled(t *testing.T, rec *diagtest.Capture) []string {

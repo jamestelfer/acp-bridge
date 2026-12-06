@@ -321,7 +321,8 @@ func TestFailedHandlerDoesNotForgetALaterRunOfTheSameBatch(t *testing.T) {
 	batch := batchEvent(t, tr)
 	backend := newFakeCrush(tr.sessionID(t), nil)
 	h := &flakyHandler{release1: make(chan struct{}), ctx2: make(chan context.Context, 1)}
-	conn := connect(t, backend, &editor{}, bridge.WithQuestionHandler(h))
+	var processed eventCounter
+	conn, rec := diagServe(t, backend, &editor{}, bridge.WithQuestionHandler(h), processed.option())
 	_ = start(t, conn)
 
 	backend.push(trace{batch})
@@ -332,13 +333,17 @@ func TestFailedHandlerDoesNotForgetALaterRunOfTheSameBatch(t *testing.T) {
 	require.Eventually(t, func() bool { return h.callCount() == 2 }, 2*time.Second, 10*time.Millisecond)
 	ctx2 := <-h.ctx2
 
-	close(h.release1) // the first run fails only now
-	time.Sleep(100 * time.Millisecond)
+	close(h.release1)                // the first run fails only now
+	awaitSpanEnd(t, rec, "question") // only the first run's goroutine has returned, and it ends its span after dropBatch
 
 	require.NoError(t, ctx2.Err(), "the later run is still live")
+	caughtUp := processed.next(1)
 	backend.push(trace{batch})
-	time.Sleep(100 * time.Millisecond)
-	assert.Equal(t, 2, h.callCount(), "the later run still counts as asked")
+	caughtUp(t)
+	// startAsk runs on the event loop before a handler starts, so a third run
+	// would already have started its span; h.callCount is set in the handler's
+	// goroutine and could still be behind.
+	assert.Len(t, spanStarts(rec, "question"), 2, "the later run still counts as asked")
 }
 
 func TestTurnEndCancelsTheSessionsBatches(t *testing.T) {
