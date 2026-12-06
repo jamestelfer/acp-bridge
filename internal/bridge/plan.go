@@ -13,9 +13,8 @@ import (
 // showPlan sends a session's todo list to the editor as its plan, which the
 // editor replaces whole. The todos tool call that changed the list is shown
 // as well, as any other tool call.
-func (a *Agent) showPlan(s *session, sid acp.SessionId, u *translate.Update) {
-	turn, _ := a.spans.ctxFor(s, "", "")
-	a.send(turn, sid, acp.UpdatePlan(planEntries(u.Todos)...))
+func (a *Agent) showPlan(ctx context.Context, sid acp.SessionId, u *translate.Update) {
+	a.send(ctx, sid, acp.UpdatePlan(planEntries(u.Todos)...))
 }
 
 // planEntries maps Crush todos to ACP plan entries. The entry is the todo's

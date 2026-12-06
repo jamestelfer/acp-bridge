@@ -94,3 +94,10 @@ func (a *Agent) SessionShown(id string) bool {
 	defer w.trMu.Unlock()
 	return s.shown
 }
+
+// SessionStale reports whether the session's state may be out of date: the
+// event stream dropped and the session has not caught up since.
+func (a *Agent) SessionStale(id string) bool {
+	s := a.session(id)
+	return s != nil && s.status().Stale
+}

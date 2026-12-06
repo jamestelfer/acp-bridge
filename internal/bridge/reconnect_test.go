@@ -851,7 +851,8 @@ func TestStalledCatchUpAfterReconnectDoesNotHoldPromptsOrTheStream(t *testing.T)
 	}
 	logs := &logCapture{}
 	ed := &editor{}
-	conn := connectWith(t, open, ed, bridge.WithLogger(logs.logger()),
+	var agent atomic.Pointer[bridge.Agent]
+	conn := connectWith(t, open, ed, bridge.WithLogger(logs.logger()), bridge.WithAgent(func(a *bridge.Agent) { agent.Store(a) }),
 		withTiming(func(tm *bridge.Timing) { tm.CatchUpWait = 200 * time.Millisecond }))
 	sid := start(t, conn)
 	first := promptAsync(t, conn, sid, tcpPrompt)
@@ -883,7 +884,63 @@ func TestStalledCatchUpAfterReconnectDoesNotHoldPromptsOrTheStream(t *testing.T)
 	}
 	rec := logs.await(t, "sessions not all reached after the reconnect")
 	assert.Contains(t, fmt.Sprint(rec["not_reported"]), tr.sessionID(t))
+	assert.True(t, agent.Load().SessionStale(tr.sessionID(t)), "the session the catch-up did not reach stays stale")
 	_ = second
+}
+
+// A session whose stream dropped is stale until it has caught up: once the
+// resubscribe has read the sessions from Crush again it is not.
+func TestSessionIsNotStaleOnceTheResubscribeCaughtItUp(t *testing.T) {
+	tr := loadTrace(t, "long-text-cancel.sse")
+	backend := newFakeCrush(tr.sessionID(t), nil)
+	backend.stored = []crush.Session{{ID: tr.sessionID(t), MessageCount: 2}}
+	var agent atomic.Pointer[bridge.Agent]
+	conn := connect(t, backend, &editor{}, bridge.WithAgent(func(a *bridge.Agent) { agent.Store(a) }))
+	sid := start(t, conn)
+
+	backend.drop()
+	require.Eventually(t, func() bool { return backend.subscribes.Load() == 2 }, 5*time.Second, 10*time.Millisecond)
+
+	require.Eventually(t, func() bool { return !agent.Load().SessionStale(string(sid)) }, 2*time.Second, 10*time.Millisecond)
+}
+
+// When the resubscribe cannot read the sessions, they stay stale: what they
+// show may be behind Crush.
+func TestSessionStaysStaleWhenTheResubscribeCouldNotCatchItUp(t *testing.T) {
+	tr := loadTrace(t, "long-text-cancel.sse")
+	backend := newFakeCrush(tr.sessionID(t), nil)
+	var agent atomic.Pointer[bridge.Agent]
+	conn := connect(t, backend, &editor{}, bridge.WithAgent(func(a *bridge.Agent) { agent.Store(a) }))
+	sid := start(t, conn)
+
+	backend.fail("sessions", errors.New("listing failed"))
+	backend.drop()
+	require.Eventually(t, func() bool { return backend.subscribes.Load() == 2 }, 5*time.Second, 10*time.Millisecond)
+
+	assert.Never(t, func() bool { return !agent.Load().SessionStale(string(sid)) }, 300*time.Millisecond, 10*time.Millisecond)
+}
+
+// A session the reconnect could not report to Crush stays stale even though
+// the listing succeeded; the sessions it did report are caught up.
+func TestOnlyTheReportedSessionsAreCaughtUpAfterTheReconnect(t *testing.T) {
+	backend := newFakeCrush("sess-a", nil)
+	backend.ids = []string{"sess-a", "sess-b"}
+	var agent atomic.Pointer[bridge.Agent]
+	logs := &logCapture{}
+	open := func(context.Context, string) (bridge.Backend, error) { return backend.open(), nil }
+	conn := connectWith(t, open, &editor{}, bridge.WithLogger(logs.logger()), bridge.WithAgent(func(a *bridge.Agent) { agent.Store(a) }))
+	a, b := start(t, conn), start(t, conn)
+	require.NotEqual(t, a, b)
+
+	backend.mu.Lock()
+	backend.currentErrFor = map[string]error{string(b): errors.New("not reported")}
+	backend.mu.Unlock()
+	backend.restart()
+	rec := logs.await(t, "sessions not all reached after the reconnect")
+
+	assert.Equal(t, "["+string(b)+"]", fmt.Sprint(rec["not_reported"]))
+	assert.False(t, agent.Load().SessionStale(string(a)), "the reported session is caught up")
+	assert.True(t, agent.Load().SessionStale(string(b)), "the session Crush was not told about stays stale")
 }
 
 // The same when the listing of the sessions stalls rather than the report of
@@ -978,4 +1035,47 @@ func TestWaitingPromptFailsWhenTheReconnectEndsUnsupported(t *testing.T) {
 	backend.mu.Lock()
 	defer backend.mu.Unlock()
 	assert.Len(t, backend.prompts, 1, "the second prompt never reached Crush")
+}
+
+// The same when the event stream drops and the server still serves the
+// workspace: Crush may not re-deliver a session's pending permissions until it
+// has been reported, so that session stays stale.
+func TestOnlyTheReportedSessionsAreCaughtUpAfterTheResubscribe(t *testing.T) {
+	backend := newFakeCrush("sess-a", nil)
+	backend.ids = []string{"sess-a", "sess-b"}
+	var agent atomic.Pointer[bridge.Agent]
+	logs := &logCapture{}
+	conn := connect(t, backend, &editor{}, bridge.WithLogger(logs.logger()), bridge.WithAgent(func(a *bridge.Agent) { agent.Store(a) }))
+	a, b := start(t, conn), start(t, conn)
+	require.NotEqual(t, a, b)
+
+	backend.mu.Lock()
+	backend.currentErrFor = map[string]error{string(b): errors.New("not reported")}
+	backend.mu.Unlock()
+	backend.drop()
+	logs.await(t, "crush event stream resumed")
+
+	assert.False(t, agent.Load().SessionStale(string(a)), "the reported session is caught up")
+	assert.True(t, agent.Load().SessionStale(string(b)), "the session Crush was not told about stays stale")
+}
+
+// A running prompt whose stored messages the resubscribe could not read is
+// behind Crush: its session stays stale.
+func TestSessionWithARunningPromptStaysStaleWhenItsMessagesCouldNotBeRead(t *testing.T) {
+	tr := loadTrace(t, "long-text-cancel.sse")
+	turn := tr.firstTurn(t, "end_turn")
+	backend := newFakeCrush(tr.sessionID(t), turn[:midText])
+	var agent atomic.Pointer[bridge.Agent]
+	logs := &logCapture{}
+	ed := &editor{}
+	conn := connect(t, backend, ed, bridge.WithLogger(logs.logger()), bridge.WithAgent(func(a *bridge.Agent) { agent.Store(a) }))
+	sid := start(t, conn)
+	_ = promptAsync(t, conn, sid, tcpPrompt)
+	require.Eventually(t, func() bool { return agentText(ed) != "" }, 2*time.Second, 10*time.Millisecond)
+
+	backend.fail("messages", errors.New("messages failed"))
+	backend.drop()
+	logs.await(t, "crush event stream resumed")
+
+	assert.True(t, agent.Load().SessionStale(string(sid)), "its turn was not caught up")
 }

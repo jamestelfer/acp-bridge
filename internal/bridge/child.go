@@ -111,12 +111,13 @@ func (a *Agent) forwardChild(u *translate.Update) {
 		a.requestPermission(s, &c, slog.String("child_session_id", u.SessionID))
 		return
 	}
-	a.relayChild(s, acp.SessionId(root), id, &c, shown)
+	turn, _ := a.spans.ctxFor(s, "", "")
+	a.relayChild(turn, s, acp.SessionId(root), id, &c, shown)
 }
 
 // relayChild shows c, a child's update made the root's, in the root session s
 // when it shows the child's work, and finishes a tool call it showed.
-func (a *Agent) relayChild(s *session, sid acp.SessionId, id acp.ToolCallId, c *translate.Update, shown bool) {
+func (a *Agent) relayChild(turn context.Context, s *session, sid acp.SessionId, id acp.ToolCallId, c *translate.Update, shown bool) {
 	switch c.Kind {
 	case translate.ToolCallStarted:
 		if shown {
@@ -134,7 +135,7 @@ func (a *Agent) relayChild(s *session, sid acp.SessionId, id acp.ToolCallId, c *
 		}
 	case translate.SubagentReported:
 		if shown {
-			a.showReport(s, sid, c)
+			a.showReport(turn, s, sid, c)
 		}
 	}
 }
@@ -286,7 +287,7 @@ func reportID(messageID string) acp.ToolCallId { return acp.ToolCallId("report:"
 // when the subagent failed or was stopped. Reports reach the editor only
 // inside a prompt or a load; one that arrives between prompts, such as a
 // Stopped report after a cancel, is not shown.
-func (a *Agent) showReport(s *session, sid acp.SessionId, u *translate.Update) {
+func (a *Agent) showReport(turn context.Context, s *session, sid acp.SessionId, u *translate.Update) {
 	if !s.status().active() && !s.loading.Load() {
 		return
 	}
@@ -302,7 +303,6 @@ func (a *Agent) showReport(s *session, sid acp.SessionId, u *translate.Update) {
 	if u.IsError {
 		status = acp.ToolCallStatusFailed
 	}
-	turn, _ := a.spans.ctxFor(s, "", "")
 	a.send(turn, sid, acp.StartToolCall(id, s.viewOf(id).title(title),
 		acp.WithStartKind(acp.ToolKindOther),
 		acp.WithStartStatus(status),

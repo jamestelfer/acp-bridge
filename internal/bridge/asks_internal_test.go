@@ -39,11 +39,11 @@ func TestStaleQuestionRunEndsItsOwnSpanNotTheLaterRuns(t *testing.T) {
 	tt, s, rec := newTurn(t)
 	stale := &ask{kind: askQuestions, id: "batch-1", toolCallID: "call-1"}
 	require.True(t, s.addAsk(stale))
-	tt.startAsk(s, stale, diag.OpQuestion)
+	tt.startAsk(parentOf(tt, s, ""), s, stale, diag.OpQuestion)
 	s.dropAsk(stale) // its outcome did not reach Crush, so Crush sends the batch again
 	later := &ask{kind: askQuestions, id: "batch-1", toolCallID: "call-1"}
 	require.True(t, s.addAsk(later), "the re-delivery is handled again")
-	tt.startAsk(s, later, diag.OpQuestion)
+	tt.startAsk(parentOf(tt, s, ""), s, later, diag.OpQuestion)
 	require.NotEqual(t, stale.run, later.run)
 
 	s.endAsk(stale, errors.New("the outcome was not delivered"), "")
@@ -116,7 +116,7 @@ func TestTakingAskSpansLeavesTheAsksRegistered(t *testing.T) {
 	tt, s, rec := newTurn(t)
 	k := &ask{kind: askQuestions, id: "b1", toolCallID: "call-1"}
 	require.True(t, s.addAsk(k))
-	tt.startAsk(s, k, diag.OpQuestion)
+	tt.startAsk(parentOf(tt, s, ""), s, k, diag.OpQuestion)
 
 	tt.abandonOpen(s, "turn ended")
 

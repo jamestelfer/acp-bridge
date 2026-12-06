@@ -41,17 +41,16 @@ func (a *Agent) askQuestions(s *session, u *translate.Update) {
 	}
 	sid := acp.SessionId(u.SessionID)
 	id := acp.ToolCallId(u.ToolCallID)
-	a.ensureToolCall(s, sid, id, cmp.Or(u.ToolName, "question"), acp.ToolCallStatusPending)
+	tool := a.ensureToolCall(s, sid, id, cmp.Or(u.ToolName, "question"), acp.ToolCallStatusPending)
 	// Paseo shows a request from the tool call it already holds, so the
 	// questions go to the tool call first.
-	tool, _ := a.spans.ctxFor(s, "", u.ToolCallID)
 	a.send(tool, sid, acp.UpdateToolCall(
 		id,
 		acp.WithUpdateTitle(batchTitle(u.Questions)),
 		acp.WithUpdateContent([]acp.ToolCallContent{acp.ToolContent(acp.TextBlock(batchText(u.Questions)))}),
 	))
 
-	askCtx := a.spans.startAsk(s, k, diag.OpQuestion,
+	askCtx := a.spans.startAsk(tool, s, k, diag.OpQuestion,
 		slog.String("batch_id", u.BatchID), slog.Int("questions", len(u.Questions)))
 	// A batch stays registered after it is answered, until Crush resolves it,
 	// its tool call finishes or the session is cancelled, so a re-delivery in

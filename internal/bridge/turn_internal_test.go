@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/jamestelfer/acp-bridge/internal/diag"
+	"github.com/jamestelfer/acp-bridge/internal/diag/diagtest"
 	"github.com/jamestelfer/acp-bridge/internal/subagent"
 	"github.com/jamestelfer/acp-bridge/internal/translate"
 )
@@ -444,4 +445,117 @@ func TestFinishingAnEarlierPromptDoesNotMoveTheSessionOutOfTheNewOnesPhase(t *te
 	s.finishPrompt(old)
 
 	assert.Equal(t, phaseRunning, s.status().Phase)
+}
+
+// The rows #179 PR 5 adds: another client's turn, the stream ending, and the
+// catch-up after it.
+
+func TestFirstSignOfAnotherClientsTurnMovesAnIdleSessionToExternal(t *testing.T) {
+	s := &session{}
+
+	tr, ok := s.externalWork()
+
+	require.True(t, ok)
+	assert.Equal(t, transition{from: phaseIdle, to: phaseExternal, cause: causeExternalWork}, tr)
+	assert.Equal(t, phaseExternal, s.status().Phase)
+	_, again := s.externalWork()
+	assert.False(t, again, "the turn is already under way")
+}
+
+func TestAnotherClientsWorkDoesNotDisturbAPromptOrAClosedSession(t *testing.T) {
+	a, s := turnAgent(), &session{}
+	begin(t, a, s, "hello", "run-1")
+	_, ok := s.externalWork()
+	assert.False(t, ok, "the editor's own prompt is under way")
+	assert.Equal(t, phaseRunning, s.status().Phase)
+
+	closed := &session{phase: phaseClosed}
+	_, ok = closed.externalWork()
+	assert.False(t, ok)
+	assert.Equal(t, phaseClosed, closed.status().Phase)
+}
+
+func TestAnotherClientsTurnEndingReturnsTheSessionToIdle(t *testing.T) {
+	s := &session{}
+	_, _ = s.externalWork()
+
+	tr, ok := s.externalEnded(&translate.Update{Kind: translate.TurnEnded})
+
+	require.True(t, ok)
+	assert.Equal(t, causeTurnEnded, tr.cause)
+	assert.Equal(t, phaseIdle, s.status().Phase)
+	_, again := (&session{}).externalEnded(nil)
+	assert.False(t, again, "an idle session has no external turn to end")
+}
+
+func TestAPromptBeginningEndsAnExternalTurn(t *testing.T) {
+	a, s := turnAgent(), &session{}
+	_, _ = s.externalWork()
+
+	begin(t, a, s, "hello", "run-1")
+
+	assert.Equal(t, phaseRunning, s.status().Phase)
+}
+
+func TestStreamEndingEndsTheExternalTurnAndMakesAnySessionStale(t *testing.T) {
+	for name, set := range map[string]func(*session){
+		"idle":     func(*session) {},
+		"external": func(s *session) { _, _ = s.externalWork() },
+		"running":  func(s *session) { begin(t, turnAgent(), s, "hello", "run-1") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := &session{}
+			set(s)
+			was := s.status().Phase
+
+			tr, ended := s.streamEnded()
+
+			assert.Equal(t, was == phaseExternal, ended)
+			if ended {
+				assert.Equal(t, causeStreamEnded, tr.cause)
+				assert.Equal(t, phaseIdle, s.status().Phase)
+			} else {
+				assert.Equal(t, was, s.status().Phase, "a prompt's turn is for the stream-loss path to end")
+			}
+			assert.True(t, s.status().Stale)
+		})
+	}
+}
+
+func TestCatchingUpClearsStale(t *testing.T) {
+	s := &session{}
+	_, _ = s.streamEnded()
+
+	s.caughtUp()
+
+	assert.False(t, s.status().Stale)
+}
+
+func TestExternalAndStaleSessionsAreNeverSteerable(t *testing.T) {
+	assert.False(t, turnStatus{Phase: phaseExternal, Posted: true, RootBusy: true}.steerable(), "another client's turn is never steered")
+	assert.False(t, turnStatus{Phase: phaseRunning, Posted: true, Stale: true}.steerable(), "a session that missed events is not known to be running")
+}
+
+// The callback starts the crush.turn span when another client's turn begins and
+// abandons it when the stream ends.
+func TestPhaseChangesStartAndEndTheCrushTurnSpan(t *testing.T) {
+	ctx, rec := diagtest.New(t)
+	tt := &turnTrace{serve: ctx}
+	s := &session{}
+	w := &workspace{}
+
+	begun, _ := s.externalWork()
+	tt.transitioned(s, w, "sess", begun)
+	_, open := s.trace.turnContext()
+	require.True(t, open)
+
+	ended, _ := s.streamEnded()
+	tt.transitioned(s, w, "", ended)
+
+	_, open = s.trace.turnContext()
+	assert.False(t, open)
+	ends := endsOf(rec, "crush.turn")
+	require.Len(t, ends, 1)
+	assert.Equal(t, "abandoned", ends[0].String("status"))
+	assert.Equal(t, "stream ended", ends[0].String("reason"))
 }
