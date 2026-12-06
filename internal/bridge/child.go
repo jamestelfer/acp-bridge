@@ -284,13 +284,18 @@ func reportID(messageID string) acp.ToolCallId { return acp.ToolCallId("report:"
 
 // showReport shows a subagent's report, or a background job's, in the session
 // it landed in, as a finished tool call carrying the report's text: failed
-// when the subagent failed or was stopped. Reports reach the editor only
-// inside a prompt or a load; one that arrives between prompts, such as a
-// Stopped report after a cancel, is not shown.
+// when the subagent failed or was stopped. A live report reaches the editor
+// only inside a prompt; one that arrives between prompts, such as a Stopped
+// report after a cancel, is not shown.
 func (a *Agent) showReport(turn context.Context, s *session, sid acp.SessionId, u *translate.Update) {
-	if !s.status().active() && !s.loading.Load() {
+	if !s.status().active() {
 		return
 	}
+	a.renderReport(turn, s, sid, u)
+}
+
+// renderReport sends the report as a finished tool call, once.
+func (a *Agent) renderReport(turn context.Context, s *session, sid acp.SessionId, u *translate.Update) {
 	id := reportID(u.MessageID)
 	if !s.announce(id) {
 		return
