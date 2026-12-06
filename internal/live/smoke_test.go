@@ -172,6 +172,7 @@ func TestSmoke(t *testing.T) {
 		for _, d := range []string{filepath.Join(cfgDir, "crush"), dataDir, cacheDir, cwd} {
 			require.NoError(t, os.MkdirAll(d, 0o755))
 		}
+		registerProject(cwd)
 		// Copy the Vertex AI test config so Crush has a configured provider whose credentials are absent.
 		cfgBytes, err := os.ReadFile(filepath.Join("..", "..", "testdata", "crush.json"))
 		require.NoError(t, err)
@@ -341,6 +342,9 @@ func (r *modelRun) finish(t *testing.T) {
 	for _, b := range r.bridges {
 		b.close(t)
 		t.Logf("%s: %s", r.model, b.ed.stats())
+		for _, rejected := range b.ed.rejections() {
+			t.Logf("%s: %s", r.model, rejected)
+		}
 		assert.Empty(t, b.ed.protocolViolations(), "the bridge broke ACP's rules")
 	}
 	r.checkStoredText(t)
@@ -1227,20 +1231,23 @@ type smokeEditor struct {
 	caps         acp.ClientCapabilities
 	onPermission func(acp.RequestPermissionRequest) acp.RequestPermissionResponse
 
-	mu           sync.Mutex
-	buf          strings.Builder
-	permReqs     []acp.RequestPermissionRequest
-	diffContents []acp.ToolCallContentDiff
-	elicitCount  int
-	onElicit     func(acp.CreateElicitationRequest) acp.CreateElicitationResponse
-	elicitReqs   []acp.CreateElicitationRequest
-	toolTitles   []string
-	kinds        []acp.ToolKind
-	toolCalls    int
-	failedCalls  int
-	thoughts     int
-	outputOnce   sync.Once
-	output       chan struct{}
+	mu       sync.Mutex
+	buf      strings.Builder
+	permReqs []acp.RequestPermissionRequest
+	// harnessRejections are the permissions the harness refused for writing
+	// outside the project directories.
+	harnessRejections []string
+	diffContents      []acp.ToolCallContentDiff
+	elicitCount       int
+	onElicit          func(acp.CreateElicitationRequest) acp.CreateElicitationResponse
+	elicitReqs        []acp.CreateElicitationRequest
+	toolTitles        []string
+	kinds             []acp.ToolKind
+	toolCalls         int
+	failedCalls       int
+	thoughts          int
+	outputOnce        sync.Once
+	output            chan struct{}
 
 	texts       map[acp.SessionId]*strings.Builder
 	toolOut     strings.Builder
@@ -1502,6 +1509,10 @@ func (e *smokeEditor) RequestPermission(_ context.Context, r acp.RequestPermissi
 	cb := e.onPermission
 	e.mu.Unlock()
 
+	if path, outside := writeOutsideProject(r); outside {
+		e.rejectOutside(r, path)
+		return rejectOnce(r), nil
+	}
 	if cb != nil {
 		return cb(r), nil
 	}
@@ -1514,6 +1525,49 @@ func (e *smokeEditor) RequestPermission(_ context.Context, r acp.RequestPermissi
 		return acp.RequestPermissionResponse{Outcome: acp.NewRequestPermissionOutcomeSelected(r.Options[0].OptionId)}, nil
 	}
 	return acp.RequestPermissionResponse{Outcome: acp.NewRequestPermissionOutcomeCancelled()}, nil
+}
+
+// writeOutsideProject reports the path of a write or edit that a permission
+// request asks for when it lies outside every project directory of the run. The
+// harness approves permissions on a model's behalf, so a model that picks a
+// stray absolute path would otherwise write there (qwen wrote into the
+// person's ~/.claude/skills/.trash). Other tools, bash included, are not
+// confined: a command's targets cannot be read from the request.
+func writeOutsideProject(r acp.RequestPermissionRequest) (string, bool) {
+	kind, _ := r.ToolCall.Kind.Value()
+	raw, ok := r.ToolCall.RawInput.Value()
+	if kind != acp.ToolKindEdit && kind != acp.ToolKindFetch || !ok {
+		return "", false
+	}
+	var in struct {
+		FilePath string `json:"file_path"`
+	}
+	if json.Unmarshal(raw, &in) != nil || in.FilePath == "" {
+		return "", false
+	}
+	return in.FilePath, outsideRoots(registeredProjects(), in.FilePath)
+}
+
+// rejectOutside records and logs a permission the harness refused, so the log
+// of a run shows it was the harness, not the bridge or the user, that said no.
+func (e *smokeEditor) rejectOutside(r acp.RequestPermissionRequest, path string) {
+	msg := fmt.Sprintf("harness rejection: session %s tool call %s asked to write %s outside the project directories", r.SessionId, r.ToolCall.ToolCallId, path)
+	e.mu.Lock()
+	e.harnessRejections = append(e.harnessRejections, msg)
+	e.mu.Unlock()
+}
+
+// rejections returns the harness rejections so far, for the check's log.
+func (e *smokeEditor) rejections() []string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return append([]string(nil), e.harnessRejections...)
+}
+
+// rejectOnce answers a permission request with its reject_once option, or
+// cancels when it has none.
+func rejectOnce(r acp.RequestPermissionRequest) acp.RequestPermissionResponse {
+	return choose(acp.PermissionOptionKindRejectOnce)(r)
 }
 
 func (e *smokeEditor) CreateElicitation(_ context.Context, r acp.CreateElicitationRequest) (acp.CreateElicitationResponse, error) {
@@ -1669,6 +1723,24 @@ func crushDefaultModel(t *testing.T, serverURL string) acp.SessionConfigValueId 
 	return model
 }
 
+var (
+	projectMu   sync.Mutex
+	projectDirs []string
+)
+
+// registerProject records dir as a project directory a model may write in.
+func registerProject(dir string) {
+	projectMu.Lock()
+	defer projectMu.Unlock()
+	projectDirs = append(projectDirs, dir)
+}
+
+func registeredProjects() []string {
+	projectMu.Lock()
+	defer projectMu.Unlock()
+	return append([]string(nil), projectDirs...)
+}
+
 // smokeProject returns a fresh project directory. When SMOKE_CRUSH_CONFIG_DIR
 // is set (relative to the repository root), its crush.json and crushrc are
 // copied in as project config, so the
@@ -1677,6 +1749,7 @@ func crushDefaultModel(t *testing.T, serverURL string) acp.SessionConfigValueId 
 func smokeProject(t *testing.T) string {
 	t.Helper()
 	cwd := t.TempDir()
+	registerProject(cwd)
 	dir := os.Getenv("SMOKE_CRUSH_CONFIG_DIR")
 	if dir == "" {
 		return cwd
