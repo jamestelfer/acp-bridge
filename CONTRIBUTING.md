@@ -20,7 +20,7 @@ Tool versions (Go 1.27, `golangci-lint`, `goreleaser`, `just`, `crush`, `gcloud`
    just verify
    ```
 
-   `just verify` runs `gofmt`, builds `dist/acp-bridge`, runs `golangci-lint`, and runs `go test ./...`. Run it before every commit.
+   `just verify` runs `gofmt`, builds `dist/acp-bridge`, runs `golangci-lint` (with the `live` tag, so the live tests are linted too), and runs `go test ./...`. Run it before every commit.
 
 ## Common tasks
 
@@ -30,7 +30,7 @@ Tool versions (Go 1.27, `golangci-lint`, `goreleaser`, `just`, `crush`, `gcloud`
 | `just build` | Build `dist/acp-bridge` with `version.txt` plus `+dev.<commit>` metadata |
 | `just test` | Run `go test ./...` |
 | `just snapshots` | Regenerate `go-snaps` golden files |
-| `just lint` | Run `golangci-lint run ./...` |
+| `just lint` | Run `golangci-lint run --build-tags live ./...`, which also lints the live-tagged tests |
 | `just xbuild` | Run a GoReleaser snapshot build across the full release matrix |
 | `just live` | Build and run live tests under `internal/live/` against a real Crush server |
 | `just acpx "<prompt>"` | Send one prompt through the built binary with `acpx` |

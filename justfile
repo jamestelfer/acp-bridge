@@ -25,9 +25,9 @@ build *args:
         -ldflags "-X main.version=${version} -X main.commit=${commit} -X main.date=${date}" \
         -o dist/acp-bridge {{args}} ./cmd/acp-bridge
 
-# Run linter
+# Run linter, including the files that build only with the live tag
 lint:
-    golangci-lint run ./...
+    golangci-lint run --build-tags live ./...
 
 # Cross-platform snapshot build for every release matrix target (via goreleaser)
 xbuild *args:

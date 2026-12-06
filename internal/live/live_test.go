@@ -141,11 +141,10 @@ func TestLiveSession(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Minute)
 	defer cancel()
 	conn, sessID, url, cwd := dial(t, ctx, ed)
-	sess := struct{ SessionId acp.SessionId }{sessID}
 
 	say := func(text string) acp.PromptResponse {
 		resp, err := conn.Prompt(ctx, acp.PromptRequest{
-			SessionId: sess.SessionId, Prompt: []acp.ContentBlock{acp.TextBlock(text)},
+			SessionId: sessID, Prompt: []acp.ContentBlock{acp.TextBlock(text)},
 		})
 		require.NoError(t, err)
 		return resp
@@ -188,7 +187,7 @@ func TestLiveSession(t *testing.T) {
 		require.NotEmpty(t, wsID)
 
 		var msgs []map[string]any
-		get(t, fmt.Sprintf("%s/v1/workspaces/%s/sessions/%s/messages", url, wsID, sess.SessionId), &msgs)
+		get(t, fmt.Sprintf("%s/v1/workspaces/%s/sessions/%s/messages", url, wsID, sessID), &msgs)
 		require.GreaterOrEqual(t, len(msgs), 22, "11 prompts and 11 replies, plus tool messages")
 	})
 }
