@@ -238,6 +238,12 @@ type workspace struct {
 
 	// park holds the events of child sessions whose parents are being read.
 	park parking
+
+	// unsupported is why the directory cannot be used any more: Crush came back
+	// as a version the bridge does not support. Reconnecting stopped, and every
+	// session/prompt, session/new, session/load and session/resume for the
+	// directory fails with it. Agent.mu guards it.
+	unsupported error
 }
 
 // session is an ACP session this bridge has attached: created, loaded or
@@ -655,7 +661,22 @@ func (a *Agent) workspace(ctx context.Context, cwd string) (Backend, error) {
 	if w.err != nil {
 		return nil, w.err
 	}
+	if err := a.unsupportedIn(cwd); err != nil {
+		return nil, err
+	}
 	return a.backend(cwd), nil
+}
+
+// unsupportedIn is the error session requests for cwd fail with once Crush there
+// has come back as a version the bridge does not support, or nil.
+func (a *Agent) unsupportedIn(cwd string) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	w, ok := a.workspaces[cwd]
+	if !ok || w.unsupported == nil {
+		return nil
+	}
+	return internalError(fmt.Sprintf("crush in %s can no longer be used: %v; restart the agent once Crush is upgraded", cwd, w.unsupported))
 }
 
 // openWorkspace connects w, the pending entry for cwd, and releases its
@@ -1094,11 +1115,11 @@ func (a *Agent) awaitConnected(ctx context.Context, cwd string) error {
 	done, ok := a.reconnects[cwd]
 	a.mu.Unlock()
 	if !ok {
-		return nil
+		return a.unsupportedIn(cwd)
 	}
 	select {
 	case <-done:
-		return nil
+		return a.unsupportedIn(cwd)
 	case <-ctx.Done():
 		return ctx.Err()
 	case <-time.After(a.timing.ReconnectWait):
@@ -1108,7 +1129,8 @@ func (a *Agent) awaitConnected(ctx context.Context, cwd string) error {
 
 // reconnect reopens cwd until it succeeds or the bridge stops, then reports
 // the directory's sessions to Crush again and returns the new event stream.
-// It returns nil when the bridge is shutting down.
+// It returns nil when the bridge is shutting down, and when Crush came back as
+// a version the bridge does not support (workspace.unsupported says so).
 func (a *Agent) reconnect(cwd string, w *workspace) <-chan []byte {
 	// The reconnect is a trace of its own, linked to the stream it replaces.
 	var opts []diag.StartOption
@@ -1128,6 +1150,20 @@ func (a *Agent) reconnect(cwd string, w *workspace) <-chan []byte {
 		delay = min(2*delay, a.timing.ReconnectMax)
 
 		b, events, stream, err := a.connect(rctx, cwd, false)
+		if errors.Is(err, crush.ErrUnsupportedVersion) {
+			// Retrying cannot help: the server will not become a supported version
+			// by itself. Fail what waits, and the directory's requests from now on.
+			a.log.ErrorContext(rctx, "crush came back as an unsupported version; not reconnecting", "cwd", cwd, "error", err)
+			a.mu.Lock()
+			w.unsupported = err
+			if done, ok := a.reconnects[cwd]; ok {
+				close(done)
+				delete(a.reconnects, cwd)
+			}
+			a.mu.Unlock()
+			span.Fail(err)
+			return nil
+		}
 		if err != nil {
 			a.log.WarnContext(rctx, "crush reconnect failed", "cwd", cwd, "attempt", attempt, "error", err)
 			continue
