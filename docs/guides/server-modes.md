@@ -62,6 +62,8 @@ Managed mode starts `crush server` as a child process on a free loopback port an
 
    Setting `--listen` preserves the server's cache directory on exit.
 
+If the managed `crush server` dies, the bridge starts another at the same address the next time it needs one: when it reconnects a directory whose event stream was lost, or when you open a new directory. Several directories that need it at once share one restart. The turn that was running when the server died fails, because its stream was lost; send the prompt again. The bridge logs the death as a warning with the last lines of the server's output, so a server that keeps dying shows its reason in the diagnostic file. Sessions are stored by Crush and survive; model pins and the chosen mode are held in memory, and the bridge restores the mode.
+
 Crush locks each project's `.crush/` data directory to one server. A second `--managed` bridge opening the same directory fails with `data directory already in use by another crush process`. Switch to `--shared` to run multiple agents in one directory.
 
 ## External server

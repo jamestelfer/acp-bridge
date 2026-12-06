@@ -29,6 +29,12 @@ import (
 // never listen).
 const EnvMode = "CRUSH_FAKE_SERVER"
 
+// EnvSlowStartIfExists names a file; while it exists, a fake server takes
+// slowStart to begin listening.
+const EnvSlowStartIfExists = "CRUSH_FAKE_SLOW_START_IF_EXISTS"
+
+const slowStart = 30 * time.Second
+
 // Hooks configure the fake server and report what a client asks it to do.
 // Nil hooks are skipped.
 type Hooks struct {
@@ -46,6 +52,8 @@ type Hooks struct {
 	Forgotten func() bool
 	// OnDelete is called with the ID of each session the client deletes.
 	OnDelete func(sessionID string)
+	// OnPrompt is called with the session and text of each prompt a client sends.
+	OnPrompt func(sessionID, prompt string)
 	// OnRelease is called with the client ID of each client that gives up
 	// its hold on the workspace.
 	OnRelease func(clientID string)
@@ -55,6 +63,41 @@ type Hooks struct {
 	// subscription. The stream ends when the returned channel closes, as a
 	// server that drops a slow client ends it; a nil channel never closes.
 	OnSubscribe func(clientID string) <-chan struct{}
+}
+
+// HoldPrompt in a prompt makes the fake start a run that never ends.
+const HoldPrompt = "HOLD"
+
+// subscribers are the open event streams of a fake server.
+type subscribers struct {
+	mu   sync.Mutex
+	list map[chan []byte]struct{}
+}
+
+func (s *subscribers) add() (events <-chan []byte, remove func()) {
+	ch := make(chan []byte, 16)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.list == nil {
+		s.list = map[chan []byte]struct{}{}
+	}
+	s.list[ch] = struct{}{}
+	return ch, func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		delete(s.list, ch)
+	}
+}
+
+func (s *subscribers) publish(event []byte) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for ch := range s.list {
+		select {
+		case ch <- event:
+		default: // a stream that is not reading misses it
+		}
+	}
 }
 
 // Model names a model as Crush's config.SelectedModel does.
@@ -71,6 +114,7 @@ func Handler(hooks Hooks) http.Handler {
 	reported := cmp.Or(hooks.Version, FakeVersion)
 	var mu sync.Mutex
 	pins := map[string]Model{}
+	subs := &subscribers{}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/health", func(http.ResponseWriter, *http.Request) {})
 	mux.HandleFunc("GET /_fake/env", func(w http.ResponseWriter, r *http.Request) {
@@ -114,11 +158,21 @@ func Handler(hooks Hooks) http.Handler {
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.(http.Flusher).Flush()
-		select {
-		case <-r.Context().Done():
-		case <-drop:
+		events, unsubscribe := subs.add()
+		defer unsubscribe()
+		for {
+			select {
+			case <-r.Context().Done():
+				return
+			case <-drop:
+				return
+			case data := <-events:
+				_, _ = fmt.Fprintf(w, "data: %s\n\n", data)
+				w.(http.Flusher).Flush()
+			}
 		}
 	})
+	mux.HandleFunc("POST /v1/workspaces/ws-1/agent", promptRoute(hooks, subs))
 	// The fake has no models of its own, so a session it has not pinned runs
 	// on none, as one in a workspace without an agent does.
 	mux.HandleFunc("GET /v1/workspaces/ws-1/agent/sessions/{sid}", func(w http.ResponseWriter, r *http.Request) {
@@ -161,6 +215,34 @@ func Handler(hooks Hooks) http.Handler {
 	return mux
 }
 
+// promptRoute answers a prompt at once, with its run's run_complete on the
+// event streams, unless the prompt contains HoldPrompt: that run never ends.
+func promptRoute(hooks Hooks, subs *subscribers) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			SessionID string `json:"session_id"`
+			Prompt    string `json:"prompt"`
+			RunID     string `json:"run_id"`
+		}
+		if err := json.UnmarshalRead(r.Body, &body); err != nil {
+			http.Error(w, `{"message":"failed to decode request"}`, http.StatusBadRequest)
+			return
+		}
+		if hooks.OnPrompt != nil {
+			hooks.OnPrompt(body.SessionID, body.Prompt)
+		}
+		if strings.Contains(body.Prompt, HoldPrompt) {
+			return
+		}
+		event, _ := json.Marshal(map[string]any{"type": "run_complete", "payload": map[string]any{
+			"type": "updated", "payload": map[string]string{
+				"session_id": body.SessionID, "run_id": body.RunID, "message_id": "msg-" + body.RunID, "text": "done",
+			},
+		}})
+		subs.publish(event)
+	}
+}
+
 // MaybeRunAsServer turns the process into a fake `crush server` when EnvMode
 // is set, and never returns in that case. Otherwise it does nothing.
 func MaybeRunAsServer() {
@@ -178,6 +260,11 @@ func MaybeRunAsServer() {
 		os.Exit(0)
 	}
 
+	if flag := os.Getenv(EnvSlowStartIfExists); flag != "" {
+		if _, err := os.Stat(flag); err == nil { //nolint:gosec // a test knob, set by the test that runs this binary
+			time.Sleep(slowStart)
+		}
+	}
 	network, addr := hostArg(os.Args[1:])
 	ln, err := listen(network, addr)
 	if err != nil {
@@ -196,13 +283,15 @@ func MaybeRunAsServer() {
 
 	mux := http.NewServeMux()
 	// A test reads deletions from the bridge's log of the child's output.
-	mux.Handle("/", Handler(Hooks{OnDelete: func(sid string) {
-		fmt.Fprintln(os.Stderr, "fake crush: deleted session", sid)
-	}}))
+	mux.Handle("/", Handler(Hooks{
+		OnDelete: func(sid string) { fmt.Fprintln(os.Stderr, "fake crush: deleted session", sid) },
+		OnPrompt: func(sid, _ string) { fmt.Fprintln(os.Stderr, "fake crush: prompt in session", sid) },
+	}))
 	mux.HandleFunc("GET /_fake/pid", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = fmt.Fprint(w, os.Getpid())
 	})
 	mux.HandleFunc("POST /_fake/exit", func(http.ResponseWriter, *http.Request) {
+		fmt.Fprintln(os.Stderr, "fake crush: exiting")
 		go func() {
 			time.Sleep(50 * time.Millisecond)
 			exit()

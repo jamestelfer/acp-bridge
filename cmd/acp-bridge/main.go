@@ -416,28 +416,17 @@ func serve(ctx context.Context, log *slog.Logger, opts serveOptions, stdin io.Re
 	}()
 
 	crushURL := opts.crushURL
-	if opts.managed {
-		// A signal ends ctx, and bridge.Serve then deletes empty sessions
-		// through this server. So once it is up, only the deferred Stop ends
-		// it, after Serve returns. A signal during start-up still aborts it.
-		srvCtx, abort := context.WithCancel(context.WithoutCancel(ctx))
-		defer abort()
-		abortOnSignal := context.AfterFunc(ctx, abort)
-		srv, err := crushserver.Start(srvCtx, crushserver.Options{
-			Binary: opts.crushBin,
-			Listen: opts.listen,
-			Logger: log,
-		})
-		if err != nil {
-			return fmt.Errorf("start crush server: %w", err)
-		}
-		defer func() { _ = srv.Stop() }()
-		abortOnSignal()
-		crushURL = srv.URL()
-	}
-	// ensure brings the shared server up; it runs again before every reopen,
-	// so a reconnect replaces a server that has gone.
+	// ensure brings the server up; it runs again before every reopen, so a
+	// reconnect replaces a server that has gone.
 	ensure := func(context.Context) error { return nil }
+	if opts.managed {
+		managed, stop, err := startManaged(ctx, log, opts)
+		if err != nil {
+			return err
+		}
+		defer stop()
+		crushURL, ensure = managed.URL(), managedEnsure(managed)
+	}
 	if opts.shared {
 		shared := crushserver.SharedOptions{
 			Binary: opts.crushBin,
@@ -480,6 +469,37 @@ func serve(ctx context.Context, log *slog.Logger, opts serveOptions, stdin io.Re
 		return err
 	}
 	return nil
+}
+
+// startManaged starts the child `crush server` the --managed mode owns. A
+// signal ends ctx, and bridge.Serve then deletes empty sessions through this
+// server, so once it is up only the returned stop, deferred until after Serve
+// returns, ends it. A signal during start-up still aborts it.
+func startManaged(ctx context.Context, log *slog.Logger, opts serveOptions) (*crushserver.Server, func(), error) {
+	srvCtx, abort := context.WithCancel(context.WithoutCancel(ctx))
+	abortOnSignal := context.AfterFunc(ctx, abort)
+	srv, err := crushserver.Start(srvCtx, crushserver.Options{
+		Binary: opts.crushBin,
+		Listen: opts.listen,
+		Logger: log,
+	})
+	if err != nil {
+		abort()
+		return nil, nil, fmt.Errorf("start crush server: %w", err)
+	}
+	abortOnSignal()
+	return srv, func() { _ = srv.Stop(); abort() }, nil
+}
+
+// managedEnsure replaces the managed child at the same URL when it has died,
+// before the next reopen.
+func managedEnsure(srv *crushserver.Server) func(context.Context) error {
+	return func(ctx context.Context) error {
+		if err := srv.Ensure(ctx); err != nil {
+			return fmt.Errorf("managed crush server: %w", err)
+		}
+		return nil
+	}
 }
 
 func crushMode(opts serveOptions) string {

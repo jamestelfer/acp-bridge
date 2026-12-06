@@ -61,12 +61,32 @@ const (
 	outputTailLines    = 20
 )
 
-// Server is a running child `crush server`.
+// Server is a child `crush server`, and the means to replace it with another at
+// the same address when it dies.
 type Server struct {
-	url    string
-	log    *slog.Logger
-	cancel context.CancelFunc // asks the child to exit
-	done   chan struct{}
+	url string
+	log *slog.Logger
+
+	binary  string
+	args    []string
+	env     []string
+	timeout time.Duration
+	tidyDir string // the server's cache directory, removed once a child exits
+	tidy    func(ctx context.Context, log *slog.Logger, dir string)
+	runCtx  context.Context // ends every child, whichever is current: Start's context, or Stop
+
+	mu      sync.Mutex // held while a child is replaced, so replacements are one at a time
+	cur     *child
+	stopped bool
+	stop    context.CancelFunc
+}
+
+// child is one `crush server` process.
+type child struct {
+	cancel context.CancelFunc // asks the process to exit
+	exited chan struct{}      // closed once the process has exited
+	done   chan struct{}      // closed once it has exited and its cache directory is gone
+	read   chan struct{}      // closed once its output has been read to the end
 
 	tailMu sync.Mutex
 	tail   []string
@@ -78,6 +98,10 @@ func (s *Server) URL() string { return s.url }
 // Start launches the server and returns once it answers health checks. The
 // server stops when ctx ends or Stop is called.
 func Start(ctx context.Context, opts Options) (*Server, error) {
+	return start(ctx, opts, removeServerCache)
+}
+
+func start(ctx context.Context, opts Options, tidy func(context.Context, *slog.Logger, string)) (*Server, error) {
 	log := opts.Logger
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
@@ -105,11 +129,52 @@ func Start(ctx context.Context, opts Options) (*Server, error) {
 		args = append(args, "-D", opts.DataDir)
 	}
 
-	// Cancelling runCtx, directly or through ctx, sends SIGTERM and kills the
-	// child if it has not exited after stopGrace.
-	runCtx, cancel := context.WithCancel(ctx)
-	cmd := exec.CommandContext(runCtx, binary, args...) //nolint:gosec // the crush binary is chosen by the operator
-	cmd.Env = env
+	// Cancelling runCtx, directly or through ctx, sends SIGTERM to the current
+	// child, which is killed if it has not exited after stopGrace.
+	runCtx, stop := context.WithCancel(ctx)
+	s := &Server{
+		url: "http://" + addr, log: log, binary: binary, args: args, env: env, timeout: timeout,
+		tidyDir: tidyDir, tidy: tidy, runCtx: runCtx, stop: stop,
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.launch(ctx); err != nil {
+		stop()
+		return nil, err
+	}
+	return s, nil
+}
+
+// Ensure starts a new child at the server's address when the current one has
+// exited and its cache directory is gone, and returns once the server answers health checks. When a child is
+// running it does nothing. Calls are one at a time, so several callers that
+// find the child gone start one replacement between them. The replacement
+// lives as long as Start's context, not ctx, which only bounds the wait for it.
+func (s *Server) Ensure(ctx context.Context) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.stopped {
+		return errors.New("crush server stopped")
+	}
+	select {
+	case <-s.cur.exited:
+	default:
+		return nil
+	}
+	select { // the replacement uses the same cache directory, which the dead child's cleanup removes
+	case <-s.cur.done:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	s.log.InfoContext(ctx, "crush server restarting", "url", s.url)
+	return s.launch(ctx)
+}
+
+// launch starts a child and makes it the current one. The caller holds mu.
+func (s *Server) launch(ctx context.Context) error {
+	runCtx, cancel := context.WithCancel(s.runCtx)
+	cmd := exec.CommandContext(runCtx, s.binary, s.args...) //nolint:gosec // the crush binary is chosen by the operator
+	cmd.Env = s.env
 	cmd.Cancel = func() error {
 		if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
 			return cmd.Process.Kill() // no SIGTERM on this platform
@@ -117,47 +182,64 @@ func Start(ctx context.Context, opts Options) (*Server, error) {
 		return nil
 	}
 	cmd.WaitDelay = stopGrace
-	s := &Server{url: "http://" + addr, log: log, cancel: cancel, done: make(chan struct{})}
+	c := &child{cancel: cancel, exited: make(chan struct{}), done: make(chan struct{}), read: make(chan struct{})}
 
 	// Never let the child inherit this process's stdout: it carries ACP.
 	outR, outW := io.Pipe()
 	cmd.Stdout, cmd.Stderr = outW, outW
 	detached := diag.WithoutSpan(ctx) // the child outlives the operation that started it
-	go s.consume(detached, outR)
+	go c.consume(detached, s.log, outR)
 
 	if err := cmd.Start(); err != nil {
 		cancel()
 		_ = outW.Close()
-		return nil, fmt.Errorf("start %s: %w", binary, err)
+		return fmt.Errorf("start %s: %w", s.binary, err)
 	}
-	log.InfoContext(ctx, "crush server started", "binary", binary, "url", s.url, "pid", cmd.Process.Pid)
+	s.log.InfoContext(ctx, "crush server started", "binary", s.binary, "url", s.url, "pid", cmd.Process.Pid)
+	s.cur = c
 	go func() {
 		err := cmd.Wait()
+		close(c.exited)
 		_ = outW.Close()
-		log.InfoContext(detached, "crush server exited", "error", err)
-		if tidyDir != "" {
-			removeServerCache(detached, log, tidyDir)
+		<-c.read // the tail below has its last lines
+		if runCtx.Err() == nil {
+			// Nobody asked it to exit: the server died.
+			s.log.WarnContext(detached, "crush server exited unexpectedly", "error", err, "output", c.outputTail())
+		} else {
+			s.log.InfoContext(detached, "crush server exited", "error", err)
 		}
-		close(s.done)
+		if s.tidyDir != "" {
+			s.tidy(detached, s.log, s.tidyDir)
+		}
+		close(c.done)
 	}()
 
-	switch err := pollHealthy(ctx, crush.New(s.url), timeout, s.done); {
+	switch err := pollHealthy(ctx, crush.New(s.url), s.timeout, c.done); {
 	case errors.Is(err, errExited):
-		_ = s.Stop()
-		return nil, fmt.Errorf("crush server exited before it was ready: %s", s.outputTail())
+		cancel()
+		<-c.done
+		return fmt.Errorf("crush server exited before it was ready: %s", c.outputTail())
 	case err != nil:
-		_ = s.Stop()
-		return nil, fmt.Errorf("crush server not ready after %s: %s", timeout, s.outputTail())
+		cancel()
+		<-c.done
+		return fmt.Errorf("crush server not ready after %s: %s", s.timeout, c.outputTail())
 	}
-	return s, nil
+	return nil
 }
 
-// Stop asks the server to exit and waits for it, killing it after a grace
-// period. Once it returns, the cache directory of a server on a picked port
-// is gone. It is safe to call more than once.
+// Stop asks the current child to exit and waits for it, killing it after a
+// grace period. Once it returns, the cache directory of a server on a picked
+// port is gone, and Ensure starts no more children. It is safe to call more
+// than once.
 func (s *Server) Stop() error {
-	s.cancel()
-	<-s.done
+	s.stop() // first: a replacement that is starting holds mu until it is ready or gone
+	s.mu.Lock()
+	s.stopped = true
+	cur := s.cur
+	s.mu.Unlock()
+	if cur != nil {
+		<-cur.done
+	}
 	return nil
 }
 
@@ -192,27 +274,28 @@ func ping(ctx context.Context, c *crush.Client) bool {
 }
 
 // consume logs the child's output and keeps the last lines for errors.
-func (s *Server) consume(ctx context.Context, r io.Reader) {
+func (c *child) consume(ctx context.Context, log *slog.Logger, r io.Reader) {
+	defer close(c.read)
 	sc := bufio.NewScanner(r)
 	for sc.Scan() {
 		line := sc.Text()
-		s.log.DebugContext(ctx, "crush server output", "line", line)
-		s.tailMu.Lock()
-		s.tail = append(s.tail, line)
-		if len(s.tail) > outputTailLines {
-			s.tail = s.tail[1:]
+		log.DebugContext(ctx, "crush server output", "line", line)
+		c.tailMu.Lock()
+		c.tail = append(c.tail, line)
+		if len(c.tail) > outputTailLines {
+			c.tail = c.tail[1:]
 		}
-		s.tailMu.Unlock()
+		c.tailMu.Unlock()
 	}
 }
 
-func (s *Server) outputTail() string {
-	s.tailMu.Lock()
-	defer s.tailMu.Unlock()
-	if len(s.tail) == 0 {
+func (c *child) outputTail() string {
+	c.tailMu.Lock()
+	defer c.tailMu.Unlock()
+	if len(c.tail) == 0 {
 		return "no output"
 	}
-	return strings.Join(s.tail, "; ")
+	return strings.Join(c.tail, "; ")
 }
 
 // childEnv returns this process's environment plus extra, with the idle

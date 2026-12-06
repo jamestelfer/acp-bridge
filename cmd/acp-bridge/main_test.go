@@ -1128,3 +1128,154 @@ func TestSessionOnCrushOlderThanTheMinimumFailsClearly(t *testing.T) {
 	assert.Contains(t, srv.requestPaths(), "DELETE /v1/workspaces/ws-1", "the bridge gives up its hold")
 	assert.NotContains(t, srv.requestPaths(), "POST /v1/workspaces/ws-1/agent/init")
 }
+
+// managedEditor is an editor connected to a bridge that runs its own Crush.
+type managedEditor struct {
+	t      *testing.T
+	stderr *syncBuffer
+	in     io.Writer
+	lines  chan string
+	stop   context.CancelFunc
+	done   chan error
+}
+
+func startManagedEditor(t *testing.T) *managedEditor {
+	t.Helper()
+	t.Setenv(fakecrush.EnvMode, "serve") // inherited by the child
+	t.Setenv("CRUSH_CACHE_DIR", t.TempDir())
+	e := &managedEditor{t: t, stderr: &syncBuffer{}, lines: make(chan string, 64), done: make(chan error, 1)}
+	log := diag.NewLogger(e.stderr, slog.LevelDebug)
+	stdinR, stdinW := io.Pipe()
+	t.Cleanup(func() { _ = stdinW.Close() }) // the editor stays connected until the test ends
+	stdoutR, stdoutW := io.Pipe()
+	var ctx context.Context
+	ctx, e.stop = context.WithCancel(t.Context())
+	go func() {
+		e.done <- serve(ctx, log, serveOptions{managed: true, crushBin: os.Args[0]}, stdinR, stdoutW)
+		_ = stdoutW.Close()
+	}()
+	go func() {
+		sc := bufio.NewScanner(stdoutR)
+		for sc.Scan() {
+			e.lines <- sc.Text()
+		}
+	}()
+	e.in = stdinW
+	return e
+}
+
+func (e *managedEditor) send(line string) { _, _ = io.WriteString(e.in, line+"\n") }
+
+// await returns the next line the bridge wrote that contains want. An error
+// response to another request fails the test at once, with the response.
+func (e *managedEditor) await(what, want string) string {
+	e.t.Helper()
+	timeout := time.After(15 * time.Second)
+	for {
+		select {
+		case line := <-e.lines:
+			if strings.Contains(line, want) {
+				return line
+			}
+			var resp struct {
+				ID    *int `json:"id"`
+				Error any  `json:"error"`
+			}
+			if json.Unmarshal([]byte(line), &resp) == nil && resp.ID != nil && resp.Error != nil {
+				require.FailNow(e.t, "error response while waiting for "+what, "%s\nstderr: %s", line, e.stderr.String())
+			}
+		case <-timeout:
+			require.FailNow(e.t, "no "+what, "stderr: %s", e.stderr.String())
+		}
+	}
+}
+
+// killChild asks the managed child to exit, as a crash would, and waits for
+// the bridge to notice.
+func (e *managedEditor) killChild() {
+	e.t.Helper()
+	count := strings.Count(e.stderr.String(), "crush server exited unexpectedly")
+	resp, err := http.Post(crushURLsFrom(e.t, e.stderr)[0]+"/_fake/exit", "", nil) //nolint:noctx,gosec // the fake child's test endpoint
+	require.NoError(e.t, err)
+	_ = resp.Body.Close()
+	require.Eventually(e.t, func() bool {
+		return strings.Count(e.stderr.String(), "crush server exited unexpectedly") > count
+	}, 10*time.Second, 20*time.Millisecond, "stderr: %s", e.stderr.String())
+}
+
+func (e *managedEditor) finish() {
+	e.t.Helper()
+	e.stop()
+	select {
+	case err := <-e.done:
+		require.NoError(e.t, err)
+	case <-time.After(10 * time.Second):
+		require.FailNow(e.t, "serve did not return")
+	}
+}
+
+// A --managed child that dies is replaced at the same URL: the next directory
+// the editor opens gets a working server, with no restart of the bridge.
+func TestManagedChildThatDiesIsReplacedAtTheSameURL(t *testing.T) {
+	e := startManagedEditor(t)
+	go e.send(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}`)
+	go e.send(`{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/editor/one","mcpServers":[]}}`)
+	e.await("the first directory's session", `"sessionId"`)
+	e.killChild()
+
+	go e.send(`{"jsonrpc":"2.0","id":3,"method":"session/new","params":{"cwd":"/editor/two","mcpServers":[]}}`)
+	e.await("a session for a directory opened after the child died", `"sessionId"`)
+
+	urls := crushURLsFrom(t, e.stderr)
+	assert.Len(t, urls, 2, "one replacement, though two directories needed it")
+	assert.Equal(t, urls[0], urls[1], "the replacement is at the same URL")
+	e.finish()
+}
+
+// A child that dies mid-turn ends the turn as lost, not as hung, and the next
+// prompt runs on the replacement.
+func TestTurnInFlightWhenTheManagedChildDiesFailsAsLostAndTheNextPromptWorks(t *testing.T) {
+	e := startManagedEditor(t)
+	go e.send(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}`)
+	go e.send(`{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/editor/one","mcpServers":[]}}`)
+	var created struct {
+		Result struct {
+			SessionID string `json:"sessionId"`
+		} `json:"result"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(e.await("a session", `"sessionId"`)), &created))
+	sid := created.Result.SessionID
+	prompt := func(id int, text string) {
+		go e.send(fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"session/prompt","params":{"sessionId":%q,"prompt":[{"type":"text","text":%q}]}}`, id, sid, text))
+	}
+	prompt(3, fakecrush.HoldPrompt)
+	require.Eventually(t, func() bool { return strings.Contains(e.stderr.String(), "fake crush: prompt in session") },
+		10*time.Second, 10*time.Millisecond, "the prompt reaches the child; stderr: %s", e.stderr.String())
+
+	e.killChild()
+
+	assert.Contains(t, e.await("the lost turn's answer", `"id":3`), "lost the connection to crush")
+	prompt(4, "say hi")
+
+	assert.Contains(t, e.await("the next prompt's answer", `"id":4`), "end_turn", "the first prompt after the loss runs on the replacement")
+	e.finish()
+}
+
+// crushURLsFrom returns the URL of each server the bridge started, from the
+// log records that say so.
+func crushURLsFrom(t *testing.T, logs *syncBuffer) []string {
+	t.Helper()
+	var urls []string
+	for line := range strings.Lines(logs.String()) {
+		if !strings.Contains(line, `"msg":"crush server started"`) {
+			continue
+		}
+		var rec struct {
+			URL string `json:"url"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(line), &rec))
+		urls = append(urls, rec.URL)
+	}
+	require.NotEmpty(t, urls, "no crush server started record; stderr: %s", logs.String())
+	return urls
+}
