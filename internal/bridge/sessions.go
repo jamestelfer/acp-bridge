@@ -47,10 +47,9 @@ func (a *Agent) replay(ctx context.Context, cwd string, stored crush.Session, mo
 	w.trMu.Lock()
 	defer w.trMu.Unlock()
 
-	if s := a.visibleSession(sid); s != nil {
+	s := a.visibleSession(sid)
+	if s != nil {
 		s.resetAnnounced()
-		s.loading.Store(true)
-		defer s.loading.Store(false)
 	}
 	// A fresh translator emits everything, even messages this bridge has
 	// already shown in another load or a live run.
@@ -63,12 +62,48 @@ func (a *Agent) replay(ctx context.Context, cwd string, stored crush.Session, mo
 		}
 		_, _ = w.tr.FeedMessage(m) // the editor has this content now
 		for i := range updates {
-			a.forward(&updates[i])
+			a.renderHistory(ctx, s, &updates[i])
 		}
 	}
 	a.restoreUsage(ctx, w, stored)
 	a.restorePlan(w, stored)
 	a.showDirectory(w, sid, mode)
+}
+
+// renderHistory shows a replayed update in the editor. It reads no turn state
+// and changes none: a replayed turn's end, ask, echo or tool call must not
+// settle the live turn, withdraw its asks or take its spans, because the
+// session may be running a turn, or holding a prompt, while it is loaded.
+func (a *Agent) renderHistory(ctx context.Context, s *session, u *translate.Update) {
+	if s == nil {
+		return
+	}
+	sid := acp.SessionId(u.SessionID)
+	id := acp.ToolCallId(u.ToolCallID)
+	switch u.Kind {
+	case translate.UserChunk:
+		a.send(ctx, sid, acp.UpdateUserMessageText(u.Text))
+	case translate.MessageChunk:
+		a.send(ctx, sid, acp.UpdateAgentMessageText(u.Text))
+	case translate.ThoughtChunk:
+		a.send(ctx, sid, acp.UpdateAgentThoughtText(u.Text))
+	case translate.ToolCallStarted:
+		a.showToolStart(ctx, s, sid, u)
+	case translate.ToolCallInput:
+		if s.announce(id) {
+			a.announceToolCall(ctx, s, sid, id, u.ToolName, acp.ToolCallStatusInProgress)
+		}
+		a.showToolInput(ctx, s, sid, u)
+	case translate.ToolCallFinished:
+		if s.announce(id) {
+			a.announceToolCall(ctx, s, sid, id, u.ToolName, acp.ToolCallStatusInProgress)
+		}
+		a.showToolResult(ctx, s, sid, u)
+	case translate.SubagentReported:
+		a.renderReport(ctx, s, sid, u)
+	case translate.UsageUpdated, translate.PlanUpdated, translate.SessionInfoChanged:
+		a.showSessionRecord(ctx, s, sid, u)
+	}
 }
 
 // stored returns the backend for cwd and the session Crush stores there.

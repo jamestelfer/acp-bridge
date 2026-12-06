@@ -261,7 +261,8 @@ type session struct {
 	// trace holds the spans of the turn the session is in.
 	trace sessionTrace
 
-	// mu guards the turn state: the phase, the prompt, and the asks. Turns
+	// mu guards the turn state: the phase, stale, the prompt, the asks with
+	// their spans, and the failed grants. Turns
 	// started by other clients (the Crush TUI) also end in this session; their
 	// ends must not complete a later prompt, which is why the prompt is its own
 	// value. mu is a leaf: nothing is sent, no call is made and no channel
@@ -288,9 +289,6 @@ type session struct {
 	// The directory's trMu guards both.
 	shown bool
 	seen  map[dirSlot]uint64
-
-	// loading is set while session/load replays the session's history.
-	loading atomic.Bool
 
 	// announced holds the ACP tool call IDs this bridge has sent a tool_call
 	// notification for in this session, keyed by the ID as sent to the editor.
@@ -1322,6 +1320,12 @@ func (a *Agent) showUserChunk(ctx context.Context, s *session, sid acp.SessionId
 func (a *Agent) toolCallInput(s *session, sid acp.SessionId, u *translate.Update) {
 	id := acp.ToolCallId(u.ToolCallID)
 	tool := a.ensureToolCall(s, sid, id, u.ToolName, acp.ToolCallStatusInProgress)
+	a.showToolInput(tool, s, sid, u)
+}
+
+// showToolInput sends a tool call's complete input on ctx.
+func (a *Agent) showToolInput(ctx context.Context, s *session, sid acp.SessionId, u *translate.Update) {
+	id := acp.ToolCallId(u.ToolCallID)
 	input := parseToolInput(u.RawInput) // the arguments are decoded once, for the title
 	title, locs := describeTool(u.ToolName, input)
 	opts := []acp.ToolCallUpdateOpt{
@@ -1332,7 +1336,7 @@ func (a *Agent) toolCallInput(s *session, sid acp.SessionId, u *translate.Update
 	if d := inputDiffs(u.ToolName, s.cwd, input); d != nil {
 		opts = append(opts, acp.WithUpdateContent(d))
 	}
-	a.send(tool, sid, acp.UpdateToolCall(id, opts...))
+	a.send(ctx, sid, acp.UpdateToolCall(id, opts...))
 }
 
 // finishToolCall reports a tool call's result to the editor.
@@ -1340,6 +1344,13 @@ func (a *Agent) finishToolCall(s *session, sid acp.SessionId, u *translate.Updat
 	s.withdrawQuestions(func(k *ask) bool { return k.toolCallID == u.ToolCallID })
 	id := acp.ToolCallId(u.ToolCallID)
 	tool := a.ensureToolCall(s, sid, id, u.ToolName, acp.ToolCallStatusInProgress)
+	a.showToolResult(tool, s, sid, u)
+	a.spans.endTool(s, u.ToolCallID, u.IsError)
+}
+
+// showToolResult sends a tool call's result on ctx.
+func (a *Agent) showToolResult(ctx context.Context, s *session, sid acp.SessionId, u *translate.Update) {
+	id := acp.ToolCallId(u.ToolCallID)
 	status := acp.ToolCallStatusCompleted
 	content := []acp.ToolCallContent{acp.ToolContent(acp.TextBlock(u.Output))}
 	if u.IsError {
@@ -1349,12 +1360,11 @@ func (a *Agent) finishToolCall(s *session, sid acp.SessionId, u *translate.Updat
 		// diff replaces Crush's confirmation message.
 		content = d
 	}
-	a.send(tool, sid, acp.UpdateToolCall(
+	a.send(ctx, sid, acp.UpdateToolCall(
 		id,
 		acp.WithUpdateStatus(status),
 		acp.WithUpdateContent(content),
 	))
-	a.spans.endTool(s, u.ToolCallID, u.IsError)
 }
 
 // turnEndOf is how a TurnEnded update ends the turn. ACP has no error stop
@@ -1371,9 +1381,14 @@ func turnEndOf(u *translate.Update) turnEnd {
 // or updates it to in_progress if an early question or permission already
 // announced the same ID.
 func (a *Agent) startToolCall(s *session, sid acp.SessionId, u *translate.Update) {
+	a.showToolStart(a.spans.startTool(s, u), s, sid, u)
+}
+
+// showToolStart announces a tool call on ctx, or marks it in progress when the
+// editor already has it.
+func (a *Agent) showToolStart(tool context.Context, s *session, sid acp.SessionId, u *translate.Update) {
 	id := acp.ToolCallId(u.ToolCallID)
 	name := cmp.Or(u.ToolName, "tool")
-	tool := a.spans.startTool(s, u)
 	if s.announce(id) {
 		a.send(tool, sid, acp.StartToolCall(
 			id, s.viewOf(id).title(name),
@@ -1398,15 +1413,20 @@ func (a *Agent) ensureToolCall(s *session, sid acp.SessionId, id acp.ToolCallId,
 		ctx, _ := a.spans.ctxFor(s, "", string(id))
 		return ctx
 	}
+	tool := a.spans.startToolSpan(s, string(id), cmp.Or(toolName, "tool"))
+	a.announceToolCall(tool, s, sid, id, toolName, status)
+	return tool
+}
+
+// announceToolCall sends the tool_call notification for id on ctx.
+func (a *Agent) announceToolCall(ctx context.Context, s *session, sid acp.SessionId, id acp.ToolCallId, toolName string, status acp.ToolCallStatus) {
 	name := cmp.Or(toolName, "tool")
-	tool := a.spans.startToolSpan(s, string(id), name)
-	a.send(tool, sid, acp.StartToolCall(
+	a.send(ctx, sid, acp.StartToolCall(
 		id, s.viewOf(id).title(name),
 		acp.WithStartKind(toolKind(name)),
 		acp.WithStartStatus(status),
 		s.viewOf(id).meta(),
 	))
-	return tool
 }
 
 // requestPermission starts asking the editor about a Crush permission
