@@ -55,13 +55,13 @@ func (a *Agent) replay(ctx context.Context, cwd string, stored crush.Session, me
 	// A fresh translator emits everything, even messages this bridge has
 	// already shown in another load or a live run.
 	full := translate.New()
-	for _, raw := range messages {
-		updates, err := full.FeedMessage(raw)
+	for _, m := range a.parseStored(ctx, sid, messages) {
+		updates, err := full.FeedMessage(m)
 		if err != nil {
 			a.log.WarnContext(ctx, "stored message not translated", "session_id", sid, "error", err)
 			continue
 		}
-		_, _ = w.tr.FeedMessage(raw) // the editor has this content now
+		_, _ = w.tr.FeedMessage(m) // the editor has this content now
 		for i := range updates {
 			a.forward(&updates[i])
 		}

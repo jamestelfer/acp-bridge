@@ -5,7 +5,6 @@ import (
 	"cmp"
 	"context"
 	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -20,6 +19,7 @@ import (
 
 	"github.com/jamestelfer/acp-bridge/internal/buildinfo"
 	"github.com/jamestelfer/acp-bridge/internal/crush"
+	"github.com/jamestelfer/acp-bridge/internal/crushevent"
 	"github.com/jamestelfer/acp-bridge/internal/diag"
 	"github.com/jamestelfer/acp-bridge/internal/subagent"
 	"github.com/jamestelfer/acp-bridge/internal/translate"
@@ -728,32 +728,12 @@ func streamOf(b Backend, ctx context.Context) diag.SpanContext {
 // sent again when Crush resends a message.
 func (a *Agent) follow(events <-chan []byte, cwd string, w *workspace) {
 	delay := a.timing.ReconnectMin
+	var parser crushevent.Parser // one decoder for the stream, reused for every event
 	for {
 		received := false
 		for data := range events {
 			received = true
-			w.trMu.Lock()
-			keys, keysErr := translate.KeysOf(data)
-			if keysErr == nil {
-				a.learnTree(cwd, w, keys)
-			}
-			updates, err := w.tr.Feed(data)
-			// Recorded once, on the span it belongs to, before any update from
-			// it is forwarded. Translation comes first only so an event that
-			// starts another client's turn is recorded inside that turn.
-			ctx, unattributed, attrs := a.routeEvent(w, keys, keysErr, updates)
-			if err != nil {
-				a.log.WarnContext(ctx, "crush event not translated", "error", err)
-			}
-			diag.Wire(ctx, diag.WireRecord{
-				Protocol: diag.ProtocolCrushSSE, Direction: diag.In, Payload: data, Unattributed: unattributed, Attrs: attrs,
-			})
-			roots := a.work.Observe(data)
-			for i := range updates {
-				a.forward(&updates[i])
-			}
-			a.pokeHolds(roots)
-			w.trMu.Unlock()
+			a.processEvent(cwd, w, &parser, data)
 		}
 		// The stream's end ends the turns other clients were running on it.
 		for _, s := range a.sessionsIn(cwd) {
@@ -802,6 +782,41 @@ func (a *Agent) follow(events <-chan []byte, cwd string, w *workspace) {
 			return
 		}
 	}
+}
+
+// processEvent translates one Crush event and forwards it, under the
+// directory's lock. The event is parsed first, before the lock, which parsing
+// does not need.
+func (a *Agent) processEvent(cwd string, w *workspace, parser *crushevent.Parser, data []byte) {
+	ev, keysErr := parser.Parse(data)
+	w.trMu.Lock()
+	defer w.trMu.Unlock()
+	var keys crushevent.Keys
+	var updates []translate.Update
+	err := keysErr
+	if keysErr == nil {
+		keys = ev.Keys()
+		a.learnTree(cwd, w, keys)
+		updates, err = w.tr.Feed(&ev)
+	}
+	// Recorded once, on the span it belongs to, before any update from it is
+	// forwarded. Translation comes first only so an event that starts another
+	// client's turn is recorded inside that turn.
+	ctx, unattributed, attrs := a.routeEvent(w, keys, keysErr, updates)
+	if err != nil {
+		a.log.WarnContext(ctx, "crush event not translated", "error", err)
+	}
+	diag.Wire(ctx, diag.WireRecord{
+		Protocol: diag.ProtocolCrushSSE, Direction: diag.In, Payload: data, Unattributed: unattributed, Attrs: attrs,
+	})
+	var roots []string
+	if keysErr == nil {
+		roots = a.work.Observe(&ev)
+	}
+	for i := range updates {
+		a.forward(&updates[i])
+	}
+	a.pokeHolds(roots)
 }
 
 // resubscribe subscribes to cwd's events again with the current backend, as
@@ -866,7 +881,7 @@ func (a *Agent) catchUp(ctx context.Context, b Backend, cwd string, w *workspace
 			a.log.WarnContext(ctx, "turn not caught up after the event stream closed", "session_id", id, "error", err)
 			continue
 		}
-		if turn, ok := ownTurn(messages, s.ownMessageID(), s.pendingSent()); ok {
+		if turn, ok := ownTurn(a.parseStored(ctx, id, messages), s.ownMessageID(), s.pendingSent()); ok {
 			a.catchUpTurn(ctx, w, s, id, turn)
 		}
 		// Otherwise Crush has not stored the editor's prompt yet: it is
@@ -883,14 +898,14 @@ func (a *Agent) catchUp(ctx context.Context, b Backend, cwd string, w *workspace
 // follows it, such as a turn a subagent's report started, belongs to the held
 // prompt too, so it is fed as well; the stop reason of those turns follows
 // the run's own.
-func (a *Agent) catchUpTurn(ctx context.Context, w *workspace, s *session, id string, turn []jsontext.Value) {
+func (a *Agent) catchUpTurn(ctx context.Context, w *workspace, s *session, id string, turn []*crushevent.Message) {
 	stored := storedMessages(turn)
 	w.trMu.Lock()
 	defer w.trMu.Unlock()
 	ended := false
-	for i, raw := range turn {
-		a.work.ObserveStored(raw)
-		updates, err := w.tr.FeedMessage(raw)
+	for i, m := range turn {
+		a.work.ObserveStored(m)
+		updates, err := w.tr.FeedMessage(m)
 		if err != nil {
 			a.log.WarnContext(ctx, "stored message not translated", "session_id", id, "error", err)
 			continue
@@ -918,10 +933,11 @@ func (a *Agent) rebuildHold(ctx context.Context, b Backend, w *workspace, h *hel
 			a.log.WarnContext(ctx, "held subagent not caught up after the event stream closed", "child_session_id", child, "error", err)
 			continue
 		}
+		parsed := a.parseStored(ctx, child, messages)
 		w.trMu.Lock()
-		for _, raw := range messages {
-			a.work.ObserveStored(raw)
-			updates, err := w.tr.FeedMessage(raw)
+		for _, m := range parsed {
+			a.work.ObserveStored(m)
+			updates, err := w.tr.FeedMessage(m)
 			if err != nil {
 				continue
 			}
@@ -942,17 +958,30 @@ func (a *Agent) rebuildHold(ctx context.Context, b Backend, w *workspace, h *hel
 	h.poke()
 }
 
+// parseStored decodes each stored message once. A message that does not decode
+// is logged and left out: it ends no run and shows nothing.
+func (a *Agent) parseStored(ctx context.Context, sessionID string, raws []jsontext.Value) []*crushevent.Message {
+	var parser crushevent.Parser
+	out := make([]*crushevent.Message, 0, len(raws))
+	for _, raw := range raws {
+		m, err := parser.ParseMessage(raw)
+		if err != nil {
+			a.log.WarnContext(ctx, "stored message not parsed", "session_id", sessionID, "error", err)
+			continue
+		}
+		out = append(out, m)
+	}
+	return out
+}
+
 // ownTurn returns the stored messages from the prompt's own user message on.
 // It reports false when Crush has not stored that message yet. Without the
 // message's ID, the echo has not arrived, and the prompt's message can only be
 // the last user message, with the prompt's text.
-func ownTurn(messages []jsontext.Value, ownID, pending string) ([]jsontext.Value, bool) {
+func ownTurn(messages []*crushevent.Message, ownID, pending string) ([]*crushevent.Message, bool) {
 	if ownID != "" {
-		for i, raw := range messages {
-			var m struct {
-				ID string `json:"id"`
-			}
-			if json.Unmarshal(raw, &m) == nil && m.ID == ownID {
+		for i, m := range messages {
+			if m.ID == ownID {
 				return messages[i:], true
 			}
 		}
@@ -968,12 +997,9 @@ func ownTurn(messages []jsontext.Value, ownID, pending string) ([]jsontext.Value
 // currentTurn returns the messages from the last user message on: the turn in
 // flight. Earlier turns may predate the bridge, so their text and finish must
 // not reach the editor.
-func currentTurn(messages []jsontext.Value) []jsontext.Value {
-	for i, raw := range slices.Backward(messages) {
-		var m struct {
-			Role string `json:"role"`
-		}
-		if json.Unmarshal(raw, &m) == nil && m.Role == "user" {
+func currentTurn(messages []*crushevent.Message) []*crushevent.Message {
+	for i, m := range slices.Backward(messages) {
+		if m.Role == "user" {
 			return messages[i:]
 		}
 	}
@@ -982,27 +1008,14 @@ func currentTurn(messages []jsontext.Value) []jsontext.Value {
 
 // userText returns the visible text of the user message that starts turn, or
 // "" when turn does not start with one.
-func userText(turn []jsontext.Value) string {
-	if len(turn) == 0 {
-		return ""
-	}
-	var m struct {
-		Role  string `json:"role"`
-		Parts []struct {
-			Type string `json:"type"`
-			Data struct {
-				Text   string `json:"text"`
-				Hidden bool   `json:"hidden"`
-			} `json:"data"`
-		} `json:"parts"`
-	}
-	if json.Unmarshal(turn[0], &m) != nil || m.Role != "user" {
+func userText(turn []*crushevent.Message) string {
+	if len(turn) == 0 || turn[0].Role != "user" {
 		return ""
 	}
 	var b strings.Builder
-	for _, p := range m.Parts {
-		if p.Type == "text" && !p.Data.Hidden {
-			b.WriteString(p.Data.Text)
+	for i := range turn[0].Parts {
+		if p := &turn[0].Parts[i]; p.Text != nil && !p.Text.Hidden {
+			b.WriteString(p.Text.Text)
 		}
 	}
 	return b.String()

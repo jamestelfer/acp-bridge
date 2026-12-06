@@ -73,7 +73,7 @@ func fullText(t *testing.T, tr trace) string {
 	var b strings.Builder
 	tl := translate.New()
 	for _, data := range tr {
-		updates, err := tl.Feed(data)
+		updates, err := feedEvent(tl, data)
 		require.NoError(t, err)
 		for _, u := range updates {
 			if u.Kind == translate.MessageChunk {

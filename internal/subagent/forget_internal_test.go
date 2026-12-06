@@ -33,11 +33,11 @@ func observeDispatch(tr *Tracker) (root, child string, h *Hold) {
 	root, call := "root", "call_1"
 	child = ChildID("msg-1", call)
 	h = tr.Begin(root)
-	tr.Observe(msgEvent(root, "msg-1", "assistant", fmt.Sprintf(`{"type":"tool_call","data":{"id":%q,"name":"agentic_fetch"}}`, call)))
-	tr.Observe(sessionEvent("created", child, root))
-	tr.Observe(msgEvent(root, "msg-2", "tool", fmt.Sprintf(
+	observe(tr, msgEvent(root, "msg-1", "assistant", fmt.Sprintf(`{"type":"tool_call","data":{"id":%q,"name":"agentic_fetch"}}`, call)))
+	observe(tr, sessionEvent("created", child, root))
+	observe(tr, msgEvent(root, "msg-2", "tool", fmt.Sprintf(
 		`{"type":"tool_result","data":{"tool_call_id":%q,"name":"agentic_fetch","metadata":%q}}`, call, `{"label":"job","backgrounded":true}`)))
-	tr.Observe(msgEvent(child, "msg-3", "assistant", ""))
+	observe(tr, msgEvent(child, "msg-3", "assistant", ""))
 	return root, child, h
 }
 
@@ -57,7 +57,7 @@ func TestForgetLeavesNoKeyBehindForTheSessionsAndTheirCalls(t *testing.T) {
 func TestForgetKeepsWhatBelongsToOtherSessions(t *testing.T) {
 	tr := NewTracker(NewTree())
 	observeDispatch(tr)
-	tr.Observe(msgEvent("other", "msg-9", "assistant", `{"type":"tool_call","data":{"id":"call_9","name":"bash"}}`))
+	observe(tr, msgEvent("other", "msg-9", "assistant", `{"type":"tool_call","data":{"id":"call_9","name":"bash"}}`))
 
 	tr.Forget("root", ChildID("msg-1", "call_1"))
 
@@ -77,7 +77,7 @@ func runComplete(session string) []byte {
 func TestForgettingAChildLetsTheSurvivingHoldSettle(t *testing.T) {
 	tr := NewTracker(NewTree())
 	root, child, h := observeDispatch(tr)
-	tr.Observe(runComplete(root)) // the root's own run is over; the child's is not
+	observe(tr, runComplete(root)) // the root's own run is over; the child's is not
 	idle, why := tr.Idle(h)
 	assert.False(t, idle, "the child's work is still owed")
 	assert.NotEmpty(t, why)
@@ -100,15 +100,15 @@ func TestForgettingAChildLetsTheSurvivingHoldSettle(t *testing.T) {
 func TestReplayedToolResultAfterForgetOwesNothing(t *testing.T) {
 	result := `{"type":"tool_result","data":{"tool_call_id":"call_1","name":"agentic_fetch","metadata":"{\"label\":\"job\",\"backgrounded\":true}"}}`
 	for name, replay := range map[string]func(*Tracker){
-		"stream": func(tr *Tracker) { tr.Observe(msgEvent("root", "msg-2", "tool", result)) },
+		"stream": func(tr *Tracker) { observe(tr, msgEvent("root", "msg-2", "tool", result)) },
 		"stored": func(tr *Tracker) {
-			tr.ObserveStored(fmt.Appendf(nil, `{"id":"msg-2","session_id":"root","role":"tool","parts":[%s]}`, result))
+			observeStored(tr, fmt.Appendf(nil, `{"id":"msg-2","session_id":"root","role":"tool","parts":[%s]}`, result))
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			tr := NewTracker(NewTree())
 			root, child, h := observeDispatch(tr)
-			tr.Observe(runComplete(root))
+			observe(tr, runComplete(root))
 			tr.Forget(child)
 			idle, why := tr.Idle(h)
 			assert.True(t, idle, why)
@@ -124,15 +124,15 @@ func TestReplayedToolResultAfterForgetOwesNothing(t *testing.T) {
 func TestForgettingAChildKeepsTheHoldsOtherWork(t *testing.T) {
 	tr := NewTracker(NewTree())
 	root, child, h := observeDispatch(tr)
-	tr.Observe(runComplete(root))
+	observe(tr, runComplete(root))
 	other := ChildID("msg-5", "call_2")
-	tr.Observe(msgEvent(root, "msg-5", "assistant", `{"type":"tool_call","data":{"id":"call_2","name":"agentic_fetch"}}`))
-	tr.Observe(sessionEvent("created", other, root))
-	tr.Observe(msgEvent(root, "msg-6", "tool", fmt.Sprintf(
+	observe(tr, msgEvent(root, "msg-5", "assistant", `{"type":"tool_call","data":{"id":"call_2","name":"agentic_fetch"}}`))
+	observe(tr, sessionEvent("created", other, root))
+	observe(tr, msgEvent(root, "msg-6", "tool", fmt.Sprintf(
 		`{"type":"tool_result","data":{"tool_call_id":"call_2","name":"agentic_fetch","metadata":%q}}`, `{"label":"second","backgrounded":true}`)))
-	tr.Observe(runComplete(root))
-	tr.Observe(msgEvent(other, "msg-7", "assistant", ""))
-	tr.Observe(runComplete(other)) // its run is over: only the report it owes holds the hold
+	observe(tr, runComplete(root))
+	observe(tr, msgEvent(other, "msg-7", "assistant", ""))
+	observe(tr, runComplete(other)) // its run is over: only the report it owes holds the hold
 
 	tr.Forget(child)
 
@@ -140,4 +140,19 @@ func TestForgettingAChildKeepsTheHoldsOtherWork(t *testing.T) {
 	assert.False(t, idle, "the second child still owes its report")
 	assert.Equal(t, "report owed: second", why)
 	assert.Equal(t, []string{other}, tr.Held(h))
+}
+
+// A part of the wrong shape is skipped, and the rest of the message is still
+// read: before, the tracker dropped the whole message.
+func TestObserveKeepsTheOtherPartsOfAMessageWithAMalformedOne(t *testing.T) {
+	tr := NewTracker(NewTree())
+
+	observe(tr, msgEvent("s1", "m1", "assistant",
+		`{"type":"tool_result","data":{"tool_call_id":{"x":1}}},`+
+			`{"type":"tool_call","data":{"id":"call_1","name":"bash"}}`))
+
+	tr.mu.Lock()
+	defer tr.mu.Unlock()
+	assert.Equal(t, "bash", tr.toolName["call_1"])
+	assert.True(t, tr.busy["s1"], "the assistant message still starts a run")
 }

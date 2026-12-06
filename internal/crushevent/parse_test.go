@@ -16,7 +16,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/jamestelfer/acp-bridge/internal/crushevent"
-	"github.com/jamestelfer/acp-bridge/internal/translate"
 )
 
 // traceEvents returns the data field of every event of every recorded trace.
@@ -44,25 +43,6 @@ func traceEvents(t *testing.T) map[string][][]byte {
 		require.NoError(t, f.Close())
 	}
 	return out
-}
-
-// Keys reads what translate.KeysOf did, for every event of every recorded trace.
-func TestKeysMatchTranslateKeysOfOnEveryRecordedEvent(t *testing.T) {
-	var p crushevent.Parser
-	events := 0
-	for name, evs := range traceEvents(t) {
-		for i, data := range evs {
-			want, err := translate.KeysOf(data)
-			require.NoError(t, err, "%s event %d", name, i)
-
-			ev, err := p.Parse(data)
-
-			require.NoError(t, err, "%s event %d", name, i)
-			assert.Equal(t, crushevent.Keys(want), ev.Keys(), "%s event %d", name, i)
-			events++
-		}
-	}
-	assert.Greater(t, events, 1800, "the traces hold 1,859 events")
 }
 
 // The permission payload Grant sends back is the bytes Crush sent.
@@ -274,9 +254,9 @@ func TestSyntaxErrorInAPartEndsTheMessage(t *testing.T) {
 	assert.Error(t, err)
 }
 
-// The routing keys of every recorded event, summarised per trace. Keys was
-// checked against translate.KeysOf above; this keeps them fixed after KeysOf
-// goes.
+// The routing keys of every recorded event, summarised per trace. They were
+// checked against the translate.KeysOf they replaced, event by event, before it
+// was deleted.
 func TestRecordedKeysAreStable(t *testing.T) {
 	var p crushevent.Parser
 	summary := map[string]string{}
@@ -350,25 +330,27 @@ func TestDataAfterTheValueIsAnError(t *testing.T) {
 }
 
 // A tool result of the wrong shape still names its tool call, so the event is
-// routed to the tool call's span as it was when KeysOf read it.
+// routed to the tool call's span as it was when the translator's own key
+// reader (the code Event.Keys replaced) read it. These four cases gave the same
+// IDs from both when the two were compared event by event; the expected IDs
+// below are what they gave.
 func TestMalformedToolResultKeepsItsToolCallID(t *testing.T) {
 	var p crushevent.Parser
-	for name, parts := range map[string]string{
-		"name is a number":    `{"type":"tool_result","data":{"tool_call_id":"c1","name":0,"content":"x"}}`,
-		"id after the fault":  `{"type":"tool_result","data":{"name":0,"tool_call_id":"c2"}}`,
-		"tool_call, bad flag": `{"type":"tool_call","data":{"id":"c3","name":"bash","finished":"yes"}}`,
-		"two, one malformed":  `{"type":"tool_call","data":{"id":"c4","name":"bash"}},{"type":"tool_result","data":{"tool_call_id":"c5","is_error":7}}`,
+	for name, c := range map[string]struct {
+		parts string
+		want  []string
+	}{
+		"name is a number":    {`{"type":"tool_result","data":{"tool_call_id":"c1","name":0,"content":"x"}}`, []string{"c1"}},
+		"id after the fault":  {`{"type":"tool_result","data":{"name":0,"tool_call_id":"c2"}}`, []string{"c2"}},
+		"tool_call, bad flag": {`{"type":"tool_call","data":{"id":"c3","name":"bash","finished":"yes"}}`, []string{"c3"}},
+		"two, one malformed": {`{"type":"tool_call","data":{"id":"c4","name":"bash"}},` +
+			`{"type":"tool_result","data":{"tool_call_id":"c5","is_error":7}}`, []string{"c4", "c5"}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			data := messageEvent(parts)
-			want, err := translate.KeysOf(data)
-			require.NoError(t, err)
-
-			ev, err := p.Parse(data)
+			ev, err := p.Parse(messageEvent(c.parts))
 
 			require.NoError(t, err)
-			assert.Equal(t, crushevent.Keys(want), ev.Keys())
-			assert.NotEmpty(t, ev.Keys().ToolCallIDs)
+			assert.Equal(t, c.want, ev.Keys().ToolCallIDs)
 		})
 	}
 }

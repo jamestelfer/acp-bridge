@@ -31,7 +31,7 @@ func plansIn(t *testing.T, tr *translate.Translator, events ...[]byte) []transla
 	t.Helper()
 	var plans []translate.Update
 	for _, data := range events {
-		updates, err := tr.Feed(data)
+		updates, err := feed(tr, data)
 		require.NoError(t, err)
 		for _, u := range updates {
 			if u.Kind == translate.PlanUpdated {
@@ -167,18 +167,11 @@ func TestReportedTodoListIsACopy(t *testing.T) {
 	assert.Len(t, tr.FeedPlan("s1", todos), 1, "the caller's change is a change of list")
 }
 
-func TestKeysOfASessionEventWithTodos(t *testing.T) {
-	k, err := translate.KeysOf(todosEvent(t, "updated", "s1$$call", "s1", twoTodos))
-
-	require.NoError(t, err)
-	assert.Equal(t, translate.Keys{Type: "session", SessionID: "s1$$call", ParentSessionID: "s1"}, k)
-}
-
 func TestOneSessionEventReportsUsageAndPlan(t *testing.T) {
 	data := []byte(`{"type":"session","payload":{"type":"updated","payload":{"id":"s1","prompt_tokens":100,"completion_tokens":20,"cost":0.01,` +
 		`"todos":[{"content":"Write a.txt","status":"pending","active_form":"Writing a.txt"}]}}}`)
 
-	updates, err := translate.New().Feed(data)
+	updates, err := feed(translate.New(), data)
 
 	require.NoError(t, err)
 	require.Len(t, updates, 2)
@@ -189,7 +182,7 @@ func TestOneSessionEventReportsUsageAndPlan(t *testing.T) {
 func TestDeletedSessionReportsNoUsage(t *testing.T) {
 	data := []byte(`{"type":"session","payload":{"type":"deleted","payload":{"id":"s1","prompt_tokens":100,"completion_tokens":20}}}`)
 
-	updates, err := translate.New().Feed(data)
+	updates, err := feed(translate.New(), data)
 
 	require.NoError(t, err)
 	assert.Empty(t, updates)

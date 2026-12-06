@@ -1,11 +1,12 @@
 package subagent
 
 import (
-	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"maps"
 	"slices"
 	"sync"
+
+	"github.com/jamestelfer/acp-bridge/internal/crushevent"
 )
 
 // Tracker follows, from the event stream, the subagent work that held prompts
@@ -181,34 +182,6 @@ func (t *Tracker) SetBusy(id string, busy bool) {
 	t.busy[id] = busy
 }
 
-// event is what the tracker reads of a Crush event.
-type event struct {
-	Type    string `json:"type"`
-	Payload struct {
-		Type    string         `json:"type"` // created or updated
-		Payload jsontext.Value `json:"payload"`
-	} `json:"payload"`
-}
-
-// message is a Crush message, as events and the stored message list carry it.
-type message struct {
-	ID        string `json:"id"`
-	SessionID string `json:"session_id"`
-	Role      string `json:"role"`
-	Parts     []struct {
-		Type string `json:"type"`
-		Data struct {
-			ID         string `json:"id"`           // tool_call
-			Name       string `json:"name"`         // tool_call, tool_result
-			ToolCallID string `json:"tool_call_id"` // tool_result
-			Metadata   string `json:"metadata"`     // tool_result: a JSON document in a string
-			Label      string `json:"label"`        // sub_agent_report
-			Job        string `json:"job"`          // sub_agent_report of a background job
-			Reason     string `json:"reason"`       // finish
-		} `json:"data"`
-	} `json:"parts"`
-}
-
 // workMetadata is what a tool result that starts or reopens work says of it.
 type workMetadata struct {
 	Label        string `json:"label"`
@@ -216,38 +189,17 @@ type workMetadata struct {
 	Reopened     bool   `json:"reopened"`
 }
 
-// Observe updates the tracker from the data field of one event and returns the
-// roots of the holds whose work the event may have changed.
-func (t *Tracker) Observe(data []byte) []string {
-	var ev event
-	if json.Unmarshal(data, &ev) != nil {
-		return nil
-	}
+// Observe updates the tracker from one parsed event and returns the roots of
+// the holds whose work the event may have changed.
+func (t *Tracker) Observe(ev *crushevent.Event) []string {
 	switch ev.Type {
 	case "session":
-		var s struct {
-			ID     string `json:"id"`
-			Parent string `json:"parent_session_id"`
-		}
-		if json.Unmarshal(ev.Payload.Payload, &s) != nil {
-			return nil
-		}
-		t.tree.Learn(s.ID, s.Parent)
-		return t.observeSession(s.ID)
+		t.tree.Learn(ev.Session.ID, ev.Session.ParentID)
+		return t.observeSession(ev.Session.ID)
 	case "message":
-		var m message
-		if json.Unmarshal(ev.Payload.Payload, &m) != nil {
-			return nil
-		}
-		return t.observeMessage(&m, ev.Payload.Type == "created")
+		return t.observeMessage(ev.Message, ev.Change == "created")
 	case "run_complete":
-		var rc struct {
-			SessionID string `json:"session_id"`
-		}
-		if json.Unmarshal(ev.Payload.Payload, &rc) != nil {
-			return nil
-		}
-		return t.observeRunComplete(rc.SessionID)
+		return t.observeRunComplete(ev.RunComplete.SessionID)
 	}
 	return nil
 }
@@ -255,12 +207,8 @@ func (t *Tracker) Observe(data []byte) []string {
 // ObserveStored updates the tracker from one stored message, as Crush's
 // message list returns it, after events were lost. A stored message says
 // nothing of runs in flight; SetBusy records those.
-func (t *Tracker) ObserveStored(raw []byte) []string {
-	var m message
-	if json.Unmarshal(raw, &m) != nil {
-		return nil
-	}
-	return t.observeMessage(&m, false)
+func (t *Tracker) ObserveStored(m *crushevent.Message) []string {
+	return t.observeMessage(m, false)
 }
 
 // holdOfLocked returns the hold that session id's work belongs to, or nil.
@@ -379,12 +327,12 @@ func (t *Tracker) childOfLocked(call string) string {
 	return ""
 }
 
-func (t *Tracker) observeMessage(m *message, created bool) []string {
+func (t *Tracker) observeMessage(m *crushevent.Message, created bool) []string {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	h := t.holdOfLocked(m.SessionID)
 	for i := range m.Parts {
-		t.observePartLocked(h, m, i)
+		t.observePartLocked(h, m, &m.Parts[i])
 	}
 	if created && m.Role == "assistant" {
 		t.busy[m.SessionID] = true
@@ -395,33 +343,35 @@ func (t *Tracker) observeMessage(m *message, created bool) []string {
 	return []string{h.root}
 }
 
-// observePartLocked reads part i of message m, whose session's work belongs
-// to h, when it is held.
-func (t *Tracker) observePartLocked(h *Hold, m *message, i int) {
-	p := &m.Parts[i]
-	switch p.Type {
-	case "tool_call":
-		t.toolName[p.Data.ID] = p.Data.Name
-		t.callMsg[p.Data.ID] = m.ID
-		t.callSession[p.Data.ID] = m.SessionID
-		if c := t.callChild[p.Data.ID]; c != "" && p.Data.Name == "agentic_fetch" {
+// observePartLocked reads part p of message m, whose session's work belongs
+// to h, when it is held. A part that did not decode is skipped.
+func (t *Tracker) observePartLocked(h *Hold, m *crushevent.Message, p *crushevent.Part) {
+	if p.Err != nil {
+		return
+	}
+	switch {
+	case p.ToolCall != nil:
+		t.toolName[p.ToolCall.ID] = p.ToolCall.Name
+		t.callMsg[p.ToolCall.ID] = m.ID
+		t.callSession[p.ToolCall.ID] = m.SessionID
+		if c := t.callChild[p.ToolCall.ID]; c != "" && p.ToolCall.Name == "agentic_fetch" {
 			t.fetch[c] = true
 		}
-	case "tool_result":
-		t.observeResultLocked(h, m.SessionID, p.Data.ToolCallID, p.Data.Name, p.Data.Metadata)
-	case "sub_agent_report":
+	case p.ToolResult != nil:
+		t.observeResultLocked(h, m.SessionID, p.ToolResult.ToolCallID, p.ToolResult.Name, p.ToolResult.Metadata)
+	case p.Report != nil:
 		// A report from a background job (job set) is not held for, and
 		// one with no matching debt, from a child of an earlier prompt,
 		// pays nothing.
-		if h == nil || p.Data.Job != "" || h.paid[m.ID] != "" {
+		if h == nil || p.Report.Job != "" || h.paid[m.ID] != "" {
 			return
 		}
-		if d := (Debt{m.SessionID, p.Data.Label}); h.debts[d] > 0 {
+		if d := (Debt{m.SessionID, p.Report.Label}); h.debts[d] > 0 {
 			h.debts[d]--
 			h.paid[m.ID] = m.SessionID
 		}
-	case "finish":
-		if m.Role == "assistant" && t.fetch[m.SessionID] && fetchEnds(p.Data.Reason) {
+	case p.Finish != nil:
+		if m.Role == "assistant" && t.fetch[m.SessionID] && fetchEnds(p.Finish.Reason) {
 			t.busy[m.SessionID] = false
 		}
 	}

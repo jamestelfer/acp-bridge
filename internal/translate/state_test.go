@@ -26,7 +26,7 @@ func kinds(t *testing.T, tr *translate.Translator, events ...[]byte) []translate
 	t.Helper()
 	var out []translate.Kind
 	for _, e := range events {
-		updates, err := tr.Feed(e)
+		updates, err := feed(tr, e)
 		require.NoError(t, err)
 		for _, u := range updates {
 			out = append(out, u.Kind)
@@ -83,4 +83,23 @@ func TestDeletedSessionEventClearsTitleUsageAndPlanOnly(t *testing.T) {
 
 	assert.Empty(t, tr.Title("s1"))
 	assert.Empty(t, kinds(t, tr, toolCallEvent("s1", "call_1")), "the call was already seen")
+}
+
+// A tool result whose data has the wrong shape is an error of the message that
+// carries it, as it was when the translator decoded it itself; a part the role
+// does not read is not.
+func TestMalformedToolResultFailsTheMessageThatCarriesIt(t *testing.T) {
+	bad := []byte(`{"type":"message","payload":{"type":"created","payload":{"id":"m1","session_id":"s1","role":"tool","parts":[` +
+		`{"type":"tool_result","data":{"tool_call_id":{"x":1}}}]}}}`)
+	unread := []byte(`{"type":"message","payload":{"type":"created","payload":{"id":"m2","session_id":"s1","role":"tool","parts":[` +
+		`{"type":"text","data":{"text":5}}]}}}`)
+	tr := translate.New()
+
+	_, err := feed(tr, bad)
+	require.Error(t, err)
+	require.ErrorContains(t, err, "tool_result")
+
+	updates, err := feed(tr, unread)
+	require.NoError(t, err)
+	assert.Empty(t, updates)
 }

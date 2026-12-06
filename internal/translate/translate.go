@@ -6,10 +6,11 @@ package translate
 
 import (
 	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"fmt"
 	"regexp"
 	"time"
+
+	"github.com/jamestelfer/acp-bridge/internal/crushevent"
 )
 
 // Kind identifies the type of an Update.
@@ -162,33 +163,22 @@ type Update struct {
 }
 
 // QuestionType is the kind of answer a Question expects.
-type QuestionType string
+type QuestionType = crushevent.QuestionType
 
 // The question types Crush's question tool asks.
 const (
-	YesNo        QuestionType = "yes_no"
-	SingleChoice QuestionType = "single_choice"
-	MultiChoice  QuestionType = "multi_choice"
-	FreeText     QuestionType = "free_text"
+	YesNo        = crushevent.YesNo
+	SingleChoice = crushevent.SingleChoice
+	MultiChoice  = crushevent.MultiChoice
+	FreeText     = crushevent.FreeText
 )
 
 // Question is one question of a batch, as Crush's proto.QuestionItem encodes
 // it.
-type Question struct {
-	ID          string       `json:"id"`
-	Type        QuestionType `json:"type"`
-	Label       string       `json:"label,omitzero"`
-	Text        string       `json:"question"`
-	Description string       `json:"description,omitzero"`
-	Choices     []Choice     `json:"choices,omitzero"`
-}
+type Question = crushevent.Question
 
 // Choice is one option of a single_choice or multi_choice Question.
-type Choice struct {
-	ID          string `json:"id"`
-	Label       string `json:"label"`
-	Description string `json:"description,omitzero"`
-}
+type Choice = crushevent.Choice
 
 // Translator turns a stream of Crush events into Updates. It is not safe for
 // concurrent use. What it remembers it keeps per session: Crush's tool call
@@ -262,72 +252,39 @@ func (t *Translator) Forget(ids ...string) {
 	}
 }
 
-// envelope is the shape every Crush event shares: the outer type names the
-// stream, the inner type the change (created, updated or deleted).
-type envelope struct {
-	Type    string `json:"type"`
-	Payload struct {
-		Type    string         `json:"type"`
-		Payload jsontext.Value `json:"payload"`
-	} `json:"payload"`
-}
-
-type message struct {
-	ID        string `json:"id"`
-	SessionID string `json:"session_id"`
-	Role      string `json:"role"`
-	Provider  string `json:"provider"`
-	Model     string `json:"model"`
-	Parts     []part `json:"parts"`
-}
-
-type part struct {
-	Type string         `json:"type"`
-	Data jsontext.Value `json:"data"`
-}
-
-// Feed consumes the data field of one SSE event and returns any updates.
-func (t *Translator) Feed(data []byte) ([]Update, error) {
-	var env envelope
-	if err := json.Unmarshal(data, &env); err != nil {
-		return nil, fmt.Errorf("decode event envelope: %w", err)
-	}
-
-	switch env.Type {
+// Feed consumes one parsed event and returns any updates.
+func (t *Translator) Feed(ev *crushevent.Event) ([]Update, error) {
+	switch ev.Type {
 	case "message":
-		return t.message(env.Payload.Payload)
+		return t.message(ev.Message)
 	case "permission_request":
-		return t.permission(env.Payload.Payload)
+		return t.permission(ev.Permission)
 	case "question_batch_request":
-		return question(env.Payload.Payload)
+		return question(ev.Questions), nil
 	case "question_batch_notification":
-		return questionResolved(env.Payload.Payload)
+		return questionResolved(ev.Resolved), nil
 	case "run_complete":
-		return runComplete(env.Payload.Payload)
+		return runComplete(ev.RunComplete), nil
 	case "session":
-		return t.session(env.Payload.Type, env.Payload.Payload)
+		return t.session(ev.Change, ev.Session), nil
 	default:
 		return nil, nil
 	}
 }
 
 // FeedMessage consumes one stored message, as the server's message list
-// returns it, and returns any updates. It replays a session's history.
-func (t *Translator) FeedMessage(raw jsontext.Value) ([]Update, error) {
-	return t.message(raw)
+// returns it once parsed, and returns any updates. It replays a session's
+// history.
+func (t *Translator) FeedMessage(msg *crushevent.Message) ([]Update, error) {
+	return t.message(msg)
 }
 
-func (t *Translator) message(raw jsontext.Value) ([]Update, error) {
-	var msg message
-	if err := json.Unmarshal(raw, &msg); err != nil {
-		return nil, fmt.Errorf("decode message: %w", err)
-	}
-
+func (t *Translator) message(msg *crushevent.Message) ([]Update, error) {
 	var updates []Update
-	for _, p := range msg.Parts {
-		u, err := t.part(msg, p)
+	for i := range msg.Parts {
+		u, err := t.part(msg, &msg.Parts[i])
 		if err != nil {
-			return nil, fmt.Errorf("decode %s part: %w", p.Type, err)
+			return nil, fmt.Errorf("decode %s part: %w", msg.Parts[i].Type, err)
 		}
 		updates = append(updates, u...)
 	}
@@ -337,101 +294,75 @@ func (t *Translator) message(raw jsontext.Value) ([]Update, error) {
 	return updates, nil
 }
 
-func (t *Translator) part(msg message, p part) ([]Update, error) {
-	assistant := msg.Role == "assistant"
-
+// part translates the part of msg it reads for the message's role. A part that
+// did not decode is an error only when it is one this role reads.
+func (t *Translator) part(msg *crushevent.Message, p *crushevent.Part) ([]Update, error) {
 	if msg.Role == "user" {
 		return t.userPart(msg, p)
 	}
-
+	assistant := msg.Role == "assistant"
+	switch p.Type {
+	case "tool_call", "tool_result":
+	case "finish", "text", "reasoning":
+		if !assistant {
+			return nil, nil
+		}
+	default:
+		return nil, nil
+	}
+	if p.Err != nil {
+		return nil, p.Err
+	}
 	switch p.Type {
 	case "tool_call":
-		return t.toolCall(msg.SessionID, p.Data)
+		return t.toolCall(msg.SessionID, p.ToolCall)
 	case "tool_result":
-		return t.toolResult(msg.SessionID, p.Data)
+		return t.toolResult(msg.SessionID, p.ToolResult)
 	case "finish":
-		if assistant {
-			return t.finish(msg, p.Data)
-		}
+		return t.finish(msg, p.Finish)
 	case "text":
-		if assistant {
-			var d struct {
-				Text string `json:"text"`
-			}
-			if err := json.Unmarshal(p.Data, &d); err != nil {
-				return nil, err
-			}
-			return delta(MessageChunk, msg.ID, d.Text, t.state(msg.SessionID).sentText), nil
-		}
+		return delta(MessageChunk, msg.ID, p.Text.Text, t.state(msg.SessionID).sentText), nil
 	case "reasoning":
-		if assistant {
-			var d struct {
-				Thinking string `json:"thinking"`
-			}
-			if err := json.Unmarshal(p.Data, &d); err != nil {
-				return nil, err
-			}
-			return delta(ThoughtChunk, msg.ID, d.Thinking, t.state(msg.SessionID).sentThought), nil
-		}
+		return delta(ThoughtChunk, msg.ID, p.Reasoning.Thinking, t.state(msg.SessionID).sentThought), nil
 	}
 	return nil, nil
 }
 
 // userPart reads a part of a user message: its visible text, or a subagent's
 // report that Crush posted as the message.
-func (t *Translator) userPart(msg message, p part) ([]Update, error) {
+func (t *Translator) userPart(msg *crushevent.Message, p *crushevent.Part) ([]Update, error) {
 	switch p.Type {
 	case "sub_agent_report":
-		return t.report(msg, p.Data)
+		if p.Err != nil {
+			return nil, p.Err
+		}
+		return t.report(msg, p.Report), nil
 	case "text":
-		var d struct {
-			Text   string `json:"text"`
-			Hidden bool   `json:"hidden"`
+		if p.Err != nil {
+			return nil, p.Err
 		}
-		if err := json.Unmarshal(p.Data, &d); err != nil {
-			return nil, err
-		}
-		if d.Hidden {
+		if p.Text.Hidden {
 			return nil, nil
 		}
-		return delta(UserChunk, msg.ID, d.Text, t.state(msg.SessionID).sentUser), nil
+		return delta(UserChunk, msg.ID, p.Text.Text, t.state(msg.SessionID).sentUser), nil
 	}
 	return nil, nil
 }
 
 // report reads a sub_agent_report part: Crush posts it, in a user message, into
 // the session that dispatched or backgrounded the work when the work ends.
-func (t *Translator) report(msg message, data jsontext.Value) ([]Update, error) {
+func (t *Translator) report(msg *crushevent.Message, d *crushevent.Report) []Update {
 	st := t.state(msg.SessionID)
 	if st.reported[msg.ID] {
-		return nil, nil
-	}
-	var d struct {
-		Label  string `json:"label"`
-		Output string `json:"output"`
-		Failed bool   `json:"failed"`
-		Job    string `json:"job"`
-	}
-	if err := json.Unmarshal(data, &d); err != nil {
-		return nil, err
+		return nil
 	}
 	st.reported[msg.ID] = true
 	return []Update{{
 		Kind: SubagentReported, MessageID: msg.ID, Label: d.Label, Text: d.Output, IsError: d.Failed, Job: d.Job,
-	}}, nil
+	}}
 }
 
-func (t *Translator) toolCall(sessionID string, data jsontext.Value) ([]Update, error) {
-	var d struct {
-		ID       string `json:"id"`
-		Name     string `json:"name"`
-		Input    string `json:"input"`
-		Finished bool   `json:"finished"`
-	}
-	if err := json.Unmarshal(data, &d); err != nil {
-		return nil, err
-	}
-
+func (t *Translator) toolCall(sessionID string, d *crushevent.ToolCall) ([]Update, error) {
 	st := t.state(sessionID)
 	var updates []Update
 	if !st.startedTool[d.ID] {
@@ -448,17 +379,7 @@ func (t *Translator) toolCall(sessionID string, data jsontext.Value) ([]Update, 
 	return updates, nil
 }
 
-func (t *Translator) toolResult(sessionID string, data jsontext.Value) ([]Update, error) {
-	var d struct {
-		ToolCallID string `json:"tool_call_id"`
-		Name       string `json:"name"`
-		Content    string `json:"content"`
-		Metadata   string `json:"metadata"`
-		IsError    bool   `json:"is_error"`
-	}
-	if err := json.Unmarshal(data, &d); err != nil {
-		return nil, err
-	}
+func (t *Translator) toolResult(sessionID string, d *crushevent.ToolResult) ([]Update, error) {
 	st := t.state(sessionID)
 	if st.doneTool[d.ToolCallID] {
 		return nil, nil
@@ -479,18 +400,10 @@ func (t *Translator) toolResult(sessionID string, data jsontext.Value) ([]Update
 	return []Update{u}, nil
 }
 
-func (t *Translator) finish(msg message, data jsontext.Value) ([]Update, error) {
+func (t *Translator) finish(msg *crushevent.Message, d *crushevent.Finish) ([]Update, error) {
 	st := t.state(msg.SessionID)
 	if st.ended[msg.ID] {
 		return nil, nil
-	}
-	var d struct {
-		Reason  string `json:"reason"`
-		Message string `json:"message"`
-		Details string `json:"details"`
-	}
-	if err := json.Unmarshal(data, &d); err != nil {
-		return nil, err
 	}
 	reason, ok := stopReason(d.Reason)
 	if !ok {
@@ -515,73 +428,34 @@ func stripEscapes(s string) string {
 	return escapes.ReplaceAllString(s, "")
 }
 
-func (t *Translator) permission(raw jsontext.Value) ([]Update, error) {
-	var d struct {
-		ID          string         `json:"id"`
-		SessionID   string         `json:"session_id"`
-		ToolCallID  string         `json:"tool_call_id"`
-		ToolName    string         `json:"tool_name"`
-		Description string         `json:"description"`
-		Params      jsontext.Value `json:"params"`
-	}
-	if err := json.Unmarshal(raw, &d); err != nil {
-		return nil, fmt.Errorf("decode permission request: %w", err)
-	}
+func (t *Translator) permission(d *crushevent.Permission) ([]Update, error) {
 	if st := t.state(d.SessionID); len(d.Params) > 0 && !st.doneTool[d.ToolCallID] {
 		st.params[d.ToolCallID] = d.Params
 	}
 	return []Update{{
 		Kind: PermissionRequested, SessionID: d.SessionID, PermissionID: d.ID, ToolCallID: d.ToolCallID,
-		ToolName: d.ToolName, Description: d.Description, RawPermission: raw, RawParams: d.Params,
+		ToolName: d.ToolName, Description: d.Description, RawPermission: d.Raw, RawParams: d.Params,
 	}}, nil
 }
 
-func question(raw jsontext.Value) ([]Update, error) {
-	var d struct {
-		ID                 string     `json:"id"`
-		SessionID          string     `json:"session_id"`
-		ToolCallID         string     `json:"tool_call_id"`
-		Questions          []Question `json:"questions"`
-		ConfirmTitle       string     `json:"confirm_title"`
-		ConfirmDescription string     `json:"confirm_description"`
-	}
-	if err := json.Unmarshal(raw, &d); err != nil {
-		return nil, fmt.Errorf("decode question batch: %w", err)
-	}
+func question(d *crushevent.QuestionBatch) []Update {
 	return []Update{{
 		Kind: QuestionAsked, SessionID: d.SessionID, BatchID: d.ID, ToolCallID: d.ToolCallID, Questions: d.Questions,
 		ConfirmTitle: d.ConfirmTitle, ConfirmDescription: d.ConfirmDescription,
-	}}, nil
+	}}
 }
 
-func questionResolved(raw jsontext.Value) ([]Update, error) {
-	var d struct {
-		BatchID   string `json:"batch_id"`
-		SessionID string `json:"session_id"`
-	}
-	if err := json.Unmarshal(raw, &d); err != nil {
-		return nil, fmt.Errorf("decode question batch notification: %w", err)
-	}
-	return []Update{{Kind: QuestionResolved, SessionID: d.SessionID, BatchID: d.BatchID}}, nil
+func questionResolved(d *crushevent.QuestionResolved) []Update {
+	return []Update{{Kind: QuestionResolved, SessionID: d.SessionID, BatchID: d.BatchID}}
 }
 
 // runComplete reads Crush's proto.RunComplete. Its text is the run's final
 // assistant text, which the message events deliver; it is not used.
-func runComplete(raw jsontext.Value) ([]Update, error) {
-	var d struct {
-		SessionID string `json:"session_id"`
-		RunID     string `json:"run_id"`
-		MessageID string `json:"message_id"`
-		Error     string `json:"error"`
-		Cancelled bool   `json:"cancelled"`
-	}
-	if err := json.Unmarshal(raw, &d); err != nil {
-		return nil, fmt.Errorf("decode run_complete: %w", err)
-	}
+func runComplete(d *crushevent.RunComplete) []Update {
 	return []Update{{
 		Kind: RunCompleted, SessionID: d.SessionID, RunID: d.RunID, MessageID: d.MessageID,
 		Cancelled: d.Cancelled, RunError: d.Error,
-	}}, nil
+	}}
 }
 
 // Usage returns a UsageUpdated update for a session record's token counts and

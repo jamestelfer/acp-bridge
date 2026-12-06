@@ -23,7 +23,9 @@ import (
 
 	"github.com/jamestelfer/acp-bridge/internal/bridge"
 	"github.com/jamestelfer/acp-bridge/internal/crush"
+	"github.com/jamestelfer/acp-bridge/internal/crushevent"
 	"github.com/jamestelfer/acp-bridge/internal/diag"
+	"github.com/jamestelfer/acp-bridge/internal/translate"
 )
 
 // shortTiming makes the bridge wait for as little as a test can allow: long
@@ -1431,4 +1433,14 @@ func TestACPLibraryDiagnosticsUseTheStructuredLogger(t *testing.T) {
 	require.Equal(t, "INFO", rec["level"])
 	<-done
 	_ = toEditorW.Close()
+}
+
+// feedEvent parses one event and feeds it to tr, as the bridge does.
+func feedEvent(tr *translate.Translator, data []byte) ([]translate.Update, error) {
+	var p crushevent.Parser
+	ev, err := p.Parse(data)
+	if err != nil {
+		return nil, err
+	}
+	return tr.Feed(&ev)
 }

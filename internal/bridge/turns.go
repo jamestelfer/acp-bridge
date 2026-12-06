@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/jamestelfer/acp-bridge/internal/crushevent"
 	"github.com/jamestelfer/acp-bridge/internal/diag"
 	"github.com/jamestelfer/acp-bridge/internal/subagent"
 	"github.com/jamestelfer/acp-bridge/internal/translate"
@@ -105,7 +106,7 @@ func isTurnWork(u translate.Update) bool {
 // An event that trails a turn that has ended is recorded on that turn with
 // after_turn_end and ms_since_turn_end, so it is not read as part of the turn;
 // session bookkeeping that trails a turn is unattributed, naming the turn.
-func (a *Agent) routeEvent(w *workspace, keys translate.Keys, keysErr error, updates []translate.Update) (context.Context, string, []slog.Attr) {
+func (a *Agent) routeEvent(w *workspace, keys crushevent.Keys, keysErr error, updates []translate.Update) (context.Context, string, []slog.Attr) {
 	stream := a.streamCtx(w)
 	switch {
 	case keysErr != nil:

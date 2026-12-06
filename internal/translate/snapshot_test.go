@@ -54,7 +54,7 @@ func streamOf(t *testing.T, name string) []byte {
 	tr := translate.New()
 	var views []updateView
 	for _, data := range replay(t, name) {
-		updates, err := tr.Feed(data)
+		updates, err := feed(tr, data)
 		require.NoError(t, err)
 		for i := range updates {
 			u := &updates[i]
