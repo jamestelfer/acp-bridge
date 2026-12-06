@@ -10,6 +10,7 @@ import (
 
 	"github.com/jamestelfer/acp-bridge/internal/diag"
 	"github.com/jamestelfer/acp-bridge/internal/diag/diagtest"
+	"github.com/jamestelfer/acp-bridge/internal/subagent"
 	"github.com/jamestelfer/acp-bridge/internal/translate"
 )
 
@@ -129,7 +130,7 @@ func TestShutdownAbandonsAnAskThatIsBeingSettledToo(t *testing.T) {
 	k := openAsk(a, s, "perm-1", "call-1")
 	k.settle() // its handler is mid-call when the bridge stops
 
-	a.abandonAllTurns([]*session{s}, "the bridge is stopping")
+	a.abandonSession(s, "the bridge is stopping")
 
 	ends := endsOf(rec, "permission")
 	require.Len(t, ends, 1)
@@ -138,6 +139,22 @@ func TestShutdownAbandonsAnAskThatIsBeingSettledToo(t *testing.T) {
 
 	s.endAsk(k, nil, "") // the handler gets there later: nothing more is recorded
 	assert.Len(t, endsOf(rec, "permission"), 1)
+}
+
+func TestDropSessionAbandonsTheSessionsOpenSpans(t *testing.T) {
+	tt, s, rec := newTurn(t)
+	openAsk(tt, s, "perm-1", "call-1")
+	tree := subagent.NewTree()
+	a := &Agent{sessions: map[string]*session{"root": s}, tree: tree, work: subagent.NewTracker(tree), spans: *tt}
+
+	a.dropSession("root", "the bridge is stopping")
+
+	for _, op := range []string{"tool_call", "permission"} {
+		ends := endsOf(rec, op)
+		require.Len(t, ends, 1, op)
+		assert.Equal(t, "abandoned", ends[0].String("status"), op)
+		assert.Equal(t, "the bridge is stopping", ends[0].String("reason"), op)
+	}
 }
 
 // A subagent's permission request, asked through the root session, outlives

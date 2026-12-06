@@ -47,7 +47,7 @@ func (a *Agent) replay(ctx context.Context, cwd string, stored crush.Session, mo
 	w.trMu.Lock()
 	defer w.trMu.Unlock()
 
-	if s := a.session(sid); s != nil {
+	if s := a.visibleSession(sid); s != nil {
 		s.resetAnnounced()
 		s.loading.Store(true)
 		defer s.loading.Store(false)

@@ -50,7 +50,7 @@ func (a *Agent) endHold(s *session, p *prompt) {
 // pokeHolds wakes the held prompts of the roots whose work an event changed.
 func (a *Agent) pokeHolds(roots []string) {
 	for _, root := range roots {
-		if s := a.session(root); s != nil {
+		if s := a.rootSession(root); s != nil {
 			if p := s.currentPrompt(); p != nil {
 				p.poke()
 			}

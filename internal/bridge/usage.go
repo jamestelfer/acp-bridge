@@ -18,7 +18,7 @@ type usage struct {
 // noteWindow records the context window of the session's model, and reports
 // the session's usage again when it changed.
 func (a *Agent) noteWindow(ctx context.Context, sid string, window int64) {
-	s := a.session(sid)
+	s := a.reportableSession(sid)
 	if s == nil || s.window.Swap(window) == window {
 		return
 	}

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func msgEvent(session, id, role, parts string) []byte {
@@ -184,4 +185,35 @@ func TestToolResultMetadataIsReadOnceNotWithEverySnapshot(t *testing.T) {
 	tr.mu.Lock()
 	defer tr.mu.Unlock()
 	assert.Len(t, tr.results, 1)
+}
+
+// A root that is forgotten while it owes a report settles its hold: a prompt
+// still waiting on the hold must not wait for a report that cannot come.
+func TestForgettingAHeldRootSettlesItsHold(t *testing.T) {
+	tr := NewTracker(NewTree())
+	root, child, h := observeDispatch(tr)
+	observe(tr, runComplete(root))
+	idle, _ := tr.Idle(h)
+	require.False(t, idle, "the child's report is owed")
+
+	tr.Forget(root, child)
+
+	idle, why := tr.Idle(h)
+	assert.True(t, idle, why)
+	tr.mu.Lock()
+	defer tr.mu.Unlock()
+	assert.Empty(t, h.held, "held")
+	assert.Empty(t, h.debts, "debts")
+	assert.Empty(t, h.calls, "calls")
+}
+
+func TestForgettingOnlyTheRootSettlesItsHoldToo(t *testing.T) {
+	tr := NewTracker(NewTree())
+	root, _, h := observeDispatch(tr)
+	observe(tr, runComplete(root))
+
+	tr.Forget(root)
+
+	idle, why := tr.Idle(h)
+	assert.True(t, idle, why)
 }

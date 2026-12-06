@@ -248,8 +248,7 @@ func (t *Translator) state(id string) *sessionState {
 }
 
 // Forget drops everything the translator recorded for the sessions. Events for
-// them that arrive later are translated as if the sessions were new. Nothing
-// calls it yet: the one teardown for a session does.
+// them that arrive later are translated as if the sessions were new.
 func (t *Translator) Forget(ids ...string) {
 	for _, id := range ids {
 		delete(t.sessions, id)

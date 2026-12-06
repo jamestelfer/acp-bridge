@@ -227,7 +227,7 @@ func (t *Tracker) holdOfLocked(id string) *Hold {
 	return t.holds[root]
 }
 
-// Forget drops the holds rooted at, and every record keyed by or naming, the
+// Forget drops the holds rooted at, settling them, and every record keyed by or naming, the
 // given sessions: their runs in flight, the fetches among them, the labels of
 // the work they started or it started, and the tool calls they made. It does
 // not touch the Tree.
@@ -241,6 +241,9 @@ func (t *Tracker) forgetLocked(ids []string) {
 	gone := make(map[string]bool, len(ids))
 	for _, id := range ids {
 		gone[id] = true
+		if h := t.holds[id]; h != nil {
+			h.settleLocked()
+		}
 		delete(t.holds, id)
 		delete(t.busy, id)
 		delete(t.fetch, id)
@@ -272,6 +275,16 @@ func (t *Tracker) forgetLocked(ids []string) {
 			delete(t.callChild, call)
 		}
 	}
+}
+
+// settleLocked empties a hold whose root is gone, so a prompt still waiting on
+// it sees no work left rather than a report that will never come. counted
+// stays, as in forgetFromHoldLocked.
+func (h *Hold) settleLocked() {
+	clear(h.held)
+	clear(h.debts)
+	clear(h.calls)
+	clear(h.paid)
 }
 
 // forgetFromHoldLocked drops what h holds of the gone sessions. A debt is

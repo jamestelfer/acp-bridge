@@ -107,7 +107,7 @@ func Serve(ctx context.Context, open Opener, in io.Reader, out io.Writer, opts .
 	// NewAgentSideConnection returns. The gate holds its reads until the
 	// connection is wired, so no handler sees a half-built connection.
 	a.spans = turnTrace{serve: ctx, lookup: func(id string) (*session, string) {
-		if s := a.session(id); s != nil {
+		if s := a.reportableSession(id); s != nil {
 			return s, ""
 		}
 		if _, s := a.rootOf(id); s != nil {
@@ -132,19 +132,21 @@ func Serve(ctx context.Context, open Opener, in io.Reader, out io.Writer, opts .
 	case <-ctx.Done():
 	}
 	a.mu.Lock()
-	tracked := slices.Collect(maps.Values(a.sessions))
+	a.closing = true
 	a.mu.Unlock()
-	a.spans.abandonAllTurns(tracked, "the bridge is stopping")
+	if disconnected {
+		// A prompt cancelled by the disconnect reads the subagent tracker to
+		// cancel its held children, so it answers before the tracker is cleared.
+		a.awaitReplies(ctx)
+	}
+	dropped := a.dropAll("the bridge is stopping")
 	// ctx may already be cancelled by a signal; clean-up still gets a bounded
 	// chance to reach Crush.
 	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), a.timing.CleanupWait)
 	defer cancel()
 	cleanup, span := diag.Start(cleanup, diag.OpCleanup)
-	a.deleteEmpty(cleanup)
+	a.deleteEmpty(cleanup, dropped)
 	span.End()
-	if disconnected {
-		a.awaitReplies(ctx)
-	}
 	a.tap.shutdown("connection closed")
 	return ctx.Err()
 }
@@ -209,7 +211,7 @@ type Agent struct {
 	// caps are what the editor's first initialize offered; nil before it.
 	caps atomic.Pointer[clientCaps]
 
-	// closing is set once Serve starts deleting empty sessions. From then on
+	// closing is set when Serve begins to shut down. From then on
 	// no prompt starts and no session is created, so none is deleted after
 	// the editor used it or escapes clean-up. creating counts the NewSession
 	// calls already past that check.
@@ -614,8 +616,13 @@ func (a *Agent) startPrompt(id acp.SessionId) (*session, error) {
 }
 
 func (a *Agent) lookup(id acp.SessionId) (*session, error) {
-	if s := a.session(string(id)); s != nil {
+	if s := a.visibleSession(string(id)); s != nil {
 		return s, nil
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.closing {
+		return nil, errClosing // the shutdown dropped it
 	}
 	return nil, fmt.Errorf("unknown session %q", id)
 }
@@ -1248,7 +1255,7 @@ func (a *Agent) forward(u *translate.Update) {
 		a.permissionResolved(u)
 		return
 	}
-	s := a.session(u.SessionID)
+	s := a.reportableSession(u.SessionID)
 	if s == nil {
 		a.forwardChild(u)
 		return
@@ -1549,7 +1556,7 @@ func (a *Agent) askAndGrant(ctx context.Context, k *ask, s *session, backend Bac
 		gctx, cancel := context.WithTimeout(ctx, a.timing.GrantWait)
 		resolved, grantErr = backend.Grant(gctx, u.RawPermission, action)
 		cancel()
-		if grantErr == nil || attempt == maxGrantAttempts {
+		if grantErr == nil || attempt == maxGrantAttempts || ctx.Err() != nil {
 			return err, action, resolved, grantErr, false
 		}
 		a.log.WarnContext(ctx, "permission grant failed; sending the same answer again",
@@ -1594,7 +1601,7 @@ func (a *Agent) denyWithdrawn(ctx context.Context, backend Backend, withdrawn []
 // answer goes to Crush, and its span ends abandoned. A request the bridge has
 // already answered is left alone.
 func (a *Agent) permissionResolved(u *translate.Update) {
-	s, toolCallID := a.session(u.SessionID), u.ToolCallID
+	s, toolCallID := a.reportableSession(u.SessionID), u.ToolCallID
 	if s == nil {
 		_, rs := a.rootOf(u.SessionID)
 		if rs == nil {
