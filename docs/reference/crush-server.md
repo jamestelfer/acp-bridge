@@ -100,6 +100,20 @@ Carries `id`, `session_id`, `tool_call_id`, `tool_name`, `description`, `action`
 
 Crush closes the SSE stream of a slow client; events published while unsubscribed are lost. A client may resubscribe with the same `client_id` while the workspace exists (a restarted server answers `404`). Calling `POST …/current-session` again re-delivers pending permission requests and question batches.
 
+## Deadlines
+
+The bridge bounds how long it waits for Crush, so a server that accepts a connection and never answers cannot hold a prompt for ever. A caller's own deadline wins when it is shorter.
+
+| Call | Bound | Value |
+| --- | --- | --- |
+| REST call, request to the end of the response | `callWait` | 30 s |
+| `POST /workspaces` and `POST …/agent/init` | `openWait` | 60 s |
+| `GET …/events`, until the response headers arrive | `streamHeaderWait` | 30 s |
+
+The stream itself is not bounded once its headers arrive: Crush sends no keepalive on a quiet stream, and a long tool call emits no events. A call that passes its bound fails with an error that says Crush did not answer within that time, and wraps `context.DeadlineExceeded`.
+
+Measured against Crush v0.105.0 in one `just live -run TestSmoke` run (22 models, 12 minutes, 1,342 workspace opens): the longest time Crush took to answer, from its own request log, was 3.9 s for `POST /workspaces`, 1.1 s for a session model pin, 0.7 s for `GET …/agent/sessions/{id}`, 0.5 s for `POST …/agent/init`, and under 0.2 s for every other call, so the limits sit 15 times or more above the worst case seen. These are Crush's handler times. In a second full run, the bridge's own `crush.http` spans (710 bridge diagnostic files, 732 workspace opens) were longest for `POST /workspaces` at 1.7 s, then a model pin at 0.47 s, `agent/init` at 0.23 s and `GET …/agent/sessions/{id}` at 0.15 s; every other call took under 0.15 s.
+
 ## Version check
 
 The bridge reads `version` from `POST /v1/workspaces` and rejects any release number older than `v0.105.0`, releasing its hold via `DELETE /v1/workspaces/{id}`. Only the `major.minor.patch` release core is compared (`v0.105.0-rc.1` is accepted; a pre-`v0.105.0` Go pseudo-version is rejected). Non-release versions such as `devel` or an empty version are accepted.
