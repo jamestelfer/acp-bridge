@@ -59,10 +59,10 @@ func (t *turnTrace) trackTurn(ctx context.Context, s *session) func() {
 	// Ending another client's turn and starting this one are one step: an
 	// external turn that started in between would be left under the prompt's.
 	s.trace.mu.Lock()
-	external, open := s.trace.takeExternal()
+	external, tools := s.trace.takeExternal()
 	s.trace.turn = &sc
 	s.trace.mu.Unlock()
-	finishExternal(external, open, "a prompt started", false)
+	finishExternal(external, s.openUnder(external, tools), "a prompt started", false)
 	return func() {
 		s.trace.mu.Lock()
 		if s.trace.turn == &sc {

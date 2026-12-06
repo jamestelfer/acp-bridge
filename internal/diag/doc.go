@@ -210,7 +210,6 @@
 //	                    recorded on the span and does not change how it ended
 //	tool_call           child: a tool call within a turn
 //	permission          child: a permission exchange
-//	elicitation         child: an elicitation exchange
 //	question            child: a question batch
 //	crush.http          child: one HTTP call to Crush; starts with http.method
 //	                    and http.path, ends with http.status when a response came

@@ -34,7 +34,6 @@ var (
 	OpACPOut      = Op{"acp.out"}
 	OpToolCall    = Op{"tool_call"}
 	OpPermission  = Op{"permission"}
-	OpElicitation = Op{"elicitation"}
 	OpQuestion    = Op{"question"}
 	OpCrushHTTP   = Op{"crush.http"}
 	OpCrushStream = Op{"crush.stream"}

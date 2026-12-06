@@ -286,7 +286,7 @@ func (a *Agent) closeChildCalls(s *session, sid acp.SessionId) {
 			acp.WithUpdateContent([]acp.ToolCallContent{acp.ToolContent(acp.TextBlock(
 				"The prompt answered before the subagent finished this tool call."))}),
 		))
-		a.spans.endTool(s, &translate.Update{ToolCallID: string(id), IsError: true})
+		a.spans.endTool(s, string(id), true)
 	}
 }
 
