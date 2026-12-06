@@ -63,16 +63,11 @@ func (a *Agent) SetSessionMode(ctx context.Context, req acp.SetSessionModeReques
 
 	a.mu.Lock()
 	a.modes[s.cwd] = req.ModeId
+	a.modeSeq++
+	seq := a.modeSeq
 	a.mu.Unlock()
 	a.log.InfoContext(ctx, "mode changed", "session_id", string(req.SessionId), "mode", string(req.ModeId), "cwd", s.cwd)
 
-	for id := range a.sessionsIn(s.cwd) {
-		if id == string(req.SessionId) {
-			continue
-		}
-		a.send(ctx, acp.SessionId(id), acp.SessionUpdate{CurrentModeUpdate: &acp.SessionCurrentModeUpdate{
-			CurrentModeId: req.ModeId, SessionUpdate: "current_mode_update",
-		}})
-	}
+	go a.publishMode(context.WithoutCancel(ctx), s.cwd, string(req.SessionId), req.ModeId, seq)
 	return acp.SetSessionModeResponse{}, nil
 }

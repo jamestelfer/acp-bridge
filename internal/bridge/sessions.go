@@ -31,7 +31,7 @@ func (a *Agent) LoadSession(ctx context.Context, req acp.LoadSessionRequest) (ac
 		return acp.LoadSessionResponse{}, err
 	}
 
-	a.replay(ctx, req.Cwd, reopened.stored, messages)
+	a.replay(ctx, req.Cwd, reopened.stored, reopened.modes.CurrentModeId, messages)
 	a.log.InfoContext(ctx, "session loaded", "session_id", sid, "cwd", req.Cwd, "messages", len(messages))
 	return acp.LoadSessionResponse{ConfigOptions: reopened.config, Modes: reopened.modes}, nil
 }
@@ -41,7 +41,7 @@ func (a *Agent) LoadSession(ctx context.Context, req acp.LoadSessionRequest) (ac
 // turn still in progress sends a later snapshot of a replayed message, or the
 // session's unchanged todo list, the editor receives only what is new. The
 // live stream waits while the replay runs.
-func (a *Agent) replay(ctx context.Context, cwd string, stored crush.Session, messages []jsontext.Value) {
+func (a *Agent) replay(ctx context.Context, cwd string, stored crush.Session, mode acp.SessionModeId, messages []jsontext.Value) {
 	sid := stored.ID
 	w := a.dir(cwd)
 	w.trMu.Lock()
@@ -68,6 +68,7 @@ func (a *Agent) replay(ctx context.Context, cwd string, stored crush.Session, me
 	}
 	a.restoreUsage(ctx, w, stored)
 	a.restorePlan(w, stored)
+	a.showDirectory(w, sid, mode)
 }
 
 // stored returns the backend for cwd and the session Crush stores there.
@@ -142,6 +143,7 @@ func (a *Agent) ResumeSession(ctx context.Context, req acp.ResumeSessionRequest)
 	w.trMu.Lock()
 	a.restoreUsage(ctx, w, reopened.stored)
 	a.restorePlan(w, reopened.stored)
+	a.showDirectory(w, string(req.SessionId), reopened.modes.CurrentModeId)
 	w.trMu.Unlock()
 	a.log.InfoContext(ctx, "session resumed", "session_id", string(req.SessionId), "cwd", req.Cwd)
 	return acp.ResumeSessionResponse{ConfigOptions: reopened.config, Modes: reopened.modes}, nil

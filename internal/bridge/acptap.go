@@ -48,6 +48,8 @@ type acpCall struct {
 	// request. The span has ended abandoned; a response that still arrives is
 	// recorded but does not change that.
 	withdrawn bool
+	// after runs once the successful response has been written to the editor.
+	after []func()
 }
 
 func newACPTap(ctx context.Context, linkFor func(method, sessionID string) []diag.SpanContext) *acpTap {
@@ -209,15 +211,17 @@ func (t *acpTap) inboundCancel(body []byte) {
 // outbound handles one line the SDK wrote and returns the line to send the
 // editor, with the bridge's stamp removed. answers reports that the line is the
 // response to an inbound request in flight: the caller calls written once it
-// has been written.
-func (t *acpTap) outbound(line []byte) (out []byte, answers bool) {
+// has been written, and runs after, the functions registered with afterReply,
+// if the write succeeded.
+func (t *acpTap) outbound(line []byte) (out []byte, answers bool, after []func()) {
 	var m rpcMessage
 	if err := json.Unmarshal(trimLine(line), &m, decodeOptions); err != nil || (m.Method == "" && len(m.ID) == 0) {
 		t.wire(t.ctx, diag.Out, trimLine(line), "malformed outbound line")
-		return line, false
+		return line, false, nil
 	}
 	if m.isResponse() {
-		return line, t.outboundResponse(m, trimLine(line))
+		answers, after := t.outboundResponse(m, trimLine(line))
+		return line, answers, after
 	}
 
 	stripped, traceparent := stripTraceparent(line)
@@ -228,7 +232,7 @@ func (t *acpTap) outbound(line []byte) (out []byte, answers bool) {
 	}
 	if m.Method == "$/cancel_request" {
 		t.outboundCancel(body)
-		return stripped, false
+		return stripped, false, nil
 	}
 	ctx := t.ctx
 	unattributed := "outbound message carries no trace context"
@@ -244,7 +248,7 @@ func (t *acpTap) outbound(line []byte) (out []byte, answers bool) {
 		t.out[idKey(m.ID)] = &acpCall{ctx: octx, span: span}
 		t.mu.Unlock()
 	}
-	return stripped, false
+	return stripped, false, nil
 }
 
 // written records that a response outbound reported as answering a request
@@ -259,7 +263,7 @@ func (t *acpTap) written() {
 
 // outboundResponse records a response the bridge sends and reports whether it
 // answers an inbound request in flight.
-func (t *acpTap) outboundResponse(m rpcMessage, body []byte) bool {
+func (t *acpTap) outboundResponse(m rpcMessage, body []byte) (answers bool, after []func()) {
 	t.mu.Lock()
 	call := t.in[idKey(m.ID)]
 	delete(t.in, idKey(m.ID))
@@ -270,11 +274,14 @@ func (t *acpTap) outboundResponse(m rpcMessage, body []byte) bool {
 	t.mu.Unlock()
 	if call == nil {
 		t.wire(t.ctx, diag.Out, body, "response to a request that is not in flight")
-		return false
+		return false, nil
 	}
 	t.wire(call.ctx, diag.Out, body, "")
 	finish(call, m)
-	return true
+	if m.Error != nil {
+		return true, nil // an error response has nothing to follow it
+	}
+	return true, call.after
 }
 
 // outboundCancel records the SDK's $/cancel_request on the request it withdraws.
@@ -316,6 +323,24 @@ func (t *acpTap) addEndAttrs(ctx context.Context, attrs ...slog.Attr) {
 	defer t.mu.Unlock()
 	if call := t.bySpan[sc.SpanID]; call != nil {
 		call.late = append(call.late, attrs...)
+	}
+}
+
+// afterReply runs fn on its own goroutine once the successful response to the
+// inbound request ctx belongs to has been written to the editor. It never runs
+// when the request fails or the write does. A request the tap does not know,
+// such as a call made directly on the Agent, runs fn at once.
+func (t *acpTap) afterReply(ctx context.Context, fn func()) {
+	var call *acpCall
+	if sc, ok := diag.SpanFrom(ctx); ok {
+		t.mu.Lock()
+		if call = t.bySpan[sc.SpanID]; call != nil {
+			call.after = append(call.after, fn)
+		}
+		t.mu.Unlock()
+	}
+	if call == nil {
+		go fn()
 	}
 }
 
@@ -408,10 +433,15 @@ func (w *tapWriter) Write(p []byte) (int, error) {
 		}
 		line := bytes.Clone(w.buf[:i+1])
 		w.buf = w.buf[i+1:]
-		out, answers := w.t.outbound(line)
+		out, answers, after := w.t.outbound(line)
 		_, err := w.w.Write(out)
 		if answers {
 			w.t.written()
+		}
+		if err == nil {
+			for _, fn := range after {
+				go fn() // Write runs under the SDK's write lock, and fn sends
+			}
 		}
 		if err != nil {
 			return 0, fmt.Errorf("write to editor: %w", err)

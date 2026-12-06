@@ -1,0 +1,159 @@
+package bridge
+
+import (
+	"context"
+	"maps"
+	"slices"
+
+	"github.com/coder/acp-go-sdk"
+)
+
+// dirSlot names one value that concerns a whole directory and that every root
+// session in it is shown.
+type dirSlot uint8
+
+const slotMode dirSlot = iota + 1 // Crush's main agent, as current_mode_update
+
+// dirValue is a slot's latest value.
+type dirValue struct {
+	gen uint64 // the directory's count of values published when this one was
+	seq uint64 // the order the value was set in, so a late publish cannot undo a later one
+	// told is the value in comparable form, so a session whose attach
+	// response carried it is not sent it again.
+	told   any
+	render func() acp.SessionUpdate
+}
+
+// dirState is what concerns the whole directory, as last shown. The
+// workspace's trMu guards it, and the shown and seen fields of its sessions.
+type dirState struct {
+	gen  uint64
+	last map[dirSlot]dirValue
+}
+
+// publish records v as slot's value in the directory and sends it to each root
+// session the editor knows there, in ID order. origin, when set, is the session
+// whose own response carries the value. A value older than the one held is
+// dropped. The caller holds w.trMu.
+func (a *Agent) publish(cwd string, w *workspace, slot dirSlot, v dirValue, origin string) {
+	if old, ok := w.dir.last[slot]; ok && old.seq >= v.seq {
+		return
+	}
+	w.dir.gen++
+	v.gen = w.dir.gen
+	if w.dir.last == nil {
+		w.dir.last = map[dirSlot]dirValue{}
+	}
+	w.dir.last[slot] = v
+	sessions := a.sessionsIn(cwd)
+	for _, id := range slices.Sorted(maps.Keys(sessions)) {
+		s := sessions[id]
+		switch {
+		case id == origin:
+			s.markSeen(slot, v.gen)
+		case s.shown:
+			a.sendDir(s, id, slot, v)
+		} // a session the editor does not know yet is sent it by show
+	}
+}
+
+// show marks s as known to the editor and sends it each directory value it has
+// not seen. The caller holds w.trMu.
+func (a *Agent) show(w *workspace, id string, s *session) {
+	s.shown = true
+	for _, slot := range slices.Sorted(maps.Keys(w.dir.last)) {
+		if v := w.dir.last[slot]; s.seen[slot] < v.gen {
+			a.sendDir(s, id, slot, v)
+		}
+	}
+}
+
+// told records that s's attach response carried value for slot, so the cached
+// value is not sent again if it is the same. The caller holds w.trMu.
+func (s *session) told(w *workspace, slot dirSlot, value any) {
+	if v, ok := w.dir.last[slot]; ok && v.told == value {
+		s.markSeen(slot, v.gen)
+	}
+}
+
+func (s *session) markSeen(slot dirSlot, gen uint64) {
+	if s.seen == nil {
+		s.seen = map[dirSlot]uint64{}
+	}
+	s.seen[slot] = max(s.seen[slot], gen)
+}
+
+func (a *Agent) sendDir(s *session, id string, slot dirSlot, v dirValue) {
+	ctx, _ := a.spans.ctxFor(s, "", "")
+	s.markSeen(slot, v.gen)
+	a.send(ctx, acp.SessionId(id), v.render())
+}
+
+// modeValue is the directory value for Crush's main agent.
+func modeValue(mode acp.SessionModeId, seq uint64) dirValue {
+	return dirValue{seq: seq, told: mode, render: func() acp.SessionUpdate {
+		return acp.SessionUpdate{CurrentModeUpdate: &acp.SessionCurrentModeUpdate{
+			CurrentModeId: mode, SessionUpdate: "current_mode_update",
+		}}
+	}}
+}
+
+// tellMode records, under the directory's lock, that the session's attach
+// response carries mode.
+func (a *Agent) tellMode(id string, mode acp.SessionModeId) {
+	s := a.session(id)
+	if s == nil {
+		return
+	}
+	w := a.dir(s.cwd)
+	if w == nil {
+		return
+	}
+	w.trMu.Lock()
+	defer w.trMu.Unlock()
+	s.told(w, slotMode, mode)
+}
+
+// showSession makes the directory's values the session has not seen reach the
+// editor, once the editor knows the session.
+func (a *Agent) showSession(id string) {
+	s := a.session(id)
+	if s == nil {
+		return
+	}
+	w := a.dir(s.cwd)
+	if w == nil {
+		return
+	}
+	w.trMu.Lock()
+	defer w.trMu.Unlock()
+	a.show(w, id, s)
+}
+
+// publishMode shows the directory's new main agent to its other sessions. It
+// runs apart from the request that changed the mode, so that request never
+// waits for the directory's lock, which an editor write may hold.
+func (a *Agent) publishMode(ctx context.Context, cwd, origin string, mode acp.SessionModeId, seq uint64) {
+	defer a.publishing(seq, true)
+	a.publishing(seq, false)
+	w := a.dir(cwd)
+	if w == nil {
+		return
+	}
+	w.trMu.Lock()
+	defer w.trMu.Unlock()
+	a.publish(cwd, w, slotMode, modeValue(mode, seq), origin)
+	a.log.DebugContext(ctx, "mode shown to the directory's sessions", "cwd", cwd, "mode", string(mode))
+}
+
+// showDirectory is what an attach that carries its own state does, with the
+// directory's lock held: it records that the response carries mode and sends
+// the editor the other values it has not seen, before the response.
+func (a *Agent) showDirectory(w *workspace, id string, mode acp.SessionModeId) {
+	s := a.session(id)
+	if s == nil || a.dir(s.cwd) != w {
+		return // the session belongs to another directory's lock
+	}
+	s.told(w, slotMode, mode)
+	a.show(w, id, s)
+}

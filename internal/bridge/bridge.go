@@ -98,6 +98,7 @@ func Serve(ctx context.Context, open Opener, in io.Reader, out io.Writer, opts .
 		timing:     defaultTiming(),
 		newRunID:   crush.NewRunID,
 		afterEvent: func() {},
+		publishing: func(uint64, bool) {},
 	}
 	for _, opt := range opts {
 		opt(a)
@@ -190,11 +191,15 @@ type Agent struct {
 	// afterEvent runs once an event of a directory's stream has
 	// been forwarded. Tests use it to know the bridge has caught up.
 	afterEvent func()
+	// publishing runs, in a test, just before a mode change is published to the
+	// directory (done false) and just after (done true); seq is the change's number.
+	publishing func(seq uint64, done bool)
 
 	mu         sync.Mutex
 	workspaces map[string]*workspace        // by directory
 	reconnects map[string]chan struct{}     // closed when a directory reconnects
 	modes      map[string]acp.SessionModeId // Crush's active agent, by directory
+	modeSeq    uint64                       // modes set so far, guarded by mu
 	sessions   map[string]*session
 	tree       *subagent.Tree    // which session each subagent's session descends from
 	work       *subagent.Tracker // the subagent work held prompts wait for
@@ -229,6 +234,7 @@ type workspace struct {
 	// translated and forwarded, so the editor sees them in order.
 	trMu sync.Mutex
 	tr   *translate.Translator
+	dir  dirState // the values that concern the whole directory; guarded by trMu
 
 	// park holds the events of child sessions whose parents are being read.
 	park parking
@@ -265,6 +271,12 @@ type session struct {
 	viewsMu   sync.Mutex
 	views     map[acp.ToolCallId]toolView
 	childOpen map[acp.ToolCallId]bool
+	// shown is set once the editor knows the session, and seen holds the
+	// generation of each directory value the session was last sent or told.
+	// The directory's trMu guards both.
+	shown bool
+	seen  map[dirSlot]uint64
+
 	// loading is set while session/load replays the session's history.
 	loading atomic.Bool
 
@@ -431,6 +443,8 @@ func (a *Agent) NewSession(ctx context.Context, req acp.NewSessionRequest) (acp.
 	}
 	a.log.InfoContext(ctx, "session created", "session_id", id, "cwd", req.Cwd)
 	a.tap.addEndAttrs(ctx, slog.String("session_id", id))
+	a.tellMode(id, modes.CurrentModeId)
+	a.tap.afterReply(ctx, func() { a.showSession(id) })
 	return acp.NewSessionResponse{
 		SessionId:     acp.SessionId(id),
 		ConfigOptions: a.sessionConfig(ctx, backend, id),
