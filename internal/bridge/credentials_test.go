@@ -48,6 +48,7 @@ type credentialData struct {
 }
 
 func TestPromptRefusedForMissingCredentialsNamesTheProviderAndItsVariables(t *testing.T) {
+	t.Parallel()
 	backend := noProviderCrush(vertexModel)
 	logs := &logCapture{}
 	conn := connect(t, backend, &editor{}, bridge.WithLogger(logs.logger()))
@@ -68,6 +69,7 @@ func TestPromptRefusedForMissingCredentialsNamesTheProviderAndItsVariables(t *te
 }
 
 func TestPromptRefusedWithNoProviderConfiguredSaysSo(t *testing.T) {
+	t.Parallel()
 	backend := noProviderCrush(crush.ModelRef{})
 	conn := connect(t, backend, &editor{})
 	sid := start(t, conn)
@@ -79,6 +81,7 @@ func TestPromptRefusedWithNoProviderConfiguredSaysSo(t *testing.T) {
 }
 
 func TestPromptRefusedForAnUnknownProviderNamesIt(t *testing.T) {
+	t.Parallel()
 	backend := noProviderCrush(crush.ModelRef{Provider: "my-proxy", Model: "m"})
 	conn := connect(t, backend, &editor{})
 	sid := start(t, conn)
@@ -90,6 +93,7 @@ func TestPromptRefusedForAnUnknownProviderNamesIt(t *testing.T) {
 }
 
 func TestPromptRefusedWhenTheProviderLooksUsableGivesGeneralAdvice(t *testing.T) {
+	t.Parallel()
 	for name, configure := range map[string]func(*fakeCrush){
 		"models not listed": func(f *fakeCrush) { f.modelsErr = errors.New("GET /config: 500 Internal Server Error") },
 		"provider listed": func(f *fakeCrush) {
@@ -97,6 +101,7 @@ func TestPromptRefusedWhenTheProviderLooksUsableGivesGeneralAdvice(t *testing.T)
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			backend := noProviderCrush(vertexModel)
 			configure(backend)
 			conn := connect(t, backend, &editor{})
@@ -112,6 +117,7 @@ func TestPromptRefusedWhenTheProviderLooksUsableGivesGeneralAdvice(t *testing.T)
 }
 
 func TestTurnFailingWithStyledDetailsShowsPlainText(t *testing.T) {
+	t.Parallel()
 	link := "\x1b]8;id=copilot;https://github.com/settings/copilot/features\x1b\\" +
 		"\x1b[4;38;2;0;255;178mhttps://github.com/settings/copilot/features\x1b[0m\x1b]8;;\x1b\\"
 	backend := newFakeCrush("sess-1", errorFinish(t, "sess-1", "copilot", "Copilot model not enabled",
@@ -144,6 +150,7 @@ func errorFinish(t *testing.T, sessionID, provider, title, details string) trace
 }
 
 func TestTurnFailingOnCredentialsNamesTheProviderAndItsVariables(t *testing.T) {
+	t.Parallel()
 	backend := newFakeCrush("sess-1",
 		errorFinish(t, "sess-1", "vertexai", "Provider Error", "credentials: could not find default credentials"))
 	conn := connect(t, backend, &editor{})
@@ -160,6 +167,7 @@ func TestTurnFailingOnCredentialsNamesTheProviderAndItsVariables(t *testing.T) {
 }
 
 func TestTurnFailingForAnotherReasonCarriesCrushsError(t *testing.T) {
+	t.Parallel()
 	backend := newFakeCrush("sess-1",
 		errorFinish(t, "sess-1", "vertexai", "Too Many Requests", "quota exceeded for gemini-4-hydrogen"))
 	conn := connect(t, backend, &editor{})
@@ -173,6 +181,7 @@ func TestTurnFailingForAnotherReasonCarriesCrushsError(t *testing.T) {
 }
 
 func TestNewSessionWarnsWhenCrushHasNoUsableModel(t *testing.T) {
+	t.Parallel()
 	backend := noProviderCrush(vertexModel)
 	logs := &logCapture{}
 	conn := connect(t, backend, &editor{}, bridge.WithLogger(logs.logger()))
@@ -187,6 +196,7 @@ func TestNewSessionWarnsWhenCrushHasNoUsableModel(t *testing.T) {
 }
 
 func TestNewSessionDoesNotWarnWhenTheModelIsUsable(t *testing.T) {
+	t.Parallel()
 	backend := newFakeCrush("sess-1", nil)
 	backend.models = crush.Models{Current: vertexModel, Available: []crush.Model{{Provider: "vertexai", ID: "gemini-4-hydrogen"}}}
 	logs := &logCapture{}
@@ -198,6 +208,7 @@ func TestNewSessionDoesNotWarnWhenTheModelIsUsable(t *testing.T) {
 }
 
 func TestCredentialsErrorReadsAsSentences(t *testing.T) {
+	t.Parallel()
 	backend := noProviderCrush(vertexModel)
 	conn := connect(t, backend, &editor{})
 	sid := start(t, conn)

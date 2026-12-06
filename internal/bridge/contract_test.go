@@ -73,6 +73,7 @@ func newContractWorkspace(t *testing.T) *contractFake {
 }
 
 func TestCrushStandInsAnswerAlike(t *testing.T) {
+	t.Parallel()
 	fakes := map[string]func(*testing.T) *contractFake{
 		"fakeCrush":                      newContractFakeCrush,
 		"crush.Workspace over fakecrush": newContractWorkspace,
@@ -154,7 +155,10 @@ func TestCrushStandInsAnswerAlike(t *testing.T) {
 	}
 	for fakeName, newFake := range fakes {
 		for scenario, run := range scenarios {
-			t.Run(fakeName+"/"+scenario, func(t *testing.T) { run(t, newFake(t)) })
+			t.Run(fakeName+"/"+scenario, func(t *testing.T) {
+				t.Parallel()
+				run(t, newFake(t))
+			})
 		}
 	}
 }

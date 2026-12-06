@@ -15,6 +15,7 @@ import (
 )
 
 func TestPromptStartingEndsAnExternalTurnInOneStep(t *testing.T) {
+	t.Parallel()
 	ctx, rec := diagtest.New(t)
 	a := &turnTrace{serve: ctx}
 	s := &session{}
@@ -40,6 +41,7 @@ func TestPromptStartingEndsAnExternalTurnInOneStep(t *testing.T) {
 // An external turn that starts while a prompt starts must never be left set
 // under the prompt's turn: it would never end, and would hide the prompt.
 func TestExternalTurnNeverSurvivesUnderAPromptsTurn(t *testing.T) {
+	t.Parallel()
 	ctx, _ := diagtest.NewUnchecked(t)
 	for range 300 {
 		a := &turnTrace{serve: ctx}
@@ -95,11 +97,13 @@ func endsOf(rec *diagtest.Capture, op string) []diagtest.Record {
 }
 
 func TestAskBeingSettledIsNotAbandonedByTheTurnEnding(t *testing.T) {
+	t.Parallel()
 	for name, endTurn := range map[string]func(*turnTrace, *session){
 		"the turn ends":      func(a *turnTrace, s *session) { a.abandonOpen(s, "turn ended") },
 		"the tool call ends": func(a *turnTrace, s *session) { a.endTool(s, "call-1", false) },
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			a, s, rec := newTurn(t)
 			k := openAsk(a, s, "perm-1", "call-1")
 			k.settle() // the handler has started sending Crush its decision
@@ -114,6 +118,7 @@ func TestAskBeingSettledIsNotAbandonedByTheTurnEnding(t *testing.T) {
 		})
 	}
 	t.Run("an ask not yet being settled is abandoned as before", func(t *testing.T) {
+		t.Parallel()
 		a, s, rec := newTurn(t)
 		openAsk(a, s, "perm-1", "call-1")
 
@@ -126,6 +131,7 @@ func TestAskBeingSettledIsNotAbandonedByTheTurnEnding(t *testing.T) {
 }
 
 func TestShutdownAbandonsAnAskThatIsBeingSettledToo(t *testing.T) {
+	t.Parallel()
 	a, s, rec := newTurn(t)
 	k := openAsk(a, s, "perm-1", "call-1")
 	k.settle() // its handler is mid-call when the bridge stops
@@ -142,6 +148,7 @@ func TestShutdownAbandonsAnAskThatIsBeingSettledToo(t *testing.T) {
 }
 
 func TestDropSessionAbandonsTheSessionsOpenSpans(t *testing.T) {
+	t.Parallel()
 	tt, s, rec := newTurn(t)
 	openAsk(tt, s, "perm-1", "call-1")
 	tree := subagent.NewTree()
@@ -161,6 +168,7 @@ func TestDropSessionAbandonsTheSessionsOpenSpans(t *testing.T) {
 // the root's turn: the root ends its own turn at once after a dispatch, while
 // the editor may still be answering the subagent.
 func TestRootTurnEndingLeavesASubagentsSpansOpen(t *testing.T) {
+	t.Parallel()
 	a, s, rec := newTurn(t)
 	child := childToolCallID("m1$$call_1", "call_9")
 	a.startToolSpan(s, child, "write")
@@ -185,6 +193,7 @@ func TestRootTurnEndingLeavesASubagentsSpansOpen(t *testing.T) {
 // left to report, so its span is abandoned. An ask already being settled is
 // left to its handler, and so is an ask under another tool call.
 func TestToolCallFinishingAbandonsItsUnsettledAsksOnly(t *testing.T) {
+	t.Parallel()
 	a, s, rec := newTurn(t)
 	unsettled := openAsk(a, s, "perm-1", "call-1")
 	settled := openAsk(a, s, "perm-2", "call-1")
@@ -217,6 +226,7 @@ func parentOf(a *turnTrace, s *session, toolCallID string) context.Context {
 // A request whose handler learned the editor is gone ends its span abandoned,
 // with that as the reason.
 func TestRequestWithdrawnByItsOwnHandlerRecordsTheDisconnect(t *testing.T) {
+	t.Parallel()
 	a, s, rec := newTurn(t)
 	k := openAsk(a, s, "perm-1", "call-1")
 

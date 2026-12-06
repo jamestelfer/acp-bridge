@@ -18,6 +18,7 @@ func received(t *testing.T, ed *editor) []byte {
 }
 
 func TestEditorViewOfToolAndPermissionTurn(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "bash-permission.sse")
 	backend := newFakeCrush(tr.sessionID(t), tr)
 	ed := &editor{onPermission: allow}
@@ -30,6 +31,7 @@ func TestEditorViewOfToolAndPermissionTurn(t *testing.T) {
 }
 
 func TestEditorViewOfStreamedTurn(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "long-text-cancel.sse")
 	backend := newFakeCrush(tr.sessionID(t), tr.firstTurn(t, "end_turn"))
 	ed := &editor{}

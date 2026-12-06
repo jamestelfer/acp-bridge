@@ -83,6 +83,7 @@ func sessionEvent(kind, id, parent string) string {
 }
 
 func TestDropSessionClearsTheRootAndItsChildEverywhere(t *testing.T) {
+	t.Parallel()
 	d := newDroppable(t)
 	tool := messageEvent(d.child, "msg-9", "assistant", `{"type":"tool_call","data":{"id":"call_2","name":"bash","input":"{}","finished":true}}`)
 	require.NotEmpty(t, d.feed(tool))
@@ -106,6 +107,7 @@ func TestDropSessionClearsTheRootAndItsChildEverywhere(t *testing.T) {
 // The prompt a dropped root held for a child's report must not wait for that
 // report: nothing is left to deliver it.
 func TestDropSessionSettlesTheHoldOfAHeldRootThatOwesAReport(t *testing.T) {
+	t.Parallel()
 	d := newDroppable(t)
 	idle, why := d.a.work.Idle(d.p.work)
 	require.False(t, idle, why)
@@ -125,6 +127,7 @@ func TestDropSessionSettlesTheHoldOfAHeldRootThatOwesAReport(t *testing.T) {
 }
 
 func TestDropSessionCancelsEveryAskIncludingOneBeingSettled(t *testing.T) {
+	t.Parallel()
 	d := newDroppable(t)
 	var cancelled []string
 	for _, id := range []string{"idle", "settling"} {
@@ -143,6 +146,7 @@ func TestDropSessionCancelsEveryAskIncludingOneBeingSettled(t *testing.T) {
 }
 
 func TestDropSessionRefusesALaterPromptAndIsRepeatable(t *testing.T) {
+	t.Parallel()
 	d := newDroppable(t)
 
 	assert.NotNil(t, d.a.dropSession("root", "closed"))
@@ -152,6 +156,7 @@ func TestDropSessionRefusesALaterPromptAndIsRepeatable(t *testing.T) {
 }
 
 func TestDropSessionLeavesOtherSessionsAlone(t *testing.T) {
+	t.Parallel()
 	d := newDroppable(t)
 	other := &session{cwd: "/p"}
 	d.a.sessions["other"] = other

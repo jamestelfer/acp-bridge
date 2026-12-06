@@ -102,12 +102,14 @@ func initWith(t *testing.T, conn *acp.ClientSideConnection, caps acp.ClientCapab
 }
 
 func TestChatFallbackAnswersEmptyWithANoteAndEndsTheTurn(t *testing.T) {
+	t.Parallel()
 	tests := map[string]acp.ClientCapabilities{
 		"no elicitation":           {},
 		"elicitation without form": {Elicitation: &acp.ElicitationCapabilities{}},
 	}
 	for name, caps := range tests {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			backend := questionBackend(t)
 			var perms int
 			// An editor that approves anything would fabricate answers if the
@@ -142,6 +144,7 @@ func TestChatFallbackAnswersEmptyWithANoteAndEndsTheTurn(t *testing.T) {
 }
 
 func TestQuestionBatchIsShownOnItsToolCall(t *testing.T) {
+	t.Parallel()
 	backend := questionBackend(t)
 	ed := &editor{}
 	conn := connect(t, backend, ed)
@@ -161,6 +164,7 @@ func TestQuestionBatchIsShownOnItsToolCall(t *testing.T) {
 }
 
 func TestQuestionBatchRedeliveredWhileHandledIsHandledOnce(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "question-batch.sse")
 	before, after := splitAtBatch(t, tr)
 	batch := batchEvent(t, tr)
@@ -175,6 +179,7 @@ func TestQuestionBatchRedeliveredWhileHandledIsHandledOnce(t *testing.T) {
 }
 
 func TestResolvedBatchIsForgottenSoItsIDCanBeAskedAgain(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "question-batch.sse")
 	backend := questionBackend(t)
 	conn := connect(t, backend, &editor{})
@@ -193,6 +198,7 @@ func TestResolvedBatchIsForgottenSoItsIDCanBeAskedAgain(t *testing.T) {
 }
 
 func TestQuestionBatchIsHandledAgainWhenTheAnswerDoesNotReachCrush(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "question-batch.sse")
 	before, after := splitAtBatch(t, tr)
 	backend := newFakeCrush(tr.sessionID(t), before)
@@ -233,6 +239,7 @@ func (h blockingHandler) Handle(ctx context.Context, backend bridge.Backend, u t
 }
 
 func TestCancelledBatchIsNeverAnsweredLate(t *testing.T) {
+	t.Parallel()
 	type cancelFunc = func(t *testing.T, conn *acp.ClientSideConnection, sid acp.SessionId, backend *fakeCrush, tr trace)
 	tests := map[string]cancelFunc{
 		"session cancel": func(t *testing.T, conn *acp.ClientSideConnection, sid acp.SessionId, _ *fakeCrush, _ trace) {
@@ -256,6 +263,7 @@ func TestCancelledBatchIsNeverAnsweredLate(t *testing.T) {
 	}
 	for name, cancel := range tests {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			tr := loadTrace(t, "question-batch.sse")
 			before, _ := splitAtBatch(t, tr)
 			backend := newFakeCrush(tr.sessionID(t), before)
@@ -316,6 +324,7 @@ func (h *flakyHandler) callCount() int {
 }
 
 func TestFailedHandlerDoesNotForgetALaterRunOfTheSameBatch(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "question-batch.sse")
 	_, after := splitAtBatch(t, tr)
 	batch := batchEvent(t, tr)
@@ -347,6 +356,7 @@ func TestFailedHandlerDoesNotForgetALaterRunOfTheSameBatch(t *testing.T) {
 }
 
 func TestTurnEndCancelsTheSessionsBatches(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "question-batch.sse")
 	before, _ := splitAtBatch(t, tr)
 	backend := newFakeCrush(tr.sessionID(t), before)

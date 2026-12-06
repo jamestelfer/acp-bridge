@@ -92,11 +92,13 @@ func userTextOf(t *testing.T, tr trace, sessionID string) string {
 // prompt: it ends on its own run's run_complete, after its own reply, and its
 // text is not echoed back (#119).
 func TestPromptDuringAReportTurnEndsAfterItsOwnReply(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{
 		"collide-report-turn-runid.sse", // a one-step report turn: Crush queues the prompt behind it
 		"collide-report-fold-runid.sse", // a multi-step one: a prompt with a run ID is not folded into it
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			c := loadCollision(t, name)
 			backend := newFakeCrush(c.sessionID, c.dispatch)
 			ed := &editor{onPermission: allow}
@@ -143,6 +145,7 @@ func assistantText(sessionID, id, text, finish string) []byte {
 // Crush's event fan-in can deliver a run's run_complete before the update that
 // finishes its last message. The prompt still returns after that update.
 func TestRunCompleteBeforeTheFinalUpdateWaitsForIt(t *testing.T) {
+	t.Parallel()
 	backend := newFakeCrush("sess-1", trace{
 		assistantText("sess-1", "m-1", "hel", ""),
 		runCompleteEvent("sess-1", "m-1", `,"text":"hello"`),
@@ -159,6 +162,7 @@ func TestRunCompleteBeforeTheFinalUpdateWaitsForIt(t *testing.T) {
 }
 
 func TestRunCompleteWhoseFinishNeverArrivesStillEndsThePrompt(t *testing.T) {
+	t.Parallel()
 	backend := newFakeCrush("sess-1", trace{
 		assistantText("sess-1", "m-1", "hello", ""),
 		runCompleteEvent("sess-1", "m-1", `,"text":"hello"`),
@@ -174,6 +178,7 @@ func TestRunCompleteWhoseFinishNeverArrivesStillEndsThePrompt(t *testing.T) {
 }
 
 func TestFinishOfAnotherRunDoesNotEndThePrompt(t *testing.T) {
+	t.Parallel()
 	backend := newFakeCrush("sess-1", trace{
 		assistantText("sess-1", "m-1", "report", "end_turn"),
 	})
@@ -191,6 +196,7 @@ func TestFinishOfAnotherRunDoesNotEndThePrompt(t *testing.T) {
 }
 
 func TestRunCompleteOfAnotherRunDoesNotEndThePrompt(t *testing.T) {
+	t.Parallel()
 	backend := newFakeCrush("sess-1", nil)
 	conn := connect(t, backend, &editor{})
 	sid := start(t, conn)
@@ -214,6 +220,7 @@ func TestRunCompleteOfAnotherRunDoesNotEndThePrompt(t *testing.T) {
 // A queued prompt that a cancel drops from Crush's queue never runs; its
 // run_complete is cancelled and names no message.
 func TestCancelledRunCompleteEndsThePromptCancelled(t *testing.T) {
+	t.Parallel()
 	backend := newFakeCrush("sess-1", trace{runCompleteEvent("sess-1", "", `,"cancelled":true`)})
 	conn := connect(t, backend, &editor{})
 	sid := start(t, conn)
@@ -224,6 +231,7 @@ func TestCancelledRunCompleteEndsThePromptCancelled(t *testing.T) {
 }
 
 func TestRunCompleteWithAnErrorFailsThePrompt(t *testing.T) {
+	t.Parallel()
 	backend := newFakeCrush("sess-1", trace{runCompleteEvent("sess-1", "", `,"error":"agent coordinator not ready"`)})
 	conn := connect(t, backend, &editor{})
 	sid := start(t, conn)
@@ -234,6 +242,7 @@ func TestRunCompleteWithAnErrorFailsThePrompt(t *testing.T) {
 }
 
 func TestEveryPromptSendsAFreshRunID(t *testing.T) {
+	t.Parallel()
 	backend := newFakeCrush("sess-1", trace{runCompleteEvent("sess-1", "", "")})
 	conn := connect(t, backend, &editor{})
 	sid := start(t, conn)

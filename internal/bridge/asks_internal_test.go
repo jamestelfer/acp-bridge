@@ -12,6 +12,7 @@ import (
 )
 
 func TestAskIsRegisteredOncePerKindAndID(t *testing.T) {
+	t.Parallel()
 	s := &session{}
 
 	assert.True(t, s.addAsk(&ask{kind: askPermission, id: "p1"}))
@@ -22,6 +23,7 @@ func TestAskIsRegisteredOncePerKindAndID(t *testing.T) {
 }
 
 func TestAskCanBeAskedAgainOnceItIsDone(t *testing.T) {
+	t.Parallel()
 	s := &session{}
 	first := &ask{kind: askPermission, id: "p1"}
 	require.True(t, s.addAsk(first))
@@ -36,6 +38,7 @@ func TestAskCanBeAskedAgainOnceItIsDone(t *testing.T) {
 // it is a new ask. The earlier handler's late result must end its own span, and
 // not the later ask's.
 func TestStaleQuestionRunEndsItsOwnSpanNotTheLaterRuns(t *testing.T) {
+	t.Parallel()
 	tt, s, rec := newTurn(t)
 	stale := &ask{kind: askQuestions, id: "batch-1", toolCallID: "call-1"}
 	require.True(t, s.addAsk(stale))
@@ -62,6 +65,7 @@ func TestStaleQuestionRunEndsItsOwnSpanNotTheLaterRuns(t *testing.T) {
 }
 
 func TestWithdrawingQuestionsCancelsTheMatchingBatchesOnly(t *testing.T) {
+	t.Parallel()
 	s := &session{}
 	batchCtx := func(k *ask) context.Context {
 		ctx, cancel := context.WithCancel(context.Background())
@@ -85,6 +89,7 @@ func TestWithdrawingQuestionsCancelsTheMatchingBatchesOnly(t *testing.T) {
 }
 
 func TestBatchWithdrawnBeforeItsHandlerWasBoundIsCancelledAtBinding(t *testing.T) {
+	t.Parallel()
 	s := &session{}
 	k := &ask{kind: askQuestions, id: "b1", origin: "sess"}
 	require.True(t, s.addAsk(k))
@@ -97,6 +102,7 @@ func TestBatchWithdrawnBeforeItsHandlerWasBoundIsCancelledAtBinding(t *testing.T
 }
 
 func TestDroppingAnAskLeavesALaterRegistrationAlone(t *testing.T) {
+	t.Parallel()
 	s := &session{}
 	stale := &ask{kind: askQuestions, id: "b1"}
 	require.True(t, s.addAsk(stale))
@@ -113,6 +119,7 @@ func TestDroppingAnAskLeavesALaterRegistrationAlone(t *testing.T) {
 }
 
 func TestTakingAskSpansLeavesTheAsksRegistered(t *testing.T) {
+	t.Parallel()
 	tt, s, rec := newTurn(t)
 	k := &ask{kind: askQuestions, id: "b1", toolCallID: "call-1"}
 	require.True(t, s.addAsk(k))

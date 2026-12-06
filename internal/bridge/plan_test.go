@@ -61,6 +61,7 @@ func awaitPlans(t *testing.T, ed *editor, sid acp.SessionId, n int) [][]acp.Plan
 }
 
 func TestEditorViewOfTodosTurn(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "todos-plan.sse")
 	backend := newFakeCrush(tr.sessionID(t), tr.firstTurn(t, "end_turn"))
 	ed := &editor{onPermission: allow}
@@ -79,6 +80,7 @@ func TestEditorViewOfTodosTurn(t *testing.T) {
 }
 
 func TestClearedTodoListSendsAnEmptyPlan(t *testing.T) {
+	t.Parallel()
 	backend := newFakeCrush("s1", nil)
 	ed := &editor{}
 	var processed eventCounter
@@ -104,6 +106,7 @@ func TestClearedTodoListSendsAnEmptyPlan(t *testing.T) {
 }
 
 func TestSubagentTodoListIsNotTheRootSessionsPlan(t *testing.T) {
+	t.Parallel()
 	backend := newFakeCrush("s1", nil)
 	ed := &editor{}
 	conn := connect(t, backend, ed)
@@ -120,6 +123,7 @@ func TestSubagentTodoListIsNotTheRootSessionsPlan(t *testing.T) {
 }
 
 func TestLoadSendsTheStoredPlanAfterTheHistory(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "todos-plan.sse")
 	sid := tr.sessionID(t)
 	backend := newFakeCrush(sid, nil)
@@ -147,6 +151,7 @@ func TestLoadSendsTheStoredPlanAfterTheHistory(t *testing.T) {
 }
 
 func TestLoadOfASessionWithoutTodosSendsNoPlan(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "bash-permission.sse")
 	sid := tr.sessionID(t)
 	backend := newFakeCrush(sid, tr)
@@ -163,6 +168,7 @@ func TestLoadOfASessionWithoutTodosSendsNoPlan(t *testing.T) {
 }
 
 func TestResumeSendsTheStoredPlan(t *testing.T) {
+	t.Parallel()
 	backend := newFakeCrush("s1", nil)
 	backend.stored = []crush.Session{{ID: "s1", MessageCount: 2, Todos: writeTodos}}
 	ed := &editor{}
@@ -179,6 +185,7 @@ func TestResumeSendsTheStoredPlan(t *testing.T) {
 }
 
 func TestResubscribeCatchesUpAPlanThatChangedWhileTheStreamWasDown(t *testing.T) {
+	t.Parallel()
 	backend := newFakeCrush("s1", nil)
 	ed := &editor{}
 	conn := connect(t, backend, ed)
@@ -201,6 +208,7 @@ func TestResubscribeCatchesUpAPlanThatChangedWhileTheStreamWasDown(t *testing.T)
 }
 
 func TestResubscribeSendsNoPlanWhenTheListIsUnchanged(t *testing.T) {
+	t.Parallel()
 	backend := newFakeCrush("s1", nil)
 	backend.stored = []crush.Session{{ID: "s1", Todos: writeTodos}}
 	ed := &editor{}

@@ -27,6 +27,7 @@ var errCrush = errors.New("crush: internal error")
 // subscribe: a workspace whose event stream cannot be opened is not opened, and
 // the next call opens it afresh.
 func TestSessionNewFailsWhenTheEventStreamCannotOpenAndWorksOnceItCan(t *testing.T) {
+	t.Parallel()
 	backend := newFakeCrush("s1", nil)
 	backend.fail("events", errCrush)
 	conn := connect(t, backend, &editor{})
@@ -42,6 +43,7 @@ func TestSessionNewFailsWhenTheEventStreamCannotOpenAndWorksOnceItCan(t *testing
 // catchUp: when the stored messages cannot be read after a drop, the turn is
 // not caught up, and the live stream still carries it to its end.
 func TestTurnIsNotCaughtUpWhenItsMessagesCannotBeRead(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "long-text-cancel.sse")
 	turn := tr.firstTurn(t, "end_turn")
 	backend := newFakeCrush(tr.sessionID(t), turn[:midText])
@@ -68,12 +70,14 @@ func TestTurnIsNotCaughtUpWhenItsMessagesCannotBeRead(t *testing.T) {
 // catchUpTurn: a stored message that cannot be translated is logged and the
 // messages after it still reach the editor.
 func TestStoredMessageThatCannotBeTranslatedDoesNotStopTheCatchUp(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "long-text-cancel.sse")
 	turn := tr.firstTurn(t, "end_turn")
 	backend := newFakeCrush(tr.sessionID(t), turn[:midText])
 	bad := fmt.Appendf(nil, `{"type":"message","payload":{"type":"created","payload":{"id":"bad-1","session_id":%q,"role":"tool","parts":[`+
 		`{"type":"tool_result","data":{"tool_call_id":{"x":1}}}]}}}`, tr.sessionID(t))
-	backend.history = append(append(trace{}, turn[:midText]...), bad)
+	late := fmt.Appendf(nil, `{"type":"message","payload":{"type":"created","payload":{"id":"late-1","session_id":%q,"role":"assistant","parts":[{"type":"text","data":{"text":"AFTER-THE-BAD-ONE"}}]}}}`, tr.sessionID(t))
+	backend.history = append(append(trace{}, turn[:midText]...), bad, late)
 	logs := &logCapture{}
 	ed := &editor{}
 	conn := connect(t, backend, ed, bridge.WithLogger(logs.logger()))
@@ -87,7 +91,7 @@ func TestStoredMessageThatCannotBeTranslatedDoesNotStopTheCatchUp(t *testing.T) 
 	backend.push(turn[midText:])
 	r := awaitPrompt(t, done)
 	require.NoError(t, r.err)
-	assert.Equal(t, fullText(t, turn), agentText(ed))
+	assert.Contains(t, agentText(ed), "AFTER-THE-BAD-ONE", "the message stored after the bad one is caught up")
 }
 
 // heldAfterADrop starts a prompt that dispatched a child, drops the stream, and
@@ -147,6 +151,7 @@ func (h *heldAfterADrop) awaitChildBusyRead(t *testing.T) {
 // logged, and the hold still waits for what Crush says is busy: the prompt is
 // not answered while the child is busy, and is once it is not.
 func TestHoldRebuildLogsAChildWhoseMessagesCannotBeRead(t *testing.T) {
+	t.Parallel()
 	h := startHeldAfterADrop(t, func(f *fakeCrush) { f.fail("messages:"+dispatchChild, errCrush) })
 
 	rec := h.logs.await(t, "held subagent not caught up after the event stream closed")
@@ -165,6 +170,7 @@ func TestHoldRebuildLogsAChildWhoseMessagesCannotBeRead(t *testing.T) {
 // hold does not wait on that session for ever: the prompt answers once the
 // work shows finished on the stream, with is_busy still failing.
 func TestHoldRebuildLogsASessionWhoseBusyStateCannotBeRead(t *testing.T) {
+	t.Parallel()
 	h := startHeldAfterADrop(t, func(f *fakeCrush) { f.fail("busy", errCrush) })
 
 	rec := h.logs.await(t, "held session's state not read from crush")
@@ -177,6 +183,7 @@ func TestHoldRebuildLogsASessionWhoseBusyStateCannotBeRead(t *testing.T) {
 // reportSessions: a session that cannot be reported to Crush after a
 // resubscribe is logged, and the stream still resumes.
 func TestSessionThatCannotBeReportedAfterAResubscribeIsLogged(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "long-text-cancel.sse")
 	backend := newFakeCrush(tr.sessionID(t), tr.firstTurn(t, "end_turn"))
 	logs := &logCapture{}
@@ -196,6 +203,7 @@ func TestSessionThatCannotBeReportedAfterAResubscribeIsLogged(t *testing.T) {
 // cancelHeld: a held child that Crush will not cancel is logged, and the prompt
 // still answers cancelled once the child's run ends.
 func TestCancelOfAHeldChildThatFailsIsLogged(t *testing.T) {
+	t.Parallel()
 	const child = "ab7f3c30-b27b-4622-a6dd-eb3098203c63$$call_5831698945219865582"
 	tr := loadTrace(t, "subagents/child-cancelled.sse")
 	root := tr.sessionID(t)
@@ -224,6 +232,7 @@ func TestCancelOfAHeldChildThatFailsIsLogged(t *testing.T) {
 // held stream loss: a prompt held for its subagents ends with an error when the
 // stream is lost and Crush does not come back, instead of waiting for ever.
 func TestHeldPromptEndsWhenTheStreamIsLostForGood(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "subagents/child-permission-unanswered.sse")
 	backend := newFakeCrush(tr.sessionID(t), tr)
 	var opens atomic.Int32
@@ -253,6 +262,7 @@ func TestHeldPromptEndsWhenTheStreamIsLostForGood(t *testing.T) {
 // restBusy: a REST check of a held prompt that cannot be read is logged, and
 // the stream's own account, which shows the work finished, answers the prompt.
 func TestRestCheckThatFailsLetsTheStreamsAccountAnswerThePrompt(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "long-text-cancel.sse")
 	backend := newFakeCrush(tr.sessionID(t), tr.firstTurn(t, "end_turn"))
 	backend.fail("busy", errCrush)
@@ -267,9 +277,10 @@ func TestRestCheckThatFailsLetsTheStreamsAccountAnswerThePrompt(t *testing.T) {
 	assert.Equal(t, "WARN", rec["level"])
 }
 
-// learnParents: a child whose parent Crush cannot report is logged and
-// recorded as having none, and the prompt is not left waiting.
+// learnParents: a child whose parent Crush cannot report is logged and the
+// prompt is not left waiting. Only a not-found answer is recorded as no parent.
 func TestChildWhoseParentCannotBeReadIsLoggedAndTheTurnCarriesOn(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "subagents/dispatch-write.sse")
 	root := tr.sessionID(t)
 	backend := newFakeCrush(root, withoutChildStart(tr, dispatchChild))
@@ -289,6 +300,7 @@ func TestChildWhoseParentCannotBeReadIsLoggedAndTheTurnCarriesOn(t *testing.T) {
 // deleteEmpty: sessions that cannot be listed at exit are logged, and nothing
 // is deleted.
 func TestExitLogsWhenTheSessionListCannotBeRead(t *testing.T) {
+	t.Parallel()
 	backend := newFakeCrush("sess-1", nil)
 	backend.stored = []crush.Session{{ID: "sess-1"}}
 	backend.fail("sessions", errCrush)
@@ -305,6 +317,7 @@ func TestExitLogsWhenTheSessionListCannotBeRead(t *testing.T) {
 
 // deleteEmpty: a session Crush will not delete is logged, and stays stored.
 func TestExitLogsASessionThatCannotBeDeleted(t *testing.T) {
+	t.Parallel()
 	backend := newFakeCrush("sess-1", nil)
 	backend.stored = []crush.Session{{ID: "sess-1"}}
 	backend.deleteErr = errCrush
@@ -322,6 +335,7 @@ func TestExitLogsASessionThatCannotBeDeleted(t *testing.T) {
 // The fake itself: a deleted session is gone from the list, a scripted session
 // replays its own script, and a restart loses the pins.
 func TestFakeCrushDeleteScriptsAndRestart(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	f := newFakeCrush("a", trace{[]byte(`{"type":"x"}`)})
 	f.stored = []crush.Session{{ID: "a"}, {ID: "b"}}

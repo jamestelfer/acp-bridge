@@ -26,6 +26,16 @@ type rawBridge struct {
 	lines chan string
 	rec   *diagtest.Capture
 	done  chan struct{}
+
+	events eventCounter
+}
+
+// eventsProcessed waits until the bridge has handled n Crush events in all,
+// and the updates they made are queued behind it.
+func (r *rawBridge) eventsProcessed(n int) {
+	r.t.Helper()
+	require.Eventually(r.t, func() bool { return r.events.n.Load() >= int64(n) }, 5*time.Second, time.Millisecond,
+		"the bridge handled %d of %d events", r.events.n.Load(), n)
 }
 
 func startRaw(t *testing.T, backend *fakeCrush, opts ...bridge.Option) *rawBridge {
@@ -43,7 +53,7 @@ func startRawWith(t *testing.T, open bridge.Opener, opts ...bridge.Option) *rawB
 	r := &rawBridge{t: t, in: inW, lines: make(chan string, 1024), rec: rec, done: make(chan struct{})}
 	go func() {
 		defer close(r.done)
-		_ = bridge.Serve(ctx, open, inR, outW, append([]bridge.Option{bridge.WithTiming(shortTiming)}, opts...)...)
+		_ = bridge.Serve(ctx, open, inR, outW, append([]bridge.Option{bridge.WithTiming(shortTiming), r.events.option()}, opts...)...)
 		_ = outW.Close()
 	}()
 	go func() {
@@ -121,6 +131,7 @@ const (
 )
 
 func TestEditorTraceparentContinuesItsTraceAndTheStampNeverReachesStdout(t *testing.T) {
+	t.Parallel()
 	r := startRaw(t, newFakeCrush("sess-1", nil))
 	original := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"_meta":{"traceparent":"00-` + editorTrace + `-` + editorSpan + `-01","baggage":"k=v"},"protocolVersion":1}}`
 
@@ -146,6 +157,7 @@ func TestEditorTraceparentContinuesItsTraceAndTheStampNeverReachesStdout(t *test
 }
 
 func TestNegotiatedCapabilitiesAreOnTheInitializeSpan(t *testing.T) {
+	t.Parallel()
 	r := startRaw(t, newFakeCrush("sess-1", nil))
 
 	r.send(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{"elicitation":{"form":{}}},"clientInfo":{"name":"zed","version":"1"}}}`)
@@ -160,6 +172,7 @@ func TestNegotiatedCapabilitiesAreOnTheInitializeSpan(t *testing.T) {
 }
 
 func TestSessionIDLearnedDuringSessionNewIsOnItsEndRecord(t *testing.T) {
+	t.Parallel()
 	r := startRaw(t, newFakeCrush("sess-1", nil))
 	r.send(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}`)
 	r.next()
@@ -174,6 +187,7 @@ func TestSessionIDLearnedDuringSessionNewIsOnItsEndRecord(t *testing.T) {
 }
 
 func TestRejectedRequestsAreRecordedAndTheirSpansEndWithAnError(t *testing.T) {
+	t.Parallel()
 	r := startRaw(t, newFakeCrush("sess-1", nil))
 
 	r.send(`{"jsonrpc":"2.0","id":7,"method":"no/such","params":{}}`)
@@ -192,6 +206,7 @@ func TestRejectedRequestsAreRecordedAndTheirSpansEndWithAnError(t *testing.T) {
 }
 
 func TestMalformedLineIsAOneRecordTrace(t *testing.T) {
+	t.Parallel()
 	r := startRaw(t, newFakeCrush("sess-1", nil))
 
 	r.send(`{"jsonrpc":"2.0","id":1,"method":"initialize"`)
@@ -215,6 +230,7 @@ func TestMalformedLineIsAOneRecordTrace(t *testing.T) {
 // straight away. Crush is told to cancel its run, but the bridge does not wait
 // for it to confirm.
 func TestEOFAnswersThePromptStillInFlight(t *testing.T) {
+	t.Parallel()
 	backend := newFakeCrush("sess-1", nil) // a prompt that Crush never finishes
 	r := startRaw(t, backend)
 	r.send(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}`)
@@ -228,7 +244,7 @@ func TestEOFAnswersThePromptStillInFlight(t *testing.T) {
 		return len(backend.prompts) == 1
 	}, 3*time.Second, 5*time.Millisecond)
 
-	echoPrompt(backend, "sess-1", "hi")
+	echoPrompt(r, backend, "sess-1", "hi")
 
 	began := time.Now()
 	require.NoError(t, r.in.Close())
@@ -250,6 +266,7 @@ func TestEOFAnswersThePromptStillInFlight(t *testing.T) {
 // A request whose handler is still running when the bridge stops waiting for
 // answers ends abandoned.
 func TestEOFAbandonsRequestsLeftUnanswered(t *testing.T) {
+	t.Parallel()
 	backend := newGatedCrush(newFakeCrush("sess-1", nil)) // session/new hangs in Crush
 	t.Cleanup(func() { close(backend.settable) })
 	logs := &logCapture{}
@@ -274,6 +291,7 @@ func TestEOFAbandonsRequestsLeftUnanswered(t *testing.T) {
 }
 
 func TestCancelRequestIsRecordedOnTheRequestItNames(t *testing.T) {
+	t.Parallel()
 	backend := newFakeCrush("sess-1", nil)
 	r := startRaw(t, backend)
 	r.send(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}`)
@@ -298,6 +316,7 @@ func TestCancelRequestIsRecordedOnTheRequestItNames(t *testing.T) {
 }
 
 func TestSessionCancelLinksToTheTurnItCancels(t *testing.T) {
+	t.Parallel()
 	backend := newFakeCrush("sess-1", nil)
 	r := startRaw(t, backend)
 	r.send(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}`)
@@ -324,6 +343,7 @@ func TestSessionCancelLinksToTheTurnItCancels(t *testing.T) {
 }
 
 func TestEveryACPLineOfATurnIsRecordedOnceOnItsSpan(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "long-text-cancel.sse")
 	turn := tr.firstTurn(t, "end_turn")
 	backend := newFakeCrush(tr.sessionID(t), turn)
@@ -367,7 +387,8 @@ func TestEveryACPLineOfATurnIsRecordedOnceOnItsSpan(t *testing.T) {
 	}
 }
 
-func TestEveryAgentMethodProducesOnlyItsOwnTrace(t *testing.T) {
+func TestEveryAgentMethodProducesOnlyItsOwnTrace(t *testing.T) { //nolint:tparallel // the subtests share one connection, one recorder and one session
+	t.Parallel()
 	backend := newFakeCrush("sess-1", nil)
 	base, rec := diagtest.NewUnchecked(t)
 	s := serveIn(t, base, func(context.Context, string) (bridge.Backend, error) { return backend.open(), nil }, &editor{}, nil)
@@ -424,7 +445,7 @@ func TestEveryAgentMethodProducesOnlyItsOwnTrace(t *testing.T) {
 			return conn.Cancel(ctx, acp.CancelNotification{SessionId: sid})
 		}},
 	}
-	for _, tc := range calls {
+	for _, tc := range calls { //nolint:paralleltest // sequential: see above
 		t.Run(tc.method, func(t *testing.T) {
 			before := len(rec.Records())
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
@@ -474,6 +495,7 @@ func tappedPair(t *testing.T, ed *editor) (*bridge.ACPTap, *diagtest.Capture, *a
 }
 
 func TestStampedNotificationReachesTheEditorUnchangedAndIsRecordedOnItsSpan(t *testing.T) {
+	t.Parallel()
 	ed := &editor{}
 	_, rec, conn, ctx := tappedPair(t, ed)
 	sctx, span := diag.Start(ctx, diag.OpACPIn)
@@ -499,6 +521,7 @@ func TestStampedNotificationReachesTheEditorUnchangedAndIsRecordedOnItsSpan(t *t
 }
 
 func TestUnstampedOutboundLineIsARecordedOneRecordTraceNotDropped(t *testing.T) {
+	t.Parallel()
 	ed := &editor{}
 	_, rec, conn, ctx := tappedPair(t, ed)
 
@@ -519,6 +542,7 @@ func TestUnstampedOutboundLineIsARecordedOneRecordTraceNotDropped(t *testing.T) 
 }
 
 func TestOutboundRequestIsAChildSpanThatEndsWithTheEditorsResponse(t *testing.T) {
+	t.Parallel()
 	ed := &editor{onPermission: func(_ context.Context, r acp.RequestPermissionRequest) acp.RequestPermissionResponse {
 		return acp.RequestPermissionResponse{Outcome: acp.NewRequestPermissionOutcomeSelected(r.Options[0].OptionId)}
 	}}
@@ -547,6 +571,7 @@ func TestOutboundRequestIsAChildSpanThatEndsWithTheEditorsResponse(t *testing.T)
 }
 
 func TestWithdrawnOutboundRequestRecordsTheCancelOnItsSpan(t *testing.T) {
+	t.Parallel()
 	release := make(chan struct{})
 	ed := &editor{onPermission: func(_ context.Context, r acp.RequestPermissionRequest) acp.RequestPermissionResponse {
 		<-release
@@ -634,6 +659,7 @@ func rawEditorLines(t *testing.T) (*diagtest.Capture, *acp.AgentSideConnection, 
 }
 
 func TestRequestsToTheEditorReachItWithoutTheStampOnTheWire(t *testing.T) {
+	t.Parallel()
 	_, conn, ctx, lines := rawEditorLines(t)
 	sctx, span := diag.Start(ctx, diag.OpACPIn)
 	defer span.End()
@@ -686,6 +712,7 @@ func TestRequestsToTheEditorReachItWithoutTheStampOnTheWire(t *testing.T) {
 }
 
 func TestStampThatCannotBeStrippedIsLeftAloneAndWarnedAbout(t *testing.T) {
+	t.Parallel()
 	ctx, rec := diagtest.NewUnchecked(t)
 	tap := bridge.NewACPTap(ctx)
 	var out strings.Builder
@@ -707,7 +734,9 @@ func TestStampThatCannotBeStrippedIsLeftAloneAndWarnedAbout(t *testing.T) {
 }
 
 func TestTapSeesWhatTheSDKSeesForOddButAcceptedLines(t *testing.T) {
+	t.Parallel()
 	t.Run("repeated names", func(t *testing.T) {
+		t.Parallel()
 		r := startRaw(t, newFakeCrush("sess-1", nil))
 
 		r.send(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":0},"params":{"protocolVersion":1}}`)
@@ -717,6 +746,7 @@ func TestTapSeesWhatTheSDKSeesForOddButAcceptedLines(t *testing.T) {
 		assert.Equal(t, "ok", end.String("status"))
 	})
 	t.Run("invalid UTF-8", func(t *testing.T) {
+		t.Parallel()
 		r := startRaw(t, newFakeCrush("sess-1", nil))
 
 		r.send("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":1,\"clientInfo\":{\"name\":\"bad \xff\"}}}")

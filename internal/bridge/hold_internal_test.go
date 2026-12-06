@@ -15,6 +15,7 @@ import (
 // editor, does not keep the prompt that takes over waiting past HandOffWait.
 // No editor double can hold a prompt there, so the held prompt is built by hand.
 func TestHandOffGivesUpOnAHeldPromptThatDoesNotAnswer(t *testing.T) {
+	t.Parallel()
 	var logs bytes.Buffer
 	a := &Agent{log: diag.NewLogger(&logs, slog.LevelDebug), timing: defaultTiming()}
 	a.timing.HandOffWait = 50 * time.Millisecond

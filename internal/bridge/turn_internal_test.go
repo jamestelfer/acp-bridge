@@ -54,6 +54,7 @@ func received(p *prompt) (turnEnd, bool) {
 // here: the phase it leaves the session in, and what it tells the prompt.
 
 func TestBeginningAPromptRunsTheSession(t *testing.T) {
+	t.Parallel()
 	a, s := turnAgent(), &session{}
 
 	p := begin(t, a, s, "hello", "run-1")
@@ -67,6 +68,7 @@ func TestBeginningAPromptRunsTheSession(t *testing.T) {
 }
 
 func TestBeginningAPromptInAClosedSessionIsRefused(t *testing.T) {
+	t.Parallel()
 	a, s := turnAgent(), &session{phase: phaseClosed}
 
 	_, err := a.beginHold(s, "root", "hello", "run-1")
@@ -76,6 +78,7 @@ func TestBeginningAPromptInAClosedSessionIsRefused(t *testing.T) {
 }
 
 func TestPostedPromptIsMarkedPosted(t *testing.T) {
+	t.Parallel()
 	a, s := turnAgent(), &session{}
 	p := begin(t, a, s, "hello", "run-1")
 
@@ -85,6 +88,7 @@ func TestPostedPromptIsMarkedPosted(t *testing.T) {
 }
 
 func TestRunCompleteEndsTheOwnRunAndHoldsThePrompt(t *testing.T) {
+	t.Parallel()
 	a, s := turnAgent(), &session{}
 	p := begin(t, a, s, "hello", "run-1")
 	s.recordFinish(finishOf("m1"))
@@ -99,6 +103,7 @@ func TestRunCompleteEndsTheOwnRunAndHoldsThePrompt(t *testing.T) {
 }
 
 func TestRunCompleteOfAnotherRunIsIgnored(t *testing.T) {
+	t.Parallel()
 	a, s := turnAgent(), &session{}
 	p := begin(t, a, s, "hello", "run-1")
 
@@ -111,6 +116,7 @@ func TestRunCompleteOfAnotherRunIsIgnored(t *testing.T) {
 }
 
 func TestFinishGraceEndsARunWhoseFinishNeverComes(t *testing.T) {
+	t.Parallel()
 	a, s := turnAgent(), &session{}
 	a.timing.FinishGrace = 20 * time.Millisecond
 	p := begin(t, a, s, "hello", "run-1")
@@ -128,6 +134,7 @@ func TestFinishGraceEndsARunWhoseFinishNeverComes(t *testing.T) {
 }
 
 func TestFailedOwnRunEndsThePromptWithAnErrorAndIsNotHeld(t *testing.T) {
+	t.Parallel()
 	a, s := turnAgent(), &session{}
 	p := begin(t, a, s, "hello", "run-1")
 	u := completeOf("run-1", "")
@@ -142,6 +149,7 @@ func TestFailedOwnRunEndsThePromptWithAnErrorAndIsNotHeld(t *testing.T) {
 }
 
 func TestStoredFinishEndsARunThatEndedWhileTheStreamWasDown(t *testing.T) {
+	t.Parallel()
 	a, s := turnAgent(), &session{}
 	p := begin(t, a, s, "hello", "run-1")
 	s.recordFinish(finishOf("m1"))
@@ -157,6 +165,7 @@ func TestStoredFinishEndsARunThatEndedWhileTheStreamWasDown(t *testing.T) {
 }
 
 func TestLaterTurnsInTheRootChangeHowAHeldPromptEnds(t *testing.T) {
+	t.Parallel()
 	a, s := turnAgent(), &session{}
 	p := begin(t, a, s, "hello", "run-1")
 	s.recordFinish(finishOf("m1"))
@@ -170,6 +179,7 @@ func TestLaterTurnsInTheRootChangeHowAHeldPromptEnds(t *testing.T) {
 }
 
 func TestTurnThatEndedBeforeTheOwnRunEndedDoesNotChangeHowThePromptEnds(t *testing.T) {
+	t.Parallel()
 	a, s := turnAgent(), &session{}
 	p := begin(t, a, s, "hello", "run-1")
 
@@ -179,6 +189,7 @@ func TestTurnThatEndedBeforeTheOwnRunEndedDoesNotChangeHowThePromptEnds(t *testi
 }
 
 func TestEarlierPromptsGraceTimerSettlesItsOwnPromptOnly(t *testing.T) {
+	t.Parallel()
 	a, s := turnAgent(), &session{}
 	a.timing.FinishGrace = 30 * time.Millisecond
 	first := begin(t, a, s, "one", "run-1")
@@ -199,6 +210,7 @@ func TestEarlierPromptsGraceTimerSettlesItsOwnPromptOnly(t *testing.T) {
 }
 
 func TestHeldWorkChangingWakesThePrompt(t *testing.T) {
+	t.Parallel()
 	a, s := turnAgent(), &session{}
 	p := begin(t, a, s, "hello", "run-1")
 
@@ -214,6 +226,7 @@ func TestHeldWorkChangingWakesThePrompt(t *testing.T) {
 }
 
 func TestEchoOfThePromptIsRecognisedOnce(t *testing.T) {
+	t.Parallel()
 	a, s := turnAgent(), &session{}
 	begin(t, a, s, "hello", "run-1")
 
@@ -226,6 +239,7 @@ func TestEchoOfThePromptIsRecognisedOnce(t *testing.T) {
 }
 
 func TestFinishingThePromptReturnsTheSessionToIdle(t *testing.T) {
+	t.Parallel()
 	a, s := turnAgent(), &session{}
 	p := begin(t, a, s, "hello", "run-1")
 
@@ -242,6 +256,7 @@ func TestFinishingThePromptReturnsTheSessionToIdle(t *testing.T) {
 }
 
 func TestFinishingAHeldPromptReturnsTheSessionToIdle(t *testing.T) {
+	t.Parallel()
 	a, s := turnAgent(), &session{}
 	p := begin(t, a, s, "hello", "run-1")
 	s.recordFinish(finishOf("m1"))
@@ -255,6 +270,7 @@ func TestFinishingAHeldPromptReturnsTheSessionToIdle(t *testing.T) {
 }
 
 func TestFinishingACancellingPromptReturnsTheSessionToIdle(t *testing.T) {
+	t.Parallel()
 	a, s := turnAgent(), &session{}
 	p := begin(t, a, s, "hello", "run-1")
 	require.Same(t, p, s.cancelPrompt())
@@ -267,6 +283,7 @@ func TestFinishingACancellingPromptReturnsTheSessionToIdle(t *testing.T) {
 }
 
 func TestHandOffTellsTheHeldPromptAndWaitsForItToReturn(t *testing.T) {
+	t.Parallel()
 	a, s := turnAgent(), &session{}
 	p := begin(t, a, s, "hello", "run-1")
 	returned := make(chan struct{})
@@ -286,6 +303,7 @@ func TestHandOffTellsTheHeldPromptAndWaitsForItToReturn(t *testing.T) {
 }
 
 func TestCancelledPromptIsNotHandedOff(t *testing.T) {
+	t.Parallel()
 	a, s := turnAgent(), &session{}
 	a.timing.HandOffWait = 10 * time.Millisecond
 	p := begin(t, a, s, "hello", "run-1")
@@ -303,6 +321,7 @@ func TestCancelledPromptIsNotHandedOff(t *testing.T) {
 }
 
 func TestCancelRecordsTheHeldChildrenItStoppedAndWakesThePrompt(t *testing.T) {
+	t.Parallel()
 	a, s := turnAgent(), &session{}
 	p := begin(t, a, s, "hello", "run-1")
 	s.cancelPrompt()
@@ -319,6 +338,7 @@ func TestCancelRecordsTheHeldChildrenItStoppedAndWakesThePrompt(t *testing.T) {
 }
 
 func TestSDKCancellingThePromptContextMovesItToCancelling(t *testing.T) {
+	t.Parallel()
 	a, s := turnAgent(), &session{}
 	p := begin(t, a, s, "hello", "run-1")
 	s.recordFinish(finishOf("m1"))
@@ -331,6 +351,7 @@ func TestSDKCancellingThePromptContextMovesItToCancelling(t *testing.T) {
 }
 
 func TestLostStreamEndsTheWaitingPromptWithAnError(t *testing.T) {
+	t.Parallel()
 	a, s := turnAgent(), &session{}
 	p := begin(t, a, s, "hello", "run-1")
 
@@ -345,12 +366,14 @@ func TestLostStreamEndsTheWaitingPromptWithAnError(t *testing.T) {
 }
 
 func TestEndWithNoPromptWaitingIsDropped(t *testing.T) {
+	t.Parallel()
 	s := &session{}
 
 	assert.NotPanics(t, func() { s.end(turnEnd{err: errStreamLost}) })
 }
 
 func TestStatusIsSteerableOnlyWhileARunIsInFlightAndNothingAsksTheEditor(t *testing.T) {
+	t.Parallel()
 	tests := map[string]struct {
 		st   turnStatus
 		want bool
@@ -369,12 +392,14 @@ func TestStatusIsSteerableOnlyWhileARunIsInFlightAndNothingAsksTheEditor(t *test
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			assert.Equal(t, tc.want, tc.st.steerable())
 		})
 	}
 }
 
 func TestStatusSnapshotsThePromptAndItsAsksTogether(t *testing.T) {
+	t.Parallel()
 	a, s := turnAgent(), &session{}
 	p := begin(t, a, s, "hello", "run-1")
 	s.promptPosted(p)
@@ -395,6 +420,7 @@ func TestStatusSnapshotsThePromptAndItsAsksTogether(t *testing.T) {
 // The old prompt's late return clears the new prompt's flag and echo record, so
 // its end is dropped and its echo shown twice.
 func TestEarlierPromptReturningLateLeavesTheNewPromptAlone(t *testing.T) {
+	t.Parallel()
 	a, s := turnAgent(), &session{}
 	a.timing.HandOffWait = 20 * time.Millisecond
 	var logs bytes.Buffer
@@ -424,6 +450,7 @@ func TestEarlierPromptReturningLateLeavesTheNewPromptAlone(t *testing.T) {
 // Both prompts wait on the session's one end channel, so the old one can
 // consume the new prompt's end.
 func TestEachPromptWaitsOnItsOwnEnd(t *testing.T) {
+	t.Parallel()
 	a, s := turnAgent(), &session{}
 	old := begin(t, a, s, "first", "run-1")
 	next := begin(t, a, s, "second", "run-2")
@@ -437,6 +464,7 @@ func TestEachPromptWaitsOnItsOwnEnd(t *testing.T) {
 }
 
 func TestFinishingAnEarlierPromptDoesNotMoveTheSessionOutOfTheNewOnesPhase(t *testing.T) {
+	t.Parallel()
 	a, s := turnAgent(), &session{}
 	old := begin(t, a, s, "first", "run-1")
 	begin(t, a, s, "second", "run-2")
@@ -451,6 +479,7 @@ func TestFinishingAnEarlierPromptDoesNotMoveTheSessionOutOfTheNewOnesPhase(t *te
 // catch-up after it.
 
 func TestFirstSignOfAnotherClientsTurnMovesAnIdleSessionToExternal(t *testing.T) {
+	t.Parallel()
 	s := &session{}
 
 	tr, ok := s.externalWork()
@@ -463,6 +492,7 @@ func TestFirstSignOfAnotherClientsTurnMovesAnIdleSessionToExternal(t *testing.T)
 }
 
 func TestAnotherClientsWorkDoesNotDisturbAPromptOrAClosedSession(t *testing.T) {
+	t.Parallel()
 	a, s := turnAgent(), &session{}
 	begin(t, a, s, "hello", "run-1")
 	_, ok := s.externalWork()
@@ -476,6 +506,7 @@ func TestAnotherClientsWorkDoesNotDisturbAPromptOrAClosedSession(t *testing.T) {
 }
 
 func TestAnotherClientsTurnEndingReturnsTheSessionToIdle(t *testing.T) {
+	t.Parallel()
 	s := &session{}
 	_, _ = s.externalWork()
 
@@ -489,6 +520,7 @@ func TestAnotherClientsTurnEndingReturnsTheSessionToIdle(t *testing.T) {
 }
 
 func TestAPromptBeginningEndsAnExternalTurn(t *testing.T) {
+	t.Parallel()
 	a, s := turnAgent(), &session{}
 	_, _ = s.externalWork()
 
@@ -498,12 +530,14 @@ func TestAPromptBeginningEndsAnExternalTurn(t *testing.T) {
 }
 
 func TestStreamEndingEndsTheExternalTurnAndMakesAnySessionStale(t *testing.T) {
+	t.Parallel()
 	for name, set := range map[string]func(*session){
 		"idle":     func(*session) {},
 		"external": func(s *session) { _, _ = s.externalWork() },
 		"running":  func(s *session) { begin(t, turnAgent(), s, "hello", "run-1") },
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			s := &session{}
 			set(s)
 			was := s.status().Phase
@@ -523,6 +557,7 @@ func TestStreamEndingEndsTheExternalTurnAndMakesAnySessionStale(t *testing.T) {
 }
 
 func TestCatchingUpClearsStale(t *testing.T) {
+	t.Parallel()
 	s := &session{}
 	_, _ = s.streamEnded()
 
@@ -532,6 +567,7 @@ func TestCatchingUpClearsStale(t *testing.T) {
 }
 
 func TestExternalAndStaleSessionsAreNeverSteerable(t *testing.T) {
+	t.Parallel()
 	assert.False(t, turnStatus{Phase: phaseExternal, Posted: true, RootBusy: true}.steerable(), "another client's turn is never steered")
 	assert.False(t, turnStatus{Phase: phaseRunning, Posted: true, Stale: true}.steerable(), "a session that missed events is not known to be running")
 }
@@ -539,6 +575,7 @@ func TestExternalAndStaleSessionsAreNeverSteerable(t *testing.T) {
 // The callback starts the crush.turn span when another client's turn begins and
 // abandons it when the stream ends.
 func TestPhaseChangesStartAndEndTheCrushTurnSpan(t *testing.T) {
+	t.Parallel()
 	ctx, rec := diagtest.New(t)
 	tt := &turnTrace{serve: ctx}
 	s := &session{}

@@ -117,6 +117,7 @@ func diffs(updates []acp.SessionUpdate, id acp.ToolCallId) []acp.ToolCallContent
 }
 
 func TestEditorViewOfEditTurn(t *testing.T) {
+	t.Parallel()
 	a := runTrace(t, loadTrace(t, "edit-permission.sse"), 2)
 
 	snaps.MatchJSON(t, received(t, a.ed))
@@ -126,6 +127,7 @@ func TestEditorViewOfEditTurn(t *testing.T) {
 }
 
 func TestEditorViewOfWriteTurn(t *testing.T) {
+	t.Parallel()
 	a := runTrace(t, loadTrace(t, "write-permission.sse"), 1)
 
 	snaps.MatchJSON(t, received(t, a.ed))
@@ -135,6 +137,7 @@ func TestEditorViewOfWriteTurn(t *testing.T) {
 }
 
 func TestEditPermissionCarriesTheWholeFileDiff(t *testing.T) {
+	t.Parallel()
 	a := runTrace(t, loadTrace(t, "edit-permission.sse"), 2)
 
 	want := []acp.ToolCallContentDiff{{
@@ -159,6 +162,7 @@ func TestEditPermissionCarriesTheWholeFileDiff(t *testing.T) {
 }
 
 func TestEditShowsTheChangedTextBeforeCrushAsks(t *testing.T) {
+	t.Parallel()
 	a := runTrace(t, loadTrace(t, "edit-permission.sse"), 2)
 
 	var input []acp.SessionUpdate
@@ -177,6 +181,7 @@ func TestEditShowsTheChangedTextBeforeCrushAsks(t *testing.T) {
 }
 
 func TestCompletedEditShowsTheWholeFileDiff(t *testing.T) {
+	t.Parallel()
 	a := runTrace(t, loadTrace(t, "edit-permission.sse"), 2)
 
 	assert.Equal(t, []acp.ToolCallContentDiff{{
@@ -186,6 +191,7 @@ func TestCompletedEditShowsTheWholeFileDiff(t *testing.T) {
 }
 
 func TestNewFileWriteHasNoOldText(t *testing.T) {
+	t.Parallel()
 	a := runTrace(t, loadTrace(t, "write-permission.sse"), 1)
 
 	assert.Equal(t, []acp.ToolCallContentDiff{{
@@ -194,6 +200,7 @@ func TestNewFileWriteHasNoOldText(t *testing.T) {
 }
 
 func TestUnaskedOverwriteShowsCrushsUnifiedDiff(t *testing.T) {
+	t.Parallel()
 	a := runTrace(t, loadTrace(t, "write-permission.sse"), 1)
 
 	// Crush did not ask, so the old content is known only from its diff.
@@ -213,6 +220,7 @@ func TestUnaskedOverwriteShowsCrushsUnifiedDiff(t *testing.T) {
 }
 
 func TestRelativeEditPathIsResolvedAgainstTheSessionDirectory(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "edit-permission.sse")
 	// Only the tool call input carries an escaped path.
 	for i := range tr {
@@ -234,6 +242,7 @@ func TestRelativeEditPathIsResolvedAgainstTheSessionDirectory(t *testing.T) {
 }
 
 func TestLoadedEditShowsTheWholeFileDiff(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "edit-permission.sse")
 	sid := tr.sessionID(t)
 	backend := newFakeCrush(sid, nil)

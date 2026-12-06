@@ -78,6 +78,7 @@ next:
 // Crush, in order, and the directory goes on without them: a session/new and
 // the root's updates do not wait for the lookup.
 func TestSlowParentLookupDoesNotHoldUpTheDirectory(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "subagents/dispatch-write.sse")
 	root := tr.sessionID(t)
 	backend := newStallingCrush(newFakeCrush(root, withoutChildStart(tr, dispatchChild)))
@@ -108,8 +109,10 @@ func TestSlowParentLookupDoesNotHoldUpTheDirectory(t *testing.T) {
 // arrived, as they do when the events name the parents themselves. A chain of
 // sessions costs at most maxParentWalk lookups.
 func TestParkedEventsReachTheEditorInTheOrderTheyArrived(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"two-children.sse", "grandchild-fetch.sse"} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			parents := sessionParents(t, loadTrace(t, "subagents/"+name))
 			tr := withoutChildResults(loadTrace(t, "subagents/"+name), parents)
 			want := func() []acp.SessionUpdate {
@@ -133,8 +136,12 @@ func TestParkedEventsReachTheEditorInTheOrderTheyArrived(t *testing.T) {
 			// whose answer comes first reaches the editor first.
 			shown := 0
 			for child := range parents {
-				shown += len(updatesOf(t, want, child+":"))
-				assert.Equal(t, updatesOf(t, want, child+":"), updatesOf(t, got, child+":"), "the updates of %s in the same order", child)
+				wantLines := updatesOf(t, want, child+":")
+				if len(wantLines) == 0 {
+					continue // a session that showed nothing has no order to keep
+				}
+				shown += len(wantLines)
+				assert.Equal(t, wantLines, updatesOf(t, got, child+":"), "the updates of %s in the same order", child)
 			}
 			require.NotZero(t, shown, "the children's updates are compared")
 			assert.Equal(t, updatesWithout(t, want, "$$"), updatesWithout(t, got, "$$"), "the root's own updates in the same order")
@@ -201,6 +208,7 @@ func unparkedRun(t *testing.T, tr trace) []acp.SessionUpdate {
 // still being read wait: they may be the work it is held for, and the editor
 // would see the report before the child's tool call.
 func TestHeldPromptWaitsForEventsParkedForALookup(t *testing.T) {
+	t.Parallel()
 	full := loadTrace(t, "subagents/dispatch-write.sse")
 	parents := sessionParents(t, full)
 	tr := withoutChildResults(full, parents)
@@ -231,6 +239,7 @@ func TestHeldPromptWaitsForEventsParkedForALookup(t *testing.T) {
 // Events of a session that arrive while its parked events are being handled
 // join them, so the session's events keep their order.
 func TestEventsArrivingDuringTheDrainFollowTheParkedOnes(t *testing.T) {
+	t.Parallel()
 	full := loadTrace(t, "subagents/dispatch-write.sse")
 	parents := sessionParents(t, full)
 	tr := withoutChildResults(full, parents)

@@ -9,6 +9,7 @@ import (
 const tp = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
 
 func TestStampTraceparent(t *testing.T) {
+	t.Parallel()
 	tests := map[string]struct {
 		in, want string
 		ok       bool
@@ -55,6 +56,7 @@ func TestStampTraceparent(t *testing.T) {
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			got, ok := stampTraceparent([]byte(tc.in), tp)
 
 			assert.Equal(t, tc.ok, ok)
@@ -64,6 +66,7 @@ func TestStampTraceparent(t *testing.T) {
 }
 
 func TestStripTraceparent(t *testing.T) {
+	t.Parallel()
 	tests := map[string]struct {
 		in, want, wantTP string
 	}{
@@ -97,6 +100,7 @@ func TestStripTraceparent(t *testing.T) {
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			got, gotTP := stripTraceparent([]byte(tc.in))
 
 			assert.Equal(t, tc.want, string(got))
@@ -106,7 +110,9 @@ func TestStripTraceparent(t *testing.T) {
 }
 
 func TestTapsReadWhatTheSDKReads(t *testing.T) {
+	t.Parallel()
 	t.Run("a repeated name: the last one wins, as in the SDK", func(t *testing.T) {
+		t.Parallel()
 		line := `{"method":"x","params":{"a":1},"params":{"b":2}}`
 
 		got, ok := stampTraceparent([]byte(line), tp)
@@ -119,6 +125,7 @@ func TestTapsReadWhatTheSDKReads(t *testing.T) {
 		assert.Equal(t, line, string(stripped))
 	})
 	t.Run("an invalid UTF-8 byte in a string", func(t *testing.T) {
+		t.Parallel()
 		line := "{\"method\":\"x\",\"params\":{\"text\":\"bad \xff byte\"}}"
 
 		got, ok := stampTraceparent([]byte(line), tp)
@@ -131,6 +138,7 @@ func TestTapsReadWhatTheSDKReads(t *testing.T) {
 }
 
 func TestStampThenStripRestoresEveryLineWithoutAStamp(t *testing.T) {
+	t.Parallel()
 	lines := []string{
 		`{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/p","mcpServers":[]}}`,
 		`{"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"s"}}`,

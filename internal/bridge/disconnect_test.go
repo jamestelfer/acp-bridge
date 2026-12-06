@@ -38,17 +38,19 @@ func rawPrompt(t *testing.T, backend *fakeCrush, sessionID string) *rawBridge {
 
 // echoPrompt has Crush start the prompt's own run: it echoes the prompt back as a
 // user message, which is how the bridge knows the run has begun.
-func echoPrompt(backend *fakeCrush, sessionID, text string) {
+func echoPrompt(r *rawBridge, backend *fakeCrush, sessionID, text string) {
+	handled := r.events.n.Load() + 1
 	backend.events <- fmt.Appendf(nil, `{"type":"message","payload":{"type":"created","payload":{"id":"user-1","session_id":%q,"role":"user","parts":[{"type":"text","data":{"text":%q}}]}}}`, sessionID, text)
-	time.Sleep(200 * time.Millisecond) // the bridge takes it in
+	r.eventsProcessed(int(handled))
 }
 
 // The editor disconnecting mid-turn leaves its prompted run running in a Crush
 // that other clients use; the bridge cancels it before it answers the prompt.
 func TestDisconnectCancelsThePromptedRun(t *testing.T) {
+	t.Parallel()
 	backend := newFakeCrush("sess-1", nil) // a run that never ends
 	r := rawPrompt(t, backend, "sess-1")
-	echoPrompt(backend, "sess-1", "hi")
+	echoPrompt(r, backend, "sess-1", "hi")
 
 	began := time.Now()
 	require.NoError(t, r.in.Close())
@@ -68,6 +70,7 @@ func TestDisconnectCancelsThePromptedRun(t *testing.T) {
 // A prompt held for its subagents has no run of its own left: only the children
 // with runs in flight are cancelled.
 func TestDisconnectCancelsHeldChildrenWithRunsInFlight(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "subagents/dispatch-write.sse")
 	root := tr.sessionID(t)
 	runningChild := slices.IndexFunc(tr, func(data []byte) bool {
@@ -76,8 +79,8 @@ func TestDisconnectCancelsHeldChildrenWithRunsInFlight(t *testing.T) {
 	require.GreaterOrEqual(t, runningChild, 0)
 	backend := newFakeCrush(root, tr[:runningChild]) // the child is working, the root's own run has ended
 	r := rawPrompt(t, backend, root)
-	time.Sleep(300 * time.Millisecond) // the hold has taken in the child's events
-	echoPrompt(backend, root, "hi")    // the prompt is the root's own turn, which has ended
+	r.eventsProcessed(runningChild)    // the hold has taken in the child's events
+	echoPrompt(r, backend, root, "hi") // the prompt is the root's own turn, which has ended
 
 	require.NoError(t, r.in.Close())
 	<-r.done
@@ -91,6 +94,7 @@ func TestDisconnectCancelsHeldChildrenWithRunsInFlight(t *testing.T) {
 // another client's, so a disconnect cancels nothing: the run may be the TUI
 // user's, and a wrong cancel costs more than a run left going.
 func TestDisconnectBeforeTheEchoCancelsNothing(t *testing.T) {
+	t.Parallel()
 	backend := newFakeCrush("sess-1", nil)
 	r := rawPrompt(t, backend, "sess-1") // accepted, never echoed
 
@@ -103,6 +107,7 @@ func TestDisconnectBeforeTheEchoCancelsNothing(t *testing.T) {
 // A prompt queued behind another client's turn has no run of its own yet:
 // cancelling the session would stop that client's turn and clear Crush's queue.
 func TestDisconnectWhileQueuedBehindAnotherClientsTurnCancelsNothing(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "long-text-cancel.sse")
 	turn := tr.firstTurn(t, "end_turn")
 	backend := newFakeCrush(tr.sessionID(t), nil)
@@ -110,7 +115,7 @@ func TestDisconnectWhileQueuedBehindAnotherClientsTurnCancelsNothing(t *testing.
 		backend.events <- data // the TUI user's turn is running
 	}
 	r := rawPrompt(t, backend, tr.sessionID(t)) // Crush accepted the editor's prompt, and queued it
-	time.Sleep(200 * time.Millisecond)
+	r.eventsProcessed(midText)
 
 	require.NoError(t, r.in.Close())
 	<-r.done
@@ -120,6 +125,7 @@ func TestDisconnectWhileQueuedBehindAnotherClientsTurnCancelsNothing(t *testing.
 
 // A turn another client runs is not the editor's to cancel.
 func TestDisconnectDuringAnotherClientsTurnCancelsNothing(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "long-text-cancel.sse")
 	turn := tr.firstTurn(t, "end_turn")
 	backend := newFakeCrush(tr.sessionID(t), nil)
@@ -131,7 +137,7 @@ func TestDisconnectDuringAnotherClientsTurnCancelsNothing(t *testing.T) {
 	for _, data := range turn[:midText] {
 		backend.events <- data
 	}
-	time.Sleep(100 * time.Millisecond)
+	r.eventsProcessed(midText)
 
 	require.NoError(t, r.in.Close())
 	<-r.done
@@ -142,6 +148,7 @@ func TestDisconnectDuringAnotherClientsTurnCancelsNothing(t *testing.T) {
 // Permission requests the editor still holds when it disconnects are not
 // answered: nobody decided them, and the run's cancel makes Crush cancel them.
 func TestDisconnectSendsNothingForHeldPermissions(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "bash-permission.sse")
 	ask := permissionAskIndex(t, tr)
 	backend := newFakeCrush(tr.sessionID(t), tr[:ask+1])

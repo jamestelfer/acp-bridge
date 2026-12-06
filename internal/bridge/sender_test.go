@@ -54,7 +54,7 @@ func (s slowReader) Read(p []byte) (int, error) {
 
 // serveSlowEditor serves the bridge to an editor that reads each message of
 // the bridge's after delay.
-func serveSlowEditor(t *testing.T, backend *fakeCrush, ed *editor, delay time.Duration) *acp.ClientSideConnection {
+func serveSlowEditor(t *testing.T, backend *fakeCrush, ed *editor, delay time.Duration, opts ...bridge.Option) *acp.ClientSideConnection {
 	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
 	toAgentR, toAgentW := io.Pipe()
@@ -63,7 +63,7 @@ func serveSlowEditor(t *testing.T, backend *fakeCrush, ed *editor, delay time.Du
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		_ = bridge.Serve(ctx, open, toAgentR, toEditorW, bridge.WithTiming(shortTiming))
+		_ = bridge.Serve(ctx, open, toAgentR, toEditorW, append([]bridge.Option{bridge.WithTiming(shortTiming)}, opts...)...)
 	}()
 	t.Cleanup(func() {
 		cancel()
@@ -80,6 +80,7 @@ func serveSlowEditor(t *testing.T, backend *fakeCrush, ed *editor, delay time.Du
 // reading, and nothing else: the event stream is read at its own pace, and
 // session/new does not wait for the backlog.
 func TestSlowEditorStallsNeitherTheStreamNorSessionNew(t *testing.T) {
+	t.Parallel()
 	const updates = 2000
 	backend := newFakeCrush("sess-1", nil)
 	backend.ids = []string{"sess-1", "sess-2"}
@@ -106,6 +107,7 @@ func TestSlowEditorStallsNeitherTheStreamNorSessionNew(t *testing.T) {
 // An editor that reads slowly has not received the turn's updates when the
 // bridge answers session/prompt unless the answer waits for them.
 func TestPromptRespondsAfterItsTurnEndUpdates(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "long-text-cancel.sse")
 	want := func() int {
 		ed := &editor{}
@@ -125,6 +127,7 @@ func TestPromptRespondsAfterItsTurnEndUpdates(t *testing.T) {
 // The permission request is written after the updates that announce its tool
 // call, though the editor reads slowly.
 func TestPermissionRequestFollowsTheToolCallUpdates(t *testing.T) {
+	t.Parallel()
 	tr, before, after := splitAtPermission(t)
 	backend := newFakeCrush(tr.sessionID(t), before)
 	asked := make(chan bool, 1)
@@ -160,6 +163,7 @@ func hasToolCall(updates []acp.SessionUpdate) bool {
 
 // Held writes: session/load responds after the history it replays.
 func TestLoadRespondsAfterItsHistory(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "long-text-cancel.sse")
 	backend := newFakeCrush(tr.sessionID(t), tr.firstTurn(t, "end_turn"))
 	ed := &editor{}
@@ -191,6 +195,7 @@ func TestLoadRespondsAfterItsHistory(t *testing.T) {
 // session/set_mode answers without waiting for the editor to read the updates
 // queued before it: a backlog that takes 2 s to read does not delay it.
 func TestSetModeDoesNotWaitForEditorWrites(t *testing.T) {
+	t.Parallel()
 	backend := newFakeCrush("sess-1", nil)
 	ed := &editor{}
 	conn := serveSlowEditor(t, backend, ed, 5*time.Millisecond)
@@ -212,6 +217,7 @@ func TestSetModeDoesNotWaitForEditorWrites(t *testing.T) {
 // then: the sender is still writing earlier updates when set_config_option
 // answers, and the request's context ends with its answer.
 func TestUpdateQueuedByARequestSurvivesTheRequestEnding(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "bash-permission.sse")
 	backend := withWindows(newFakeCrush(tr.sessionID(t), tr))
 	ed := &editor{onPermission: allow}
@@ -234,6 +240,7 @@ func TestUpdateQueuedByARequestSurvivesTheRequestEnding(t *testing.T) {
 // The question form is written after the updates queued before the batch,
 // though the editor reads slowly.
 func TestQuestionFormFollowsTheUpdatesBeforeIt(t *testing.T) {
+	t.Parallel()
 	ed := newFormEditor(accept(map[string]acp.ElicitationContentValue{
 		"q0": str("french"), "q1": str("yes"), "q2": str("Ada"),
 	}), nil)
@@ -280,6 +287,7 @@ func (c *countingWriter) Write(p []byte) (int, error) {
 // Shutdown waits for the updates already queued, within ReplyWait, so the
 // editor is not left with a truncated turn.
 func TestShutdownWritesTheQueuedUpdates(t *testing.T) {
+	t.Parallel()
 	const updates = 10
 	backend := newFakeCrush("sess-1", nil)
 	ctx, cancel := context.WithCancel(t.Context())
@@ -311,7 +319,7 @@ func TestShutdownWritesTheQueuedUpdates(t *testing.T) {
 	<-served
 
 	atReturn := out.n.Load()
-	time.Sleep(100 * time.Millisecond) // a queue left running would write more
+	time.Sleep(100 * time.Millisecond) // an absence over time: a queue left running would write within this
 	assert.Equal(t, atReturn, out.n.Load(), "nothing is written after Serve returns")
 	require.Eventually(t, func() bool { return len(textOf(ed)) == updates }, 3*time.Second, 5*time.Millisecond, "every queued update reached the editor")
 }
@@ -338,6 +346,7 @@ func (g *gatedReader) Read(p []byte) (int, error) {
 // prompt does not wait for them for ever: after ReplyWait it logs that they
 // are unfinished and goes on to answer.
 func TestPromptStopsWaitingForAStuckEditor(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "long-text-cancel.sse")
 	backend := newFakeCrush(tr.sessionID(t), tr.firstTurn(t, "end_turn"))
 	logs := &logCapture{}

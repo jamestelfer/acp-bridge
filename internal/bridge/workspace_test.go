@@ -16,6 +16,7 @@ import (
 )
 
 func TestSlowOpenDoesNotStallAnOpenDirectory(t *testing.T) {
+	t.Parallel()
 	tr := loadTrace(t, "long-text-cancel.sse")
 	backendA := newFakeCrush(tr.sessionID(t), tr.firstTurn(t, "end_turn"))
 	opening := make(chan struct{})
@@ -48,6 +49,7 @@ func TestSlowOpenDoesNotStallAnOpenDirectory(t *testing.T) {
 }
 
 func TestConcurrentSessionsInANewDirectoryOpenItOnce(t *testing.T) {
+	t.Parallel()
 	var opens atomic.Int32
 	open := func(context.Context, string) (bridge.Backend, error) {
 		opens.Add(1)
@@ -73,6 +75,7 @@ func TestConcurrentSessionsInANewDirectoryOpenItOnce(t *testing.T) {
 }
 
 func TestFailedOpenIsRetriedByTheNextSession(t *testing.T) {
+	t.Parallel()
 	var opens atomic.Int32
 	open := func(context.Context, string) (bridge.Backend, error) {
 		if opens.Add(1) == 1 {
