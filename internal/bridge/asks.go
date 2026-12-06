@@ -30,6 +30,9 @@ type ask struct {
 	// withdrawal that arrived before cancel was bound.
 	cancel    context.CancelFunc
 	withdrawn bool
+	// redelivered is set when Crush delivered the same request again while
+	// the handler was busy with it; session.mu guards it.
+	redelivered bool
 
 	// The ask's diag span. Whoever takes spanOpen (swaps it from true to false)
 	// ends the span, so the handler, a turn that ends, a tool call that
@@ -42,6 +45,40 @@ type ask struct {
 	// ends meanwhile, because Crush moved on as soon as the outcome landed,
 	// must not abandon an exchange that is being settled.
 	settling atomic.Bool
+}
+
+// takeRedelivered reports whether Crush delivered k's request again while it
+// was handled, and forgets that.
+func (s *session) takeRedelivered(k *ask) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r := k.redelivered
+	k.redelivered = false
+	return r
+}
+
+// noteFailedGrant records that the answer to permission id, for toolCallID, did
+// not reach Crush, so the request is explained when Crush asks again.
+func (s *session) noteFailedGrant(id, toolCallID string) {
+	if id == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.failedGrants == nil {
+		s.failedGrants = map[string]string{}
+	}
+	s.failedGrants[id] = toolCallID
+}
+
+// takeFailedGrant reports whether permission id's answer failed to reach Crush,
+// and forgets that: a request is explained once.
+func (s *session) takeFailedGrant(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, ok := s.failedGrants[id]
+	delete(s.failedGrants, id)
+	return ok
 }
 
 // settle records that the handler is sending Crush the outcome.
@@ -74,6 +111,7 @@ func (s *session) addAsk(k *ask) bool {
 	if k.id != "" {
 		for _, o := range s.asks {
 			if o.kind == k.kind && o.id == k.id {
+				o.redelivered = true // Crush asked again while this one is being handled
 				return false
 			}
 		}

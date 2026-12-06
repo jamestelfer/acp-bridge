@@ -265,6 +265,9 @@ type session struct {
 	asks     map[uint64]*ask // the pending permission requests and question batches, by registration number
 	askSpans map[uint64]*ask // those of them whose span is open
 	askRuns  uint64
+	// failedGrants are the permission IDs, with their tool calls, whose answer
+	// did not reach Crush; a request that comes again is explained once.
+	failedGrants map[string]string
 
 	// views holds how the subagents' tool calls shown in the session appear,
 	// by ACP tool call ID, and childOpen those of them not yet finished.
@@ -1325,6 +1328,12 @@ func (a *Agent) requestPermission(s *session, u *translate.Update, attrs ...slog
 		return // re-delivered after a resubscribe while the editor answers it
 	}
 	sid := acp.SessionId(u.SessionID)
+	if s.takeFailedGrant(u.PermissionID) {
+		// The editor answered, but the answer never reached Crush, which asks
+		// again; say why the editor sees the same request twice.
+		turn, _ := a.spans.ctxFor(s, "", "")
+		a.send(turn, sid, acp.UpdateAgentMessageText(repeatNotice(u.ToolName)))
+	}
 	id := acp.ToolCallId(u.ToolCallID)
 	a.ensureToolCall(s, sid, id, u.ToolName, acp.ToolCallStatusPending)
 	diffs := permissionDiffs(u.ToolName, s.cwd, u.RawParams)
@@ -1340,16 +1349,20 @@ func (a *Agent) requestPermission(s *session, u *translate.Update, attrs ...slog
 	go a.askPermission(ctx, k, s, a.backend(s.cwd), *u, diffs)
 }
 
+// maxGrantAttempts is how often one answer is sent to Crush when the calls keep
+// failing.
+const maxGrantAttempts = 3
+
+// repeatNotice is said to the editor before it is asked about a request again.
+// It starts with a blank line so it does not run into the model's text.
+func repeatNotice(tool string) string {
+	return fmt.Sprintf("\n\nAsking again for permission to use %s: the earlier answer did not reach Crush.\n\n", tool)
+}
+
 // askPermission relays a Crush permission request to the editor and sends the
 // decision back. Anything other than an explicit allow denies the request.
 // diffs, when set, shows the change an edit tool will make.
 func (a *Agent) askPermission(ctx context.Context, k *ask, s *session, backend Backend, u translate.Update, diffs []acp.ToolCallContent) {
-	const (
-		allowOnce   acp.PermissionOptionId = "allow_once"
-		allowAlways acp.PermissionOptionId = "allow_always"
-		rejectOnce  acp.PermissionOptionId = "reject_once"
-	)
-
 	title := u.Description
 	if title == "" {
 		title = u.ToolName
@@ -1358,6 +1371,44 @@ func (a *Agent) askPermission(ctx context.Context, k *ask, s *session, backend B
 	if content == nil {
 		content = []acp.ToolCallContent{acp.ToolContent(acp.TextBlock(permissionSummary(u.RawParams, title)))}
 	}
+	err, action, resolved, grantErr := a.askAndGrant(ctx, k, backend, u, title, content)
+	if grantErr != nil && err == nil && s.takeRedelivered(k) {
+		// Crush delivered the request again while the answer was on its way, and
+		// the answer never landed: this is that re-delivery, which would have
+		// been asked, so ask again after saying why.
+		turn, _ := a.spans.ctxFor(s, "", "")
+		a.send(turn, acp.SessionId(u.SessionID), acp.UpdateAgentMessageText(repeatNotice(u.ToolName)))
+		err, action, resolved, grantErr = a.askAndGrant(ctx, k, backend, u, title, content)
+	}
+	ends := []slog.Attr{slog.String("action", string(action))}
+	switch {
+	case grantErr != nil:
+		a.log.WarnContext(ctx, "permission grant failed",
+			"error", grantErr, "action", string(action), "tool", u.ToolName, "session_id", u.SessionID)
+		s.noteFailedGrant(u.PermissionID, u.ToolCallID)
+	case !resolved:
+		// Crush took another client's answer first, such as a client that
+		// loaded the same session; this one decided nothing.
+		a.log.WarnContext(ctx, "permission answer lost to another client",
+			"action", string(action), "tool", u.ToolName, "session_id", u.SessionID)
+	}
+	if grantErr == nil {
+		ends = append(ends, slog.Bool("resolved", resolved))
+	}
+	s.removeAsk(k)
+	s.endAsk(k, cmpOrErr(err, grantErr), "", ends...)
+}
+
+// askAndGrant asks the editor once and sends Crush its answer. A grant that
+// fails is sent again, with the same answer, up to maxGrantAttempts times, each
+// bounded by GrantWait: the editor has decided, and a failed call may have
+// landed, so a different answer could contradict it.
+func (a *Agent) askAndGrant(ctx context.Context, k *ask, backend Backend, u translate.Update, title string, content []acp.ToolCallContent) (err error, action crush.Action, resolved bool, grantErr error) {
+	const (
+		allowOnce   acp.PermissionOptionId = "allow_once"
+		allowAlways acp.PermissionOptionId = "allow_always"
+		rejectOnce  acp.PermissionOptionId = "reject_once"
+	)
 	resp, err := a.editor.RequestPermission(ctx, acp.RequestPermissionRequest{
 		SessionId: acp.SessionId(u.SessionID),
 		ToolCall: acp.ToolCallUpdate{
@@ -1374,8 +1425,7 @@ func (a *Agent) askPermission(ctx context.Context, k *ask, s *session, backend B
 			{OptionId: rejectOnce, Name: "Reject", Kind: acp.PermissionOptionKindRejectOnce},
 		},
 	})
-
-	action := crush.Deny
+	action = crush.Deny
 	if err == nil && resp.Outcome.Selected != nil {
 		switch resp.Outcome.Selected.OptionId {
 		case allowOnce:
@@ -1390,23 +1440,16 @@ func (a *Agent) askPermission(ctx context.Context, k *ask, s *session, backend B
 	a.log.InfoContext(ctx, "permission decided",
 		"action", string(action), "tool", u.ToolName, "session_id", u.SessionID)
 	k.settle() // from here this goroutine ends the permission span
-	resolved, grantErr := backend.Grant(ctx, u.RawPermission, action)
-	ends := []slog.Attr{slog.String("action", string(action))}
-	switch {
-	case grantErr != nil:
-		a.log.WarnContext(ctx, "permission grant failed",
-			"error", grantErr, "action", string(action), "tool", u.ToolName, "session_id", u.SessionID)
-	case !resolved:
-		// Crush took another client's answer first, such as a client that
-		// loaded the same session; this one decided nothing.
-		a.log.WarnContext(ctx, "permission answer lost to another client",
-			"action", string(action), "tool", u.ToolName, "session_id", u.SessionID)
+	for attempt := 1; ; attempt++ {
+		gctx, cancel := context.WithTimeout(ctx, a.timing.GrantWait)
+		resolved, grantErr = backend.Grant(gctx, u.RawPermission, action)
+		cancel()
+		if grantErr == nil || attempt == maxGrantAttempts {
+			return err, action, resolved, grantErr
+		}
+		a.log.WarnContext(ctx, "permission grant failed; sending the same answer again",
+			"error", grantErr, "action", string(action), "tool", u.ToolName, "session_id", u.SessionID, "attempt", attempt)
 	}
-	if grantErr == nil {
-		ends = append(ends, slog.Bool("resolved", resolved))
-	}
-	s.removeAsk(k)
-	s.endAsk(k, cmpOrErr(err, grantErr), "", ends...)
 }
 
 // crushVersionOf is the Crush version the backend learned from traffic the

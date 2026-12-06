@@ -45,6 +45,10 @@ type timing struct {
 	// event fan-in does not keep the two in order, so the final message update
 	// can arrive just after.
 	FinishGrace time.Duration
+	// GrantWait bounds how long the answer to a permission request may take to
+	// reach Crush, counted from the moment the editor answers. The editor's own
+	// time to decide is not bounded.
+	GrantWait time.Duration
 }
 
 func defaultTiming() timing {
@@ -61,5 +65,6 @@ func defaultTiming() timing {
 		ReconnectMax:    5 * time.Second,
 		LearnTreeWait:   5 * time.Second,
 		FinishGrace:     time.Second,
+		GrantWait:       10 * time.Second,
 	}
 }
