@@ -86,6 +86,9 @@ func TestSessionMissingFromCrushIsNotDeleted(t *testing.T) {
 	backend := newFakeCrush("sess-1", nil)
 	srv := serveOne(t, backend)
 	start(t, srv.conn)
+	backend.mu.Lock()
+	backend.stored = nil // Crush no longer lists the session the bridge created
+	backend.mu.Unlock()
 
 	srv.disconnect(t)
 
