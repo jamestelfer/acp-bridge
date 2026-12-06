@@ -154,7 +154,7 @@ CI runs `go test -race ./...` on Linux. Run `go test -race ./...` locally on sup
 - **Prompts, modes, and questions:** `plan` mode read-only check, image attachments and vision checks, resource links, chat fallback questions, form elicitation, and declined forms.
 - **Cancellation, subagents, and sessions:** mid-stream, mid-permission, and mid-question cancellation; dispatched write subagents held until report with root permission relay and cancellation during hold; concurrent sessions on one bridge, `session/load` replay, and mid-conversation model switching.
 
-Every check also asserts ACP protocol invariants (no turn content or permissions outside a prompt or load, no unannounced tool updates, non-empty tool titles, no status changes after completion, no pending tool calls at normal turn end, and streamed assistant text matching Crush's stored text). When `CRUSH_ACP_URL` is unset, `TestSmoke` starts and tears down its own temporary `crush server --debug`; on failure, server logs are copied to `dist/smoke-logs/<time>/`.
+Every check also asserts ACP protocol invariants (no turn content or permissions outside a prompt or load, no unannounced tool updates, non-empty tool titles, no status changes after completion, no pending tool calls at normal turn end, and streamed assistant text matching Crush's stored text). When `CRUSH_ACP_URL` is unset, `TestSmoke` starts and tears down its own temporary `crush server --debug`; server logs and each bridge's diagnostic file are kept in `dist/smoke-logs/<time>/`. Treat that directory as private (it is created owner-only): the diagnostic files hold the prompts and replies in full, and at debug level the bridge's environment, including any tokens in it. Do not share or attach them.
 
 ### Configure `TestSmoke`
 

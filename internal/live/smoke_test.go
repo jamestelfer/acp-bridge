@@ -1803,12 +1803,13 @@ var smokeRunStamp = time.Now().Format("20060102-150405")
 // bridgeLogDir is where a bridge a test starts writes its diagnostic file: under
 // dist/smoke-logs, named for the test, so the file is there to read when the
 // test fails. The files hold the prompts and the model's replies in full, and
+// at debug level the bridge's environment: the directories are private, and
 // dist/ is not committed.
 func bridgeLogDir(t *testing.T) string {
 	n, _ := bridgeLogDirs.LoadOrStore(t.Name(), new(atomic.Int32))
 	name := strings.NewReplacer("/", "_", ":", "_", " ", "_").Replace(t.Name())
 	dir, err := filepath.Abs(filepath.Join("..", "..", "dist", "smoke-logs", smokeRunStamp, "bridge", fmt.Sprintf("%s-%d", name, n.(*atomic.Int32).Add(1))))
-	if err != nil || os.MkdirAll(dir, 0o755) != nil {
+	if err != nil || os.MkdirAll(dir, 0o700) != nil {
 		return t.TempDir()
 	}
 	return dir
@@ -1819,12 +1820,12 @@ func bridgeLogDir(t *testing.T) string {
 func keepServerLogs(t *testing.T, cacheDir string) {
 	logs, _ := filepath.Glob(filepath.Join(cacheDir, "server-*", "*.log"))
 	dir, err := filepath.Abs(filepath.Join("..", "..", "dist", "smoke-logs", smokeRunStamp, "server"))
-	if err != nil || len(logs) == 0 || os.MkdirAll(dir, 0o755) != nil {
+	if err != nil || len(logs) == 0 || os.MkdirAll(dir, 0o700) != nil {
 		return
 	}
 	for _, l := range logs {
 		if data, err := os.ReadFile(l); err == nil {
-			_ = os.WriteFile(filepath.Join(dir, filepath.Base(l)), data, 0o644)
+			_ = os.WriteFile(filepath.Join(dir, filepath.Base(l)), data, 0o600)
 		}
 	}
 	t.Logf("temporary crush server logs kept in %s", dir)
