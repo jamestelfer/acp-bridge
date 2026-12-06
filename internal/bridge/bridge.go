@@ -1177,23 +1177,41 @@ func (a *Agent) reconnect(cwd string, w *workspace) <-chan []byte {
 			delete(a.reconnects, cwd)
 		}
 		a.mu.Unlock()
-		a.reportSessions(rctx, b, cwd)
-		a.catchUpSessions(rctx, b, cwd, w)
+		a.catchUpAfterReconnect(rctx, b, cwd, w)
 		a.log.InfoContext(rctx, "crush reconnected", "cwd", cwd, "attempt", attempt)
 		span.End(slog.Int("attempts", attempt))
 		return events
 	}
 }
 
+// catchUpAfterReconnect reports the directory's sessions to Crush and catches
+// them up, under one bound. The new event stream waits for it, so when the
+// bound expires the stream goes on, and the sessions it did not reach are
+// logged: their permission requests may not be re-delivered and what they missed
+// may not have been sent. A prompt sent once the connection is back is not held
+// for it; one already waiting is released when it ends.
+func (a *Agent) catchUpAfterReconnect(ctx context.Context, b Backend, cwd string, w *workspace) {
+	ctx, cancel := context.WithTimeout(ctx, a.timing.CatchUpWait)
+	defer cancel()
+	unreported := a.reportSessions(ctx, b, cwd)
+	caughtUp := a.catchUpSessions(ctx, b, cwd, w)
+	if len(unreported) > 0 || !caughtUp {
+		a.log.WarnContext(ctx, "sessions not all reached after the reconnect",
+			"cwd", cwd, "not_reported", unreported, "caught_up", caughtUp, "limit", a.timing.CatchUpWait)
+	}
+}
+
 // reportSessions tells Crush again which sessions this client views in cwd.
 // Permission prompts reach only the client viewing the session, and Crush
-// re-delivers those still pending.
-func (a *Agent) reportSessions(ctx context.Context, b Backend, cwd string) {
-	for id := range a.sessionsIn(cwd) {
+// re-delivers those still pending. It returns the sessions it could not report.
+func (a *Agent) reportSessions(ctx context.Context, b Backend, cwd string) (unreported []string) {
+	for _, id := range slices.Sorted(maps.Keys(a.sessionsIn(cwd))) {
 		if err := b.SetCurrentSession(ctx, id); err != nil {
 			a.log.WarnContext(ctx, "session not reported after reconnect", "session_id", id, "error", err)
+			unreported = append(unreported, id)
 		}
 	}
+	return unreported
 }
 
 // send delivers a session update to the editor on the span ctx carries, which

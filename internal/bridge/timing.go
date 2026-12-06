@@ -49,6 +49,11 @@ type timing struct {
 	// reach Crush, counted from the moment the editor answers. The editor's own
 	// time to decide is not bounded.
 	GrantWait time.Duration
+	// CatchUpWait bounds the work after a reconnect that reports the directory's
+	// sessions to Crush and catches them up. The new event stream waits for it,
+	// so a Crush that accepts the connection and then stalls cannot hold it for
+	// ever; a prompt already waiting for the reconnect is released when it ends.
+	CatchUpWait time.Duration
 }
 
 func defaultTiming() timing {
@@ -66,5 +71,6 @@ func defaultTiming() timing {
 		LearnTreeWait:   5 * time.Second,
 		FinishGrace:     time.Second,
 		GrantWait:       10 * time.Second,
+		CatchUpWait:     5 * time.Second,
 	}
 }

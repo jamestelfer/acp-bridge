@@ -3,6 +3,7 @@ package bridge_test
 import (
 	"bytes"
 	"context"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"github.com/jamestelfer/acp-bridge/internal/diag/diagtest"
@@ -828,6 +829,117 @@ func TestReconnectStopsWhenCrushComesBackUnsupported(t *testing.T) {
 	time.Sleep(300 * time.Millisecond) // many reconnect delays at shortTiming
 	assert.Equal(t, settled, opens.Load(), "no further attempts")
 	assert.Equal(t, 1, logs.count(t, "crush came back as an unsupported version; not reconnecting"), "one error")
+}
+
+// A Crush that accepts the reconnect and then stalls on SetCurrentSession does
+// not hold the directory for ever: the post-reconnect catch-up is bounded, and
+// when it expires the waiting prompt reaches Crush and the new stream's events
+// reach the editor. The sessions it did not reach are logged.
+func TestStalledCatchUpAfterReconnectDoesNotHoldPromptsOrTheStream(t *testing.T) {
+	tr := loadTrace(t, "long-text-cancel.sse")
+	turn := tr.firstTurn(t, "end_turn")
+	backend := newFakeCrush(tr.sessionID(t), turn[:midText])
+	gated := newGatedCrush(backend)
+	gated.withContext = true
+	var opens atomic.Int32
+	open := func(context.Context, string) (bridge.Backend, error) {
+		if opens.Add(1) > 1 {
+			backend.open()    // the server knows the workspace again
+			return gated, nil // and its SetCurrentSession never answers
+		}
+		return backend.open(), nil
+	}
+	logs := &logCapture{}
+	ed := &editor{}
+	conn := connectWith(t, open, ed, bridge.WithLogger(logs.logger()),
+		withTiming(func(tm *bridge.Timing) { tm.CatchUpWait = 200 * time.Millisecond }))
+	sid := start(t, conn)
+	first := promptAsync(t, conn, sid, tcpPrompt)
+	require.Eventually(t, func() bool { return agentText(ed) != "" }, 2*time.Second, 10*time.Millisecond)
+	backend.restart()
+	require.ErrorContains(t, awaitPrompt(t, first).err, "lost")
+	receive(t, gated.setting, "SetCurrentSession was never called after the reconnect")
+
+	began := time.Now()
+	second := promptAsync(t, conn, sid, "go on")
+	require.Eventually(t, func() bool {
+		backend.mu.Lock()
+		defer backend.mu.Unlock()
+		return len(backend.prompts) == 2
+	}, 3*time.Second, 10*time.Millisecond, "the waiting prompt never reached Crush")
+	assert.Less(t, time.Since(began), time.Second, "it waited for the bound, not for ever")
+
+	title := syncMarker + "after-reconnect"
+	arrived := ed.expectMarker(title)
+	marker, err := json.Marshal(map[string]any{"type": "session", "payload": map[string]any{
+		"type": "updated", "payload": map[string]any{"id": tr.sessionID(t), "title": title, "message_count": 2},
+	}})
+	require.NoError(t, err)
+	backend.push(trace{marker}) // an event of the new stream
+	select {
+	case <-arrived:
+	case <-time.After(2 * time.Second):
+		require.FailNow(t, "events of the new stream never reached the editor")
+	}
+	rec := logs.await(t, "sessions not all reached after the reconnect")
+	assert.Contains(t, fmt.Sprint(rec["not_reported"]), tr.sessionID(t))
+	_ = second
+}
+
+// The same when the listing of the sessions stalls rather than the report of
+// them: the bound expires, the prompt goes on, and the warning says the
+// catch-up did not finish although no session went unreported.
+func TestStalledListingAfterReconnectDoesNotHoldPromptsOrTheStream(t *testing.T) {
+	tr := loadTrace(t, "long-text-cancel.sse")
+	turn := tr.firstTurn(t, "end_turn")
+	backend := newFakeCrush(tr.sessionID(t), turn[:midText])
+	gated := newGatedCrush(backend)
+	gated.withContext = true
+	close(gated.settable) // every session is reported; only the listing stalls
+	var opens atomic.Int32
+	open := func(context.Context, string) (bridge.Backend, error) {
+		if opens.Add(1) > 1 {
+			backend.open()    // the server knows the workspace again
+			return gated, nil // and its SetCurrentSession never answers
+		}
+		return backend.open(), nil
+	}
+	logs := &logCapture{}
+	ed := &editor{}
+	conn := connectWith(t, open, ed, bridge.WithLogger(logs.logger()),
+		withTiming(func(tm *bridge.Timing) { tm.CatchUpWait = 200 * time.Millisecond }))
+	sid := start(t, conn)
+	first := promptAsync(t, conn, sid, tcpPrompt)
+	require.Eventually(t, func() bool { return agentText(ed) != "" }, 2*time.Second, 10*time.Millisecond)
+	backend.restart()
+	require.ErrorContains(t, awaitPrompt(t, first).err, "lost")
+	receive(t, gated.listing, "the sessions were never listed after the reconnect")
+
+	began := time.Now()
+	second := promptAsync(t, conn, sid, "go on")
+	require.Eventually(t, func() bool {
+		backend.mu.Lock()
+		defer backend.mu.Unlock()
+		return len(backend.prompts) == 2
+	}, 3*time.Second, 10*time.Millisecond, "the waiting prompt never reached Crush")
+	assert.Less(t, time.Since(began), time.Second, "it waited for the bound, not for ever")
+
+	title := syncMarker + "after-reconnect"
+	arrived := ed.expectMarker(title)
+	marker, err := json.Marshal(map[string]any{"type": "session", "payload": map[string]any{
+		"type": "updated", "payload": map[string]any{"id": tr.sessionID(t), "title": title, "message_count": 2},
+	}})
+	require.NoError(t, err)
+	backend.push(trace{marker}) // an event of the new stream
+	select {
+	case <-arrived:
+	case <-time.After(2 * time.Second):
+		require.FailNow(t, "events of the new stream never reached the editor")
+	}
+	rec := logs.await(t, "sessions not all reached after the reconnect")
+	assert.Empty(t, rec["not_reported"], "every session was reported")
+	assert.Equal(t, false, rec["caught_up"], "the listing did not finish")
+	_ = second
 }
 
 // A prompt already waiting for the reconnect when it ends on an unsupported
