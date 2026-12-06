@@ -199,10 +199,10 @@ func TestPendingPermissionResentAfterResubscribeIsAskedOnce(t *testing.T) {
 	backend := newFakeCrush(tr.sessionID(t), tr[:ask+1])
 	var asks atomic.Int32
 	release := make(chan struct{})
-	ed := &editor{onPermisson: func(r acp.RequestPermissionRequest) acp.RequestPermissionResponse {
+	ed := &editor{onPermission: func(ctx context.Context, r acp.RequestPermissionRequest) acp.RequestPermissionResponse {
 		asks.Add(1)
 		<-release
-		return allow(r)
+		return allow(ctx, r)
 	}}
 	conn := connect(t, backend, ed)
 	sid := start(t, conn)

@@ -75,7 +75,7 @@ func TestLoadReplaysWhatTheLiveRunShowed(t *testing.T) {
 	backend := newFakeCrush(sid, tr)
 	backend.stored = []crush.Session{{ID: sid, Title: "trace", MessageCount: 4}}
 
-	live := &editor{onPermisson: allow}
+	live := &editor{onPermission: allow}
 	liveConn := connect(t, backend, live)
 	require.Equal(t, acp.SessionId(sid), start(t, liveConn))
 	prompt(t, liveConn, acp.SessionId(sid), bashPrompt)

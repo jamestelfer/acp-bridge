@@ -114,7 +114,7 @@ func TestLearningAChildsParentEndsAtItsWait(t *testing.T) {
 	backend := newStallingCrush(newFakeCrush(root, withoutChildStart(tr, dispatchChild)))
 	backend.parents = map[string]string{dispatchChild: root}
 	backend.stallSession.Store(true)
-	conn := connect(t, backend, &editor{onPermisson: allow},
+	conn := connect(t, backend, &editor{onPermission: allow},
 		withTiming(func(tm *bridge.Timing) { tm.LearnTreeWait = 50 * time.Millisecond }))
 	sid := start(t, conn)
 
@@ -181,4 +181,47 @@ func TestCancelledPromptAnswersAtTheCancelGrace(t *testing.T) {
 	assert.GreaterOrEqual(t, time.Since(cancelled), 150*time.Millisecond)
 	assert.Less(t, time.Since(cancelled), time.Second)
 	logs.await(t, "crush did not confirm the cancelled turn")
+}
+
+// The editor double stalls updates while held, and takes them in order once
+// released.
+func TestHeldEditorTakesUpdatesOnlyOnRelease(t *testing.T) {
+	tr := loadTrace(t, "long-text-cancel.sse")
+	backend := newFakeCrush(tr.sessionID(t), tr.firstTurn(t, "end_turn"))
+	ed := &editor{}
+	release, arrived := ed.holdUpdates()
+	conn := connect(t, backend, ed)
+	sid := start(t, conn)
+
+	done := promptAsync(t, conn, sid, "go")
+	receive(t, arrived, "no update reached the editor")
+	assert.Empty(t, agentText(ed), "the held editor took nothing")
+	release()
+
+	r := awaitPrompt(t, done)
+	require.NoError(t, r.err)
+	assert.Equal(t, acp.StopReasonEndTurn, r.resp.StopReason)
+	assert.NotEmpty(t, agentText(ed))
+}
+
+// The permission handler of the editor double gets the context of the request,
+// live while the request is pending. Nothing withdraws a permission request
+// yet (#184 does, on cancel and on resolution), so a test cannot see it end;
+// it can end it by letting the handler go.
+func TestPermissionHandlerGetsTheRequestsContext(t *testing.T) {
+	tr := loadTrace(t, "bash-permission.sse")
+	backend := newFakeCrush(tr.sessionID(t), tr)
+	live := make(chan error, 1)
+	answer := make(chan struct{})
+	t.Cleanup(func() { close(answer) })
+	ed := &editor{onPermission: func(ctx context.Context, r acp.RequestPermissionRequest) acp.RequestPermissionResponse {
+		live <- ctx.Err()
+		<-answer
+		return allow(ctx, r)
+	}}
+	conn := connect(t, backend, ed)
+	sid := start(t, conn)
+	promptAsync(t, conn, sid, "run it")
+
+	require.NoError(t, receiveErr(t, live, "the permission request never reached the editor"), "context live while pending")
 }

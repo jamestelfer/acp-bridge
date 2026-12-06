@@ -556,20 +556,59 @@ func (f *fakeCrush) CancelQuestions(_ context.Context, batchID string) (bool, er
 
 // editor is an in-memory ACP client that records what the agent sends.
 type editor struct {
-	mu          sync.Mutex
-	updates     []acp.SessionUpdate
-	sessions    []acp.SessionId // the session of each entry in updates
-	metas       []acp.Meta      // the _meta of each entry in updates, as the editor received it
-	permMetas   []acp.Meta      // the _meta of each permission request
-	onPermisson func(acp.RequestPermissionRequest) acp.RequestPermissionResponse
-	elicited    atomic.Int32 // elicitation requests received
+	mu           sync.Mutex
+	updates      []acp.SessionUpdate
+	sessions     []acp.SessionId // the session of each entry in updates
+	metas        []acp.Meta      // the _meta of each entry in updates, as the editor received it
+	permMetas    []acp.Meta      // the _meta of each permission request
+	onPermission func(context.Context, acp.RequestPermissionRequest) acp.RequestPermissionResponse
+	// gate, once holdUpdates has set it, stalls every SessionUpdate until it
+	// closes or the update's context ends; arrived receives each stalled one.
+	gateMu   sync.Mutex
+	gate     chan struct{}
+	arrived  chan struct{}
+	elicited atomic.Int32 // elicitation requests received
 	// onElicit answers elicitation requests; without it the editor refuses
 	// them, as one that does not support elicitation does. ctx ends when the
 	// agent withdraws the request.
 	onElicit func(context.Context, acp.CreateElicitationRequest) (acp.CreateElicitationResponse, error)
 }
 
-func (e *editor) SessionUpdate(_ context.Context, n acp.SessionNotification) error {
+// holdUpdates makes SessionUpdate block until the returned release is called
+// or the update's context ends, as an editor that is slow to take updates
+// does. A held update delays the editor's handling of every later update,
+// which the ACP library queues in order; the bridge's sends do not block. The
+// client SDK closes the connection past 1024 queued notifications, so a long
+// replay under a held gate fails with a disconnect. arrived receives once for
+// each update that reaches the gate.
+func (e *editor) holdUpdates() (release func(), arrived <-chan struct{}) {
+	e.gateMu.Lock()
+	defer e.gateMu.Unlock()
+	gate, ch := make(chan struct{}), make(chan struct{}, 64)
+	e.gate, e.arrived = gate, ch
+	var once sync.Once
+	return func() { once.Do(func() { close(gate) }) }, ch
+}
+
+func (e *editor) waitAtGate(ctx context.Context) {
+	e.gateMu.Lock()
+	gate, arrived := e.gate, e.arrived
+	e.gateMu.Unlock()
+	if gate == nil {
+		return
+	}
+	select {
+	case arrived <- struct{}{}:
+	default:
+	}
+	select {
+	case <-gate:
+	case <-ctx.Done():
+	}
+}
+
+func (e *editor) SessionUpdate(ctx context.Context, n acp.SessionNotification) error {
+	e.waitAtGate(ctx)
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.updates = append(e.updates, n.Update)
@@ -578,14 +617,14 @@ func (e *editor) SessionUpdate(_ context.Context, n acp.SessionNotification) err
 	return nil
 }
 
-func (e *editor) RequestPermission(_ context.Context, r acp.RequestPermissionRequest) (acp.RequestPermissionResponse, error) {
+func (e *editor) RequestPermission(ctx context.Context, r acp.RequestPermissionRequest) (acp.RequestPermissionResponse, error) {
 	e.mu.Lock()
 	e.permMetas = append(e.permMetas, r.Meta)
 	e.mu.Unlock()
-	if e.onPermisson == nil {
+	if e.onPermission == nil {
 		return acp.RequestPermissionResponse{}, errors.New("unexpected permission request")
 	}
-	return e.onPermisson(r), nil
+	return e.onPermission(ctx, r), nil
 }
 
 func (e *editor) snapshot() []acp.SessionUpdate {
@@ -797,7 +836,7 @@ func TestPromptStreamsAssistantTextAndEndsTurn(t *testing.T) {
 func TestToolCallIsReportedWithKindAndCompletion(t *testing.T) {
 	tr := loadTrace(t, "bash-permission.sse")
 	backend := newFakeCrush(tr.sessionID(t), tr)
-	ed := &editor{onPermisson: allow}
+	ed := &editor{onPermission: allow}
 	conn := connect(t, backend, ed)
 	sid := start(t, conn)
 
@@ -822,7 +861,7 @@ func TestToolCallIsReportedWithKindAndCompletion(t *testing.T) {
 }
 
 // allow answers every permission request by picking the allow-once option.
-func allow(r acp.RequestPermissionRequest) acp.RequestPermissionResponse {
+func allow(_ context.Context, r acp.RequestPermissionRequest) acp.RequestPermissionResponse {
 	for _, o := range r.Options {
 		if o.Kind == acp.PermissionOptionKindAllowOnce {
 			return acp.RequestPermissionResponse{Outcome: acp.NewRequestPermissionOutcomeSelected(o.OptionId)}
@@ -832,8 +871,8 @@ func allow(r acp.RequestPermissionRequest) acp.RequestPermissionResponse {
 }
 
 // choose answers a permission request by picking the option of the given kind.
-func choose(kind acp.PermissionOptionKind) func(acp.RequestPermissionRequest) acp.RequestPermissionResponse {
-	return func(r acp.RequestPermissionRequest) acp.RequestPermissionResponse {
+func choose(kind acp.PermissionOptionKind) func(context.Context, acp.RequestPermissionRequest) acp.RequestPermissionResponse {
+	return func(_ context.Context, r acp.RequestPermissionRequest) acp.RequestPermissionResponse {
 		for _, o := range r.Options {
 			if o.Kind == kind {
 				return acp.RequestPermissionResponse{Outcome: acp.NewRequestPermissionOutcomeSelected(o.OptionId)}
@@ -844,12 +883,12 @@ func choose(kind acp.PermissionOptionKind) func(acp.RequestPermissionRequest) ac
 }
 
 func TestPermissionDecisionIsRelayedToCrush(t *testing.T) {
-	cancelled := func(acp.RequestPermissionRequest) acp.RequestPermissionResponse {
+	cancelled := func(context.Context, acp.RequestPermissionRequest) acp.RequestPermissionResponse {
 		return acp.RequestPermissionResponse{Outcome: acp.NewRequestPermissionOutcomeCancelled()}
 	}
 	tests := []struct {
 		name   string
-		answer func(acp.RequestPermissionRequest) acp.RequestPermissionResponse
+		answer func(context.Context, acp.RequestPermissionRequest) acp.RequestPermissionResponse
 		want   crush.Action
 	}{
 		{"allow once", choose(acp.PermissionOptionKindAllowOnce), crush.Allow},
@@ -862,9 +901,9 @@ func TestPermissionDecisionIsRelayedToCrush(t *testing.T) {
 			tr := loadTrace(t, "bash-permission.sse")
 			backend := newFakeCrush(tr.sessionID(t), tr)
 			var asked acp.RequestPermissionRequest
-			ed := &editor{onPermisson: func(r acp.RequestPermissionRequest) acp.RequestPermissionResponse {
+			ed := &editor{onPermission: func(ctx context.Context, r acp.RequestPermissionRequest) acp.RequestPermissionResponse {
 				asked = r
-				return tc.answer(r)
+				return tc.answer(ctx, r)
 			}}
 			conn := connect(t, backend, ed)
 			sid := start(t, conn)
@@ -1055,7 +1094,7 @@ func toolDetails(ed *editor, id acp.ToolCallId) (title string, rawInput string, 
 func TestBashCallShowsCrushsDescriptionAndInput(t *testing.T) {
 	tr := loadTrace(t, "bash-permission.sse")
 	backend := newFakeCrush(tr.sessionID(t), tr)
-	ed := &editor{onPermisson: allow}
+	ed := &editor{onPermission: allow}
 	conn := connect(t, backend, ed)
 	sid := start(t, conn)
 
@@ -1248,7 +1287,7 @@ func TestFailedPermissionGrantIsLogged(t *testing.T) {
 	backend := newFakeCrush(tr.sessionID(t), tr)
 	backend.grantErr = errors.New("permission already resolved")
 	logs := &logCapture{}
-	ed := &editor{onPermisson: allow}
+	ed := &editor{onPermission: allow}
 	conn := connect(t, backend, ed, bridge.WithLogger(logs.logger()))
 	sid := start(t, conn)
 
@@ -1310,7 +1349,7 @@ func TestPermissionDecisionIsLogged(t *testing.T) {
 	tr := loadTrace(t, "bash-permission.sse")
 	backend := newFakeCrush(tr.sessionID(t), tr)
 	logs := &logCapture{}
-	conn := connect(t, backend, &editor{onPermisson: choose(acp.PermissionOptionKindRejectOnce)},
+	conn := connect(t, backend, &editor{onPermission: choose(acp.PermissionOptionKindRejectOnce)},
 		bridge.WithLogger(logs.logger()))
 	sid := start(t, conn)
 
@@ -1340,9 +1379,9 @@ func TestPermissionRequestShowsTheCommandToBeRun(t *testing.T) {
 	tr := loadTrace(t, "bash-permission.sse")
 	backend := newFakeCrush(tr.sessionID(t), tr)
 	requests := make(chan acp.RequestPermissionRequest, 1)
-	ed := &editor{onPermisson: func(r acp.RequestPermissionRequest) acp.RequestPermissionResponse {
+	ed := &editor{onPermission: func(ctx context.Context, r acp.RequestPermissionRequest) acp.RequestPermissionResponse {
 		requests <- r
-		return allow(r)
+		return allow(ctx, r)
 	}}
 	conn := connect(t, backend, ed)
 	sid := start(t, conn)

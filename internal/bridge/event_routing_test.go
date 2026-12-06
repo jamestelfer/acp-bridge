@@ -79,7 +79,7 @@ func grants(b *fakeCrush) int {
 func TestPromptTurnWithAToolCallAndAPermissionIsOneTree(t *testing.T) {
 	tr, before, after := splitAtPermission(t)
 	backend := newFakeCrush(tr.sessionID(t), before)
-	conn, rec := diagServe(t, backend, &editor{onPermisson: allow})
+	conn, rec := diagServe(t, backend, &editor{onPermission: allow})
 	sid := start(t, conn)
 
 	done := promptAsync(t, conn, sid, bashPrompt)
@@ -123,7 +123,7 @@ func TestQuestionBatchIsASpanUnderItsToolCall(t *testing.T) {
 func TestTurnAnotherClientRunsIsACrushTurnRoot(t *testing.T) {
 	tr, before, after := splitAtPermission(t)
 	backend := newFakeCrush(tr.sessionID(t), nil)
-	ed := &editor{onPermisson: allow}
+	ed := &editor{onPermission: allow}
 	conn, rec := diagServe(t, backend, ed)
 	start(t, conn)
 
@@ -164,10 +164,10 @@ func TestToolCallStillOpenWhenTheTurnEndsIsAbandoned(t *testing.T) {
 	require.NotEmpty(t, before)
 	backend := newFakeCrush(tr.sessionID(t), before)
 	asked, release := make(chan struct{}), make(chan struct{})
-	conn, rec := diagServe(t, backend, &editor{onPermisson: func(r acp.RequestPermissionRequest) acp.RequestPermissionResponse {
+	conn, rec := diagServe(t, backend, &editor{onPermission: func(ctx context.Context, r acp.RequestPermissionRequest) acp.RequestPermissionResponse {
 		close(asked)
 		<-release // the editor has not answered when the turn ends
-		return allow(r)
+		return allow(ctx, r)
 	}})
 	sid := start(t, conn)
 
@@ -257,7 +257,7 @@ func TestResubscribeIsATraceOfItsOwnLinkedToTheLostStreamAndTheTurn(t *testing.T
 func TestPromptPathUpdatesAreAttributedToTheTurn(t *testing.T) {
 	tr, before, after := splitAtPermission(t)
 	backend := newFakeCrush(tr.sessionID(t), before)
-	conn, rec := diagServe(t, backend, &editor{onPermisson: allow})
+	conn, rec := diagServe(t, backend, &editor{onPermission: allow})
 	sid := start(t, conn)
 
 	done := promptAsync(t, conn, sid, bashPrompt)

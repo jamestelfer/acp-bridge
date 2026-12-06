@@ -76,7 +76,7 @@ func TestFormEditorGetsTheWholeBatchAsOneForm(t *testing.T) {
 		"q0": str("fr"), "q0_custom": str("with a smile"), "q1": str("yes"), "q2": str("Ada"),
 	}), nil)
 	var perms int
-	ed.onPermisson = func(r acp.RequestPermissionRequest) acp.RequestPermissionResponse {
+	ed.onPermission = func(_ context.Context, r acp.RequestPermissionRequest) acp.RequestPermissionResponse {
 		perms++
 		return acp.RequestPermissionResponse{Outcome: acp.NewRequestPermissionOutcomeSelected(r.Options[0].OptionId)}
 	}

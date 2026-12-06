@@ -154,7 +154,7 @@ func TestReloadOnSameBridgeReannouncesToolCalls(t *testing.T) {
 	backend := newFakeCrush(sid, tr)
 	backend.stored = []crush.Session{{ID: sid, Title: "trace", MessageCount: 4}}
 
-	ed := &editor{onPermisson: allow}
+	ed := &editor{onPermission: allow}
 	conn := connect(t, backend, ed)
 	require.Equal(t, acp.SessionId(sid), start(t, conn))
 	prompt(t, conn, acp.SessionId(sid), bashPrompt)

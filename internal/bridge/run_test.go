@@ -99,7 +99,7 @@ func TestPromptDuringAReportTurnEndsAfterItsOwnReply(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			c := loadCollision(t, name)
 			backend := newFakeCrush(c.sessionID, c.dispatch)
-			ed := &editor{onPermisson: allow}
+			ed := &editor{onPermission: allow}
 			conn := connect(t, backend, ed)
 			sid := start(t, conn)
 

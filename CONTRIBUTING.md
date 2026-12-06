@@ -83,6 +83,13 @@ Every wait and deadline in `internal/bridge` (13 settings behind 14 sites, liste
 - Keep every test under 1 s. A test that needs a real delay, such as a server that restarts, uses the shortest one that still shows the ordering.
 - A wait is a duration, not a fake clock: six of the sites are `context.WithTimeout` deadlines, five of them on Crush calls, which a fake clock would not reach (`awaitReplies` waits on the editor). To make a call outlast its deadline, wrap the backend so the call returns when its context ends (`stallingCrush` in `timing_test.go`).
 
+### Editor double
+
+`editor` in `internal/bridge/bridge_test.go` stands in for the editor.
+
+- `onPermission` answers permission requests and receives the request's context, so a test can answer when the request ends.
+- `holdUpdates` makes `SessionUpdate` block until the returned release is called or the update's context ends, and signals each update that reaches the gate. A held update delays the editor's handling of every later update, which the ACP library queues in order; the bridge's sends do not block. The client SDK closes the connection past 1024 queued notifications (`errNotificationQueueOverflow`), so a long replay under a held gate fails with a disconnect.
+
 ### Snapshots
 
 Golden tests use `go-snaps` and store snapshots in `__snapshots__/` directories beside the test files.
