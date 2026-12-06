@@ -3,6 +3,7 @@ package bridge_test
 import (
 	"bytes"
 	"cmp"
+	"context"
 	"encoding/json/v2"
 	"path/filepath"
 	"slices"
@@ -38,17 +39,17 @@ type asked struct {
 
 func newAsked() *asked {
 	a := &asked{before: map[acp.ToolCallId][]acp.SessionUpdate{}}
-	a.ed = &editor{onPermisson: a.allow}
+	a.ed = &editor{onPermission: a.allow}
 	return a
 }
 
-func (a *asked) allow(r acp.RequestPermissionRequest) acp.RequestPermissionResponse {
+func (a *asked) allow(ctx context.Context, r acp.RequestPermissionRequest) acp.RequestPermissionResponse {
 	seen := a.ed.snapshot()
 	a.mu.Lock()
 	a.requests = append(a.requests, r)
 	a.before[r.ToolCall.ToolCallId] = seen
 	a.mu.Unlock()
-	return allow(r)
+	return allow(ctx, r)
 }
 
 // sorted returns the requests ordered by tool call ID: the bridge asks

@@ -2,6 +2,7 @@ package bridge_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json/v2"
 	"strings"
 	"sync"
@@ -22,14 +23,14 @@ import (
 type permissionLog struct {
 	mu       sync.Mutex
 	requests []acp.RequestPermissionRequest
-	answer   func(acp.RequestPermissionRequest) acp.RequestPermissionResponse
+	answer   func(context.Context, acp.RequestPermissionRequest) acp.RequestPermissionResponse
 }
 
-func (p *permissionLog) handle(r acp.RequestPermissionRequest) acp.RequestPermissionResponse {
+func (p *permissionLog) handle(ctx context.Context, r acp.RequestPermissionRequest) acp.RequestPermissionResponse {
 	p.mu.Lock()
 	p.requests = append(p.requests, r)
 	p.mu.Unlock()
-	return p.answer(r)
+	return p.answer(ctx, r)
 }
 
 func (p *permissionLog) all() []acp.RequestPermissionRequest {
@@ -93,7 +94,7 @@ func TestChildPermissionIsAskedThroughTheRootSession(t *testing.T) {
 	tr := loadTrace(t, "subagents/dispatch-write.sse")
 	backend := newFakeCrush(tr.sessionID(t), tr)
 	perms := &permissionLog{answer: allow}
-	ed := &editor{onPermisson: perms.handle}
+	ed := &editor{onPermission: perms.handle}
 	conn := connect(t, backend, ed)
 	sid := start(t, conn)
 
@@ -126,7 +127,7 @@ func TestDeniedChildPermissionFailsItsToolCall(t *testing.T) {
 	tr := loadTrace(t, "subagents/child-denied.sse")
 	backend := newFakeCrush(tr.sessionID(t), tr)
 	perms := &permissionLog{answer: choose(acp.PermissionOptionKindRejectOnce)}
-	ed := &editor{onPermisson: perms.handle}
+	ed := &editor{onPermission: perms.handle}
 	conn := connect(t, backend, ed)
 	sid := start(t, conn)
 
@@ -175,7 +176,7 @@ func TestChildOfAnUnseenParentIsFoundThroughCrush(t *testing.T) {
 	backend := newFakeCrush(root, withoutChildStart(tr, dispatchChild))
 	backend.parents = map[string]string{dispatchChild: root}
 	perms := &permissionLog{answer: allow}
-	ed := &editor{onPermisson: perms.handle}
+	ed := &editor{onPermission: perms.handle}
 	conn := connect(t, backend, ed)
 	sid := start(t, conn)
 
@@ -197,7 +198,7 @@ func TestPermissionAnswerLostToAnotherClientIsLogged(t *testing.T) {
 	backend := newFakeCrush(tr.sessionID(t), tr)
 	backend.grantLost = true
 	logs := &logCapture{}
-	ed := &editor{onPermisson: choose(acp.PermissionOptionKindRejectOnce)}
+	ed := &editor{onPermission: choose(acp.PermissionOptionKindRejectOnce)}
 	conn := connect(t, backend, ed, bridge.WithLogger(logs.logger()))
 	sid := start(t, conn)
 
@@ -258,7 +259,7 @@ func TestSubagentWorkIsShownInTheRootSession(t *testing.T) {
 		t.Run(strings.TrimSuffix(name, ".sse"), func(t *testing.T) {
 			tr := loadTrace(t, "subagents/"+name)
 			backend := newFakeCrush(tr.sessionID(t), tr)
-			ed := &editor{onPermisson: allow}
+			ed := &editor{onPermission: allow}
 			conn := connect(t, backend, ed)
 			sid := start(t, conn)
 
@@ -285,9 +286,9 @@ func TestUnfinishedSubagentToolCallsFailWhenThePromptAnswers(t *testing.T) {
 	backend := newFakeCrush(tr.sessionID(t), tr)
 	unanswered := make(chan struct{})
 	t.Cleanup(func() { close(unanswered) })
-	ed := &editor{onPermisson: func(r acp.RequestPermissionRequest) acp.RequestPermissionResponse {
+	ed := &editor{onPermission: func(ctx context.Context, r acp.RequestPermissionRequest) acp.RequestPermissionResponse {
 		<-unanswered
-		return allow(r)
+		return allow(ctx, r)
 	}}
 	conn := connect(t, backend, ed, bridge.WithHoldLimit(200*time.Millisecond))
 	sid := start(t, conn)

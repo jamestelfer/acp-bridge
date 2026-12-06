@@ -63,7 +63,7 @@ func awaitPlans(t *testing.T, ed *editor, sid acp.SessionId, n int) [][]acp.Plan
 func TestEditorViewOfTodosTurn(t *testing.T) {
 	tr := loadTrace(t, "todos-plan.sse")
 	backend := newFakeCrush(tr.sessionID(t), tr.firstTurn(t, "end_turn"))
-	ed := &editor{onPermisson: allow}
+	ed := &editor{onPermission: allow}
 	conn := connect(t, backend, ed)
 	sid := start(t, conn)
 

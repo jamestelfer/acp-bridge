@@ -20,7 +20,7 @@ func received(t *testing.T, ed *editor) []byte {
 func TestEditorViewOfToolAndPermissionTurn(t *testing.T) {
 	tr := loadTrace(t, "bash-permission.sse")
 	backend := newFakeCrush(tr.sessionID(t), tr)
-	ed := &editor{onPermisson: allow}
+	ed := &editor{onPermission: allow}
 	conn := connect(t, backend, ed)
 	sid := start(t, conn)
 

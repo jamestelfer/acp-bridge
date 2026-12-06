@@ -515,7 +515,7 @@ func TestUnstampedOutboundLineIsARecordedOneRecordTraceNotDropped(t *testing.T) 
 }
 
 func TestOutboundRequestIsAChildSpanThatEndsWithTheEditorsResponse(t *testing.T) {
-	ed := &editor{onPermisson: func(r acp.RequestPermissionRequest) acp.RequestPermissionResponse {
+	ed := &editor{onPermission: func(_ context.Context, r acp.RequestPermissionRequest) acp.RequestPermissionResponse {
 		return acp.RequestPermissionResponse{Outcome: acp.NewRequestPermissionOutcomeSelected(r.Options[0].OptionId)}
 	}}
 	_, rec, conn, ctx := tappedPair(t, ed)
@@ -544,7 +544,7 @@ func TestOutboundRequestIsAChildSpanThatEndsWithTheEditorsResponse(t *testing.T)
 
 func TestWithdrawnOutboundRequestRecordsTheCancelOnItsSpan(t *testing.T) {
 	release := make(chan struct{})
-	ed := &editor{onPermisson: func(r acp.RequestPermissionRequest) acp.RequestPermissionResponse {
+	ed := &editor{onPermission: func(_ context.Context, r acp.RequestPermissionRequest) acp.RequestPermissionResponse {
 		<-release
 		return acp.RequestPermissionResponse{Outcome: acp.NewRequestPermissionOutcomeCancelled()}
 	}}

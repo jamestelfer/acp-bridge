@@ -90,7 +90,7 @@ func TestPromptIsHeldUntilTheWorkItStartedHasFinished(t *testing.T) {
 		t.Run(strings.TrimSuffix(c.trace, ".sse"), func(t *testing.T) {
 			tr := loadTrace(t, "subagents/"+c.trace)
 			backend := newFakeCrush(tr.sessionID(t), tr)
-			ed := &editor{onPermisson: allow}
+			ed := &editor{onPermission: allow}
 			conn := connect(t, backend, ed)
 			sid := start(t, conn)
 
@@ -160,7 +160,7 @@ func TestCancelStopsTheHeldSubagents(t *testing.T) {
 	backend := newFakeCrush(root, tr[:cut])
 	backend.onCancelOf = map[string]trace{root: nil, child: tr[cut:]}
 	backend.cancelLatency, backend.cancelDelay = 20*time.Millisecond, 300*time.Millisecond
-	ed := &editor{onPermisson: allow}
+	ed := &editor{onPermission: allow}
 	grace := 2 * time.Second
 	conn := connect(t, backend, ed, bridge.WithTiming(func(tm *bridge.Timing) { tm.CancelGrace = grace }))
 	sid := start(t, conn)
@@ -198,10 +198,10 @@ func TestHoldLimitAnswersAHeldPromptAtTheLimit(t *testing.T) {
 			unanswered := make(chan struct{})
 			t.Cleanup(func() { close(unanswered) })
 			asked := make(chan struct{}, 1)
-			ed := &editor{onPermisson: func(r acp.RequestPermissionRequest) acp.RequestPermissionResponse {
+			ed := &editor{onPermission: func(ctx context.Context, r acp.RequestPermissionRequest) acp.RequestPermissionResponse {
 				asked <- struct{}{}
 				<-unanswered
-				return allow(r)
+				return allow(ctx, r)
 			}}
 			conn := connect(t, backend, ed, bridge.WithHoldLimit(c.limit))
 			sid := start(t, conn)
@@ -233,7 +233,7 @@ func TestHoldIsRebuiltAfterTheStreamDrops(t *testing.T) {
 	backend := newFakeCrush(root, tr[:dispatched])
 	backend.history = tr[:written+1]
 	backend.busy = map[string]bool{child: true}
-	ed := &editor{onPermisson: allow}
+	ed := &editor{onPermission: allow}
 	conn := connect(t, backend, ed)
 	sid := start(t, conn)
 

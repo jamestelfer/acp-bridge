@@ -57,7 +57,7 @@ func usd(amount float64) *acp.Cost { return &acp.Cost{Amount: amount, Currency: 
 func TestTurnReportsContextUsageAndCost(t *testing.T) {
 	tr := loadTrace(t, "bash-permission.sse")
 	backend := withWindows(newFakeCrush(tr.sessionID(t), tr))
-	ed := &editor{onPermisson: allow}
+	ed := &editor{onPermission: allow}
 	conn := connect(t, backend, ed)
 	sid := start(t, conn)
 
@@ -84,7 +84,7 @@ func TestUsageIsNotReportedWhileTheContextWindowIsUnknown(t *testing.T) {
 	tr := loadTrace(t, "bash-permission.sse")
 	backend := withWindows(newFakeCrush(tr.sessionID(t), tr))
 	backend.models.Current = crush.ModelRef{Provider: "openrouter", Model: "local"}
-	ed := &editor{onPermisson: allow}
+	ed := &editor{onPermission: allow}
 	conn := connect(t, backend, ed)
 	sid := start(t, conn)
 
@@ -99,7 +99,7 @@ func TestUsageIsNotReportedWhileTheContextWindowIsUnknown(t *testing.T) {
 func TestSubagentUsageIsNotReportedAsTheRoots(t *testing.T) {
 	tr := loadTrace(t, "subagents/dispatch-write.sse")
 	backend := withWindows(newFakeCrush(tr.sessionID(t), tr))
-	ed := &editor{onPermisson: allow}
+	ed := &editor{onPermission: allow}
 	conn := connect(t, backend, ed)
 	sid := start(t, conn)
 
@@ -165,7 +165,7 @@ func TestResumeReportsTheStoredSessionsUsageWithoutCost(t *testing.T) {
 func TestModelChangeReportsUsageAgainstTheNewWindow(t *testing.T) {
 	tr := loadTrace(t, "bash-permission.sse")
 	backend := withWindows(newFakeCrush(tr.sessionID(t), tr))
-	ed := &editor{onPermisson: allow}
+	ed := &editor{onPermission: allow}
 	conn := connect(t, backend, ed)
 	sid := start(t, conn)
 	prompt(t, conn, sid, bashPrompt)
@@ -190,7 +190,7 @@ func TestModelChangeElsewhereLeavesASessionsWindow(t *testing.T) {
 	sid := acp.SessionId(tr.sessionID(t))
 	backend := withWindows(newFakeCrush("", tr))
 	backend.ids = []string{string(sid), "sess-2", "sess-3"}
-	ed := &editor{onPermisson: allow}
+	ed := &editor{onPermission: allow}
 	conn := connect(t, backend, ed)
 	require.Equal(t, sid, start(t, conn))
 	prompt(t, conn, sid, bashPrompt)

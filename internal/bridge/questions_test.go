@@ -112,7 +112,7 @@ func TestChatFallbackAnswersEmptyWithANoteAndEndsTheTurn(t *testing.T) {
 			var perms int
 			// An editor that approves anything would fabricate answers if the
 			// bridge asked it; the chat fallback must not ask.
-			ed := &editor{onPermisson: func(r acp.RequestPermissionRequest) acp.RequestPermissionResponse {
+			ed := &editor{onPermission: func(_ context.Context, r acp.RequestPermissionRequest) acp.RequestPermissionResponse {
 				perms++
 				return acp.RequestPermissionResponse{Outcome: acp.NewRequestPermissionOutcomeSelected(r.Options[0].OptionId)}
 			}}
