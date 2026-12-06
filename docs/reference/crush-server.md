@@ -112,6 +112,10 @@ The bridge bounds how long it waits for Crush, so a server that accepts a connec
 
 The stream itself is not bounded once its headers arrive: Crush sends no keepalive on a quiet stream, and a long tool call emits no events. A call that passes its bound fails with an error that says Crush did not answer within that time, and wraps `context.DeadlineExceeded`.
 
+### Silent streams
+
+A stream that sends no line (events or comments) for `streamIdle` (1 minute) makes the bridge ask `GET /v1/health`. A server that answers keeps the stream open: a long tool call emits no events, and Crush sends no keepalive, so silence alone is not a fault. The bridge asks again after each further idle minute. A server that does not answer, within `callWait`, ends the stream with an error recorded on the stream's span (`event stream idle and the server is not answering`), and the bridge treats it as a dropped stream: it resubscribes, or reconnects. This does not catch an event loop that is stuck while `/health` still answers; that needs a keepalive from Crush.
+
 Measured against Crush v0.105.0 in one `just live -run TestSmoke` run (22 models, 12 minutes, 1,342 workspace opens): the longest time Crush took to answer, from its own request log, was 3.9 s for `POST /workspaces`, 1.1 s for a session model pin, 0.7 s for `GET …/agent/sessions/{id}`, 0.5 s for `POST …/agent/init`, and under 0.2 s for every other call, so the limits sit 15 times or more above the worst case seen. These are Crush's handler times. In a second full run, the bridge's own `crush.http` spans (710 bridge diagnostic files, 732 workspace opens) were longest for `POST /workspaces` at 1.7 s, then a model pin at 0.47 s, `agent/init` at 0.23 s and `GET …/agent/sessions/{id}` at 0.15 s; every other call took under 0.15 s.
 
 ## Version check
