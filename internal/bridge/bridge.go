@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -105,6 +106,15 @@ func Serve(ctx context.Context, open Opener, in io.Reader, out io.Writer, opts .
 	// The library starts reading in, and dispatching requests to a, before
 	// NewAgentSideConnection returns. The gate holds its reads until the
 	// connection is wired, so no handler sees a half-built connection.
+	a.spans = turnTrace{serve: ctx, lookup: func(id string) (*session, string) {
+		if s := a.session(id); s != nil {
+			return s, ""
+		}
+		if _, s := a.rootOf(id); s != nil {
+			return s, id
+		}
+		return nil, ""
+	}}
 	a.tap = newACPTap(ctx, a.turnLinks)
 	gate := make(chan struct{})
 	conn := acp.NewAgentSideConnection(a, a.tap.writer(out), gatedReader{r: a.tap.reader(in), open: gate})
@@ -121,7 +131,10 @@ func Serve(ctx context.Context, open Opener, in io.Reader, out io.Writer, opts .
 		disconnected = true
 	case <-ctx.Done():
 	}
-	a.abandonAllTurns("the bridge is stopping")
+	a.mu.Lock()
+	tracked := slices.Collect(maps.Values(a.sessions))
+	a.mu.Unlock()
+	a.spans.abandonAllTurns(tracked, "the bridge is stopping")
 	// ctx may already be cancelled by a signal; clean-up still gets a bounded
 	// chance to reach Crush.
 	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), a.timing.CleanupWait)
@@ -168,9 +181,11 @@ type Agent struct {
 	editor   editorConn // conn, with the sender's trace context stamped on what it sends
 	tap      *acpTap
 	serveCtx context.Context
-	log      *slog.Logger
-	build    buildinfo.Info // reported in Initialize
-	timing   timing         // every duration the bridge waits for
+	// spans records turns, tool calls and asks as diag spans.
+	spans  turnTrace
+	log    *slog.Logger
+	build  buildinfo.Info // reported in Initialize
+	timing timing         // every duration the bridge waits for
 	// newRunID makes the run ID sent with each prompt.
 	newRunID func() string
 
@@ -515,7 +530,7 @@ func (a *Agent) Prompt(ctx context.Context, req acp.PromptRequest) (acp.PromptRe
 	sid := string(req.SessionId)
 	h := a.beginHold(s, sid)
 	defer a.endHold(s, h) // last: the session is idle again
-	defer a.trackTurn(ctx, s)()
+	defer a.spans.trackTurn(ctx, s)()
 	// sent and the run are set before active, so a catch-up that sees the
 	// turn active also sees which prompt it waits for. Crush stores the
 	// prompt text without its attachments. The echo check lasts until the
@@ -780,13 +795,13 @@ func (a *Agent) follow(events <-chan []byte, cwd string, w *workspace) {
 		}
 		// The stream's end ends the turns other clients were running on it.
 		for _, s := range a.sessionsIn(cwd) {
-			a.endExternalTurn(s, "stream ended", true)
+			a.spans.endExternalTurn(s, "stream ended", true)
 		}
 		if a.serveCtx.Err() != nil {
-			a.log.DebugContext(a.streamCtx(w), "crush event stream ended at shutdown", "cwd", cwd)
+			a.log.DebugContext(a.spans.streamCtx(w), "crush event stream ended at shutdown", "cwd", cwd)
 			return
 		}
-		a.log.WarnContext(a.streamCtx(w), "crush event stream closed", "cwd", cwd)
+		a.log.WarnContext(a.spans.streamCtx(w), "crush event stream closed", "cwd", cwd)
 
 		// Prompts sent from here on wait until the stream is back, whether by
 		// resubscribing or by reconnecting, rather than reach a server that
@@ -845,7 +860,7 @@ func (a *Agent) processEvent(cwd string, w *workspace, parser *crushevent.Parser
 	// Recorded once, on the span it belongs to, before any update from it is
 	// forwarded. Translation comes first only so an event that starts another
 	// client's turn is recorded inside that turn.
-	ctx, unattributed, attrs := a.routeEvent(w, keys, keysErr, updates)
+	ctx, unattributed, attrs := a.spans.routeEvent(w, keys, keysErr, updates)
 	if err != nil {
 		a.log.WarnContext(ctx, "crush event not translated", "error", err)
 	}
@@ -1069,7 +1084,7 @@ func userText(turn []*crushevent.Message) string {
 func (a *Agent) failTurns(cwd string) {
 	for _, s := range a.sessionsIn(cwd) {
 		s.end(turnEnd{err: errStreamLost})
-		a.abandonOpen(s, "stream lost")
+		a.spans.abandonOpen(s, "stream lost")
 	}
 }
 
@@ -1174,7 +1189,7 @@ func (a *Agent) forward(u *translate.Update) {
 		return
 	}
 	sid := acp.SessionId(u.SessionID)
-	turn, _ := a.ctxFor(s, "", "")
+	turn, _ := a.spans.ctxFor(s, "", "")
 
 	switch u.Kind {
 	case translate.UserChunk:
@@ -1195,7 +1210,7 @@ func (a *Agent) forward(u *translate.Update) {
 		a.questionEvent(s, u)
 	case translate.TurnEnded:
 		a.cancelBatches(func(_ string, b batchRun) bool { return b.sessionID == u.SessionID })
-		a.endTurn(s, u)
+		a.spans.endTurn(s, u)
 		s.recordFinish(u)
 		s.noteRootTurn(turnEndOf(u), u.MessageID)
 	case translate.RunCompleted:
@@ -1244,7 +1259,7 @@ func (a *Agent) toolCallInput(s *session, sid acp.SessionId, u *translate.Update
 	if d := inputDiffs(u.ToolName, s.cwd, input); d != nil {
 		opts = append(opts, acp.WithUpdateContent(d))
 	}
-	tool, _ := a.ctxFor(s, "", u.ToolCallID)
+	tool, _ := a.spans.ctxFor(s, "", u.ToolCallID)
 	a.send(tool, sid, acp.UpdateToolCall(id, opts...))
 }
 
@@ -1262,13 +1277,13 @@ func (a *Agent) finishToolCall(s *session, sid acp.SessionId, u *translate.Updat
 		// diff replaces Crush's confirmation message.
 		content = d
 	}
-	tool, _ := a.ctxFor(s, "", u.ToolCallID)
+	tool, _ := a.spans.ctxFor(s, "", u.ToolCallID)
 	a.send(tool, sid, acp.UpdateToolCall(
 		id,
 		acp.WithUpdateStatus(status),
 		acp.WithUpdateContent(content),
 	))
-	a.endTool(s, u)
+	a.spans.endTool(s, u)
 }
 
 // turnEndOf is how a TurnEnded update ends the turn. ACP has no error stop
@@ -1287,8 +1302,8 @@ func turnEndOf(u *translate.Update) turnEnd {
 func (a *Agent) startToolCall(s *session, sid acp.SessionId, u *translate.Update) {
 	id := acp.ToolCallId(u.ToolCallID)
 	name := cmp.Or(u.ToolName, "tool")
-	a.startTool(s, u)
-	tool, _ := a.ctxFor(s, "", u.ToolCallID)
+	a.spans.startTool(s, u)
+	tool, _ := a.spans.ctxFor(s, "", u.ToolCallID)
 	if s.announce(id) {
 		a.send(tool, sid, acp.StartToolCall(
 			id, s.viewOf(id).title(name),
@@ -1312,8 +1327,8 @@ func (a *Agent) ensureToolCall(s *session, sid acp.SessionId, id acp.ToolCallId,
 		return
 	}
 	name := cmp.Or(toolName, "tool")
-	a.startToolSpan(s, string(id), name)
-	tool, _ := a.ctxFor(s, "", string(id))
+	a.spans.startToolSpan(s, string(id), name)
+	tool, _ := a.spans.ctxFor(s, "", string(id))
 	a.send(tool, sid, acp.StartToolCall(
 		id, s.viewOf(id).title(name),
 		acp.WithStartKind(toolKind(name)),
@@ -1335,11 +1350,11 @@ func (a *Agent) requestPermission(s *session, u *translate.Update, attrs ...slog
 	if diffs != nil {
 		// Paseo shows the tool call as it already holds it, not the copy in
 		// the request, so the diff goes to the tool call first.
-		tool, _ := a.ctxFor(s, "", u.ToolCallID)
+		tool, _ := a.spans.ctxFor(s, "", u.ToolCallID)
 		a.send(tool, sid, acp.UpdateToolCall(id, acp.WithUpdateContent(diffs)))
 	}
 	attrs = append([]slog.Attr{slog.String("permission_id", u.PermissionID), slog.String("tool_name", u.ToolName)}, attrs...)
-	ctx, settling := a.startAsk(s, diag.OpPermission, askKey(u.PermissionID, u.ToolCallID), u.ToolCallID, attrs...)
+	ctx, settling := a.spans.startAsk(s, diag.OpPermission, askKey(u.PermissionID, u.ToolCallID), u.ToolCallID, attrs...)
 	// The editor may take minutes to answer; do not stall the event loop.
 	go a.askPermission(ctx, settling, s, a.backend(s.cwd), *u, diffs)
 }
@@ -1432,7 +1447,7 @@ func (a *Agent) askPermission(ctx context.Context, settling *atomic.Bool, s *ses
 		ends = append(ends, slog.Bool("resolved", resolved))
 	}
 	a.doneAsking(u.PermissionID)
-	a.endAsk(s, askKey(u.PermissionID, u.ToolCallID), cmpOrErr(err, grantErr), "", ends...)
+	a.spans.endAsk(s, askKey(u.PermissionID, u.ToolCallID), cmpOrErr(err, grantErr), "", ends...)
 }
 
 // crushVersionOf is the Crush version the backend learned from traffic the

@@ -54,7 +54,7 @@ func (a *Agent) learnTree(cwd string, w *workspace, k crushevent.Keys) {
 	if k.SessionID == "" || !subagent.IsChild(k.SessionID) || a.tree.Known(k.SessionID) || a.owned(k.SessionID) {
 		return
 	}
-	ctx, cancel := context.WithTimeout(a.streamCtx(w), a.timing.LearnTreeWait)
+	ctx, cancel := context.WithTimeout(a.spans.streamCtx(w), a.timing.LearnTreeWait)
 	defer cancel()
 	a.learnParents(ctx, a.backend(cwd), k.SessionID)
 }
@@ -280,13 +280,13 @@ func (s *session) takeOpenChildCalls() []acp.ToolCallId {
 // it.
 func (a *Agent) closeChildCalls(s *session, sid acp.SessionId) {
 	for _, id := range s.takeOpenChildCalls() {
-		tool, _ := a.ctxFor(s, "", string(id))
+		tool, _ := a.spans.ctxFor(s, "", string(id))
 		a.send(tool, sid, acp.UpdateToolCall(id,
 			acp.WithUpdateStatus(acp.ToolCallStatusFailed),
 			acp.WithUpdateContent([]acp.ToolCallContent{acp.ToolContent(acp.TextBlock(
 				"The prompt answered before the subagent finished this tool call."))}),
 		))
-		a.endTool(s, &translate.Update{ToolCallID: string(id), IsError: true})
+		a.spans.endTool(s, &translate.Update{ToolCallID: string(id), IsError: true})
 	}
 }
 
@@ -314,7 +314,7 @@ func (a *Agent) showReport(s *session, sid acp.SessionId, u *translate.Update) {
 	if u.IsError {
 		status = acp.ToolCallStatusFailed
 	}
-	turn, _ := a.ctxFor(s, "", "")
+	turn, _ := a.spans.ctxFor(s, "", "")
 	a.send(turn, sid, acp.StartToolCall(id, s.viewOf(id).title(title),
 		acp.WithStartKind(acp.ToolKindOther),
 		acp.WithStartStatus(status),

@@ -14,7 +14,7 @@ import (
 // editor replaces whole. The todos tool call that changed the list is shown
 // as well, as any other tool call.
 func (a *Agent) showPlan(s *session, sid acp.SessionId, u *translate.Update) {
-	turn, _ := a.ctxFor(s, "", "")
+	turn, _ := a.spans.ctxFor(s, "", "")
 	a.send(turn, sid, acp.UpdatePlan(planEntries(u.Todos)...))
 }
 

@@ -51,7 +51,7 @@ func (a *Agent) askQuestions(s *session, u *translate.Update) {
 	a.ensureToolCall(s, sid, id, cmp.Or(u.ToolName, "question"), acp.ToolCallStatusPending)
 	// Paseo shows a request from the tool call it already holds, so the
 	// questions go to the tool call first.
-	tool, _ := a.ctxFor(s, "", u.ToolCallID)
+	tool, _ := a.spans.ctxFor(s, "", u.ToolCallID)
 	a.send(tool, sid, acp.UpdateToolCall(
 		id,
 		acp.WithUpdateTitle(batchTitle(u.Questions)),
@@ -59,7 +59,7 @@ func (a *Agent) askQuestions(s *session, u *translate.Update) {
 	))
 
 	key := askKey(u.BatchID, u.ToolCallID)
-	askCtx, settling := a.startAsk(s, diag.OpQuestion, key, u.ToolCallID,
+	askCtx, settling := a.spans.startAsk(s, diag.OpQuestion, key, u.ToolCallID,
 		slog.String("batch_id", u.BatchID), slog.Int("questions", len(u.Questions)))
 	ctx, run := a.beginBatch(askCtx, u)
 	// A handler may wait minutes on the editor; do not stall the event loop.
@@ -74,11 +74,11 @@ func (a *Agent) askQuestions(s *session, u *translate.Update) {
 			a.log.WarnContext(ctx, "question outcome not delivered",
 				"error", err, "batch_id", u.BatchID, "session_id", u.SessionID)
 			a.dropBatch(u.BatchID, run)
-			a.endAsk(s, key, err, "", settle.end()...)
+			a.spans.endAsk(s, key, err, "", settle.end()...)
 		case settle.posted.Load():
-			a.endAsk(s, key, nil, "", settle.end()...)
+			a.spans.endAsk(s, key, nil, "", settle.end()...)
 		default:
-			a.endAsk(s, key, nil, "the batch was withdrawn before it was answered")
+			a.spans.endAsk(s, key, nil, "the batch was withdrawn before it was answered")
 		}
 	}(*u, a.backend(s.cwd))
 }
