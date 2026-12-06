@@ -216,7 +216,7 @@ func (r *replayer) end(how string) {
 // feed observes event i and re-evaluates the hold.
 func (r *replayer) feed(i int, at float64) {
 	data := r.rec.events[i]
-	roots := r.tracker.Observe(data)
+	roots := observe(r.tracker, data)
 	if sid, runID, ok := runCompleteOf(data); ok && sid == r.rec.root && runID == r.runID {
 		r.ownDone = true
 	}

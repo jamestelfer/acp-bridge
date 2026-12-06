@@ -20,7 +20,7 @@ func TestSessionEventsReportChangedUsageOnly(t *testing.T) {
 	tr := translate.New()
 	feed := func(data []byte) []translate.Update {
 		t.Helper()
-		updates, err := tr.Feed(data)
+		updates, err := feed(tr, data)
 		require.NoError(t, err)
 		return updates
 	}
@@ -40,12 +40,12 @@ func TestUsageIsRememberedForLaterEvents(t *testing.T) {
 	tr := translate.New()
 	require.Len(t, tr.Usage("s1", 400, 100, 0.01), 1)
 
-	updates, err := tr.Feed(sessionEvent("updated", "s1", 400, 100, 0.01, ""))
+	updates, err := feed(tr, sessionEvent("updated", "s1", 400, 100, 0.01, ""))
 	require.NoError(t, err)
 	assert.Empty(t, updates, "the stream does not repeat usage already reported")
 }
 
 func TestMalformedSessionEventIsAnError(t *testing.T) {
-	_, err := translate.New().Feed([]byte(`{"type":"session","payload":{"type":"updated","payload":{"prompt_tokens":"many"}}}`))
+	_, err := feed(translate.New(), []byte(`{"type":"session","payload":{"type":"updated","payload":{"prompt_tokens":"many"}}}`))
 	require.Error(t, err)
 }

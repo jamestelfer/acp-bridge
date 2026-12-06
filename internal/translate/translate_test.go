@@ -86,7 +86,7 @@ func TestStreamedTextReassemblesIntoFinalMessage(t *testing.T) {
 	gotText := map[string]string{}
 	gotThought := map[string]string{}
 	for _, data := range events {
-		updates, err := tr.Feed(data)
+		updates, err := feed(tr, data)
 		require.NoError(t, err)
 		for _, u := range updates {
 			switch u.Kind {
@@ -108,7 +108,7 @@ func TestToolCallLifecycle(t *testing.T) {
 	tr := translate.New()
 	var got []translate.Update
 	for _, data := range events {
-		updates, err := tr.Feed(data)
+		updates, err := feed(tr, data)
 		require.NoError(t, err)
 		for _, u := range updates {
 			if u.Kind == translate.ToolCallStarted || u.Kind == translate.ToolCallFinished {
@@ -137,7 +137,7 @@ func TestPermissionRequestIsSurfacedWithToolCallLink(t *testing.T) {
 	tr := translate.New()
 	var started, perm []translate.Update
 	for _, data := range events {
-		updates, err := tr.Feed(data)
+		updates, err := feed(tr, data)
 		require.NoError(t, err)
 		for _, u := range updates {
 			switch u.Kind {
@@ -170,7 +170,7 @@ func stopReasons(t *testing.T, name string) []string {
 	tr := translate.New()
 	var reasons []string
 	for _, data := range replay(t, name) {
-		updates, err := tr.Feed(data)
+		updates, err := feed(tr, data)
 		require.NoError(t, err)
 		for _, u := range updates {
 			if u.Kind == translate.TurnEnded {
@@ -198,7 +198,7 @@ func TestUpdatesCarryTheirSessionID(t *testing.T) {
 			tr := translate.New()
 			var n int
 			for _, data := range replay(t, name) {
-				updates, err := tr.Feed(data)
+				updates, err := feed(tr, data)
 				require.NoError(t, err)
 				for _, u := range updates {
 					n++
@@ -214,7 +214,7 @@ func TestUserMessagesAreEmittedOncePerMessage(t *testing.T) {
 	tr := translate.New()
 	var got []string
 	for _, data := range replay(t, "long-text-cancel.sse") {
-		updates, err := tr.Feed(data)
+		updates, err := feed(tr, data)
 		require.NoError(t, err)
 		for _, u := range updates {
 			if u.Kind == translate.UserChunk {
@@ -236,7 +236,7 @@ func TestToolInputIsEmittedOnceWhenComplete(t *testing.T) {
 	var order []translate.Kind
 	var inputs []translate.Update
 	for _, data := range replay(t, "bash-permission.sse") {
-		updates, err := tr.Feed(data)
+		updates, err := feed(tr, data)
 		require.NoError(t, err)
 		for _, u := range updates {
 			switch u.Kind {
@@ -263,7 +263,7 @@ func TestPermissionRequestCarriesTheToolsParameters(t *testing.T) {
 	tr := translate.New()
 	var perm translate.Update
 	for _, data := range replay(t, "bash-permission.sse") {
-		updates, err := tr.Feed(data)
+		updates, err := feed(tr, data)
 		require.NoError(t, err)
 		for _, u := range updates {
 			if u.Kind == translate.PermissionRequested {
@@ -285,7 +285,7 @@ func finished(t *testing.T, name string) map[string]translate.Update {
 	tr := translate.New()
 	out := map[string]translate.Update{}
 	for _, data := range replay(t, name) {
-		updates, err := tr.Feed(data)
+		updates, err := feed(tr, data)
 		require.NoError(t, err)
 		for _, u := range updates {
 			if u.Kind == translate.ToolCallFinished {
@@ -327,7 +327,7 @@ func questionsIn(t *testing.T, name string) []translate.Update {
 	tr := translate.New()
 	var out []translate.Update
 	for _, data := range replay(t, name) {
-		updates, err := tr.Feed(data)
+		updates, err := feed(tr, data)
 		require.NoError(t, err)
 		for _, u := range updates {
 			if u.Kind == translate.QuestionAsked {
@@ -372,7 +372,7 @@ func TestQuestionBatchNotificationResolvesTheBatch(t *testing.T) {
 	tr := translate.New()
 	var resolved []translate.Update
 	for _, data := range replay(t, "question-batch.sse") {
-		updates, err := tr.Feed(data)
+		updates, err := feed(tr, data)
 		require.NoError(t, err)
 		for _, u := range updates {
 			if u.Kind == translate.QuestionResolved {
@@ -389,7 +389,7 @@ func TestQuestionToolCallFinishesWithTheAnswers(t *testing.T) {
 	tr := translate.New()
 	var finished []translate.Update
 	for _, data := range replay(t, "question-batch.sse") {
-		updates, err := tr.Feed(data)
+		updates, err := feed(tr, data)
 		require.NoError(t, err)
 		for _, u := range updates {
 			if u.Kind == translate.ToolCallFinished {
@@ -409,7 +409,7 @@ func TestFailedTurnCarriesCrushsErrorAndProvider(t *testing.T) {
 		`"session_id":"s-1","provider":"vertexai","model":"gemini-4-hydrogen","parts":[{"type":"finish","data":` +
 		`{"reason":"error","time":1,"message":"Provider Error","details":"credentials: could not find default credentials"}}]}}}`
 
-	updates, err := translate.New().Feed([]byte(event))
+	updates, err := feed(translate.New(), []byte(event))
 	require.NoError(t, err)
 
 	require.Equal(t, []translate.Update{{
@@ -424,7 +424,7 @@ func TestRunCompleteEndsTheRunItNames(t *testing.T) {
 	event := `{"type":"run_complete","payload":{"type":"updated","payload":{"session_id":"s-1",` +
 		`"run_id":"run-1","message_id":"m-1","text":"BANANA"}}}`
 
-	updates, err := translate.New().Feed([]byte(event))
+	updates, err := feed(translate.New(), []byte(event))
 	require.NoError(t, err)
 
 	require.Equal(t, []translate.Update{{
@@ -437,7 +437,7 @@ func TestRunCompleteCarriesCancelAndError(t *testing.T) {
 	event := `{"type":"run_complete","payload":{"type":"updated","payload":{"session_id":"s-1",` +
 		`"run_id":"run-1","message_id":"","error":"context canceled","cancelled":true}}}`
 
-	updates, err := translate.New().Feed([]byte(event))
+	updates, err := feed(translate.New(), []byte(event))
 	require.NoError(t, err)
 
 	require.Equal(t, []translate.Update{{
@@ -460,7 +460,7 @@ func TestFailedTurnErrorDropsTerminalStyling(t *testing.T) {
 	}}})
 	require.NoError(t, err)
 
-	updates, err := translate.New().Feed(finish)
+	updates, err := feed(translate.New(), finish)
 	require.NoError(t, err)
 
 	require.Len(t, updates, 1)
@@ -471,12 +471,6 @@ func TestFailedTurnErrorDropsTerminalStyling(t *testing.T) {
 
 // A subagent's session event names the session that started it, which the
 // bridge needs to reach the ACP session the subagent's work belongs to.
-func TestKeysOfASessionEventNameItsParent(t *testing.T) {
-	keys, err := translate.KeysOf([]byte(`{"type":"session","payload":{"type":"created","payload":{"id":"m1$$call_1","parent_session_id":"root","title":"Subagent: notes"}}}`))
-
-	require.NoError(t, err)
-	assert.Equal(t, translate.Keys{Type: "session", SessionID: "m1$$call_1", ParentSessionID: "root"}, keys)
-}
 
 // Crush posts a subagent's report into the session that started the work, as
 // a user message with a sub_agent_report part; a stopped or failed subagent's
@@ -488,18 +482,18 @@ func TestSubagentReportIsEmittedOnce(t *testing.T) {
 		`"parts":[{"type":"sub_agent_report","data":{"label":"bianca-late-writer","output":"Stopped: cancelled by the user.","failed":true}},` +
 		`{"type":"finish","data":{"reason":"stop"}}]}}}`)
 
-	got, err := tr.Feed(event)
+	got, err := feed(tr, event)
 	require.NoError(t, err)
 	assert.Equal(t, []translate.Update{{
 		Kind: translate.SubagentReported, SessionID: "root", MessageID: "r1",
 		Label: "bianca-late-writer", Text: "Stopped: cancelled by the user.", IsError: true,
 	}}, got)
 
-	again, err := tr.Feed(event)
+	again, err := feed(tr, event)
 	require.NoError(t, err)
 	assert.Empty(t, again)
 
-	job, err := tr.FeedMessage([]byte(`{"id":"r2","session_id":"root","role":"user","parts":[` +
+	job, err := feedMessage(tr, []byte(`{"id":"r2","session_id":"root","role":"user","parts":[`+
 		`{"type":"sub_agent_report","data":{"label":"run sleep","output":"finished\n","job":"001"}}]}`))
 	require.NoError(t, err)
 	require.Len(t, job, 1)
@@ -521,7 +515,7 @@ func feedAll(t *testing.T, tr *translate.Translator, events ...[]byte) []transla
 	t.Helper()
 	var all []translate.Update
 	for _, e := range events {
-		got, err := tr.Feed(e)
+		got, err := feed(tr, e)
 		require.NoError(t, err)
 		all = append(all, got...)
 	}

@@ -53,10 +53,10 @@ func newHeld(root string) (*subagent.Tracker, *subagent.Hold) {
 // m1$$c1 labelled notes, and returns the child's ID.
 func dispatch(tr *subagent.Tracker, root string) string {
 	child := subagent.ChildID("m1", "c1")
-	tr.Observe(messageEvent("created", root, "m1", "assistant", toolCall("c1", "agent_dispatch")))
-	tr.Observe(sessionEvent(child, root))
-	tr.Observe(messageEvent("created", root, "t1", "tool", toolResult("c1", "agent_dispatch", `{"label":"notes"}`)))
-	tr.Observe(runComplete(root))
+	observe(tr, messageEvent("created", root, "m1", "assistant", toolCall("c1", "agent_dispatch")))
+	observe(tr, sessionEvent(child, root))
+	observe(tr, messageEvent("created", root, "t1", "tool", toolResult("c1", "agent_dispatch", `{"label":"notes"}`)))
+	observe(tr, runComplete(root))
 	return child
 }
 
@@ -65,18 +65,18 @@ func TestDispatchHoldsTheChildUntilItReports(t *testing.T) {
 	child := dispatch(tr, "root")
 
 	assert.Equal(t, []string{child}, tr.Held(h))
-	tr.Observe(messageEvent("created", child, "c-a", "assistant", ""))
+	observe(tr, messageEvent("created", child, "c-a", "assistant", ""))
 	idle, why := tr.Idle(h)
 	assert.False(t, idle)
 	assert.Contains(t, why, "held child run in flight")
 	assert.Equal(t, []string{child}, tr.BusyChildren(h))
 
-	tr.Observe(runComplete(child))
+	observe(tr, runComplete(child))
 	idle, why = tr.Idle(h)
 	assert.False(t, idle, "the child's report is still owed")
 	assert.Equal(t, "report owed: notes", why)
 
-	roots := tr.Observe(messageEvent("created", "root", "r1", "user", report("notes", "")))
+	roots := observe(tr, messageEvent("created", "root", "r1", "user", report("notes", "")))
 	assert.Equal(t, []string{"root"}, roots)
 	idle, _ = tr.Idle(h)
 	assert.True(t, idle)
@@ -89,14 +89,14 @@ func TestOnlyAMatchingSubagentReportPaysADebt(t *testing.T) {
 	tr, h := newHeld("root")
 	dispatch(tr, "root")
 
-	tr.Observe(messageEvent("created", "root", "r0", "user", report("notes", "001")))
-	tr.Observe(messageEvent("created", "root", "r1", "user", report("earlier-child", "")))
+	observe(tr, messageEvent("created", "root", "r0", "user", report("notes", "001")))
+	observe(tr, messageEvent("created", "root", "r1", "user", report("earlier-child", "")))
 	idle, why := tr.Idle(h)
 	assert.False(t, idle)
 	assert.Equal(t, "report owed: notes", why)
 
-	tr.Observe(messageEvent("created", "root", "r2", "user", report("notes", "")))
-	tr.ObserveStored(storedMessage("root", "r2", "user", report("notes", "")))
+	observe(tr, messageEvent("created", "root", "r2", "user", report("notes", "")))
+	observeStored(tr, storedMessage("root", "r2", "user", report("notes", "")))
 	idle, _ = tr.Idle(h)
 	assert.True(t, idle)
 }
@@ -106,18 +106,18 @@ func TestOnlyAMatchingSubagentReportPaysADebt(t *testing.T) {
 func TestAgentSendThatReopensAChildOwesAnotherReport(t *testing.T) {
 	tr, first := newHeld("root")
 	child := dispatch(tr, "root")
-	tr.Observe(runComplete(child))
-	tr.Observe(messageEvent("created", "root", "r1", "user", report("notes", "")))
+	observe(tr, runComplete(child))
+	observe(tr, messageEvent("created", "root", "r1", "user", report("notes", "")))
 	tr.End(first)
 
 	h := tr.Begin("root")
-	tr.Observe(messageEvent("created", "root", "m2", "assistant", toolCall("c2", "agent_send")+","+toolCall("c3", "agent_send")))
-	tr.Observe(messageEvent("created", "root", "t2", "tool", toolResult("c2", "agent_send", `{"label":"notes"}`)))
-	tr.Observe(runComplete("root"))
+	observe(tr, messageEvent("created", "root", "m2", "assistant", toolCall("c2", "agent_send")+","+toolCall("c3", "agent_send")))
+	observe(tr, messageEvent("created", "root", "t2", "tool", toolResult("c2", "agent_send", `{"label":"notes"}`)))
+	observe(tr, runComplete("root"))
 	idle, _ := tr.Idle(h)
 	assert.True(t, idle, "a follow-up folded into a run adds nothing")
 
-	tr.Observe(messageEvent("created", "root", "t3", "tool", toolResult("c3", "agent_send", `{"label":"notes","reopened":true}`)))
+	observe(tr, messageEvent("created", "root", "t3", "tool", toolResult("c3", "agent_send", `{"label":"notes","reopened":true}`)))
 	assert.Equal(t, []string{child}, tr.Held(h), "the reopened child is held for this prompt")
 	idle, why := tr.Idle(h)
 	assert.False(t, idle)
@@ -129,14 +129,14 @@ func TestAgentSendThatReopensAChildOwesAnotherReport(t *testing.T) {
 func TestBackgroundedFetchEndsAtItsFinish(t *testing.T) {
 	tr, h := newHeld("root")
 	child := subagent.ChildID("m1", "f1")
-	tr.Observe(messageEvent("created", "root", "m1", "assistant", toolCall("f1", "agentic_fetch")))
-	tr.Observe(sessionEvent(child, "root"))
-	tr.Observe(messageEvent("created", child, "fa", "assistant", ""))
-	tr.Observe(messageEvent("created", "root", "t1", "tool",
+	observe(tr, messageEvent("created", "root", "m1", "assistant", toolCall("f1", "agentic_fetch")))
+	observe(tr, sessionEvent(child, "root"))
+	observe(tr, messageEvent("created", child, "fa", "assistant", ""))
+	observe(tr, messageEvent("created", "root", "t1", "tool",
 		toolResult("f1", "agentic_fetch", `{"label":"search","backgrounded":true}`)))
 	assert.Equal(t, []string{child}, tr.BusyChildren(h))
 
-	tr.Observe(messageEvent("updated", child, "fa", "assistant", `{"type":"finish","data":{"reason":"end_turn"}}`))
+	observe(tr, messageEvent("updated", child, "fa", "assistant", `{"type":"finish","data":{"reason":"end_turn"}}`))
 	assert.Empty(t, tr.BusyChildren(h))
 }
 
@@ -149,8 +149,8 @@ func TestStoredMessagesRebuildAChildDispatchedInTheGap(t *testing.T) {
 	tr := subagent.NewTracker(tree)
 	h := tr.Begin("root")
 
-	tr.ObserveStored(storedMessage("root", "m1", "assistant", toolCall("c1", "agent_dispatch")))
-	tr.ObserveStored(storedMessage("root", "t1", "tool", toolResult("c1", "agent_dispatch", `{"label":"notes"}`)))
+	observeStored(tr, storedMessage("root", "m1", "assistant", toolCall("c1", "agent_dispatch")))
+	observeStored(tr, storedMessage("root", "t1", "tool", toolResult("c1", "agent_dispatch", `{"label":"notes"}`)))
 
 	child := subagent.ChildID("m1", "c1")
 	assert.Equal(t, []string{child}, tr.Held(h))
@@ -165,13 +165,13 @@ func TestStoredMessagesRebuildAChildDispatchedInTheGap(t *testing.T) {
 // run_complete; a later update of the same message does not start another.
 func TestRootRunIsInFlightUntilItsRunComplete(t *testing.T) {
 	tr, h := newHeld("root")
-	tr.Observe(messageEvent("created", "root", "a1", "assistant", ""))
+	observe(tr, messageEvent("created", "root", "a1", "assistant", ""))
 	idle, why := tr.Idle(h)
 	assert.False(t, idle)
 	assert.Equal(t, "root run in flight", why)
 
-	tr.Observe(runComplete("root"))
-	tr.Observe(messageEvent("updated", "root", "a1", "assistant", `{"type":"finish","data":{"reason":"end_turn"}}`))
+	observe(tr, runComplete("root"))
+	observe(tr, messageEvent("updated", "root", "a1", "assistant", `{"type":"finish","data":{"reason":"end_turn"}}`))
 	idle, _ = tr.Idle(h)
 	assert.True(t, idle)
 }

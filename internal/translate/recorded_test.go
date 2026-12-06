@@ -1,6 +1,8 @@
 package translate_test
 
 import (
+	"bytes"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"path/filepath"
 	"testing"
@@ -59,7 +61,7 @@ func TestEveryTraceReplays(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			tr := translate.New()
 			for _, data := range replay(t, name) {
-				updates, err := tr.Feed(data)
+				updates, err := feed(tr, data)
 				require.NoError(t, err)
 				for _, u := range updates {
 					assert.NotEmpty(t, u.SessionID, "update kind %d has no session", u.Kind)
@@ -92,4 +94,128 @@ func TestQuestionTraceTurnEndsOnce(t *testing.T) {
 
 func TestUpdateStreamForQuestionTurn(t *testing.T) {
 	snaps.MatchJSON(t, streamOf(t, "question-batch.sse"))
+}
+
+// The single-pass parser reads an event's type before its payload, and a
+// part's type before its data; it falls back to a second pass when they come
+// the other way round. Every recorded event has them in the fast order, so a
+// Crush release that reorders them shows here instead of as a slow parse.
+func TestRecordedEventsNameTypeBeforePayload(t *testing.T) {
+	var names []string
+	for _, glob := range []string{"*.sse", "subagents/*.sse"} {
+		m, err := filepath.Glob(filepath.Join("..", "..", "testdata", glob))
+		require.NoError(t, err)
+		names = append(names, m...)
+	}
+	require.NotEmpty(t, names)
+
+	for _, path := range names {
+		rel, err := filepath.Rel(filepath.Join("..", "..", "testdata"), path)
+		require.NoError(t, err)
+		for i, data := range replay(t, filepath.ToSlash(rel)) {
+			var ev struct {
+				Type    string `json:"type"`
+				Payload struct {
+					Type    string `json:"type"`
+					Payload struct {
+						Parts []struct {
+							Type string `json:"type"`
+						} `json:"parts"`
+					} `json:"payload"`
+				} `json:"payload"`
+			}
+			require.NoError(t, json.Unmarshal(data, &ev))
+			assert.True(t, typeFirst(t, data), "%s event %d: type after payload at the outer level", rel, i)
+			assert.True(t, typeFirstInside(t, data, "payload"), "%s event %d: type after payload in the inner envelope", rel, i)
+			if ev.Type == "message" {
+				assert.True(t, partsTypeFirst(t, data), "%s event %d: a part's data comes before its type", rel, i)
+			}
+		}
+	}
+}
+
+// keyOrder returns the member names of the JSON object at the decoder's
+// position, in order, and skips their values.
+func keyOrder(t *testing.T, dec *jsontext.Decoder, visit func(name string)) {
+	t.Helper()
+	tok, err := dec.ReadToken()
+	require.NoError(t, err)
+	require.EqualValues(t, '{', tok.Kind())
+	for dec.PeekKind() != '}' {
+		name, err := dec.ReadToken()
+		require.NoError(t, err)
+		visit(name.String())
+	}
+	_, err = dec.ReadToken()
+	require.NoError(t, err)
+}
+
+// typeFirst reports whether the outer object names "type" before "payload".
+func typeFirst(t *testing.T, data []byte) bool {
+	t.Helper()
+	return typeBefore(t, jsontext.NewDecoder(bytes.NewReader(data)))
+}
+
+// typeBefore reports whether the object at the decoder's position names "type"
+// before "payload", leaving the decoder after the object.
+func typeBefore(t *testing.T, dec *jsontext.Decoder) bool {
+	t.Helper()
+	sawPayload, ok := false, true
+	keyOrder(t, dec, func(name string) {
+		switch name {
+		case "type":
+			ok = ok && !sawPayload
+		case "payload":
+			sawPayload = true
+		}
+		require.NoError(t, dec.SkipValue())
+	})
+	return ok
+}
+
+// typeFirstInside reports whether the object that member of the outer object
+// holds names "type" before "payload".
+func typeFirstInside(t *testing.T, data []byte, member string) bool {
+	t.Helper()
+	dec := jsontext.NewDecoder(bytes.NewReader(data))
+	ok := true
+	keyOrder(t, dec, func(name string) {
+		if name == member {
+			ok = typeBefore(t, dec)
+			return
+		}
+		require.NoError(t, dec.SkipValue())
+	})
+	return ok
+}
+
+// partsTypeFirst reports whether every part of a message event names "type"
+// before "data".
+func partsTypeFirst(t *testing.T, data []byte) bool {
+	t.Helper()
+	var ev struct {
+		Payload struct {
+			Payload struct {
+				Parts []jsontext.Value `json:"parts"`
+			} `json:"payload"`
+		} `json:"payload"`
+	}
+	require.NoError(t, json.Unmarshal(data, &ev))
+	for _, part := range ev.Payload.Payload.Parts {
+		dec := jsontext.NewDecoder(bytes.NewReader(part))
+		sawData, ok := false, true
+		keyOrder(t, dec, func(name string) {
+			switch name {
+			case "type":
+				ok = ok && !sawData
+			case "data":
+				sawData = true
+			}
+			require.NoError(t, dec.SkipValue())
+		})
+		if !ok {
+			return false
+		}
+	}
+	return true
 }

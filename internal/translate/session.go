@@ -1,42 +1,36 @@
 package translate
 
 import (
-	"encoding/json/jsontext"
-	"encoding/json/v2"
-	"fmt"
 	"time"
-)
 
-// sessionPayload is the part of Crush's proto.Session the bridge reads from a
-// session event.
-type sessionPayload struct {
-	ID               string  `json:"id"`
-	ParentID         string  `json:"parent_session_id"`
-	Title            string  `json:"title"`
-	UpdatedAt        int64   `json:"updated_at"` // Unix seconds; 0 is unset
-	PromptTokens     int64   `json:"prompt_tokens"`
-	CompletionTokens int64   `json:"completion_tokens"`
-	Cost             float64 `json:"cost"`
-	Todos            []Todo  `json:"todos"`
-}
+	"github.com/jamestelfer/acp-bridge/internal/crushevent"
+)
 
 // session reads a session event. Crush resends the whole session on every
 // change to it, so its title, usage and todo list are each reported only when
 // they changed.
-func (t *Translator) session(change string, raw jsontext.Value) ([]Update, error) {
-	var s sessionPayload
-	if err := json.Unmarshal(raw, &s); err != nil {
-		return nil, fmt.Errorf("decode session: %w", err)
-	}
+func (t *Translator) session(change string, s *crushevent.Session) []Update {
 	if change == "deleted" {
 		if st := t.sessions[s.ID]; st != nil {
 			st.usage, st.plan, st.title = usage{}, nil, ""
 		}
-		return nil, nil
+		return nil
 	}
-	updates := t.title(change, &s)
+	updates := t.title(change, s)
 	updates = append(updates, t.Usage(s.ID, s.PromptTokens, s.CompletionTokens, s.Cost)...)
-	return append(updates, t.FeedPlan(s.ID, s.Todos)...), nil
+	return append(updates, t.FeedPlan(s.ID, todosOf(s.Todos))...)
+}
+
+// todosOf converts the todo list of a parsed session.
+func todosOf(in []crushevent.Todo) []Todo {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]Todo, len(in))
+	for i, td := range in {
+		out[i] = Todo{Content: td.Content, Status: TodoStatus(td.Status), ActiveForm: td.ActiveForm}
+	}
+	return out
 }
 
 // KnowTitle records title as the one the editor already has for the session,
@@ -56,7 +50,7 @@ func (t *Translator) Title(sessionID string) string {
 // title reads a session event's title. A created session's title is the one
 // its creator chose, such as the bridge's placeholder, and a subagent's
 // session is not an ACP session.
-func (t *Translator) title(change string, s *sessionPayload) []Update {
+func (t *Translator) title(change string, s *crushevent.Session) []Update {
 	switch {
 	case s.ParentID != "" || s.Title == "":
 		return nil

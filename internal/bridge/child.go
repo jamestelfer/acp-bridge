@@ -10,6 +10,7 @@ import (
 
 	"github.com/coder/acp-go-sdk"
 
+	"github.com/jamestelfer/acp-bridge/internal/crushevent"
 	"github.com/jamestelfer/acp-bridge/internal/subagent"
 	"github.com/jamestelfer/acp-bridge/internal/translate"
 )
@@ -45,7 +46,7 @@ func (a *Agent) rootOf(id string) (string, *session) {
 // child session the tree does not know, such as one created before this
 // client subscribed (after session/load, say), it reads the parents from
 // Crush. The events go by only once, so this runs before they are forwarded.
-func (a *Agent) learnTree(cwd string, w *workspace, k translate.Keys) {
+func (a *Agent) learnTree(cwd string, w *workspace, k crushevent.Keys) {
 	if k.Type == "session" {
 		a.tree.Learn(k.SessionID, k.ParentSessionID)
 		return

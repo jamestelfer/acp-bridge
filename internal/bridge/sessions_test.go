@@ -229,7 +229,7 @@ func replyText(t *testing.T, events trace) string {
 	tr := translate.New()
 	var b strings.Builder
 	for _, data := range events {
-		updates, err := tr.Feed(data)
+		updates, err := feedEvent(tr, data)
 		require.NoError(t, err)
 		for _, u := range updates {
 			if u.Kind == translate.MessageChunk {

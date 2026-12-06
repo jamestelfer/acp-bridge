@@ -1,12 +1,11 @@
 package bridge
 
 import (
-	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"time"
 
 	"github.com/coder/acp-go-sdk"
 
+	"github.com/jamestelfer/acp-bridge/internal/crushevent"
 	"github.com/jamestelfer/acp-bridge/internal/translate"
 )
 
@@ -159,14 +158,9 @@ func runEnd(complete *translate.Update, fin *turnEnd) turnEnd {
 type msgRef struct{ id, role string }
 
 // storedMessages reads the identity of each stored message.
-func storedMessages(raw []jsontext.Value) []msgRef {
-	out := make([]msgRef, len(raw))
-	for i, r := range raw {
-		var m struct {
-			ID   string `json:"id"`
-			Role string `json:"role"`
-		}
-		_ = json.Unmarshal(r, &m) // an undecodable message ends no run
+func storedMessages(messages []*crushevent.Message) []msgRef {
+	out := make([]msgRef, len(messages))
+	for i, m := range messages {
 		out[i] = msgRef{m.ID, m.Role}
 	}
 	return out
