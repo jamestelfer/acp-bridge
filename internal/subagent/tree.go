@@ -10,6 +10,8 @@
 package subagent
 
 import (
+	"maps"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -41,13 +43,14 @@ const maxDepth = 16
 
 // Tree records each session's parent. It is safe for concurrent use.
 type Tree struct {
-	mu     sync.Mutex
-	parent map[string]string // by session; "" for a session known to have none
+	mu       sync.Mutex
+	parent   map[string]string // by session; "" for a session known to have none
+	children map[string]map[string]struct{}
 }
 
 // NewTree returns an empty tree.
 func NewTree() *Tree {
-	return &Tree{parent: map[string]string{}}
+	return &Tree{parent: map[string]string{}, children: map[string]map[string]struct{}{}}
 }
 
 // Learn records that parent is id's parent; parent is "" for a top-level
@@ -58,7 +61,58 @@ func (t *Tree) Learn(id, parent string) {
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	t.unlinkLocked(id)
 	t.parent[id] = parent
+	if parent == "" {
+		return
+	}
+	if t.children[parent] == nil {
+		t.children[parent] = map[string]struct{}{}
+	}
+	t.children[parent][id] = struct{}{}
+}
+
+// unlinkLocked removes id from its parent's children.
+func (t *Tree) unlinkLocked(id string) {
+	p, ok := t.parent[id]
+	if !ok || p == "" {
+		return
+	}
+	delete(t.children[p], id)
+	if len(t.children[p]) == 0 {
+		delete(t.children, p)
+	}
+}
+
+// Subtree returns id followed by its recorded descendants, nearest first. A
+// descendant for which stop is true is left out with everything under it: it
+// is a session of its own, not part of id's. stop may be nil.
+func (t *Tree) Subtree(id string, stop func(string) bool) []string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	out, seen := []string{id}, map[string]bool{id: true}
+	for i := 0; i < len(out); i++ {
+		for _, c := range slices.Sorted(maps.Keys(t.children[out[i]])) {
+			if !seen[c] && (stop == nil || !stop(c)) {
+				seen[c] = true
+				out = append(out, c)
+			}
+		}
+	}
+	return out
+}
+
+// Forget drops what the tree recorded for the sessions: their parents and
+// their lists of children. The sessions' descendants are not forgotten unless
+// they are named too.
+func (t *Tree) Forget(ids ...string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for _, id := range ids {
+		t.unlinkLocked(id)
+		delete(t.parent, id)
+		delete(t.children, id)
+	}
 }
 
 // Known reports whether the tree has recorded id's parent, or that it has
