@@ -556,3 +556,20 @@ func TestWithoutSpanLeavesTheLoggerAndDropsTheSpan(t *testing.T) {
 	assert.NotEqual(t, span.Context().TraceID, r.String("trace_id"))
 	assert.NotEqual(t, span.Context().SpanID, r.String("span_id"))
 }
+
+// A payload the bridge has parsed is recorded without being scanned for
+// validity again: it is embedded as JSON just as a scanned one is.
+func TestWireOfAPayloadKnownToBeValidIsEmbeddedAsJSON(t *testing.T) {
+	ctx, rec := diagtest.New(t)
+	rctx, root := diag.Start(ctx, diag.OpACPIn)
+	payload := []byte(`{"type":"run_complete","payload":{"session_id":"s1"}}`)
+
+	diag.Wire(rctx, diag.WireRecord{Protocol: diag.ProtocolCrushSSE, Direction: diag.In, Payload: payload, Valid: true})
+	diag.Wire(rctx, diag.WireRecord{Protocol: diag.ProtocolCrushSSE, Direction: diag.In, Payload: payload})
+	root.End()
+
+	wire := rec.Find("wire")
+	require.Len(t, wire, 2)
+	assert.Equal(t, wire[1]["payload"], wire[0]["payload"])
+	assert.IsType(t, map[string]any{}, wire[0]["payload"])
+}

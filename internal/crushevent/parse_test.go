@@ -18,8 +18,13 @@ import (
 	"github.com/jamestelfer/acp-bridge/internal/crushevent"
 )
 
+// traceFile is the path traceEvents keys a trace of testdata by.
+func traceFile(name string) string {
+	return filepath.Join("..", "..", "testdata", filepath.FromSlash(name))
+}
+
 // traceEvents returns the data field of every event of every recorded trace.
-func traceEvents(t *testing.T) map[string][][]byte {
+func traceEvents(t testing.TB) map[string][][]byte {
 	t.Helper()
 	var files []string
 	for _, glob := range []string{"*.sse", "subagents/*.sse"} {

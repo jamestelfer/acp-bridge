@@ -14,6 +14,7 @@ import (
 // keeps one per event stream.
 type Parser struct {
 	dec jsontext.Decoder
+	buf bytes.Buffer // what dec reads: a view of the data being parsed, not a copy
 	// opts is nil on the fast path. After a part of the wrong shape, which the
 	// decoder cannot read past, the event is read again with every part read
 	// apart, so that the part is the only thing lost.
@@ -47,13 +48,13 @@ func (p *Parser) Parse(data []byte) (Event, error) {
 }
 
 func (p *Parser) parseEvent(ev *Event, data []byte) error {
-	p.dec.Reset(bytes.NewBuffer(data))
+	p.reset(data)
 	var early jsontext.Value // a payload that came before the type that says how to read it
-	err := p.object(func(name string) error {
-		switch name {
-		case "type":
+	err := p.object(func(name jsontext.Value) error {
+		switch string(name) {
+		case `"type"`:
 			return json.UnmarshalDecode(&p.dec, &ev.Type)
-		case "payload":
+		case `"payload"`:
 			if ev.Type == "" {
 				v, err := p.dec.ReadValue()
 				early = v.Clone()
@@ -74,8 +75,15 @@ func (p *Parser) parseEvent(ev *Event, data []byte) error {
 
 // parseEnvelope decodes an inner envelope held apart from the event's data.
 func (p *Parser) parseEnvelope(ev *Event, envelope jsontext.Value) error {
-	p.dec.Reset(bytes.NewBuffer(envelope))
+	p.reset(envelope)
 	return p.inner(ev, envelope)
+}
+
+// reset points the decoder at data. A decoder reading a *bytes.Buffer parses
+// from it without copying.
+func (p *Parser) reset(data []byte) {
+	p.buf = *bytes.NewBuffer(data)
+	p.dec.Reset(&p.buf)
 }
 
 // atEnd reports an error when anything but white space follows the value the
@@ -95,11 +103,11 @@ func (p *Parser) atEnd() error {
 // decoder's position. The change need not come first: the body is read the
 // same way whatever it is. src is the bytes the decoder reads from.
 func (p *Parser) inner(ev *Event, src []byte) error {
-	return p.object(func(name string) error {
-		switch name {
-		case "type":
+	return p.object(func(name jsontext.Value) error {
+		switch string(name) {
+		case `"type"`:
 			return json.UnmarshalDecode(&p.dec, &ev.Change)
-		case "payload":
+		case `"payload"`:
 			return p.body(ev, src)
 		}
 		return p.dec.SkipValue()
@@ -107,9 +115,10 @@ func (p *Parser) inner(ev *Event, src []byte) error {
 }
 
 // object reads a JSON object at the decoder's position, calling field with
-// each member's name when the decoder is at the start of its value. field must
-// consume the value.
-func (p *Parser) object(field func(name string) error) error {
+// each member's name, quoted as in the input, when the decoder is at the start
+// of its value. field must consume the value. A name is compared as bytes so
+// that no string is made for it.
+func (p *Parser) object(field func(name jsontext.Value) error) error {
 	t, err := p.dec.ReadToken()
 	if err != nil {
 		return err
@@ -118,11 +127,11 @@ func (p *Parser) object(field func(name string) error) error {
 		return fmt.Errorf("expected an object, found %v", t.Kind())
 	}
 	for p.dec.PeekKind() != '}' {
-		name, err := p.dec.ReadToken()
+		name, err := p.dec.ReadValue() // the quoted name, valid until the next read
 		if err != nil {
 			return err
 		}
-		if err := field(name.String()); err != nil {
+		if err := field(name); err != nil {
 			return err
 		}
 	}
@@ -167,8 +176,8 @@ func (p *Parser) sessionID(ev *Event) error {
 	if p.dec.PeekKind() != '{' {
 		return p.dec.SkipValue()
 	}
-	return p.object(func(name string) error {
-		if name != "session_id" || p.dec.PeekKind() != '"' {
+	return p.object(func(name jsontext.Value) error {
+		if string(name) != `"session_id"` || p.dec.PeekKind() != '"' {
 			return p.dec.SkipValue()
 		}
 		return json.UnmarshalDecode(&p.dec, &ev.SessionID)
@@ -202,7 +211,7 @@ func (p *Parser) ParseMessage(raw []byte) (*Message, error) {
 }
 
 func (p *Parser) decodeMessage(raw []byte) (*Message, error) {
-	p.dec.Reset(bytes.NewBuffer(raw))
+	p.reset(raw)
 	m := new(Message)
 	if err := json.UnmarshalDecode(&p.dec, m, p.opts...); err != nil {
 		return nil, err
@@ -259,16 +268,16 @@ func (p *Part) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 		return err
 	}
 	for dec.PeekKind() != '}' {
-		name, err := dec.ReadToken()
+		name, err := dec.ReadValue()
 		if err != nil {
 			return err
 		}
-		switch name.String() {
-		case "type":
+		switch string(name) {
+		case `"type"`:
 			if err := json.UnmarshalDecode(dec, &p.Type); err != nil {
 				return shapeError(err)
 			}
-		case "data":
+		case `"data"`:
 			if p.Type == "" {
 				v, err := dec.ReadValue()
 				early = v.Clone()

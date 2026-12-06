@@ -45,15 +45,36 @@ type toolArgs struct {
 	Access string `json:"access"`
 }
 
+// toolInput is the input of a Crush tool call: the arguments worth showing,
+// decoded once, and the input itself, which inputDiffs reads only for the tools
+// that replace file content. The two are decoded apart, so a member of one
+// shape that has another type in the input, such as a content that is not a
+// string, never costs the other.
+type toolInput struct {
+	toolArgs
+	// shown is false when the arguments did not decode: the title is then the
+	// tool's name.
+	shown bool
+	raw   jsontext.Value
+}
+
+// parseToolInput decodes the arguments of a tool call's input worth showing,
+// and keeps the input for inputDiffs.
+func parseToolInput(input jsontext.Value) *toolInput {
+	in := &toolInput{raw: input}
+	in.shown = json.Unmarshal(input, &in.toolArgs) == nil
+	return in
+}
+
 // describeTool returns a one-line title and the file locations for a tool
 // call. Crush's own description wins; otherwise the title is the tool name
-// followed by its main argument. Unparseable input yields the tool name.
-func describeTool(name string, input jsontext.Value) (string, []acp.ToolCallLocation) {
-	var a toolArgs
-	if err := json.Unmarshal(input, &a); err != nil {
+// followed by its main argument. Input that did not decode (a nil in) yields
+// the tool name.
+func describeTool(name string, in *toolInput) (string, []acp.ToolCallLocation) {
+	if !in.shown {
 		return capitalise(name), nil
 	}
-
+	a := in.toolArgs
 	if title, ok := subagentToolTitle(name, a); ok {
 		return title, nil
 	}

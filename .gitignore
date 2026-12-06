@@ -14,3 +14,5 @@ CLAUDE.local.md
 
 # Personal TestSmoke provider config (see docs/testing.md)
 testdata/smoke/local/
+
+*.test

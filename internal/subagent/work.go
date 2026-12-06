@@ -41,7 +41,14 @@ type Tracker struct {
 	fetch      map[string]bool // agentic_fetch sub-sessions: their runs end at a finish
 	busy       map[string]bool // sessions with a run in flight
 	holds      map[string]*Hold
+	// results holds what each tool result's metadata said, read once. A message
+	// snapshot repeats every tool result so far, so reading the metadata each
+	// time would read it again with every snapshot of a long turn.
+	results map[resultKey]workMetadata
 }
+
+// resultKey names a tool result: tool call IDs are unique within a session.
+type resultKey struct{ session, call string }
 
 // Debt names a report owed: the session that called the tool that started the
 // work, and the label Crush gave the work. The report carries the same label.
@@ -63,7 +70,7 @@ func NewTracker(tree *Tree) *Tracker {
 		tree:     tree,
 		toolName: map[string]string{}, callMsg: map[string]string{}, callChild: map[string]string{}, callSession: map[string]string{},
 		labelChild: map[Debt]string{}, fetch: map[string]bool{}, busy: map[string]bool{},
-		holds: map[string]*Hold{},
+		holds: map[string]*Hold{}, results: map[resultKey]workMetadata{},
 	}
 }
 
@@ -247,6 +254,11 @@ func (t *Tracker) forgetLocked(ids []string) {
 			delete(t.labelChild, d)
 		}
 	}
+	for k := range t.results {
+		if gone[k.session] {
+			delete(t.results, k)
+		}
+	}
 	for call, session := range t.callSession {
 		if gone[session] {
 			delete(t.toolName, call)
@@ -383,11 +395,27 @@ func fetchEnds(reason string) bool {
 	return reason == "end_turn" || reason == "canceled" || reason == "error"
 }
 
+// metadataLocked is what the metadata of the tool result of call in session sid
+// says of the work it started, read the first time the result is seen and
+// remembered. Metadata that is empty or unreadable says nothing.
+func (t *Tracker) metadataLocked(sid, call, metadata string) workMetadata {
+	key := resultKey{sid, call}
+	if meta, seen := t.results[key]; seen {
+		return meta
+	}
+	var meta workMetadata
+	if metadata != "" && json.Unmarshal([]byte(metadata), &meta) != nil {
+		meta = workMetadata{}
+	}
+	t.results[key] = meta
+	return meta
+}
+
 // observeResultLocked counts the work a tool result in session sid starts or
 // reopens, for the hold h when sid is its root or one of its held children.
 func (t *Tracker) observeResultLocked(h *Hold, sid, call, name, metadata string) {
-	var meta workMetadata
-	if metadata == "" || json.Unmarshal([]byte(metadata), &meta) != nil || meta.Label == "" {
+	meta := t.metadataLocked(sid, call, metadata)
+	if meta.Label == "" {
 		return
 	}
 	d := Debt{sid, meta.Label}
