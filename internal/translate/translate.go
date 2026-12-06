@@ -38,6 +38,9 @@ const (
 	// QuestionResolved reports that a question batch is no longer pending,
 	// whoever answered or cancelled it.
 	QuestionResolved
+	// PermissionResolved reports that Crush settled a permission request:
+	// someone answered it, or its run was cancelled. ToolCallID names the call.
+	PermissionResolved
 	// TurnEnded closes a prompt turn; StopReason holds the ACP stop reason.
 	TurnEnded
 	// SubagentReported is a subagent's report, or a background job's, landing
@@ -70,6 +73,7 @@ var kindNames = map[Kind]string{
 	PermissionRequested: "permission_requested",
 	QuestionAsked:       "question_asked",
 	QuestionResolved:    "question_resolved",
+	PermissionResolved:  "permission_resolved",
 	TurnEnded:           "turn_ended",
 	SubagentReported:    "subagent_reported",
 	RunCompleted:        "run_completed",
@@ -263,6 +267,8 @@ func (t *Translator) Feed(ev *crushevent.Event) ([]Update, error) {
 		return question(ev.Questions), nil
 	case "question_batch_notification":
 		return questionResolved(ev.Resolved), nil
+	case "permission_notification":
+		return permissionResolved(ev.Notified), nil
 	case "run_complete":
 		return runComplete(ev.RunComplete), nil
 	case "session":
@@ -442,6 +448,15 @@ func question(d *crushevent.QuestionBatch) []Update {
 		Kind: QuestionAsked, SessionID: d.SessionID, BatchID: d.ID, ToolCallID: d.ToolCallID, Questions: d.Questions,
 		ConfirmTitle: d.ConfirmTitle, ConfirmDescription: d.ConfirmDescription,
 	}}
+}
+
+// permissionResolved reports a settled request; the notification Crush sends when
+// it raises one carries no outcome and is not reported.
+func permissionResolved(n *crushevent.PermissionNotice) []Update {
+	if n == nil || (!n.Granted && !n.Denied && !n.Cancelled) {
+		return nil
+	}
+	return []Update{{Kind: PermissionResolved, SessionID: n.SessionID, ToolCallID: n.ToolCallID}}
 }
 
 func questionResolved(d *crushevent.QuestionResolved) []Update {

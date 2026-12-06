@@ -195,7 +195,8 @@ func TestToolCallStillOpenWhenTheTurnEndsIsAbandoned(t *testing.T) {
 	tr := loadTrace(t, "bash-permission.sse").firstTurn(t, "end_turn")
 	var withoutResult trace
 	for _, data := range tr {
-		if !strings.Contains(string(data), `"type":"tool_result"`) {
+		// Nobody settles the request in this test: the turn ends first.
+		if !strings.Contains(string(data), `"type":"tool_result"`) && !isSettledNotice(data) {
 			withoutResult = append(withoutResult, data)
 		}
 	}

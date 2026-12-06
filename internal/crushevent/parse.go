@@ -159,6 +159,9 @@ func (p *Parser) body(ev *Event, src []byte) error {
 	case "question_batch_notification":
 		ev.Resolved = new(QuestionResolved)
 		return json.UnmarshalDecode(&p.dec, ev.Resolved)
+	case "permission_notification":
+		ev.Notified = new(PermissionNotice)
+		return json.UnmarshalDecode(&p.dec, ev.Notified)
 	case "session":
 		ev.Session = new(Session)
 		return json.UnmarshalDecode(&p.dec, ev.Session)

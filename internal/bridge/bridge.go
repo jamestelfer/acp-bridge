@@ -1166,6 +1166,10 @@ func (a *Agent) send(ctx context.Context, sid acp.SessionId, update acp.SessionU
 }
 
 func (a *Agent) forward(u *translate.Update) {
+	if u.Kind == translate.PermissionResolved {
+		a.permissionResolved(u)
+		return
+	}
 	s := a.session(u.SessionID)
 	if s == nil {
 		a.forwardChild(u)
@@ -1371,14 +1375,30 @@ func (a *Agent) askPermission(ctx context.Context, k *ask, s *session, backend B
 	if content == nil {
 		content = []acp.ToolCallContent{acp.ToolContent(acp.TextBlock(permissionSummary(u.RawParams, title)))}
 	}
-	err, action, resolved, grantErr := a.askAndGrant(ctx, k, backend, u, title, content)
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	s.bindCancel(k, cancel)
+	err, action, resolved, grantErr, withdrawn := a.askAndGrant(ctx, k, s, backend, u, title, content)
+	if withdrawn {
+		// Crush settled the request elsewhere: nothing to send, and the editor's
+		// dialog was closed by the context ending.
+		a.log.InfoContext(ctx, "permission withdrawn", "tool", u.ToolName, "session_id", u.SessionID)
+		s.endAsk(k, nil, "settled by Crush")
+		return
+	}
 	if grantErr != nil && err == nil && s.takeRedelivered(k) {
 		// Crush delivered the request again while the answer was on its way, and
 		// the answer never landed: this is that re-delivery, which would have
 		// been asked, so ask again after saying why.
 		turn, _ := a.spans.ctxFor(s, "", "")
 		a.send(turn, acp.SessionId(u.SessionID), acp.UpdateAgentMessageText(repeatNotice(u.ToolName)))
-		err, action, resolved, grantErr = a.askAndGrant(ctx, k, backend, u, title, content)
+		s.unsettlePermission(k)
+		err, action, resolved, grantErr, withdrawn = a.askAndGrant(ctx, k, s, backend, u, title, content)
+		if withdrawn {
+			a.log.InfoContext(ctx, "permission withdrawn", "tool", u.ToolName, "session_id", u.SessionID)
+			s.endAsk(k, nil, "settled by Crush")
+			return
+		}
 	}
 	ends := []slog.Attr{slog.String("action", string(action))}
 	switch {
@@ -1403,7 +1423,7 @@ func (a *Agent) askPermission(ctx context.Context, k *ask, s *session, backend B
 // fails is sent again, with the same answer, up to maxGrantAttempts times, each
 // bounded by GrantWait: the editor has decided, and a failed call may have
 // landed, so a different answer could contradict it.
-func (a *Agent) askAndGrant(ctx context.Context, k *ask, backend Backend, u translate.Update, title string, content []acp.ToolCallContent) (err error, action crush.Action, resolved bool, grantErr error) {
+func (a *Agent) askAndGrant(ctx context.Context, k *ask, s *session, backend Backend, u translate.Update, title string, content []acp.ToolCallContent) (err error, action crush.Action, resolved bool, grantErr error, withdrawn bool) {
 	const (
 		allowOnce   acp.PermissionOptionId = "allow_once"
 		allowAlways acp.PermissionOptionId = "allow_always"
@@ -1434,21 +1454,42 @@ func (a *Agent) askAndGrant(ctx context.Context, k *ask, backend Backend, u tran
 			action = crush.AllowForSession
 		}
 	}
+	if !s.settlePermission(k) {
+		return err, action, false, nil, true // withdrawn: its context ended, which is not a decision
+	}
 	if err != nil {
 		a.log.WarnContext(ctx, "permission request failed", "error", err, "tool", u.ToolName, "session_id", u.SessionID)
 	}
 	a.log.InfoContext(ctx, "permission decided",
 		"action", string(action), "tool", u.ToolName, "session_id", u.SessionID)
-	k.settle() // from here this goroutine ends the permission span
 	for attempt := 1; ; attempt++ {
 		gctx, cancel := context.WithTimeout(ctx, a.timing.GrantWait)
 		resolved, grantErr = backend.Grant(gctx, u.RawPermission, action)
 		cancel()
 		if grantErr == nil || attempt == maxGrantAttempts {
-			return err, action, resolved, grantErr
+			return err, action, resolved, grantErr, false
 		}
 		a.log.WarnContext(ctx, "permission grant failed; sending the same answer again",
 			"error", grantErr, "action", string(action), "tool", u.ToolName, "session_id", u.SessionID, "attempt", attempt)
+	}
+}
+
+// permissionResolved withdraws the request Crush settled, when the editor still
+// holds it: its context ends, which closes the dialog ($/cancel_request), no
+// answer goes to Crush, and its span ends abandoned. A request the bridge has
+// already answered is left alone.
+func (a *Agent) permissionResolved(u *translate.Update) {
+	s, toolCallID := a.session(u.SessionID), u.ToolCallID
+	if s == nil {
+		_, rs := a.rootOf(u.SessionID)
+		if rs == nil {
+			return
+		}
+		s, toolCallID = rs, childToolCallID(u.SessionID, u.ToolCallID)
+	}
+	s.forgetFailedGrant(toolCallID)
+	if n := s.withdrawPermissions(func(k *ask) bool { return k.toolCallID == toolCallID }); n > 0 {
+		a.log.InfoContext(a.serveCtx, "permission request settled by Crush", "tool_call_id", toolCallID, "withdrawn", n)
 	}
 }
 

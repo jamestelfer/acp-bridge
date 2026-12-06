@@ -105,6 +105,11 @@
   "tool_name": "edit"
  },
  {
+  "kind": "permission_resolved",
+  "session_id": "d51e245b-c0bd-4b45-9cf0-e80c048304c6",
+  "tool_call_id": "call_11288469428380342705"
+ },
+ {
   "kind": "tool_call_finished",
   "metadata": {
    "additions": 1,
@@ -184,6 +189,11 @@
   "session_id": "d51e245b-c0bd-4b45-9cf0-e80c048304c6",
   "tool_call_id": "call_1433895364319916640",
   "tool_name": "multiedit"
+ },
+ {
+  "kind": "permission_resolved",
+  "session_id": "d51e245b-c0bd-4b45-9cf0-e80c048304c6",
+  "tool_call_id": "call_1433895364319916640"
  },
  {
   "kind": "tool_call_finished",
@@ -774,6 +784,11 @@
   "tool_name": "write"
  },
  {
+  "kind": "permission_resolved",
+  "session_id": "9b7c4a2d-6588-4d71-8a67-9e26a52d4a3d",
+  "tool_call_id": "call_3275245523505288040"
+ },
+ {
   "kind": "tool_call_finished",
   "metadata": {
    "additions": 1,
@@ -949,6 +964,11 @@
   "session_id": "9b7c4a2d-6588-4d71-8a67-9e26a52d4a3d",
   "tool_call_id": "call_4218887876600814322",
   "tool_name": "write"
+ },
+ {
+  "kind": "permission_resolved",
+  "session_id": "9b7c4a2d-6588-4d71-8a67-9e26a52d4a3d",
+  "tool_call_id": "call_4218887876600814322"
  },
  {
   "kind": "tool_call_finished",
@@ -1361,6 +1381,11 @@
   "tool_name": "bash"
  },
  {
+  "kind": "permission_resolved",
+  "session_id": "6fef36eb-82ff-4707-ace2-6a34f0f502f4",
+  "tool_call_id": "call_16289287363430000951"
+ },
+ {
   "kind": "tool_call_finished",
   "metadata": {
    "description": "Write hello to out.txt",
@@ -1501,6 +1526,11 @@
   "tool_name": "write"
  },
  {
+  "kind": "permission_resolved",
+  "session_id": "3c382fa7-76e3-45ef-abb7-ac7153bd2b3f",
+  "tool_call_id": "call_17858471272148543369"
+ },
+ {
   "kind": "tool_call_finished",
   "metadata": {
    "additions": 2,
@@ -1555,6 +1585,11 @@
   "session_id": "3c382fa7-76e3-45ef-abb7-ac7153bd2b3f",
   "tool_call_id": "call_2920355430764220041",
   "tool_name": "write"
+ },
+ {
+  "kind": "permission_resolved",
+  "session_id": "3c382fa7-76e3-45ef-abb7-ac7153bd2b3f",
+  "tool_call_id": "call_2920355430764220041"
  },
  {
   "kind": "tool_call_finished",

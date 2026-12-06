@@ -93,7 +93,7 @@ func TestPermissionBeforeToolCallStartAnnouncesFirst(t *testing.T) {
 			return eventType(t, data) == "permission_request" && bytes.Contains(data, []byte(editCall))
 		})
 		require.NotEqual(t, -1, permIdx)
-		upToPerm, rest := tr[:permIdx+1], tr[permIdx+1:]
+		upToPerm, rest := tr[:permIdx+1], tr[permIdx+1:].withoutSettledNotices()
 
 		backend := newFakeCrush(tr.sessionID(t), upToPerm)
 		a := newAsked()

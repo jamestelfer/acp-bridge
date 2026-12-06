@@ -74,7 +74,9 @@
      "acp out session/update",
      "crush_sse in message.updated",
      "acp out session/update",
+     "crush_sse in permission_notification.created",
      "crush_sse in permission_request.created",
+     "crush_sse in permission_notification.created",
      "crush_sse in message.created",
      "acp out session/update"
     ]
@@ -100,7 +102,6 @@
    "crush_sse in session.updated",
    "acp out session/update",
    "crush_sse in message.updated x2",
-   "crush_sse in permission_notification.created x2",
    "crush_sse in session.updated",
    "crush_sse in message.updated",
    "crush_sse in message.created",
@@ -294,6 +295,7 @@
      "acp out session/update",
      "crush_sse in message.updated",
      "acp out session/update",
+     "crush_sse in permission_notification.created",
      "crush_sse in permission_request.created",
      "crush_sse in message.updated"
     ]
@@ -319,7 +321,6 @@
    "crush_sse in session.updated",
    "acp out session/update",
    "crush_sse in message.updated x2",
-   "crush_sse in permission_notification.created x2",
    "crush_sse in session.updated",
    "crush_sse in message.created",
    "crush_sse in session.updated",
@@ -412,7 +413,9 @@
      "acp out session/update",
      "crush_sse in message.updated",
      "acp out session/update",
+     "crush_sse in permission_notification.created",
      "crush_sse in permission_request.created",
+     "crush_sse in permission_notification.created",
      "crush_sse in message.created",
      "acp out session/update"
     ]
@@ -434,7 +437,6 @@
    "crush_sse in session.updated",
    "acp out session/update",
    "crush_sse in message.updated x2",
-   "crush_sse in permission_notification.created x2",
    "crush_sse in session.updated",
    "crush_sse in message.updated",
    "crush_sse in message.created",
