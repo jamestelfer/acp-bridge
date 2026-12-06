@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"github.com/jamestelfer/acp-bridge/internal/diag/diagtest"
 	"net/http/httptest"
 	"slices"
 	"strings"
@@ -601,4 +602,189 @@ func TestCatchUpDoesNotEndThePromptOnAnEarlierRunsFinish(t *testing.T) {
 	require.NoError(t, r.err)
 	assert.Equal(t, acp.StopReasonEndTurn, r.resp.StopReason)
 	assert.Empty(t, userChunks(ed))
+}
+
+// permissionAskIndex is the index of the trace's first permission_request.
+func permissionAskIndex(t *testing.T, tr trace) int {
+	t.Helper()
+	for i, data := range tr {
+		if bytes.Contains(data, []byte(`"type":"permission_request"`)) {
+			return i
+		}
+	}
+	require.FailNow(t, "the trace has no permission request")
+	return -1
+}
+
+func (f *fakeCrush) attempts() []crush.Action {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.grantAttempts)
+}
+
+// A grant that fails is sent again with the same answer, a few times, and the
+// editor is asked once: it has decided, and a failed call may have landed.
+func TestFailedGrantIsSentAgainWithTheSameAnswerAndTheEditorIsAskedOnce(t *testing.T) {
+	tr := loadTrace(t, "bash-permission.sse")
+	ask := permissionAskIndex(t, tr)
+	backend := newFakeCrush(tr.sessionID(t), tr[:ask+1])
+	backend.grantBlocks.Store(true)
+	var asks atomic.Int32
+	ed := &editor{onPermission: func(ctx context.Context, r acp.RequestPermissionRequest) acp.RequestPermissionResponse {
+		asks.Add(1)
+		return allow(ctx, r)
+	}}
+	conn, rec := diagServe(t, backend, ed, withTiming(func(tm *bridge.Timing) { tm.GrantWait = 50 * time.Millisecond }))
+	sid := start(t, conn)
+
+	_ = promptAsync(t, conn, sid, "run it")
+	awaitSpanEnd(t, rec, "permission")
+
+	assert.Equal(t, []string{"error"}, permissionStatuses(rec), "the span of a grant that never lands ends in error")
+	assert.Equal(t, []crush.Action{crush.Allow, crush.Allow, crush.Allow}, backend.attempts(), "the same answer, three times")
+	assert.Equal(t, int32(1), asks.Load(), "the editor is asked once")
+	assert.NotContains(t, agentText(ed), "Asking again")
+}
+
+// A user who rejected is asked once however the grant fares.
+func TestRejectedPermissionWhoseGrantFailsIsAskedOnce(t *testing.T) {
+	tr := loadTrace(t, "bash-permission.sse")
+	ask := permissionAskIndex(t, tr)
+	backend := newFakeCrush(tr.sessionID(t), tr[:ask+1])
+	backend.grantErr = errors.New("connection reset")
+	var asks atomic.Int32
+	ed := &editor{onPermission: func(_ context.Context, r acp.RequestPermissionRequest) acp.RequestPermissionResponse {
+		asks.Add(1)
+		return choose(acp.PermissionOptionKindRejectOnce)(context.Background(), r)
+	}}
+	conn, rec := diagServe(t, backend, ed)
+	sid := start(t, conn)
+
+	_ = promptAsync(t, conn, sid, "run it")
+	awaitSpanEnd(t, rec, "permission")
+
+	assert.Equal(t, []crush.Action{crush.Deny, crush.Deny, crush.Deny}, backend.attempts())
+	assert.Equal(t, int32(1), asks.Load())
+}
+
+// A request Crush delivers again while the first answer is on its way is a
+// duplicate and is not asked. If the answer then never lands, that re-delivery
+// is honoured: the editor is told why and asked once more.
+func TestPermissionRedeliveredDuringTheGrantWaitIsAskedOnceMoreWhenTheGrantNeverLands(t *testing.T) {
+	tr := loadTrace(t, "bash-permission.sse")
+	ask := permissionAskIndex(t, tr)
+	backend := newFakeCrush(tr.sessionID(t), tr[:ask+1])
+	backend.grantBlocks.Store(true)
+	var asks atomic.Int32
+	var textAtSecondAsk atomic.Value
+	ed := &editor{}
+	ed.onPermission = func(ctx context.Context, r acp.RequestPermissionRequest) acp.RequestPermissionResponse {
+		if asks.Add(1) == 2 {
+			textAtSecondAsk.Store(agentText(ed))
+		}
+		return allow(ctx, r)
+	}
+	conn := connect(t, backend, ed, withTiming(func(tm *bridge.Timing) { tm.GrantWait = 100 * time.Millisecond }))
+	sid := start(t, conn)
+
+	done := promptAsync(t, conn, sid, "run it")
+	require.Eventually(t, func() bool { return backend.grantBlocked.Load() == 1 }, 2*time.Second, 5*time.Millisecond)
+	backend.push(tr[ask : ask+1]) // the stream dropped and came back inside the wait: a duplicate
+	assert.Never(t, func() bool { return asks.Load() > 1 }, 50*time.Millisecond, 10*time.Millisecond, "a duplicate is not asked")
+	require.Eventually(t, func() bool { return backend.grantBlocked.Load() == 3 }, 2*time.Second, 5*time.Millisecond, "every retry failed")
+	backend.grantBlocks.Store(false)
+
+	require.Eventually(t, func() bool { return asks.Load() == 2 }, 2*time.Second, 10*time.Millisecond, "asked once more")
+	text, _ := textAtSecondAsk.Load().(string)
+	assert.Contains(t, text, "bash", "the message naming the tool came first")
+	assert.True(t, strings.HasPrefix(text, "\n\n"), "and starts on a line of its own")
+	require.Eventually(t, func() bool {
+		backend.mu.Lock()
+		defer backend.mu.Unlock()
+		return len(backend.grants) == 1
+	}, 2*time.Second, 10*time.Millisecond)
+	backend.push(tr[ask+1:])
+	require.NoError(t, awaitPrompt(t, done).err)
+	assert.Equal(t, int32(2), asks.Load())
+}
+
+// When every attempt is used up and Crush delivers the request again later,
+// after a reconnect, the editor is told why and asked again.
+func TestPermissionWhoseGrantNeverLandedIsAskedAgainWhenCrushDeliversItAgain(t *testing.T) {
+	tr := loadTrace(t, "bash-permission.sse")
+	ask := permissionAskIndex(t, tr)
+	backend := newFakeCrush(tr.sessionID(t), tr[:ask+1])
+	backend.grantBlocks.Store(true)
+	var asks atomic.Int32
+	ed := &editor{onPermission: func(ctx context.Context, r acp.RequestPermissionRequest) acp.RequestPermissionResponse {
+		asks.Add(1)
+		return allow(ctx, r)
+	}}
+	conn, rec := diagServe(t, backend, ed, withTiming(func(tm *bridge.Timing) { tm.GrantWait = 50 * time.Millisecond }))
+	sid := start(t, conn)
+
+	done := promptAsync(t, conn, sid, "run it")
+	awaitSpanEnd(t, rec, "permission")
+	assert.Equal(t, int32(1), asks.Load())
+	assert.Empty(t, agentText(ed), "nothing is said until the request comes again")
+
+	backend.grantBlocks.Store(false)
+	backend.drop()
+	require.Eventually(t, func() bool { return backend.subscribes.Load() == 2 }, 5*time.Second, 10*time.Millisecond)
+	backend.push(tr[ask : ask+1])
+
+	require.Eventually(t, func() bool { return asks.Load() == 2 }, 2*time.Second, 10*time.Millisecond, "the editor is asked again")
+	assert.Equal(t, 1, strings.Count(agentText(ed), "Asking again"))
+	require.Eventually(t, func() bool {
+		backend.mu.Lock()
+		defer backend.mu.Unlock()
+		return len(backend.grants) == 1
+	}, 2*time.Second, 10*time.Millisecond)
+	backend.push(tr[ask+1:])
+	require.NoError(t, awaitPrompt(t, done).err)
+}
+
+// The grant wait starts when the editor answers: an editor that takes longer
+// than the wait to decide is granted normally, and sees no repeat.
+func TestPermissionTheEditorHoldsPastTheGrantWaitIsGrantedNormally(t *testing.T) {
+	tr := loadTrace(t, "bash-permission.sse")
+	ask := permissionAskIndex(t, tr)
+	backend := newFakeCrush(tr.sessionID(t), tr[:ask+1])
+	var asks atomic.Int32
+	ed := &editor{onPermission: func(ctx context.Context, r acp.RequestPermissionRequest) acp.RequestPermissionResponse {
+		asks.Add(1)
+		time.Sleep(300 * time.Millisecond) // three times the wait
+		return allow(ctx, r)
+	}}
+	conn := connect(t, backend, ed, withTiming(func(tm *bridge.Timing) { tm.GrantWait = 100 * time.Millisecond }))
+	sid := start(t, conn)
+
+	done := promptAsync(t, conn, sid, "run it")
+
+	require.Eventually(t, func() bool {
+		backend.mu.Lock()
+		defer backend.mu.Unlock()
+		return len(backend.grants) == 1
+	}, 3*time.Second, 10*time.Millisecond, "the answer reached Crush")
+	backend.push(tr[ask+1:])
+	require.NoError(t, awaitPrompt(t, done).err)
+	assert.Equal(t, int32(1), asks.Load())
+	assert.NotContains(t, agentText(ed), "Asking again")
+}
+
+// permissionStatuses is the end status of each permission span in rec.
+func permissionStatuses(rec *diagtest.Capture) []string {
+	ops := map[string]bool{}
+	for _, r := range rec.Records() {
+		if r.Msg() == "span.start" && r.String("op") == "permission" {
+			ops[r.String("span_id")] = true
+		}
+	}
+	var out []string
+	for _, r := range rec.Records() {
+		if r.Msg() == "span.end" && ops[r.String("span_id")] {
+			out = append(out, r.String("status"))
+		}
+	}
+	return out
 }

@@ -238,6 +238,10 @@ type fakeCrush struct {
 	grants          []grant
 	grantErr        error
 	grantLost       bool              // Crush took another client's answer first
+	grantBlocks     atomic.Bool       // Grant waits for its context to end
+	grantCalls      atomic.Int32      // Grant calls, blocked or not
+	grantBlocked    atomic.Int32      // Grant calls that waited for their context
+	grantAttempts   []crush.Action    // the answer of each Grant call, in order
 	parents         map[string]string // subagent sessions' parents, for Session
 	sessionReads    []string          // Session calls, in order
 	busy            map[string]bool   // sessions SessionBusy reports busy
@@ -624,7 +628,16 @@ func (f *fakeCrush) Cancel(_ context.Context, sessionID string) error {
 	return nil
 }
 
-func (f *fakeCrush) Grant(_ context.Context, p jsontext.Value, a crush.Action) (bool, error) {
+func (f *fakeCrush) Grant(ctx context.Context, p jsontext.Value, a crush.Action) (bool, error) {
+	f.mu.Lock()
+	f.grantAttempts = append(f.grantAttempts, a)
+	f.mu.Unlock()
+	f.grantCalls.Add(1)
+	if f.grantBlocks.Load() {
+		f.grantBlocked.Add(1)
+		<-ctx.Done() // a server that stops answering: nothing is recorded
+		return false, ctx.Err()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.grants = append(f.grants, grant{p, a})
