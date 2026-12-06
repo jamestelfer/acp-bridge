@@ -18,8 +18,9 @@ func TestHandOffGivesUpOnAHeldPromptThatDoesNotAnswer(t *testing.T) {
 	var logs bytes.Buffer
 	a := &Agent{log: diag.NewLogger(&logs, slog.LevelDebug), timing: defaultTiming()}
 	a.timing.HandOffWait = 50 * time.Millisecond
-	h := &heldPrompt{handOff: make(chan struct{}), done: make(chan struct{})}
-	s := &session{hold: h}
+	s := &session{phase: phaseHeld}
+	h := &prompt{s: s, handOff: make(chan struct{}), done: make(chan struct{})}
+	s.prompt = h
 
 	began := time.Now()
 	a.handOff(t.Context(), s)
