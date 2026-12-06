@@ -387,23 +387,40 @@ func childSessions(t *testing.T, ctx context.Context, serverURL, cwd string, sid
 	require.NoError(t, err)
 	msgs, err := ws.Messages(ctx, string(sid))
 	require.NoError(t, err)
-	var out []string
+	type dispatch struct{ msg, call string }
+	var calls []dispatch
+	refused := map[string]bool{} // by tool call ID: the dispatch failed, so Crush made no session
 	for _, raw := range msgs {
 		var m struct {
 			ID    string `json:"id"`
 			Parts []struct {
 				Type string `json:"type"`
 				Data struct {
-					ID   string `json:"id"`
-					Name string `json:"name"`
+					ID         string `json:"id"`
+					Name       string `json:"name"`
+					ToolCallID string `json:"tool_call_id"`
+					IsError    bool   `json:"is_error"`
 				} `json:"data"`
 			} `json:"parts"`
 		}
 		require.NoError(t, json.Unmarshal(raw, &m))
 		for _, p := range m.Parts {
-			if p.Type == "tool_call" && p.Data.Name == "agent_dispatch" {
-				out = append(out, m.ID+"$$"+p.Data.ID)
+			switch {
+			case p.Type == "tool_call" && p.Data.Name == "agent_dispatch":
+				calls = append(calls, dispatch{m.ID, p.Data.ID})
+			case p.Type == "tool_result" && p.Data.Name == "agent_dispatch" && p.Data.IsError:
+				refused[p.Data.ToolCallID] = true
 			}
+		}
+	}
+	// A dispatch Crush rejected, such as one with bad arguments, starts no
+	// session, and Crush answers a read of the session it would have had with a
+	// 500. A dispatch with no result yet is kept: it is the one a cancel cut off,
+	// which the cancel test exists to check.
+	var out []string
+	for _, c := range calls {
+		if !refused[c.call] {
+			out = append(out, c.msg+"$$"+c.call)
 		}
 	}
 	return out
