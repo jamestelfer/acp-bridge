@@ -37,12 +37,21 @@ const (
 	// streamHeaderWait bounds the wait for the event stream's response headers,
 	// not the stream, which is meant to last.
 	streamHeaderWait = 30 * time.Second
+	// streamIdle is how long an event stream may go without a line before the
+	// bridge asks the server whether it is alive. Crush sends no keepalive on a
+	// quiet stream, and a long tool call emits no events, so silence alone is
+	// not a fault.
+	streamIdle = time.Minute
 )
 
 // waits are the deadlines a Client puts on its calls.
-type waits struct{ call, open, streamHeader time.Duration }
+type waits struct{ call, open, streamHeader, streamIdle time.Duration }
 
-func defaultWaits() waits { return waits{callWait, openWait, streamHeaderWait} }
+func defaultWaits() waits { return waits{callWait, openWait, streamHeaderWait, streamIdle} }
+
+// errStreamIdle ends an event stream that went quiet while the server did not
+// answer its health check.
+var errStreamIdle = errors.New("event stream idle and the server is not answering")
 
 // Client talks to a Crush server over HTTP.
 type Client struct {
@@ -510,14 +519,14 @@ func (w *Workspace) Events(ctx context.Context) (<-chan []byte, error) {
 	out := make(chan []byte, 64)
 	go func() {
 		defer cancel()
-		streamEvents(ctx, span, status, resp.Body, out)
+		streamEvents(ctx, span, status, resp.Body, out, watchdog{idle: w.c.waits.streamIdle, probe: w.c.Ping})
 	}()
 	return out, nil
 }
 
 // streamEvents pumps the stream and ends its span with the stream.
-func streamEvents(ctx context.Context, span *diag.Span, status slog.Attr, body io.ReadCloser, out chan<- []byte) {
-	if err := pump(ctx, body, out); err != nil {
+func streamEvents(ctx context.Context, span *diag.Span, status slog.Attr, body io.ReadCloser, out chan<- []byte, dog watchdog) {
+	if err := pump(ctx, body, out, dog); err != nil {
 		span.Fail(err, status)
 		return
 	}
@@ -530,15 +539,64 @@ func streamEvents(ctx context.Context, span *diag.Span, status slog.Attr, body i
 	span.End(status, slog.String("stream_end", reason))
 }
 
+// watchdog watches a stream for silence: when no line arrives for idle, it asks
+// probe whether the server is alive. A server that answers keeps the stream
+// open, and is asked again after another idle period; one that does not ends
+// the stream.
+type watchdog struct {
+	idle  time.Duration
+	probe func(context.Context) error
+}
+
 // pump forwards the data field of each SSE event to out, then closes both body
 // and out. It returns the error that ended the stream, if one did.
-func pump(ctx context.Context, body io.ReadCloser, out chan<- []byte) error {
+func pump(ctx context.Context, body io.ReadCloser, out chan<- []byte, dog watchdog) error {
 	defer close(out)
 	defer func() { _ = body.Close() }()
+
+	var lastLine atomic.Int64 // UnixNano of the last line read
+	lastLine.Store(time.Now().UnixNano())
+	quiet := func() time.Duration { return time.Since(time.Unix(0, lastLine.Load())) }
+	var stalled atomic.Bool
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		timer := time.NewTimer(dog.idle)
+		defer timer.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-timer.C:
+				// The stream may have spoken since the timer was set: wait out
+				// only what is left of the idle time, or silence is found late.
+				if q := quiet(); q < dog.idle {
+					timer.Reset(dog.idle - q)
+					continue
+				}
+				seen := lastLine.Load()
+				if dog.probe(ctx) == nil {
+					timer.Reset(dog.idle)
+					continue
+				}
+				if ctx.Err() != nil {
+					return
+				}
+				if lastLine.Load() != seen {
+					timer.Reset(max(dog.idle-quiet(), 0))
+					continue
+				}
+				stalled.Store(true)
+				_ = body.Close() // unblocks the read below
+				return
+			}
+		}
+	}()
 
 	sc := bufio.NewScanner(body)
 	sc.Buffer(make([]byte, 0, 64<<10), 32<<20) // messages carry full tool output
 	for sc.Scan() {
+		lastLine.Store(time.Now().UnixNano())
 		data, ok := bytes.CutPrefix(sc.Bytes(), []byte("data:"))
 		if !ok {
 			continue
@@ -550,7 +608,10 @@ func pump(ctx context.Context, body io.ReadCloser, out chan<- []byte) error {
 		}
 	}
 	if ctx.Err() != nil {
-		return nil
+		return nil // the caller stopped the stream, whatever the probe in flight found
+	}
+	if stalled.Load() {
+		return errStreamIdle
 	}
 	return sc.Err()
 }
