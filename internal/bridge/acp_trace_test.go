@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json/v2"
 	"io"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -24,8 +25,11 @@ type rawBridge struct {
 	t     *testing.T
 	in    *io.PipeWriter
 	lines chan string
-	rec   *diagtest.Capture
-	done  chan struct{}
+	// commands receives the available_commands_update lines, which follow a
+	// session's response at no fixed point among the other lines.
+	commands chan string
+	rec      *diagtest.Capture
+	done     chan struct{}
 
 	events eventCounter
 }
@@ -50,7 +54,9 @@ func startRawWith(t *testing.T, open bridge.Opener, opts ...bridge.Option) *rawB
 	ctx, cancel := context.WithCancel(base)
 	inR, inW := io.Pipe()
 	outR, outW := io.Pipe()
-	r := &rawBridge{t: t, in: inW, lines: make(chan string, 1024), rec: rec, done: make(chan struct{})}
+	r := &rawBridge{
+		t: t, in: inW, lines: make(chan string, 1024), commands: make(chan string, 1024), rec: rec, done: make(chan struct{}),
+	}
 	go func() {
 		defer close(r.done)
 		_ = bridge.Serve(ctx, open, inR, outW, append([]bridge.Option{bridge.WithTiming(shortTiming), r.events.option()}, opts...)...)
@@ -60,6 +66,10 @@ func startRawWith(t *testing.T, open bridge.Opener, opts ...bridge.Option) *rawB
 		sc := bufio.NewScanner(outR)
 		sc.Buffer(make([]byte, 0, 1<<20), 16<<20)
 		for sc.Scan() {
+			if strings.Contains(sc.Text(), `"available_commands_update"`) {
+				r.commands <- sc.Text()
+				continue
+			}
 			r.lines <- sc.Text()
 		}
 		close(r.lines)
@@ -355,11 +365,12 @@ func TestEveryACPLineOfATurnIsRecordedOnceOnItsSpan(t *testing.T) {
 	resp := prompt(t, s.conn, sid, tcpPrompt)
 	require.Equal(t, acp.StopReasonEndTurn, resp.StopReason)
 
-	for _, method := range []string{"initialize", "session/new"} {
+	for method, out := range map[string]int{"initialize": 1, "session/new": 2} {
 		start, end := spanOf(t, rec, "acp.in", method)
 		assert.Equal(t, "ok", end.String("status"), method)
 		assert.Len(t, wireOn(rec, start.String("span_id"), "in"), 1, method)
-		assert.Len(t, wireOn(rec, start.String("span_id"), "out"), 1, method)
+		// session/new's response, and the commands sent after it
+		assert.Len(t, wireOn(rec, start.String("span_id"), "out"), out, method)
 	}
 	// The prompt's span holds its request, the updates sent for it, and one response.
 	promptStart, promptEnd := spanOf(t, rec, "acp.in", "session/prompt")
@@ -378,7 +389,7 @@ func TestEveryACPLineOfATurnIsRecordedOnceOnItsSpan(t *testing.T) {
 			updates++
 		}
 	}
-	assert.Equal(t, len(ed.snapshot()), updates, "every session/update the editor got was recorded once")
+	assert.Equal(t, len(ed.snapshot())+ed.commandUpdates(), updates, "every session/update the editor got was recorded once")
 	assert.Empty(t, rec.WireDuplicates())
 	for _, w := range rec.Find("wire") {
 		line, err := json.Marshal(w["payload"])
@@ -391,9 +402,12 @@ func TestEveryAgentMethodProducesOnlyItsOwnTrace(t *testing.T) { //nolint:tparal
 	t.Parallel()
 	backend := newFakeCrush("sess-1", nil)
 	base, rec := diagtest.NewUnchecked(t)
-	s := serveIn(t, base, func(context.Context, string) (bridge.Backend, error) { return backend.open(), nil }, &editor{}, nil)
+	advertised := make(chan string, 16)
+	s := serveIn(t, base, func(context.Context, string) (bridge.Backend, error) { return backend.open(), nil }, &editor{}, nil,
+		bridge.WithCommandsAdvertised(func(id string) { advertised <- id }))
 	conn := s.conn
 	sid := start(t, conn)
+	<-advertised // the commands that follow session/new belong to its trace
 
 	calls := []struct {
 		method string
@@ -451,7 +465,10 @@ func TestEveryAgentMethodProducesOnlyItsOwnTrace(t *testing.T) { //nolint:tparal
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
 
-			_ = tc.do(ctx) // some of these are refused: the span still records it
+			err := tc.do(ctx) // some of these are refused: the span still records it
+			if err == nil && slices.Contains([]string{"session/new", "session/load", "session/resume"}, tc.method) {
+				<-advertised // its commands follow its response, in its trace
+			}
 
 			start, end := spanOf(t, rec, "acp.in", tc.method)
 			_ = end

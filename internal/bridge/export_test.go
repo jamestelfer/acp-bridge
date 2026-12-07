@@ -74,6 +74,12 @@ func WithModePublishing(f func(seq uint64, done bool)) Option {
 	return func(a *Agent) { a.publishing = f }
 }
 
+// WithCommandsAdvertised calls f with each session once the commands that
+// follow its session/new, session/load or session/resume response are sent.
+func WithCommandsAdvertised(f func(sessionID string)) Option {
+	return func(a *Agent) { a.advertised = f }
+}
+
 // WithAgent hands the agent to f as the bridge starts, so a test can ask it
 // about its state.
 func WithAgent(f func(*Agent)) Option {

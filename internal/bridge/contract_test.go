@@ -36,6 +36,16 @@ var (
 	contractOther = crush.ModelRef{Provider: "prov", Model: "other-2"}
 )
 
+var (
+	contractSkill = crush.Skill{
+		ID: "/work/proj/.crush/skills/x/SKILL.md", Name: "x", Description: "does x",
+		Label: "project:x", Source: "project", UserInvocable: true,
+	}
+	contractSkillMD  = "---\nname: x\n---\n# X\n"
+	contractPrompt   = crush.MCPPrompt{ID: "gh:review", Title: "Review", PromptID: "review", ClientID: "gh"}
+	contractExpanded = "Review the open pull request"
+)
+
 // refOf is the pin that names the model a session runs on.
 func refOf(m crush.Model) crush.ModelRef { return crush.ModelRef{Provider: m.Provider, Model: m.ID} }
 
@@ -43,6 +53,10 @@ func newContractFakeCrush(t *testing.T) *contractFake {
 	t.Helper()
 	f := newFakeCrush("sess-1", nil)
 	f.ids = []string{"sess-1", "sess-2", "sess-3", "sess-4"}
+	f.skills = []crush.Skill{contractSkill}
+	f.skillContent = map[string]crush.SkillContent{contractSkill.ID: {Name: contractSkill.Name, Content: []byte(contractSkillMD)}}
+	f.mcpPrompts = []crush.MCPPrompt{contractPrompt}
+	f.mcpExpanded = map[string]string{contractPrompt.ID: contractExpanded}
 	f.models = crush.Models{
 		Current:   contractLarge,
 		Available: []crush.Model{{Provider: "prov", ID: "large-1"}, {Provider: "prov", ID: "other-2"}},
@@ -59,6 +73,15 @@ func newContractWorkspace(t *testing.T) *contractFake {
 	server := fakecrush.NewServer(fakecrush.Hooks{
 		Stateful: true,
 		Large:    fakecrush.Model{Provider: contractLarge.Provider, Model: contractLarge.Model},
+		Skills: []fakecrush.Skill{{
+			ID: contractSkill.ID, Name: contractSkill.Name, Description: contractSkill.Description,
+			Label: contractSkill.Label, Source: contractSkill.Source, UserInvocable: true,
+		}},
+		SkillContent: map[string]string{contractSkill.ID: contractSkillMD},
+		MCPPrompts: []fakecrush.MCPPrompt{{
+			ID: contractPrompt.ID, Title: contractPrompt.Title, PromptID: contractPrompt.PromptID, ClientID: contractPrompt.ClientID,
+		}},
+		MCPExpanded: map[string]string{contractPrompt.ID: contractExpanded},
 	})
 	srv := httptest.NewServer(server)
 	t.Cleanup(srv.Close)
@@ -134,6 +157,36 @@ func TestCrushStandInsAnswerAlike(t *testing.T) {
 
 			require.NoError(t, err)
 			assert.False(t, busy)
+		},
+		"compacting a session answers once it is done": func(t *testing.T, c *contractFake) {
+			id, err := c.backend.NewSession(t.Context(), "title")
+			require.NoError(t, err)
+
+			require.NoError(t, c.backend.Summarize(t.Context(), id))
+		},
+		"the skill catalog lists a skill whose content can be read, and an unknown skill is not found": func(t *testing.T, c *contractFake) {
+			skills, err := c.backend.Skills(t.Context())
+			require.NoError(t, err)
+			assert.Equal(t, []crush.Skill{contractSkill}, skills)
+
+			got, err := c.backend.ReadSkill(t.Context(), contractSkill.ID)
+			require.NoError(t, err)
+			assert.Equal(t, crush.SkillContent{Name: "x", Content: []byte(contractSkillMD)}, got)
+
+			_, err = c.backend.ReadSkill(t.Context(), "/nowhere/SKILL.md")
+			require.ErrorIs(t, err, crush.ErrNotFound)
+		},
+		"an MCP prompt listed expands, and an unknown one is not found": func(t *testing.T, c *contractFake) {
+			prompts, err := c.backend.MCPPrompts(t.Context())
+			require.NoError(t, err)
+			assert.Equal(t, []crush.MCPPrompt{contractPrompt}, prompts)
+
+			got, err := c.backend.GetMCPPrompt(t.Context(), "gh", "review", nil)
+			require.NoError(t, err)
+			assert.Equal(t, contractExpanded, got)
+
+			_, err = c.backend.GetMCPPrompt(t.Context(), "gh", "nope", nil)
+			require.ErrorIs(t, err, crush.ErrNotFound)
 		},
 		"after a restart the workspace is not found until it is opened, and the pins are gone": func(t *testing.T, c *contractFake) {
 			id, err := c.backend.NewSession(t.Context(), "title")

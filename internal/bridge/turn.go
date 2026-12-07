@@ -250,6 +250,13 @@ func (s *session) stopPrompt(p *prompt, children []string) {
 	}
 }
 
+// stopped reports whether session/cancel stopped p.
+func (p *prompt) stopped() bool {
+	p.s.mu.Lock()
+	defer p.s.mu.Unlock()
+	return p.stopping
+}
+
 // cancelledChildren returns the held children session/cancel stopped.
 func (p *prompt) cancelledChildren() []string {
 	p.s.mu.Lock()

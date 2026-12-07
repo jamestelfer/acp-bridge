@@ -61,6 +61,19 @@ const (
 	// SessionInfoChanged reports a new title for a top-level session: Title
 	// holds it, and UpdatedAt when Crush recorded the session's last activity.
 	SessionInfoChanged
+	// CompactionStarted is the first sighting of a summary Crush writes as it
+	// compacts a session. MessageID, the summary message's ID, names the
+	// compaction.
+	CompactionStarted
+	// CompactionChunk is new text of a compaction's summary.
+	CompactionChunk
+	// CompactionEnded closes a compaction: Compaction holds how it ended,
+	// Text the summary text not yet sent in a chunk, Summary the whole
+	// summary, and ErrorTitle and ErrorDetail Crush's account of a failure.
+	CompactionEnded
+	// CommandsChanged reports that a workspace's skills or MCP prompts may
+	// have changed. It names no session.
+	CommandsChanged
 )
 
 var kindNames = map[Kind]string{
@@ -80,7 +93,21 @@ var kindNames = map[Kind]string{
 	UsageUpdated:        "usage_updated",
 	PlanUpdated:         "plan_updated",
 	SessionInfoChanged:  "session_info_changed",
+	CompactionStarted:   "compaction_started",
+	CompactionChunk:     "compaction_chunk",
+	CompactionEnded:     "compaction_ended",
+	CommandsChanged:     "commands_changed",
 }
+
+// CompactionStatus is how a compaction ended.
+type CompactionStatus string
+
+// The ways a compaction ends.
+const (
+	CompactionCompleted CompactionStatus = "completed"
+	CompactionFailed    CompactionStatus = "failed"
+	CompactionCancelled CompactionStatus = "cancelled"
+)
 
 // String returns the kind's name, for logs and snapshots.
 func (k Kind) String() string {
@@ -164,6 +191,10 @@ type Update struct {
 	// when Crush recorded no time.
 	Title     string
 	UpdatedAt time.Time
+
+	// Compaction and Summary are set for CompactionEnded.
+	Compaction CompactionStatus
+	Summary    string
 }
 
 // QuestionType is the kind of answer a Question expects.
@@ -206,9 +237,12 @@ type sessionState struct {
 	params   map[string]jsontext.Value
 	ended    map[string]bool // messages whose turn end was emitted
 	reported map[string]bool // messages whose report was emitted
-	usage    usage           // the last usage emitted
-	plan     []Todo          // the last non-empty todo list
-	title    string          // the title the editor has
+	// summaries are the compactions seen, by summary message ID: true once
+	// the compaction's end was emitted.
+	summaries map[string]bool
+	usage     usage  // the last usage emitted
+	plan      []Todo // the last non-empty todo list
+	title     string // the title the editor has
 }
 
 func newSessionState() *sessionState {
@@ -223,6 +257,7 @@ func newSessionState() *sessionState {
 		params:      map[string]jsontext.Value{},
 		ended:       map[string]bool{},
 		reported:    map[string]bool{},
+		summaries:   map[string]bool{},
 	}
 }
 
@@ -259,7 +294,7 @@ func (t *Translator) Forget(ids ...string) {
 func (t *Translator) Feed(ev *crushevent.Event) ([]Update, error) {
 	switch ev.Type {
 	case "message":
-		return t.message(ev.Message)
+		return t.message(ev.Change, ev.Message)
 	case "permission_request":
 		return t.permission(ev.Permission)
 	case "question_batch_request":
@@ -272,6 +307,8 @@ func (t *Translator) Feed(ev *crushevent.Event) ([]Update, error) {
 		return runComplete(ev.RunComplete), nil
 	case "session":
 		return t.session(ev.Change, ev.Session), nil
+	case "skills_event", "mcp_event":
+		return []Update{{Kind: CommandsChanged}}, nil
 	default:
 		return nil, nil
 	}
@@ -281,10 +318,19 @@ func (t *Translator) Feed(ev *crushevent.Event) ([]Update, error) {
 // returns it once parsed, and returns any updates. It replays a session's
 // history.
 func (t *Translator) FeedMessage(msg *crushevent.Message) ([]Update, error) {
-	return t.message(msg)
+	return t.message(storedChange, msg)
 }
 
-func (t *Translator) message(msg *crushevent.Message) ([]Update, error) {
+// storedChange is the change a stored message is fed with: it is a complete
+// snapshot, not a created, updated or deleted event.
+const storedChange = ""
+
+// message reads one message snapshot. change is the event's inner type
+// (created, updated or deleted), or storedChange for a stored message.
+func (t *Translator) message(change string, msg *crushevent.Message) ([]Update, error) {
+	if msg.IsSummary {
+		return t.summary(change, msg), nil
+	}
 	var updates []Update
 	for i := range msg.Parts {
 		var err error
@@ -305,6 +351,12 @@ func (t *Translator) part(out []Update, msg *crushevent.Message, p *crushevent.P
 	if msg.Role == "user" {
 		return t.userPart(out, msg, p)
 	}
+	return t.assistantPart(out, msg, p)
+}
+
+// assistantPart reads a part of any message not from the user: tool calls and
+// results whoever made them, and an assistant's text, reasoning and finish.
+func (t *Translator) assistantPart(out []Update, msg *crushevent.Message, p *crushevent.Part) ([]Update, error) {
 	assistant := msg.Role == "assistant"
 	switch p.Type {
 	case "tool_call", "tool_result":
@@ -415,10 +467,17 @@ func (t *Translator) finish(out []Update, msg *crushevent.Message, d *crushevent
 	}
 	st.ended[msg.ID] = true
 	u := Update{Kind: TurnEnded, MessageID: msg.ID, StopReason: reason, Provider: msg.Provider, Model: msg.Model}
-	if d.Reason == "error" {
-		u.ErrorTitle, u.ErrorDetail = stripEscapes(d.Message), stripEscapes(d.Details)
-	}
+	u.ErrorTitle, u.ErrorDetail = errorAccount(d)
 	return append(out, u)
+}
+
+// errorAccount is Crush's account of an error finish, as plain text; empty
+// for any other finish.
+func errorAccount(d *crushevent.Finish) (title, detail string) {
+	if d.Reason != "error" {
+		return "", ""
+	}
+	return stripEscapes(d.Message), stripEscapes(d.Details)
 }
 
 // escapes matches terminal escape sequences: OSC strings such as hyperlinks,

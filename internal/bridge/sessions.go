@@ -33,6 +33,7 @@ func (a *Agent) LoadSession(ctx context.Context, req acp.LoadSessionRequest) (ac
 
 	a.replay(ctx, req.Cwd, reopened.stored, reopened.modes.CurrentModeId, messages)
 	a.flush(ctx, req.Cwd) // the history reaches the editor before the response
+	a.advertiseCommands(ctx, sid, req.Cwd)
 	a.log.InfoContext(ctx, "session loaded", "session_id", sid, "cwd", req.Cwd, "messages", len(messages))
 	return acp.LoadSessionResponse{ConfigOptions: reopened.config, Modes: reopened.modes}, nil
 }
@@ -68,7 +69,7 @@ func (a *Agent) replay(ctx context.Context, cwd string, stored crush.Session, mo
 	}
 	a.restoreUsage(ctx, w, stored)
 	a.restorePlan(w, stored)
-	a.showDirectory(w, sid, mode)
+	a.showDirectory(ctx, w, sid, mode)
 }
 
 // renderHistory shows a replayed update in the editor. It reads no turn state
@@ -102,6 +103,8 @@ func (a *Agent) renderHistory(ctx context.Context, s *session, u *translate.Upda
 		a.showToolResult(ctx, s, sid, u)
 	case translate.SubagentReported:
 		a.renderReport(ctx, s, sid, u)
+	case translate.CompactionStarted, translate.CompactionChunk, translate.CompactionEnded:
+		a.showCompaction(ctx, sid, u)
 	case translate.UsageUpdated, translate.PlanUpdated, translate.SessionInfoChanged:
 		a.showSessionRecord(ctx, s, sid, u)
 	}
@@ -179,9 +182,10 @@ func (a *Agent) ResumeSession(ctx context.Context, req acp.ResumeSessionRequest)
 	w.trMu.Lock()
 	a.restoreUsage(ctx, w, reopened.stored)
 	a.restorePlan(w, reopened.stored)
-	a.showDirectory(w, string(req.SessionId), reopened.modes.CurrentModeId)
+	a.showDirectory(ctx, w, string(req.SessionId), reopened.modes.CurrentModeId)
 	w.trMu.Unlock()
 	a.flush(ctx, req.Cwd)
+	a.advertiseCommands(ctx, string(req.SessionId), req.Cwd)
 	a.log.InfoContext(ctx, "session resumed", "session_id", string(req.SessionId), "cwd", req.Cwd)
 	return acp.ResumeSessionResponse{ConfigOptions: reopened.config, Modes: reopened.modes}, nil
 }

@@ -28,7 +28,8 @@
   "rpc.method": "session/new",
   "wire": [
    "acp in session/new",
-   "acp out response"
+   "acp out response",
+   "acp out session/update"
   ]
  },
  {
@@ -142,7 +143,8 @@
   "rpc.method": "session/new",
   "wire": [
    "acp in session/new",
-   "acp out response"
+   "acp out response",
+   "acp out session/update"
   ]
  },
  {
@@ -241,7 +243,8 @@
   "rpc.method": "session/new",
   "wire": [
    "acp in session/new",
-   "acp out response"
+   "acp out response",
+   "acp out session/update"
   ]
  },
  {
@@ -352,7 +355,8 @@
   "rpc.method": "session/new",
   "wire": [
    "acp in session/new",
-   "acp out response"
+   "acp out response",
+   "acp out session/update"
   ]
  },
  {

@@ -272,9 +272,16 @@ type fakeCrush struct {
 	stored          []crush.Session // returned by Sessions
 	history         trace           // the stored messages' source when set; else script
 	down            atomic.Bool
-	stale           atomic.Bool  // the server restarted and no longer knows the workspace
-	gone            atomic.Bool  // nothing answers: Ping fails
-	subscribes      atomic.Int32 // Events calls that succeeded
+	stale           atomic.Bool                                       // the server restarted and no longer knows the workspace
+	gone            atomic.Bool                                       // nothing answers: Ping fails
+	subscribes      atomic.Int32                                      // Events calls that succeeded
+	summarized      []string                                          // Summarize calls' sessions, in order
+	onSummarize     func(ctx context.Context, sessionID string) error // runs Summarize when set
+	skills          []crush.Skill
+	skillContent    map[string]crush.SkillContent // ReadSkill's answer, by skill ID
+	mcpPrompts      []crush.MCPPrompt
+	mcpExpanded     map[string]string   // GetMCPPrompt's answer, by client_id:prompt_id
+	mcpArgs         []map[string]string // GetMCPPrompt calls' arguments, in order
 
 	// runs are the run IDs of the prompts sent, in order. The run_complete
 	// events of the prompted session that a prompt replays or push sends
@@ -685,6 +692,59 @@ func (f *fakeCrush) Grant(ctx context.Context, p jsontext.Value, a crush.Action)
 }
 
 // SessionBusy reports Crush's is_busy for a session: what busy says, else idle.
+func (f *fakeCrush) Summarize(ctx context.Context, sessionID string) error {
+	if err := f.failure("summarize"); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	f.summarized = append(f.summarized, sessionID)
+	run := f.onSummarize
+	f.mu.Unlock()
+	if run != nil {
+		return run(ctx, sessionID)
+	}
+	return nil
+}
+
+func (f *fakeCrush) Skills(context.Context) ([]crush.Skill, error) {
+	if err := f.failure("skills"); err != nil {
+		return nil, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.skills), nil
+}
+
+func (f *fakeCrush) ReadSkill(_ context.Context, id string) (crush.SkillContent, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	c, ok := f.skillContent[id]
+	if !ok {
+		return crush.SkillContent{}, crush.ErrNotFound
+	}
+	return c, nil
+}
+
+func (f *fakeCrush) MCPPrompts(context.Context) ([]crush.MCPPrompt, error) {
+	if err := f.failure("mcp prompts"); err != nil {
+		return nil, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.mcpPrompts), nil
+}
+
+func (f *fakeCrush) GetMCPPrompt(_ context.Context, clientID, promptID string, args map[string]string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.mcpArgs = append(f.mcpArgs, args)
+	text, ok := f.mcpExpanded[clientID+":"+promptID]
+	if !ok {
+		return "", crush.ErrNotFound
+	}
+	return text, nil
+}
+
 func (f *fakeCrush) SessionBusy(_ context.Context, id string) (bool, error) {
 	if err := f.failure("busy"); err != nil {
 		return false, err
@@ -768,6 +828,10 @@ type editor struct {
 	markers  map[string]chan struct{}
 	arrived  chan struct{}
 	elicited atomic.Int32 // elicitation requests received
+	// commands are the available_commands_update notifications received, kept
+	// apart from updates: the bridge sends them after a session's response, at
+	// no fixed point among a turn's updates.
+	commands []acp.SessionNotification
 	// requested counts the permission requests received, before onPermission runs.
 	requested atomic.Int32
 	// onElicit answers elicitation requests; without it the editor refuses
@@ -844,6 +908,13 @@ func (e *editor) waitAtGate(ctx context.Context) {
 }
 
 func (e *editor) SessionUpdate(ctx context.Context, n acp.SessionNotification) error {
+	if n.Update.AvailableCommandsUpdate != nil {
+		// Not held: the gate is about a turn's updates, and start waits for these.
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		e.commands = append(e.commands, n)
+		return nil
+	}
 	e.waitAtGate(ctx)
 	if e.takeMarker(n.Update) {
 		return nil
@@ -865,6 +936,26 @@ func (e *editor) RequestPermission(ctx context.Context, r acp.RequestPermissionR
 		return acp.RequestPermissionResponse{}, errors.New("unexpected permission request")
 	}
 	return e.onPermission(ctx, r), nil
+}
+
+// commandsOf returns the commands last advertised to the session, and whether
+// any were.
+func (e *editor) commandsOf(sid acp.SessionId) ([]acp.AvailableCommand, bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, n := range slices.Backward(e.commands) {
+		if n.SessionId == sid {
+			return n.Update.AvailableCommandsUpdate.AvailableCommands, true
+		}
+	}
+	return nil, false
+}
+
+// commandUpdates is how many available_commands_update notifications arrived.
+func (e *editor) commandUpdates() int {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return len(e.commands)
 }
 
 func (e *editor) snapshot() []acp.SessionUpdate {
@@ -998,6 +1089,8 @@ func serveIn(t *testing.T, base context.Context, open bridge.Opener, ed *editor,
 	}
 	conn := acp.NewClientSideConnection(ed, editorOut, toEditorR)
 	conn.SetLogger(slog.New(slog.DiscardHandler))
+	editors.Store(conn, ed)
+	t.Cleanup(func() { editors.Delete(conn) })
 	return &served{conn: conn, cancel: cancel, input: toAgentW, done: done}
 }
 
@@ -1031,7 +1124,26 @@ func start(t *testing.T, conn *acp.ClientSideConnection) acp.SessionId {
 
 	_, err := conn.Initialize(t.Context(), acp.InitializeRequest{ProtocolVersion: acp.ProtocolVersionNumber})
 	require.NoError(t, err)
-	return newSession(t, conn, "/work/proj")
+	sid := newSession(t, conn, "/work/proj")
+	awaitCommands(t, conn, sid)
+	return sid
+}
+
+// editors maps each test connection to its editor, so a helper given only the
+// connection can read what the editor received.
+var editors sync.Map // *acp.ClientSideConnection → *editor
+
+// awaitCommands waits until the session's commands, sent after its response,
+// have reached the editor, so they precede what the test does next.
+func awaitCommands(t *testing.T, conn *acp.ClientSideConnection, sid acp.SessionId) {
+	t.Helper()
+	v, ok := editors.Load(conn)
+	if !ok {
+		return
+	}
+	ed, _ := v.(*editor)
+	require.Eventually(t, func() bool { _, ok := ed.commandsOf(sid); return ok }, 3*time.Second, time.Millisecond,
+		"the session's commands never arrived")
 }
 
 func newSession(t *testing.T, conn *acp.ClientSideConnection, cwd string) acp.SessionId {

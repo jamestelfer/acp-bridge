@@ -1,0 +1,129 @@
+package translate
+
+import (
+	"strings"
+
+	"github.com/jamestelfer/acp-bridge/internal/crushevent"
+)
+
+// summary reads a message Crush writes as it compacts a session. Its text is
+// the summary; its finish ends the compaction, and its deletion cancels it. A
+// stored summary that has finished is one CompactionEnded carrying the whole
+// summary. A summary never ends a turn.
+func (t *Translator) summary(change string, msg *crushevent.Message) []Update {
+	st := t.state(msg.SessionID)
+	done, seen := st.summaries[msg.ID]
+	if done {
+		return nil
+	}
+	text, finish := summaryParts(msg)
+	var out []Update
+	if change == "deleted" {
+		if !seen {
+			return nil
+		}
+		st.summaries[msg.ID] = true
+		out = append(out, Update{Kind: CompactionEnded, MessageID: msg.ID, Compaction: CompactionCancelled, Summary: text})
+		return withSession(out, msg.SessionID)
+	}
+	if !seen && (finish == nil || change != storedChange) {
+		st.summaries[msg.ID] = false
+		out = append(out, Update{Kind: CompactionStarted, MessageID: msg.ID})
+	}
+	if finish == nil {
+		out = delta(out, CompactionChunk, msg.ID, text, st.sentText)
+		return withSession(out, msg.SessionID)
+	}
+	st.summaries[msg.ID] = true
+	rest := ""
+	if n := st.sentText[msg.ID]; n < len(text) {
+		rest = text[n:]
+	}
+	st.sentText[msg.ID] = len(text)
+	u := Update{Kind: CompactionEnded, MessageID: msg.ID, Text: rest, Summary: text, Compaction: compactionStatus(finish)}
+	u.ErrorTitle, u.ErrorDetail = errorAccount(finish)
+	return withSession(append(out, u), msg.SessionID)
+}
+
+// summaryParts is a summary message's text and its finish, nil until it has
+// one. Reasoning is not part of the summary.
+func summaryParts(msg *crushevent.Message) (string, *crushevent.Finish) {
+	var text strings.Builder
+	var finish *crushevent.Finish
+	for i := range msg.Parts {
+		p := &msg.Parts[i]
+		if p.Err != nil {
+			continue
+		}
+		switch p.Type {
+		case "text":
+			text.WriteString(p.Text.Text)
+		case "finish":
+			finish = p.Finish
+		}
+	}
+	return text.String(), finish
+}
+
+func compactionStatus(f *crushevent.Finish) CompactionStatus {
+	switch f.Reason {
+	case "error":
+		return CompactionFailed
+	case "canceled":
+		return CompactionCancelled
+	}
+	return CompactionCompleted
+}
+
+func withSession(out []Update, sessionID string) []Update {
+	for i := range out {
+		out[i].SessionID = sessionID
+	}
+	return out
+}
+
+// CompactionsEnded is how many of the session's compactions the translator
+// has seen end.
+func (t *Translator) CompactionsEnded(sessionID string) int {
+	st, ok := t.sessions[sessionID]
+	if !ok {
+		return 0
+	}
+	n := 0
+	for _, done := range st.summaries {
+		if done {
+			n++
+		}
+	}
+	return n
+}
+
+// OpenCompactions returns the IDs of the session's compactions that have
+// started and not ended, as the translator has seen them.
+func (t *Translator) OpenCompactions(sessionID string) []string {
+	st, ok := t.sessions[sessionID]
+	if !ok {
+		return nil
+	}
+	var open []string
+	for id, done := range st.summaries {
+		if !done {
+			open = append(open, id)
+		}
+	}
+	return open
+}
+
+// CancelCompaction ends an open compaction as cancelled: Crush deleted its
+// summary while the bridge could not see it.
+func (t *Translator) CancelCompaction(sessionID, messageID string) []Update {
+	st, ok := t.sessions[sessionID]
+	if !ok {
+		return nil
+	}
+	if done, seen := st.summaries[messageID]; !seen || done {
+		return nil
+	}
+	st.summaries[messageID] = true
+	return []Update{{Kind: CompactionEnded, SessionID: sessionID, MessageID: messageID, Compaction: CompactionCancelled}}
+}

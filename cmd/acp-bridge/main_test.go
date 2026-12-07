@@ -1220,11 +1220,11 @@ func TestManagedChildThatDiesIsReplacedAtTheSameURL(t *testing.T) {
 	e := startManagedEditor(t)
 	go e.send(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}`)
 	go e.send(`{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/editor/one","mcpServers":[]}}`)
-	e.await("the first directory's session", `"sessionId"`)
+	e.await("the first directory's session", `"id":2`)
 	e.killChild()
 
 	go e.send(`{"jsonrpc":"2.0","id":3,"method":"session/new","params":{"cwd":"/editor/two","mcpServers":[]}}`)
-	e.await("a session for a directory opened after the child died", `"sessionId"`)
+	e.await("a session for a directory opened after the child died", `"id":3`)
 
 	urls := crushURLsFrom(t, e.stderr)
 	assert.Len(t, urls, 2, "one replacement, though two directories needed it")
@@ -1243,7 +1243,7 @@ func TestTurnInFlightWhenTheManagedChildDiesFailsAsLostAndTheNextPromptWorks(t *
 			SessionID string `json:"sessionId"`
 		} `json:"result"`
 	}
-	require.NoError(t, json.Unmarshal([]byte(e.await("a session", `"sessionId"`)), &created))
+	require.NoError(t, json.Unmarshal([]byte(e.await("a session", `"id":2`)), &created))
 	sid := created.Result.SessionID
 	prompt := func(id int, text string) {
 		go e.send(fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"session/prompt","params":{"sessionId":%q,"prompt":[{"type":"text","text":%q}]}}`, id, sid, text))

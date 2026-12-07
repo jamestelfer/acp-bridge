@@ -47,6 +47,11 @@ type Backend interface {
 	Messages(ctx context.Context, sessionID string) ([]jsontext.Value, error)
 	Session(ctx context.Context, sessionID string) (crush.Session, error)
 	SessionBusy(ctx context.Context, sessionID string) (bool, error)
+	Summarize(ctx context.Context, sessionID string) error
+	Skills(ctx context.Context) ([]crush.Skill, error)
+	ReadSkill(ctx context.Context, id string) (crush.SkillContent, error)
+	MCPPrompts(ctx context.Context) ([]crush.MCPPrompt, error)
+	GetMCPPrompt(ctx context.Context, clientID, promptID string, args map[string]string) (string, error)
 }
 
 var _ Backend = (*crush.Workspace)(nil)
@@ -197,6 +202,9 @@ type Agent struct {
 	// publishing runs, in a test, just before a mode change is published to the
 	// directory (done false) and just after (done true); seq is the change's number.
 	publishing func(seq uint64, done bool)
+	// advertised, when set, is called with each session once its commands
+	// have been advertised after its response.
+	advertised func(sessionID string)
 
 	mu         sync.Mutex
 	workspaces map[string]*workspace        // by directory
@@ -225,6 +233,7 @@ var errClosing = internalError("the bridge is shutting down")
 
 // workspace is a directory the bridge has open, or is opening.
 type workspace struct {
+	cwd   string        // the directory
 	ready chan struct{} // closed when the first open finishes
 	err   error         // why the first open failed; set before ready closes
 	be    Backend       // nil until open; replaced on reconnect; guarded by Agent.mu
@@ -237,7 +246,11 @@ type workspace struct {
 	// translated and forwarded, so the editor sees them in order.
 	trMu sync.Mutex
 	tr   *translate.Translator
-	dir  dirState // the values that concern the whole directory; guarded by trMu
+	dir  dirState   // the values that concern the whole directory; guarded by trMu
+	cmds commandSet // the commands last advertised; guarded by trMu
+	// cmdSeq numbers command refreshes, so an older list never replaces a
+	// newer one.
+	cmdSeq atomic.Uint64
 
 	// out writes the directory's updates to the editor in order, outside trMu.
 	out sender
@@ -458,7 +471,7 @@ func (a *Agent) NewSession(ctx context.Context, req acp.NewSessionRequest) (acp.
 	a.log.InfoContext(ctx, "session created", "session_id", id, "cwd", req.Cwd)
 	a.tap.addEndAttrs(ctx, slog.String("session_id", id))
 	a.tellMode(id, modes.CurrentModeId)
-	a.tap.afterReply(ctx, func() { a.showSession(id) })
+	a.advertiseCommands(ctx, id, req.Cwd)
 	return acp.NewSessionResponse{
 		SessionId:     acp.SessionId(id),
 		ConfigOptions: a.sessionConfig(ctx, backend, id),
@@ -483,28 +496,66 @@ func (a *Agent) attach(ctx context.Context, backend Backend, id, cwd string) (*a
 // Prompt runs one turn and returns when Crush reports it finished.
 func (a *Agent) Prompt(ctx context.Context, req acp.PromptRequest) (acp.PromptResponse, error) {
 	ctx = a.adopt(ctx, req.Meta)
+	p, s, err := a.preparePrompt(ctx, req)
+	if err != nil {
+		return acp.PromptResponse{}, err
+	}
+	if cmd, args, ok := a.matchCommand(ctx, s.cwd, p.Text); ok {
+		return a.runCommand(ctx, s, req.SessionId, p, cmd, args)
+	}
+	return a.runPrompt(ctx, s, req.SessionId, p, a.postPrompt)
+}
+
+// preparePrompt maps the editor's prompt onto a Crush prompt and checks the
+// session can take it. Nothing reaches Crush, so a prompt that fails here
+// leaves an empty session eligible for clean-up.
+func (a *Agent) preparePrompt(ctx context.Context, req acp.PromptRequest) (crush.Prompt, *session, error) {
 	p, err := crushPrompt(req.Prompt)
 	if err != nil {
-		return acp.PromptResponse{}, a.refuseContent(ctx, req.SessionId, err)
+		return crush.Prompt{}, nil, a.refuseContent(ctx, req.SessionId, err)
 	}
-	// Nothing reaches Crush until startPrompt, so a prompt that fails before
-	// it leaves an empty session eligible for clean-up.
 	s, err := a.lookup(req.SessionId)
+	if err != nil {
+		return crush.Prompt{}, nil, err
+	}
+	if err := a.awaitConnected(ctx, s.cwd); err != nil {
+		return crush.Prompt{}, nil, err
+	}
+	if err := a.checkVision(ctx, a.backend(s.cwd), string(req.SessionId), p); err != nil {
+		return crush.Prompt{}, nil, a.refuseContent(ctx, req.SessionId, err)
+	}
+	return p, s, nil
+}
+
+// postFunc hands a prepared prompt to Crush for the session sid, as the turn
+// of the prompt that waits for it.
+type postFunc func(ctx context.Context, backend Backend, sid string, p crush.Prompt, turn *prompt) error
+
+// postPrompt posts p to Crush as a run, and explains a refusal.
+func (a *Agent) postPrompt(ctx context.Context, backend Backend, sid string, p crush.Prompt, _ *prompt) error {
+	cause := backend.Prompt(ctx, sid, p)
+	if cause == nil {
+		return nil
+	}
+	err := cause
+	if errors.Is(cause, crush.ErrNoProvider) {
+		err = a.noProviderError(ctx, backend)
+	} else if errors.Is(cause, crush.ErrBusy) {
+		err = refusedError(cause)
+	}
+	a.log.ErrorContext(ctx, "prompt rejected by crush", "error", err, "cause", cause)
+	return err
+}
+
+// runPrompt runs the turn that post starts and returns when it ends.
+func (a *Agent) runPrompt(ctx context.Context, s *session, id acp.SessionId, p crush.Prompt, post postFunc) (acp.PromptResponse, error) {
+	// A prompt sent while another is held answers the held one first.
+	a.handOff(ctx, s)
+	s, err := a.startPrompt(id)
 	if err != nil {
 		return acp.PromptResponse{}, err
 	}
-	if err := a.awaitConnected(ctx, s.cwd); err != nil {
-		return acp.PromptResponse{}, err
-	}
-	if err := a.checkVision(ctx, a.backend(s.cwd), string(req.SessionId), p); err != nil {
-		return acp.PromptResponse{}, a.refuseContent(ctx, req.SessionId, err)
-	}
-	// A prompt sent while another is held answers the held one first.
-	a.handOff(ctx, s)
-	if s, err = a.startPrompt(req.SessionId); err != nil {
-		return acp.PromptResponse{}, err
-	}
-	sid := string(req.SessionId)
+	sid := string(id)
 	// The prompt owns its echo record, its run, what it holds for and its end,
 	// from here until it returns, so a catch-up that sees the session running
 	// also sees which prompt it waits for, and a later prompt in the session
@@ -520,15 +571,7 @@ func (a *Agent) Prompt(ctx context.Context, req acp.PromptRequest) (acp.PromptRe
 	defer a.spans.trackTurn(ctx, s)()
 	a.tap.addEndAttrs(ctx, slog.String("run_id", p.RunID))
 	a.log.InfoContext(ctx, "prompt started")
-	backend := a.backend(s.cwd)
-	if cause := backend.Prompt(ctx, string(req.SessionId), p); cause != nil {
-		err := cause
-		if errors.Is(cause, crush.ErrNoProvider) {
-			err = a.noProviderError(ctx, backend)
-		} else if errors.Is(cause, crush.ErrBusy) {
-			err = refusedError(cause)
-		}
-		a.log.ErrorContext(ctx, "prompt rejected by crush", "error", err, "cause", cause)
+	if err := post(ctx, a.backend(s.cwd), sid, p, h); err != nil {
 		return acp.PromptResponse{}, err
 	}
 	s.promptPosted(h)
@@ -544,7 +587,7 @@ func (a *Agent) Prompt(ctx context.Context, req acp.PromptRequest) (acp.PromptRe
 	case <-ctx.Done():
 		end = a.interrupted(ctx, s, h, sid)
 	}
-	a.closeChildCalls(s, req.SessionId)
+	a.closeChildCalls(s, id)
 	a.flush(ctx, s.cwd) // the turn's last updates reach the editor before the response
 	return a.answer(ctx, end)
 }
@@ -656,7 +699,7 @@ func (a *Agent) workspace(ctx context.Context, cwd string) (Backend, error) {
 	a.mu.Lock()
 	w, ok := a.workspaces[cwd]
 	if !ok {
-		w = &workspace{ready: make(chan struct{}), tr: translate.New()}
+		w = &workspace{cwd: cwd, ready: make(chan struct{}), tr: translate.New()}
 		a.workspaces[cwd] = w
 	}
 	a.mu.Unlock()
@@ -893,6 +936,10 @@ func (a *Agent) dispatch(w *workspace, ev *crushevent.Event, keys crushevent.Key
 		roots = a.work.Observe(ev)
 	}
 	for i := range updates {
+		if updates[i].Kind == translate.CommandsChanged {
+			go a.refreshCommands(ctx, w.cwd) //nolint:contextcheck // detached on the event's span
+			continue
+		}
 		a.forward(&updates[i])
 	}
 	a.pokeHolds(roots)
@@ -929,6 +976,7 @@ func (a *Agent) resubscribe(cwd string, w *workspace) <-chan []byte {
 	a.linkTurnsToStream(cwd, stream)
 	unreported := a.reportSessions(ctx, b, cwd)
 	behind := a.catchUp(ctx, b, cwd, w)
+	a.catchUpCompactions(ctx, b, cwd, w)
 	if a.catchUpSessions(ctx, b, cwd, w) {
 		for id, s := range a.sessionsIn(cwd) {
 			if !behind[id] && !slices.Contains(unreported, id) {
@@ -1218,6 +1266,7 @@ func (a *Agent) catchUpAfterReconnect(ctx context.Context, b Backend, cwd string
 	defer cancel()
 	unreported := a.reportSessions(ctx, b, cwd)
 	caughtUp := a.catchUpSessions(ctx, b, cwd, w)
+	a.catchUpCompactions(ctx, b, cwd, w)
 	if caughtUp {
 		for id, s := range a.sessionsIn(cwd) {
 			if !slices.Contains(unreported, id) {
@@ -1264,22 +1313,16 @@ func (a *Agent) forward(u *translate.Update) {
 		a.send(turn, sid, acp.UpdateAgentMessageText(u.Text))
 	case translate.ThoughtChunk:
 		a.send(turn, sid, acp.UpdateAgentThoughtText(u.Text))
-	case translate.ToolCallStarted:
-		a.startToolCall(s, sid, u)
-	case translate.ToolCallInput:
-		a.toolCallInput(s, sid, u)
-	case translate.ToolCallFinished:
-		a.finishToolCall(s, sid, u)
+	case translate.ToolCallStarted, translate.ToolCallInput, translate.ToolCallFinished:
+		a.forwardToolCall(s, sid, u)
 	case translate.PermissionRequested:
 		a.requestPermission(s, u)
 	case translate.QuestionAsked, translate.QuestionResolved:
 		a.questionEvent(s, u)
 	case translate.TurnEnded:
-		s.withdrawQuestions(func(k *ask) bool { return k.origin == u.SessionID })
-		_, wasExternal := s.externalEnded(u)
-		a.spans.endTurn(s, u, wasExternal)
-		s.recordFinish(u)
-		s.noteRootTurn(turnEndOf(u), u.MessageID)
+		a.endRootTurn(s, u)
+	case translate.CompactionStarted, translate.CompactionChunk, translate.CompactionEnded:
+		a.showCompaction(turn, sid, u)
 	case translate.RunCompleted:
 		s.runCompleted(u)
 	case translate.SubagentReported:
@@ -1287,6 +1330,27 @@ func (a *Agent) forward(u *translate.Update) {
 	case translate.UsageUpdated, translate.PlanUpdated, translate.SessionInfoChanged:
 		a.showSessionRecord(turn, s, sid, u)
 	}
+}
+
+func (a *Agent) forwardToolCall(s *session, sid acp.SessionId, u *translate.Update) {
+	switch u.Kind {
+	case translate.ToolCallStarted:
+		a.startToolCall(s, sid, u)
+	case translate.ToolCallInput:
+		a.toolCallInput(s, sid, u)
+	default:
+		a.finishToolCall(s, sid, u)
+	}
+}
+
+// endRootTurn ends the turn Crush finished in a session the editor sees: its
+// open questions, its span, and the prompt waiting on it.
+func (a *Agent) endRootTurn(s *session, u *translate.Update) {
+	s.withdrawQuestions(func(k *ask) bool { return k.origin == u.SessionID })
+	_, wasExternal := s.externalEnded(u)
+	a.spans.endTurn(s, u, wasExternal)
+	s.recordFinish(u)
+	s.noteRootTurn(turnEndOf(u), u.MessageID)
 }
 
 // showSessionRecord shows what changed in a session's Crush record: its usage,

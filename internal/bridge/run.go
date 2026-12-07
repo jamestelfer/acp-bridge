@@ -113,6 +113,21 @@ func (s *session) settleLocked(p *prompt, fin *turnEnd) {
 	sendEnd(p, end)
 }
 
+// settleLocal ends p's turn when the bridge ran it with a call of its own, such
+// as a compaction, rather than a Crush run: no run_complete ends it.
+func (s *session) settleLocal(p *prompt, end turnEnd) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if p.run.ended {
+		return
+	}
+	p.run.ended = true
+	p.ownEnded, p.end = true, end
+	p.poke()
+	s.holdLocked(p, end)
+	sendEnd(p, end)
+}
+
 // runEnd is how a run ended: the finish of its last message, unless its
 // run_complete says it failed or was cancelled. ACP has no error stop reason,
 // so a failed run ends the prompt with an error.
