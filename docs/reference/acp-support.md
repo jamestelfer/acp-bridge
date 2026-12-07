@@ -27,7 +27,8 @@ In `initialize`, `acp-bridge` returns `agentInfo` (`name: "acp-bridge"`, `versio
 
 | Client capability | Bridge behaviour |
 | --- | --- |
-| `elicitation.form` | When present, Crush's `question` tool batches are sent as `elicitation/create` forms. When absent, the bridge uses the chat fallback. See [ADR 13](../adr/0013-questions-via-elicitation-or-chat-fallback.md). |
+| `elicitation.form` | When present, Crush's `question` tool batches and missing MCP prompt arguments are sent as `elicitation/create` forms. When absent, the bridge uses the chat fallback. See [ADR 13](../adr/0013-questions-via-elicitation-or-chat-fallback.md). |
+| `session.compaction` | When present, a compaction is sent as `compaction_update` and `compaction_summary_chunk`. When absent, the summary streams as agent text, followed by a separate agent message stating the outcome. See [ADR 18](../adr/0018-compaction-as-acp-compaction-updates.md). |
 | `fs.readTextFile`, `fs.writeTextFile` | Ignored. Crush reads and writes files on disk directly. See [ADR 12](../adr/0012-no-editor-fs-terminal-delegation.md). |
 | `terminal` | Ignored. Crush runs shell commands in its own environment. See [ADR 12](../adr/0012-no-editor-fs-terminal-delegation.md). |
 
@@ -71,7 +72,7 @@ Methods `acp-bridge` calls on the editor.
 | --- | --- | --- |
 | `session/update` | Yes | Streams all conversation, tool, plan, mode, title, and usage updates. |
 | `session/request_permission` | Yes | Prompts for tool approval with three ACP option IDs: `allow_once` (mapped to Crush `allow`), `allow_always` (mapped to Crush `allow_session`), and `reject_once` (mapped to Crush `deny`). Any other outcome or error falls through to denial. Subagent permission requests are forwarded on the root ACP session. |
-| `elicitation/create` | Conditional | Used in `form` mode for Crush's `question` tool only when the editor advertises `elicitation.form` and the batch does not ask for credentials. |
+| `elicitation/create` | Conditional | Used in `form` mode, only when the editor advertises `elicitation.form`, for Crush's `question` tool (when the batch does not ask for credentials) and for MCP prompt arguments. Elicitations an MCP server raises while it runs are not forwarded. |
 | `$/cancel_request` | Yes | Sent by the ACP SDK when the bridge cancels a pending `elicitation/create` request (on `session/cancel`, remote resolution, tool completion, or turn end). |
 | `fs/read_text_file`, `fs/write_text_file` | No | Crush accesses the filesystem directly ([ADR 12](../adr/0012-no-editor-fs-terminal-delegation.md)). |
 | `terminal/*` | No | Crush executes commands in its own environment ([ADR 12](../adr/0012-no-editor-fs-terminal-delegation.md)). |
@@ -90,15 +91,15 @@ Methods `acp-bridge` calls on the editor.
 | `plan` | Sent whenever Crush's `todos` list on the root session changes or is cleared, and after history on `session/load` and `session/resume`. Entries use imperative `content`, mapped status, and `medium` priority. Subagent todo lists are omitted. |
 | `usage_update` | Context tokens (`prompt_tokens + completion_tokens`), the session model's `context_window` as `size`, and cumulative session cost in USD (including subagent cost, omitted when `0`). Omitted when the model's context window is unknown. Sent on change, model switch (if window changes), `session/load`, and `session/resume`. |
 | `session_info_update` | Sent when Crush names a session after its first prompt or another client renames it. Carries `title` and ISO 8601 `updatedAt`. The initial `ACP` placeholder and subagent titles are suppressed. |
+| `available_commands_update` | Sent after `session/new`, `session/load`, and `session/resume`, and again to every session in the directory when Crush's `skills_event` or `mcp_event` changes the list. See [Slash commands](#slash-commands). |
+| `compaction_update`, `compaction_summary_chunk` | Sent when the editor advertises `session.compaction`: `in_progress` when Crush starts a summary, the summary text as it streams, then `completed` (with the whole `summary`), `failed` (with `error`), or `cancelled`. Also replayed on `session/load`. A compaction left open by a lost event stream is ended from the stored session on reconnect. |
 | `current_mode_update` | Sent to other sessions in the same directory attached to the same bridge when `session/set_mode` changes the workspace mode. Other bridges and Crush clients are not notified, and changes they make emit no update ([ADR 3](../adr/0003-bridge-tracks-mode.md)). |
 
 ### Not emitted
 
 | `sessionUpdate` kind | Status |
 | --- | --- |
-| `available_commands_update` | Not emitted. Crush skills and MCP prompts are not exposed as ACP slash commands. |
 | `config_option_update` | Not emitted. Model switches take effect on the requesting session only and return updated options in the `session/set_config_option` response. |
-| `compaction_update`, `compaction_summary_chunk` | Not emitted. |
 | `subagent_update` | Not emitted. Dispatched subagent tool calls and reports are relayed on the root session under namespaced tool call IDs (`<childSessionID>:<toolCallID>` and `report:<messageID>`). |
 
 ## Prompt content blocks
@@ -112,6 +113,18 @@ Methods `acp-bridge` calls on the editor.
 | `resource` (`BlobResourceContents`) | Partial | Accepted for `text/*` and `image/*` MIME types only. Other binary MIME types (such as `application/pdf`) are refused with invalid-params. |
 | `audio` | No | Refused with invalid-params. |
 | Image-only or empty prompt | No | Refused with invalid-params. Crush requires prompt text or at least one `text/*` attachment. |
+
+## Slash commands
+
+The bridge advertises the commands Crush's TUI offers, in the same order ([ADR 19](../adr/0019-slash-commands-from-crush.md)). A prompt starting with `/<name>` runs the named command; a prompt naming no advertised command is sent to Crush as typed.
+
+| Command | Behaviour |
+| --- | --- |
+| `compact` | Calls `POST …/summarize`. The prompt ends `end_turn` once the summary is stored, or `cancelled` on `session/cancel`. |
+| Skill (`label`, or `user:<name>`) | Only user-invocable skills. Sends the text after the command as the prompt, with the skill's `SKILL.md` attached as `text/markdown`. |
+| MCP prompt (`<client_id>:<prompt_id>`) | Expands the prompt through `POST …/mcp/get-prompt` and sends the result. Arguments follow the command as `name=value` pairs, or as the whole text for a prompt with one argument. |
+
+When an MCP prompt takes arguments and none were typed, or a required one is missing, the bridge asks for them in one `elicitation/create` form. Without `elicitation.form`, it replies in chat naming the missing arguments and how to type them, and the prompt ends without running. Custom commands from `.crush/commands` are not offered, because the Crush server exposes no endpoint for them.
 
 ## Stop reasons and errors
 

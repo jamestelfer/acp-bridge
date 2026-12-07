@@ -233,6 +233,19 @@ func TestParseMessageReadsAStoredMessage(t *testing.T) {
 	assert.Equal(t, &crushevent.Report{Label: "l", Output: "o", Failed: true, Job: "j"}, m.Parts[1].Report)
 }
 
+func TestSummaryMessageIsMarkedInAnEventAndAStoredMessage(t *testing.T) {
+	msg := `{"id":"m1","session_id":"s1","role":"assistant","is_summary_message":true,"parts":[]}`
+
+	ev, err := new(crushevent.Parser).Parse([]byte(`{"type":"message","payload":{"type":"created","payload":` + msg + `}}`))
+	require.NoError(t, err)
+	stored, err := crushevent.ParseMessage([]byte(msg))
+	require.NoError(t, err)
+
+	assert.True(t, ev.Message.IsSummary)
+	assert.Equal(t, "created", ev.Change)
+	assert.True(t, stored.IsSummary)
+}
+
 func TestParseMessageIsolatesAPartOfTheWrongShape(t *testing.T) {
 	raw := []byte(`{"id":"m1","session_id":"s1","role":"tool","parts":[` +
 		`{"type":"tool_result","data":{"tool_call_id":{"x":1}}},` +

@@ -29,6 +29,11 @@ All paths are under `/v1`. Workspace paths are under `/v1/workspaces/{id}`, wher
 | `POST …/questions/answer` | `batch_request_id`, `responses` | Answers a question batch. Each response carries `request_id` and one of `selected_ids`, `yes`, or `fill_in_text` (none skips the question), plus optional `notes` (`_question` applies to the whole question). Returns `resolved`. |
 | `POST …/questions/cancel` | `batch_request_id` | Cancels a question batch, failing the `question` tool and ending the turn. Returns `resolved`. |
 | `POST …/agent/main` | `agent_id` | Switches the workspace's main agent (`coder` or `plan`). |
+| `POST …/agent/sessions/{sid}/summarize` | — | Compacts a session: the model writes a summary that replaces the session's history in later turns. Answers once the summary is stored; the summary streams meanwhile as a `message` marked `is_summary_message`. Publishes no `run_complete`. Leaves an empty session as it is. Cancelling the session deletes the unfinished summary. |
+| `GET …/skills` | — | Lists the workspace's skills: `id` (the path of its `SKILL.md`), `name`, `description`, `label` (the TUI command name, such as `project:name`), `source`, and `user_invocable`. |
+| `POST …/skills/read` | `skill_id` | Returns a skill's base64 `content` (its `SKILL.md`) and `result.name`. |
+| `GET …/mcp/prompts` | — | Lists the prompts of connected MCP servers: `id` (`<client_id>:<prompt_id>`), `title`, `description`, `client_id`, `prompt_id`, and `arguments` (`id`, `title`, `description`, `required`). |
+| `POST …/mcp/get-prompt` | `client_id`, `prompt_id`, `args` | Expands an MCP prompt with its arguments and returns the text as `prompt`. |
 | `GET …/config` | — | Returns workspace `models` (`large`, `small`) and `providers` (`name`, `disable`, `models`). Each model includes `capabilities.vision` and `context_window` (`0` or absent when unknown). |
 
 ## Status codes
@@ -53,7 +58,7 @@ Each SSE `data:` line is a JSON envelope:
 {"type": "message", "payload": {"type": "updated", "payload": {}}}
 ```
 
-The outer `type` names the stream; the inner `type` is `created` or `updated`; the inner `payload` holds the record. Observed types: `session`, `client_session`, `message`, `permission_request`, `permission_notification`, `question_batch_request`, `question_batch_notification`, `agent_event`, `file`, and `run_complete`. The bridge processes `session`, `message`, `permission_request`, `permission_notification`, `question_batch_request`, `question_batch_notification`, and `run_complete`.
+The outer `type` names the stream; the inner `type` is `created`, `updated`, or `deleted`; the inner `payload` holds the record. Observed types: `session`, `client_session`, `message`, `permission_request`, `permission_notification`, `question_batch_request`, `question_batch_notification`, `agent_event`, `mcp_event`, `skills_event`, `file`, and `run_complete`. The bridge processes `session`, `message`, `permission_request`, `permission_notification`, `question_batch_request`, `question_batch_notification`, `mcp_event`, `skills_event`, and `run_complete`.
 
 ### `session`
 
@@ -69,6 +74,7 @@ Whole session records matching `GET …/sessions`, emitted on creation and every
 Whole-message snapshots resent as content grows. Carries `id`, `session_id`, `role`, `provider`, `model`, and `parts` (`text`, `reasoning`, `tool_call`, `tool_result`, `finish`).
 
 - A turn-ending assistant `finish` part has `reason` set to `end_turn`, `canceled`, `max_tokens`, `error`, `content_filter`, or `unknown`. An `error` finish carries `message` (title) and `details`.
+- A summary message from `POST …/summarize` carries `is_summary_message: true`, both on the stream and in stored messages. It is an assistant message with `text` and `reasoning` parts, ending in a `finish` part. A cancelled summary is removed with a `deleted` change.
 - Tool result metadata for `edit` and `multiedit` carries `old_content` and `new_content` (omitted when empty). A `write` result carries only a unified `diff`.
 
 ### `run_complete`
@@ -78,6 +84,10 @@ Carries `session_id`, `run_id`, `message_id`, `text`, `error`, and `cancelled`.
 - Prompts sent with a `run_id` always produce a dedicated `run_complete` echoing that `run_id`.
 - Crush's event fan-in can deliver `run_complete` slightly before the final `message` update carrying `finish`.
 - Stored messages from `GET …/sessions/{sid}/messages` never contain `run_complete`.
+
+### `skills_event` and `mcp_event`
+
+Workspace-wide events that carry no session. `skills_event` carries `states` (`name`, `path`, `state`, `error`) when the skill catalogue changes. `mcp_event` carries `type`, `name`, `state`, `tool_count`, and `prompt_count` when an MCP server's state changes. The bridge reads either as a sign that the directory's slash commands may have changed, and lists them again.
 
 ### Subagent sessions and reports
 
@@ -114,6 +124,7 @@ The bridge bounds how long it waits for Crush, so a server that accepts a connec
 | --- | --- | --- |
 | REST call, request to the end of the response | `callWait` | 30 s |
 | `POST /workspaces` and `POST …/agent/init` | `openWait` | 60 s |
+| `POST …/agent/sessions/{sid}/summarize`, which waits for the whole summary | `summarizeWait` | 10 min |
 | `GET …/events`, until the response headers arrive | `streamHeaderWait` | 30 s |
 
 The stream itself is not bounded once its headers arrive: Crush sends no keepalive on a quiet stream, and a long tool call emits no events. A call that passes its bound fails with an error that says Crush did not answer within that time, and wraps `context.DeadlineExceeded`.

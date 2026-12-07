@@ -359,7 +359,8 @@ func (t *Tracker) observeMessage(m *crushevent.Message, created bool) []string {
 	for i := range m.Parts {
 		t.observePartLocked(h, m, &m.Parts[i])
 	}
-	if created && m.Role == "assistant" {
+	// A compaction's summary is no run: no run_complete follows it.
+	if created && m.Role == "assistant" && !m.IsSummary {
 		t.busy[m.SessionID] = true
 	}
 	if h == nil {

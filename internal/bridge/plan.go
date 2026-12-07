@@ -7,6 +7,7 @@ import (
 	"github.com/coder/acp-go-sdk"
 
 	"github.com/jamestelfer/acp-bridge/internal/crush"
+	"github.com/jamestelfer/acp-bridge/internal/crushevent"
 	"github.com/jamestelfer/acp-bridge/internal/translate"
 )
 
@@ -97,4 +98,43 @@ func (a *Agent) catchUpSessions(ctx context.Context, b Backend, cwd string, w *w
 		}
 	}
 	return true
+}
+
+// catchUpCompactions ends the compactions the editor saw start in cwd's
+// sessions and that ended while events were lost: as stored, when Crush
+// kept the summary, else as cancelled, since Crush deletes the summary of a
+// compaction that was cancelled.
+func (a *Agent) catchUpCompactions(ctx context.Context, b Backend, cwd string, w *workspace) {
+	for id := range a.sessionsIn(cwd) {
+		w.trMu.Lock()
+		open := w.tr.OpenCompactions(id)
+		w.trMu.Unlock()
+		if len(open) == 0 {
+			continue
+		}
+		raws, err := b.Messages(ctx, id)
+		if err != nil {
+			a.log.WarnContext(ctx, "compaction not caught up after the event stream closed", "session_id", id, "error", err)
+			continue
+		}
+		stored := map[string]*crushevent.Message{}
+		for _, m := range a.parseStored(ctx, id, raws) {
+			if m.IsSummary {
+				stored[m.ID] = m
+			}
+		}
+		w.trMu.Lock()
+		for _, msgID := range open {
+			var updates []translate.Update
+			if m, ok := stored[msgID]; ok {
+				updates, _ = w.tr.FeedMessage(m)
+			} else {
+				updates = w.tr.CancelCompaction(id, msgID)
+			}
+			for i := range updates {
+				a.forward(&updates[i])
+			}
+		}
+		w.trMu.Unlock()
+	}
 }

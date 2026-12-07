@@ -94,6 +94,8 @@ type Message struct {
 	Provider  string `json:"provider"`
 	Model     string `json:"model"`
 	Parts     []Part `json:"parts"`
+	// IsSummary marks the message Crush writes when it compacts a session.
+	IsSummary bool `json:"is_summary_message"`
 }
 
 // Part is one message part. Its data is decoded by Type in the same pass as the

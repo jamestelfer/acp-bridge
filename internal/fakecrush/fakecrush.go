@@ -73,6 +73,36 @@ type Hooks struct {
 	// it the server has one session, "sess-1", which is never gone: a bridge
 	// started against it deletes it at exit every time.
 	Stateful bool
+	// Skills is the workspace's skill catalog, and SkillContent each skill's
+	// SKILL.md by skill ID; reading any other skill answers 404.
+	Skills       []Skill
+	SkillContent map[string]string
+	// MCPPrompts are the prompts of the workspace's MCP servers, and
+	// MCPExpanded each one's text by client_id:prompt_id; expanding any other
+	// answers 404.
+	MCPPrompts  []MCPPrompt
+	MCPExpanded map[string]string
+	// OnSummarize is called with each session a client compacts.
+	OnSummarize func(sessionID string)
+}
+
+// Skill is one entry of a skill catalog, as GET …/skills lists it.
+type Skill struct {
+	ID            string `json:"id"`
+	Name          string `json:"name"`
+	Description   string `json:"description"`
+	Label         string `json:"label"`
+	Source        string `json:"source"`
+	UserInvocable bool   `json:"user_invocable"`
+}
+
+// MCPPrompt is one MCP prompt, as GET …/mcp/prompts lists it.
+type MCPPrompt struct {
+	ID          string `json:"id"`
+	Title       string `json:"title,omitzero"`
+	Description string `json:"description,omitzero"`
+	PromptID    string `json:"prompt_id"`
+	ClientID    string `json:"client_id"`
 }
 
 // HoldPrompt in a prompt makes the fake start a run that never ends.
@@ -153,7 +183,58 @@ func NewServer(hooks Hooks) *Server {
 	s.workspaceRoutes(mux, hooks)
 	s.agentRoutes(mux, hooks)
 	s.sessionRoutes(mux, hooks)
+	commandRoutes(mux, hooks)
 	return s
+}
+
+// Publish sends one event, its data field as given, to every open event
+// stream.
+func (s *Server) Publish(data []byte) { s.subs.publish(data) }
+
+// commandRoutes serves compaction, skills and MCP prompts.
+func commandRoutes(mux *http.ServeMux, hooks Hooks) {
+	mux.HandleFunc("POST /v1/workspaces/ws-1/agent/sessions/{sid}/summarize", func(_ http.ResponseWriter, r *http.Request) {
+		if hooks.OnSummarize != nil {
+			hooks.OnSummarize(r.PathValue("sid"))
+		}
+	})
+	mux.HandleFunc("GET /v1/workspaces/ws-1/skills", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.MarshalWrite(w, append([]Skill{}, hooks.Skills...))
+	})
+	mux.HandleFunc("POST /v1/workspaces/ws-1/skills/read", func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			SkillID string `json:"skill_id"`
+		}
+		_ = json.UnmarshalRead(r.Body, &body)
+		content, ok := hooks.SkillContent[body.SkillID]
+		if !ok {
+			http.Error(w, `{"message":"skill not found"}`, http.StatusNotFound)
+			return
+		}
+		name := ""
+		for _, sk := range hooks.Skills {
+			if sk.ID == body.SkillID {
+				name = sk.Name
+			}
+		}
+		_ = json.MarshalWrite(w, map[string]any{"content": []byte(content), "result": map[string]string{"name": name}})
+	})
+	mux.HandleFunc("GET /v1/workspaces/ws-1/mcp/prompts", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.MarshalWrite(w, append([]MCPPrompt{}, hooks.MCPPrompts...))
+	})
+	mux.HandleFunc("POST /v1/workspaces/ws-1/mcp/get-prompt", func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			ClientID string `json:"client_id"`
+			PromptID string `json:"prompt_id"`
+		}
+		_ = json.UnmarshalRead(r.Body, &body)
+		text, ok := hooks.MCPExpanded[body.ClientID+":"+body.PromptID]
+		if !ok {
+			http.Error(w, `{"message":"prompt not found"}`, http.StatusNotFound)
+			return
+		}
+		_ = json.MarshalWrite(w, map[string]string{"prompt": text})
+	})
 }
 
 // workspaceRoutes serves opening, releasing and subscribing to the workspace.

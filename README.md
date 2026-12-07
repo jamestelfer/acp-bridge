@@ -48,7 +48,7 @@ Requires Crush `v0.105.0` or later; the bridge refuses older servers when openin
 ### Reference
 
 - [Configuration](docs/reference/configuration.md) — CLI flags, `CRUSH_ACP_*` environment variables, conflicts, exit codes, and default paths.
-- [ACP support](docs/reference/acp-support.md) — supported and unsupported ACP methods, capabilities, updates, content blocks, and questions.
+- [ACP support](docs/reference/acp-support.md) — supported and unsupported ACP methods, capabilities, updates, content blocks, slash commands, and questions.
 - [Diagnostics](docs/reference/diagnostics.md) — JSON Lines trace schema, record kinds, operations, and fields.
 - [Crush server](docs/reference/crush-server.md) — `crush server` HTTP and SSE endpoints and behaviours the bridge relies on.
 - [Paseo](docs/reference/paseo.md) — verified Paseo ACP method coverage, lifecycle behaviour, rendering notes, and known issues.

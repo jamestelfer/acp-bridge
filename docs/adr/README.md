@@ -21,6 +21,8 @@ Each record states one decision, its context and its consequences. Records are n
 | [0015](0015-hold-prompt-until-dispatched-subagents-report.md) | Hold the prompt until the subagent work it started has reported | Proposed |
 | [0016](0016-launch-shared-server-via-reexec-intermediate.md) | Launch the shared server through a re-exec'd intermediate | Accepted |
 | [0017](0017-models-per-session.md) | Switch models per session | Accepted |
+| [0018](0018-compaction-as-acp-compaction-updates.md) | Show Crush's compaction as ACP compaction updates, with a chat fallback | Accepted |
+| [0019](0019-slash-commands-from-crush.md) | Advertise and run Crush's commands as ACP slash commands | Accepted |
 
 Template:
 

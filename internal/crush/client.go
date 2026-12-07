@@ -35,6 +35,9 @@ const (
 	// openWait bounds opening a workspace and building its agent, which load
 	// the project's configuration and may start its servers.
 	openWait = 60 * time.Second
+	// summarizeWait bounds compacting a session, which waits for the model to
+	// write the whole summary.
+	summarizeWait = 10 * time.Minute
 	// streamHeaderWait bounds the wait for the event stream's response headers,
 	// not the stream, which is meant to last.
 	streamHeaderWait = 30 * time.Second
@@ -46,9 +49,24 @@ const (
 )
 
 // waits are the deadlines a Client puts on its calls.
-type waits struct{ call, open, streamHeader, streamIdle time.Duration }
+type waits struct{ call, open, summarize, streamHeader, streamIdle time.Duration }
 
-func defaultWaits() waits { return waits{callWait, openWait, streamHeaderWait, streamIdle} }
+func defaultWaits() waits {
+	return waits{callWait, openWait, summarizeWait, streamHeaderWait, streamIdle}
+}
+
+// of is the deadline on a call to path.
+func (w waits) of(method, path string) time.Duration {
+	switch {
+	case method != http.MethodPost:
+		return w.call
+	case path == "/workspaces" || strings.HasSuffix(path, "/agent/init"):
+		return w.open
+	case strings.HasSuffix(path, "/summarize"):
+		return w.summarize
+	}
+	return w.call
+}
 
 // errStreamIdle ends an event stream that went quiet while the server did not
 // answer its health check.
@@ -212,10 +230,7 @@ func (w *Workspace) initAgent(ctx context.Context) error {
 // The call is a crush.http span under the span in ctx, and at debug both
 // messages are recorded in full, headers and bodies, error responses included.
 func (c *Client) do(ctx context.Context, method, path string, in, out any) (err error) {
-	wait := c.waits.call
-	if method == http.MethodPost && (path == "/workspaces" || strings.HasSuffix(path, "/agent/init")) {
-		wait = c.waits.open
-	}
+	wait := c.waits.of(method, path)
 	parent := ctx
 	ctx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
