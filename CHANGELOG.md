@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.0](https://github.com/jamestelfer/acp-bridge/compare/v0.5.0...v0.6.0) (2026-12-07)
+
+
+### Features
+
+* show Crush compaction and offer Crush commands as slash commands ([#229](https://github.com/jamestelfer/acp-bridge/issues/229)) ([9ac9f20](https://github.com/jamestelfer/acp-bridge/commit/9ac9f204325a1ebf08e3e520f9e272b0dd9f545b))
+
 ## [0.5.0](https://github.com/jamestelfer/acp-bridge/compare/v0.4.0...v0.5.0) (2026-12-06)
 
 
