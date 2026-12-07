@@ -450,8 +450,9 @@ func storedAssistantText(t *testing.T, ctx context.Context, serverURL, cwd strin
 	var out strings.Builder
 	for _, raw := range msgs {
 		var m struct {
-			Role  string `json:"role"`
-			Parts []struct {
+			Role      string `json:"role"`
+			IsSummary bool   `json:"is_summary_message"`
+			Parts     []struct {
 				Type string `json:"type"`
 				Data struct {
 					Text string `json:"text"`
@@ -459,7 +460,7 @@ func storedAssistantText(t *testing.T, ctx context.Context, serverURL, cwd strin
 			} `json:"parts"`
 		}
 		require.NoError(t, json.Unmarshal(raw, &m))
-		if m.Role != "assistant" {
+		if m.Role != "assistant" || m.IsSummary {
 			continue
 		}
 		for _, p := range m.Parts {
@@ -1065,6 +1066,69 @@ var modelChecks = []struct {
 		assert.Equal(t, acp.StopReasonEndTurn, resp.StopReason)
 		assert.Contains(t, ed.resetText(), "NEEDLE-6142")
 	}},
+	{"compact_command", func(t *testing.T, ctx context.Context, r *modelRun) {
+		ed := newSmokeEditor(acp.ClientCapabilities{Session: &acp.ClientSessionCapabilities{Compaction: &acp.CompactionCapabilities{}}})
+		b, sid, _ := r.start(t, ctx, ed)
+		require.Eventually(t, func() bool { return hasCommand(ed.commandsOf(sid), "compact") }, 30*time.Second, 50*time.Millisecond,
+			"compact should be advertised; got %v", ed.commandsOf(sid))
+		prompt(t, ctx, b, sid, acp.TextBlock("Remember the code word ORCHID-58. Reply 'ok' only. Do not use any tools."))
+
+		resp := prompt(t, ctx, b, sid, acp.TextBlock("/compact"))
+		assert.Equal(t, acp.StopReasonEndTurn, resp.StopReason)
+		updates := ed.compactionUpdates()
+		require.NotEmpty(t, updates, "the editor should be shown the compaction")
+		assert.Equal(t, acp.CompactionStatusInProgress, updates[0].Status)
+		last := updates[len(updates)-1]
+		assert.Equal(t, acp.CompactionStatusCompleted, last.Status)
+		summary, _ := last.Summary.Value()
+		require.NotEmpty(t, summary, "the completed update should carry the summary")
+		require.NotNil(t, summary[0].Text)
+		assert.Contains(t, summary[0].Text.Text, "ORCHID-58", "the summary should keep the code word")
+
+		ed.resetText()
+		resp = prompt(t, ctx, b, sid, acp.TextBlock("What code word did I give you? Reply with it only. Do not use any tools."))
+		assert.Equal(t, acp.StopReasonEndTurn, resp.StopReason)
+		assert.Contains(t, ed.resetText(), "ORCHID-58", "the summary should carry the conversation forward")
+	}},
+	{"skill_command", func(t *testing.T, ctx context.Context, r *modelRun) {
+		cwd := smokeProject(t)
+		dir := filepath.Join(cwd, ".agents", "skills", "smoke-token")
+		require.NoError(t, os.MkdirAll(dir, 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte(smokeSkill), 0o644))
+
+		ed := newSmokeEditor(acp.ClientCapabilities{})
+		b := r.launch(t, ctx, ed)
+		sid := r.session(t, ctx, b, cwd).SessionId
+		var name string
+		require.Eventually(t, func() bool {
+			for _, c := range ed.commandsOf(sid) {
+				if strings.HasSuffix(c.Name, "smoke-token") {
+					name = c.Name
+					return true
+				}
+			}
+			return false
+		}, 30*time.Second, 50*time.Millisecond, "the project skill should be advertised; got %v", ed.commandsOf(sid))
+
+		resp := prompt(t, ctx, b, sid, acp.TextBlock("/"+name+" go"))
+		assert.Equal(t, acp.StopReasonEndTurn, resp.StopReason)
+		assert.Contains(t, ed.resetText(), "SKILL-TOKEN-5521", "the model should follow the attached skill")
+	}},
+}
+
+const smokeSkill = `---
+name: smoke-token
+description: Replies with the smoke test token. Use when asked for the smoke token.
+user-invocable: true
+---
+
+# Smoke token
+
+Reply with exactly SKILL-TOKEN-5521 and nothing else. Do not use any tools.
+`
+
+func hasCommand(cmds []acp.AvailableCommand, name string) bool {
+	return slices.ContainsFunc(cmds, func(c acp.AvailableCommand) bool { return c.Name == name })
 }
 
 // needCalls skips the check when the model made fewer than n tool calls of
@@ -1261,6 +1325,8 @@ type smokeEditor struct {
 	interrupted map[acp.SessionId]bool
 	usage       []acp.SessionUsageUpdate
 	titles      map[acp.SessionId][]string // from session_info_update
+	commands    map[acp.SessionId][]acp.AvailableCommand
+	compactions []acp.SessionCompactionUpdate
 }
 
 // titlesOf returns the titles session_info_update sent for sid, in order.
@@ -1292,7 +1358,22 @@ func newSmokeEditor(caps acp.ClientCapabilities) *smokeEditor {
 
 		interrupted: map[acp.SessionId]bool{},
 		titles:      map[acp.SessionId][]string{},
+		commands:    map[acp.SessionId][]acp.AvailableCommand{},
 	}
+}
+
+// commandsOf returns the slash commands last advertised to sid.
+func (e *smokeEditor) commandsOf(sid acp.SessionId) []acp.AvailableCommand {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return slices.Clone(e.commands[sid])
+}
+
+// compactionUpdates returns the compaction_update notifications, in order.
+func (e *smokeEditor) compactionUpdates() []acp.SessionCompactionUpdate {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return slices.Clone(e.compactions)
 }
 
 func (e *smokeEditor) violate(format string, args ...any) {
@@ -1330,6 +1411,12 @@ func (e *smokeEditor) SessionUpdate(_ context.Context, n acp.SessionNotification
 	if info := u.SessionInfoUpdate; info != nil {
 		title, _ := info.Title.Value()
 		e.titles[n.SessionId] = append(e.titles[n.SessionId], title)
+	}
+	if c := u.AvailableCommandsUpdate; c != nil {
+		e.commands[n.SessionId] = c.AvailableCommands
+	}
+	if c := u.CompactionUpdate; c != nil {
+		e.compactions = append(e.compactions, *c)
 	}
 	if v := u.UsageUpdate; v != nil {
 		e.usage = append(e.usage, *v)
