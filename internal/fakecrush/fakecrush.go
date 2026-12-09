@@ -142,8 +142,17 @@ func (s *subscribers) publish(event []byte) {
 
 // Model names a model as Crush's config.SelectedModel does.
 type Model struct {
-	Provider string `json:"provider"`
-	Model    string `json:"model"`
+	Provider         string         `json:"provider"`
+	Model            string         `json:"model"`
+	ReasoningEffort  string         `json:"reasoning_effort,omitzero"`
+	Think            bool           `json:"think,omitzero"`
+	MaxTokens        int64          `json:"max_tokens,omitzero"`
+	Temperature      *float64       `json:"temperature,omitzero"`
+	TopP             *float64       `json:"top_p,omitzero"`
+	TopK             *int64         `json:"top_k,omitzero"`
+	FrequencyPenalty *float64       `json:"frequency_penalty,omitzero"`
+	PresencePenalty  *float64       `json:"presence_penalty,omitzero"`
+	ProviderOptions  map[string]any `json:"provider_options,omitempty"`
 }
 
 // FakeVersion is the Crush version the fake reports by default.

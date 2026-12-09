@@ -216,7 +216,7 @@ func (a *Agent) reopen(ctx context.Context, cwd, sid string, before func(Backend
 		return reopened{}, err
 	}
 	a.showTitleSinceAttach(cwd, sid, stored.Title)
-	return reopened{config: a.sessionConfig(ctx, backend, sid), modes: modes, stored: stored}, nil
+	return reopened{config: a.sessionConfig(ctx, backend, sid, modes.CurrentModeId), modes: modes, stored: stored}, nil
 }
 
 // ListSessions lists the conversations Crush holds for a directory, newest

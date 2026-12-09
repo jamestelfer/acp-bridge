@@ -40,8 +40,8 @@ type Backend interface {
 	Events(ctx context.Context) (<-chan []byte, error)
 	Ping(ctx context.Context) error
 	Models(ctx context.Context) (crush.Models, error)
-	SessionModel(ctx context.Context, sessionID string) (crush.Model, error)
-	SetSessionModel(ctx context.Context, sessionID string, m crush.ModelRef) error
+	SessionModel(ctx context.Context, sessionID string) (crush.ActiveModel, error)
+	SetSessionModel(ctx context.Context, sessionID string, m crush.SelectedModel) error
 	SetMainAgent(ctx context.Context, agentID string) error
 	Sessions(ctx context.Context) ([]crush.Session, error)
 	Messages(ctx context.Context, sessionID string) ([]jsontext.Value, error)
@@ -317,6 +317,11 @@ type session struct {
 	// can report it again against the new window.
 	window    atomic.Int64
 	lastUsage atomic.Pointer[usage]
+
+	// nonModeConfig holds the session's model and thought_level options as
+	// last computed, so a directory mode change can emit config_option_update
+	// with each session's own selections without calling Crush under trMu.
+	nonModeConfig atomic.Pointer[[]acp.SessionConfigOption]
 }
 
 // turnEnd is how a turn finished: a stop reason from Crush, or an error when
@@ -361,6 +366,24 @@ func (s *session) announce(id acp.ToolCallId) bool {
 	}
 	s.announced[id] = true
 	return true
+}
+
+// setNonModeConfig records the session's non-mode config options (model and
+// thought_level) for subsequent directory-wide mode updates.
+func (s *session) setNonModeConfig(opts []acp.SessionConfigOption) {
+	cp := slices.Clone(opts)
+	s.nonModeConfig.Store(&cp)
+}
+
+// configWithMode returns the session's full config options with mode appended.
+func (s *session) configWithMode(mode acp.SessionModeId) []acp.SessionConfigOption {
+	var base []acp.SessionConfigOption
+	if p := s.nonModeConfig.Load(); p != nil {
+		base = *p
+	}
+	out := make([]acp.SessionConfigOption, 0, len(base)+1)
+	out = append(out, base...)
+	return append(out, modeConfigOption(mode))
 }
 
 // resetAnnounced forgets previously announced tool calls before a session/load
@@ -470,11 +493,12 @@ func (a *Agent) NewSession(ctx context.Context, req acp.NewSessionRequest) (acp.
 	}
 	a.log.InfoContext(ctx, "session created", "session_id", id, "cwd", req.Cwd)
 	a.tap.addEndAttrs(ctx, slog.String("session_id", id))
+	cfg := a.sessionConfig(ctx, backend, id, modes.CurrentModeId)
 	a.tellMode(id, modes.CurrentModeId)
 	a.advertiseCommands(ctx, id, req.Cwd)
 	return acp.NewSessionResponse{
 		SessionId:     acp.SessionId(id),
-		ConfigOptions: a.sessionConfig(ctx, backend, id),
+		ConfigOptions: cfg,
 		Modes:         modes,
 	}, nil
 }

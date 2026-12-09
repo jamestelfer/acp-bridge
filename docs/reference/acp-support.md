@@ -29,6 +29,7 @@ In `initialize`, `acp-bridge` returns `agentInfo` (`name: "acp-bridge"`, `versio
 | --- | --- |
 | `elicitation.form` | When present, Crush's `question` tool batches and missing MCP prompt arguments are sent as `elicitation/create` forms. When absent, the bridge uses the chat fallback. See [ADR 13](../adr/0013-questions-via-elicitation-or-chat-fallback.md). |
 | `session.compaction` | When present, a compaction is sent as `compaction_update` and `compaction_summary_chunk`. When absent, the summary streams as agent text, followed by a separate agent message stating the outcome. See [ADR 18](../adr/0018-compaction-as-acp-compaction-updates.md). |
+| `session.configOptions.boolean` | When present, a model with toggleable thinking and no effort levels exposes `thought_level` as a `boolean` option. When absent, the bridge exposes a two-value `select` (`off` and `on`). |
 | `fs.readTextFile`, `fs.writeTextFile` | Ignored. Crush reads and writes files on disk directly. See [ADR 12](../adr/0012-no-editor-fs-terminal-delegation.md). |
 | `terminal` | Ignored. Crush runs shell commands in its own environment. See [ADR 12](../adr/0012-no-editor-fs-terminal-delegation.md). |
 
@@ -41,14 +42,14 @@ Methods the editor sends to `acp-bridge`.
 | Method | Behaviour |
 | --- | --- |
 | `initialize` | Negotiates protocol version and capabilities, selects the question strategy (`elicitation.form` or chat fallback), and records client info in diagnostics. |
-| `session/new` | Opens or reuses the Crush workspace for `cwd` (or `--cwd`), creates a Crush session titled `ACP`, marks it as this client's current session, and returns `sessionId`, `configOptions` (model selector), and `modes` (`coder`, `plan`). Empty sessions that never receive a prompt are deleted on bridge exit ([ADR 9](../adr/0009-delete-empty-sessions-on-exit.md)). |
+| `session/new` | Opens or reuses the Crush workspace for `cwd` (or `--cwd`), creates a Crush session titled `ACP`, marks it as this client's current session, and returns `sessionId`, `configOptions` (`model`, `thought_level` when configurable, and `mode`), and `modes` (`coder`, `plan`). Empty sessions that never receive a prompt are deleted on bridge exit ([ADR 9](../adr/0009-delete-empty-sessions-on-exit.md)). |
 | `session/prompt` | Translates prompt blocks, checks model vision support for images, sends `POST /v1/workspaces/{id}/agent` with a fresh `run_id`, streams updates, and holds the prompt open until the prompt's own run and any subagent work it started have finished ([ADR 15](../adr/0015-hold-prompt-until-dispatched-subagents-report.md)). |
 | `session/cancel` | Notification (returns no response). Cancels the root session and every held subagent with a run in flight and cancels active question batches; the pending `session/prompt` request returns `stopReason: "cancelled"`. |
 | `session/load` | Attaches to a stored Crush session in `cwd`, replays stored user messages, reasoning, tool calls, and assistant replies, sends stored usage and plan, and returns `configOptions` and `modes` ([ADR 6](../adr/0006-session-load-and-list.md)). |
 | `session/resume` | Attaches to a stored Crush session without replaying message history, sends stored usage and plan, and returns `configOptions` and `modes` ([ADR 6](../adr/0006-session-load-and-list.md)). |
 | `session/list` | Lists non-empty, top-level Crush sessions newest first. With `cwd`, lists that directory; without `cwd`, lists directories already open in this bridge. Returns all matching sessions on one page without cursor pagination ([ADR 6](../adr/0006-session-load-and-list.md)). |
-| `session/set_mode` | Switches the workspace's main agent in Crush (`coder` or `plan`) and sends `current_mode_update` to other sessions open in that directory on the same bridge. Fails while a turn is running in that directory. Mode changes from another bridge or Crush client are invisible to this bridge, so another editor can still display `plan` after the workspace switches to `coder` ([ADR 3](../adr/0003-bridge-tracks-mode.md)). |
-| `session/set_config_option` | Supports `configId: "model"` (`value` formatted as `provider/model`). Pins only that session's model in Crush from its next turn on without modifying `.crush/crush.json` ([ADR 4](../adr/0004-models-as-config-option.md), [ADR 17](../adr/0017-models-per-session.md)). |
+| `session/set_mode` | Switches the workspace's main agent in Crush (`coder` or `plan`). Sends `config_option_update` to the requesting session and both `current_mode_update` and `config_option_update` to other sessions open in that directory on the same bridge. Fails while a turn is running in that directory. Mode changes from another bridge or Crush client are invisible to this bridge, so another editor can still display `plan` after the workspace switches to `coder` ([ADR 3](../adr/0003-bridge-tracks-mode.md)). |
+| `session/set_config_option` | Supports `model` (`provider/model`), `thought_level` (effort level or thinking toggle for the active model), and `mode` (`coder` or `plan`). Model and `thought_level` changes pin only the requesting session in Crush from its next turn on without modifying `.crush/crush.json` ([ADR 17](../adr/0017-models-per-session.md)). Mode changes switch the workspace's main agent, return the updated `configOptions`, send `current_mode_update` to the requesting session, and send both `current_mode_update` and `config_option_update` to other sessions in that directory. |
 
 ### Unsupported methods
 
@@ -93,14 +94,26 @@ Methods `acp-bridge` calls on the editor.
 | `session_info_update` | Sent when Crush names a session after its first prompt or another client renames it. Carries `title` and ISO 8601 `updatedAt`. The initial `ACP` placeholder and subagent titles are suppressed. |
 | `available_commands_update` | Sent after `session/new`, `session/load`, and `session/resume`, and again to every session in the directory when Crush's `skills_event` or `mcp_event` changes the list. See [Slash commands](#slash-commands). |
 | `compaction_update`, `compaction_summary_chunk` | Sent when the editor advertises `session.compaction`: `in_progress` when Crush starts a summary, the summary text as it streams, then `completed` (with the whole `summary`), `failed` (with `error`), or `cancelled`. Also replayed on `session/load`. A compaction left open by a lost event stream is ended from the stored session on reconnect. |
-| `current_mode_update` | Sent to other sessions in the same directory attached to the same bridge when `session/set_mode` changes the workspace mode. Other bridges and Crush clients are not notified, and changes they make emit no update ([ADR 3](../adr/0003-bridge-tracks-mode.md)). |
+| `current_mode_update` | Sent when `session/set_mode` or `session/set_config_option` (`mode`) changes the workspace mode: to other sessions in the same directory on `session/set_mode`, and to all sessions in that directory (including the requester) on `session/set_config_option`. Other bridges and Crush clients are not notified, and changes they make emit no update ([ADR 3](../adr/0003-bridge-tracks-mode.md)). |
+| `config_option_update` | Sent when the workspace mode changes: to all sessions in that directory on `session/set_mode`, and to other sessions in that directory on `session/set_config_option` (`mode`). Each session receives its own `model` and `thought_level` alongside the updated `mode`. Model and `thought_level` switches affect only the requesting session and emit no `config_option_update`. |
 
 ### Not emitted
 
 | `sessionUpdate` kind | Status |
 | --- | --- |
-| `config_option_update` | Not emitted. Model switches take effect on the requesting session only and return updated options in the `session/set_config_option` response. |
 | `subagent_update` | Not emitted. Dispatched subagent tool calls and reports are relayed on the root session under namespaced tool call IDs (`<childSessionID>:<toolCallID>` and `report:<messageID>`). |
+
+## Session config options
+
+The bridge advertises session config options in this order:
+
+1. **`model`** (`category: "model"`, `type: "select"`): Lists every model of every enabled provider in Crush. Omitted when Crush lists no models or `GET …/config` fails. Switching to a different model updates or removes `thought_level` in the returned options, sets `default_max_tokens`, and resets `reasoning_effort` to the new model's `default_effort_level`. Re-selecting the active model preserves its existing `SelectedModel` fields.
+2. **`thought_level`** (`category: "thought_level"`): Shown only when the active model supports configurable reasoning:
+   - When the model defines `effort_levels`: `type: "select"` listing Crush's levels in provider order.
+   - When `thinking` is `toggleable` with no `effort_levels`: `type: "boolean"` if the editor advertised `session.configOptions.boolean`, or a two-value `type: "select"` (`off` and `on`) otherwise.
+   - Omitted when `thinking` is `never`, unset, or `always` with no `effort_levels`.
+   - Changing `thought_level` preserves all other `SelectedModel` fields (`max_tokens`, `temperature`, `top_p`, `top_k`, `frequency_penalty`, `presence_penalty`, and `provider_options`).
+3. **`mode`** (`category: "mode"`, `type: "select"`): Lists `coder` and `plan`, synchronised with legacy `modes` and `session/set_mode`. Always included, even when Crush lists no models.
 
 ## Prompt content blocks
 

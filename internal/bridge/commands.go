@@ -119,7 +119,7 @@ func commandsValue(list []command, seq uint64) dirValue {
 			ads[i].Input = &acp.AvailableCommandInput{Unstructured: &acp.UnstructuredCommandInput{Hint: c.hint}}
 		}
 	}
-	return dirValue{seq: seq, render: func() acp.SessionUpdate {
+	return dirValue{seq: seq, render: func(*session) acp.SessionUpdate {
 		return acp.SessionUpdate{AvailableCommandsUpdate: &acp.SessionAvailableCommandsUpdate{
 			AvailableCommands: ads, SessionUpdate: "available_commands_update",
 		}}

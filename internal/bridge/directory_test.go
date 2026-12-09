@@ -54,11 +54,11 @@ func (r *rawBridge) responseTo(id int) (before []rawLine) {
 	}
 }
 
-func modeUpdatesOf(lines []rawLine, session string) []string {
-	var out []string
+func updatesFor(lines []rawLine, session string) []rawLine {
+	var out []rawLine
 	for _, l := range lines {
-		if l.Method == "session/update" && l.Params.SessionID == session && l.Params.Update.Kind == "current_mode_update" {
-			out = append(out, l.Params.Update.Mode)
+		if l.Method == "session/update" && l.Params.SessionID == session {
+			out = append(out, l)
 		}
 	}
 	return out
@@ -98,7 +98,7 @@ func TestModeChangeDuringAnotherSessionsNewSessionFollowsItsResponse(t *testing.
 
 	r.send(`{"jsonrpc":"2.0","id":3,"method":"session/new","params":{"cwd":"/work/proj","mcpServers":[]}}`)
 	beforeSetMode := r.responseTo(4)
-	assert.Empty(t, modeUpdatesOf(beforeSetMode, "sess-B"), "the new session's ID is not known to the editor yet")
+	assert.Empty(t, updatesFor(beforeSetMode, "sess-B"), "the new session's ID is not known to the editor yet")
 	select { // the change has reached the directory before B's response is let go
 	case <-published:
 	case <-time.After(2 * time.Second):
@@ -107,15 +107,28 @@ func TestModeChangeDuringAnotherSessionsNewSessionFollowsItsResponse(t *testing.
 	close(released)
 
 	beforeNew := r.responseTo(3)
-	assert.Empty(t, modeUpdatesOf(beforeNew, "sess-B"), "B's response comes before any update for B")
-	next := parseRaw(t, r.next())
-	assert.Equal(t, "session/update", next.Method)
-	assert.Equal(t, "sess-B", next.Params.SessionID)
-	assert.Equal(t, "current_mode_update", next.Params.Update.Kind)
-	assert.Equal(t, "plan", next.Params.Update.Mode)
+	assert.Empty(t, updatesFor(beforeNew, "sess-B"), "B's response comes before any update for B")
+	var gotB []rawLine
+	for len(gotB) < 2 {
+		l := parseRaw(t, r.next())
+		if l.Params.SessionID == "sess-A" && l.Params.Update.Kind == "config_option_update" {
+			continue // sess-A's own config_option_update from session/set_mode
+		}
+		gotB = append(gotB, l)
+	}
+	assert.Equal(t, "session/update", gotB[0].Method)
+	assert.Equal(t, "sess-B", gotB[0].Params.SessionID)
+	assert.Equal(t, "current_mode_update", gotB[0].Params.Update.Kind)
+	assert.Equal(t, "plan", gotB[0].Params.Update.Mode)
+	assert.Equal(t, "session/update", gotB[1].Method)
+	assert.Equal(t, "sess-B", gotB[1].Params.SessionID)
+	assert.Equal(t, "config_option_update", gotB[1].Params.Update.Kind)
 	select {
 	case line := <-r.lines:
-		assert.Failf(t, "a second line followed", "%s", line) // no other change is in flight
+		l := parseRaw(t, line)
+		if l.Params.SessionID != "sess-A" || l.Params.Update.Kind != "config_option_update" {
+			assert.Failf(t, "an unexpected line followed", "%s", line) // no other change is in flight
+		}
 	case <-time.After(150 * time.Millisecond):
 	}
 }
@@ -161,6 +174,7 @@ func TestSessionAttachedAfterAModeChangeGetsNoModeUpdate(t *testing.T) {
 			assert.Equal(t, acp.SessionModeId("plan"), modes.CurrentModeId)
 			events.syncEditor(t, backend, ed, "sess-A") // every update queued before the marker has arrived
 			assert.Empty(t, ed.modeUpdates()["sess-old"])
+			assert.Empty(t, ed.configOptionUpdates()["sess-old"])
 		})
 	}
 }
@@ -291,6 +305,8 @@ func TestAnOlderModeChangePublishedLateDoesNotOverrideALaterOne(t *testing.T) {
 	require.Eventually(t, func() bool { return len(ed.modeUpdates()[b]) > 0 }, 2*time.Second, 5*time.Millisecond)
 	events.syncEditor(t, backend, ed, string(a)) // a late update from the older change would be ahead of the marker
 	assert.Equal(t, []acp.SessionModeId{"coder"}, ed.modeUpdates()[b], "only the later change is shown, and the older never replaces it")
+	require.Len(t, ed.configOptionUpdates()[b], 1)
+	assert.Equal(t, acp.SessionConfigValueId("coder"), modeOption(t, ed.configOptionUpdates()[b][0]).CurrentValue)
 }
 
 // A response is written before the functions registered with afterReply run:

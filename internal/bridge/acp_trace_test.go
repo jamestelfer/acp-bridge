@@ -403,8 +403,15 @@ func TestEveryAgentMethodProducesOnlyItsOwnTrace(t *testing.T) { //nolint:tparal
 	backend := newFakeCrush("sess-1", nil)
 	base, rec := diagtest.NewUnchecked(t)
 	advertised := make(chan string, 16)
-	s := serveIn(t, base, func(context.Context, string) (bridge.Backend, error) { return backend.open(), nil }, &editor{}, nil,
-		bridge.WithCommandsAdvertised(func(id string) { advertised <- id }))
+	published := make(chan uint64, 16)
+	ed := &editor{}
+	s := serveIn(t, base, func(context.Context, string) (bridge.Backend, error) { return backend.open(), nil }, ed, nil,
+		bridge.WithCommandsAdvertised(func(id string) { advertised <- id }),
+		bridge.WithModePublishing(func(seq uint64, done bool) {
+			if done {
+				published <- seq
+			}
+		}))
 	conn := s.conn
 	sid := start(t, conn)
 	<-advertised // the commands that follow session/new belong to its trace
@@ -468,6 +475,10 @@ func TestEveryAgentMethodProducesOnlyItsOwnTrace(t *testing.T) { //nolint:tparal
 			err := tc.do(ctx) // some of these are refused: the span still records it
 			if err == nil && slices.Contains([]string{"session/new", "session/load", "session/resume"}, tc.method) {
 				<-advertised // its commands follow its response, in its trace
+			}
+			if err == nil && tc.method == "session/set_mode" {
+				<-published // its config_option_update follows its response, in its trace
+				require.Eventually(t, func() bool { return len(ed.configOptionUpdates()[sid]) > 0 }, 2*time.Second, 5*time.Millisecond)
 			}
 
 			start, end := spanOf(t, rec, "acp.in", tc.method)

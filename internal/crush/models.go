@@ -9,34 +9,97 @@ import (
 	"slices"
 )
 
+// ThinkingMode describes whether and how a model reasons, matching
+// catwalk.ThinkingMode.
+type ThinkingMode string
+
+const (
+	ThinkingAlways     ThinkingMode = "always"
+	ThinkingNever      ThinkingMode = "never"
+	ThinkingToggleable ThinkingMode = "toggleable"
+)
+
+// EffortLevel is one selectable reasoning effort level of a model.
+type EffortLevel struct {
+	Value   string `json:"value"`
+	Display string `json:"display,omitzero"`
+}
+
+// Reasoning describes a model's reasoning capabilities from Crush's config.
+type Reasoning struct {
+	Thinking           ThinkingMode  `json:"thinking,omitzero"`
+	EffortLevels       []EffortLevel `json:"effort_levels,omitzero"`
+	DefaultEffortLevel string        `json:"default_effort_level,omitzero"`
+}
+
+// CanReason reports whether the model supports reasoning.
+func (r Reasoning) CanReason() bool {
+	return r.Thinking != "" && r.Thinking != ThinkingNever
+}
+
 // ModelRef names a model by provider and model ID, as Crush's config does.
 type ModelRef struct {
 	Provider string `json:"provider"`
 	Model    string `json:"model"`
 }
 
-// Model is a model offered by a configured provider.
-type Model struct {
-	Provider     string
-	ProviderName string
-	ID           string
-	Name         string
-	Vision       bool  // the model accepts images
-	Window       int64 // context window in tokens; 0 when Crush does not know it
+// SelectedModel is Crush's config.SelectedModel: a model choice together with
+// its reasoning settings and optional generation overrides.
+type SelectedModel struct {
+	Provider         string         `json:"provider"`
+	Model            string         `json:"model"`
+	ReasoningEffort  string         `json:"reasoning_effort,omitzero"`
+	Think            bool           `json:"think,omitzero"`
+	MaxTokens        int64          `json:"max_tokens,omitzero"`
+	Temperature      *float64       `json:"temperature,omitzero"`
+	TopP             *float64       `json:"top_p,omitzero"`
+	TopK             *int64         `json:"top_k,omitzero"`
+	FrequencyPenalty *float64       `json:"frequency_penalty,omitzero"`
+	PresencePenalty  *float64       `json:"presence_penalty,omitzero"`
+	ProviderOptions  map[string]any `json:"provider_options,omitempty"`
 }
 
-// Models is the workspace's large model, the default a session follows, and
-// the models a session may switch to.
+// Ref returns the provider and model ID of s.
+func (s SelectedModel) Ref() ModelRef {
+	return ModelRef{Provider: s.Provider, Model: s.Model}
+}
+
+// Model is a model offered by a configured provider.
+type Model struct {
+	Provider         string
+	ProviderName     string
+	ID               string
+	Name             string
+	Vision           bool      // the model accepts images
+	Window           int64     // context window in tokens; 0 when Crush does not know it
+	DefaultMaxTokens int64     // default max tokens; 0 when Crush does not report it
+	Reasoning        Reasoning // reasoning capabilities
+}
+
+// ActiveModel is the model and selection a session's next turn runs on.
+type ActiveModel struct {
+	Model    Model
+	Selected SelectedModel
+}
+
+// Models is the workspace's large model selection, the default a session
+// follows, and the models a session may switch to.
 type Models struct {
-	Current   ModelRef
+	Current   SelectedModel
 	Available []Model
 }
 
 // CurrentModel returns the offered model that is the current one, and false
 // when Crush does not offer it.
 func (m Models) CurrentModel() (Model, bool) {
+	return m.Model(m.Current.Ref())
+}
+
+// Model returns the offered model matching ref, and false when Crush does not
+// offer it.
+func (m Models) Model(ref ModelRef) (Model, bool) {
 	i := slices.IndexFunc(m.Available, func(a Model) bool {
-		return a.Provider == m.Current.Provider && a.ID == m.Current.Model
+		return a.Provider == ref.Provider && a.ID == ref.Model
 	})
 	if i < 0 {
 		return Model{}, false
@@ -44,21 +107,39 @@ func (m Models) CurrentModel() (Model, bool) {
 	return m.Available[i], true
 }
 
+// catwalkModel is the part of a Crush catwalk.Model the bridge reads.
+type catwalkModel struct {
+	ID               string `json:"id"`
+	Name             string `json:"name"`
+	ContextWindow    int64  `json:"context_window"`
+	DefaultMaxTokens int64  `json:"default_max_tokens"`
+	Capabilities     struct {
+		Vision bool `json:"vision"`
+	} `json:"capabilities"`
+	Reasoning Reasoning `json:"reasoning"`
+}
+
+func (m catwalkModel) toModel(provider, providerName string) Model {
+	return Model{
+		Provider:         provider,
+		ProviderName:     providerName,
+		ID:               m.ID,
+		Name:             m.Name,
+		Vision:           m.Capabilities.Vision,
+		Window:           m.ContextWindow,
+		DefaultMaxTokens: m.DefaultMaxTokens,
+		Reasoning:        m.Reasoning,
+	}
+}
+
 // workspaceConfig is the part of GET /config the bridge reads. The full
 // document carries credentials, so nothing else is decoded.
 type workspaceConfig struct {
-	Models    map[string]ModelRef `json:"models"`
+	Models    map[string]SelectedModel `json:"models"`
 	Providers map[string]struct {
-		Name    string `json:"name"`
-		Disable bool   `json:"disable"`
-		Models  []struct {
-			ID            string `json:"id"`
-			Name          string `json:"name"`
-			ContextWindow int64  `json:"context_window"`
-			Capabilities  struct {
-				Vision bool `json:"vision"`
-			} `json:"capabilities"`
-		} `json:"models"`
+		Name    string         `json:"name"`
+		Disable bool           `json:"disable"`
+		Models  []catwalkModel `json:"models"`
 	} `json:"providers"`
 }
 
@@ -88,43 +169,38 @@ func (w *Workspace) Models(ctx context.Context) (Models, error) {
 	for _, id := range ids {
 		p := cfg.Providers[id]
 		for _, m := range p.Models {
-			out.Available = append(out.Available, Model{Provider: id, ProviderName: p.Name, ID: m.ID, Name: m.Name, Vision: m.Capabilities.Vision, Window: m.ContextWindow})
+			out.Available = append(out.Available, m.toModel(id, p.Name))
 		}
 	}
 	return out, nil
 }
 
-// SessionModel returns the model a session's next turn runs on: its pin, else
-// its last reply's model, else the workspace's large model. It is zero when
-// Crush has no agent or cannot build the model. ProviderName is not reported.
-func (w *Workspace) SessionModel(ctx context.Context, sessionID string) (Model, error) {
+// SessionModel returns the model and selection a session's next turn runs on:
+// its pin, else its last reply's model, else the workspace's large model. It is
+// zero when Crush has no agent or cannot build the model. ProviderName is not
+// reported.
+func (w *Workspace) SessionModel(ctx context.Context, sessionID string) (ActiveModel, error) {
 	var out struct {
-		Model struct {
-			ID            string `json:"id"`
-			Name          string `json:"name"`
-			ContextWindow int64  `json:"context_window"`
-			Capabilities  struct {
-				Vision bool `json:"vision"`
-			} `json:"capabilities"`
-		} `json:"model"`
-		Selected ModelRef `json:"model_cfg"`
+		Model    catwalkModel  `json:"model"`
+		Selected SelectedModel `json:"model_cfg"`
 	}
 	if err := w.c.do(ctx, http.MethodGet, w.path("/agent/sessions/"+url.PathEscape(sessionID)), nil, &out); err != nil {
-		return Model{}, fmt.Errorf("session model: %w", err)
+		return ActiveModel{}, fmt.Errorf("session model: %w", err)
 	}
 	if out.Selected.Model == "" {
-		return Model{}, nil
+		return ActiveModel{}, nil
 	}
-	m := out.Model
-	return Model{Provider: out.Selected.Provider, ID: out.Selected.Model, Name: m.Name, Vision: m.Capabilities.Vision, Window: m.ContextWindow}, nil
+	m := out.Model.toModel(out.Selected.Provider, "")
+	m.ID = out.Selected.Model
+	return ActiveModel{Model: m, Selected: out.Selected}, nil
 }
 
 // SetSessionModel pins a session to m from its next turn on, leaving the
 // workspace's models, which other sessions follow, unchanged. Crush holds the
 // pin in memory; a restarted server falls back to the last reply's model.
-func (w *Workspace) SetSessionModel(ctx context.Context, sessionID string, m ModelRef) error {
+func (w *Workspace) SetSessionModel(ctx context.Context, sessionID string, m SelectedModel) error {
 	body := struct {
-		Model ModelRef `json:"model"`
+		Model SelectedModel `json:"model"`
 	}{m}
 	if err := w.c.do(ctx, http.MethodPost, w.path("/agent/sessions/"+url.PathEscape(sessionID)+"/model"), body, nil); err != nil {
 		return fmt.Errorf("set session model: %w", err)

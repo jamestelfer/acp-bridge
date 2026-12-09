@@ -20,7 +20,7 @@ import (
 // holding a million tokens.
 func withWindows(f *fakeCrush) *fakeCrush {
 	f.models = crush.Models{
-		Current: crush.ModelRef{Provider: "vertexai", Model: "gemini-4-hydrogen"},
+		Current: crush.SelectedModel{Provider: "vertexai", Model: "gemini-4-hydrogen"},
 		Available: []crush.Model{
 			{Provider: "anthropic", ID: "claude-sonnet-4-6", Name: "Claude Sonnet 4.6", Window: 200_000},
 			{Provider: "openrouter", ID: "local", Name: "Local"},
@@ -89,7 +89,7 @@ func TestUsageIsNotReportedWhileTheContextWindowIsUnknown(t *testing.T) {
 	t.Parallel()
 	tr := loadTrace(t, "bash-permission.sse")
 	backend := withWindows(newFakeCrush(tr.sessionID(t), tr))
-	backend.models.Current = crush.ModelRef{Provider: "openrouter", Model: "local"}
+	backend.models.Current = crush.SelectedModel{Provider: "openrouter", Model: "local"}
 	ed := &editor{onPermission: allow}
 	conn := connect(t, backend, ed)
 	sid := start(t, conn)
@@ -213,8 +213,8 @@ func TestModelChangeElsewhereLeavesASessionsWindow(t *testing.T) {
 	_, err := setModel(t, conn, second, "anthropic/claude-sonnet-4-6")
 	require.NoError(t, err)
 	backend.mu.Lock()
-	backend.pins[string(sid)] = crush.ModelRef{Provider: "vertexai", Model: "gemini-4-hydrogen"} // Crush pinned it at its turn
-	backend.models.Current = crush.ModelRef{Provider: "anthropic", Model: "claude-sonnet-4-6"}
+	backend.pins[string(sid)] = crush.SelectedModel{Provider: "vertexai", Model: "gemini-4-hydrogen"} // Crush pinned it at its turn
+	backend.models.Current = crush.SelectedModel{Provider: "anthropic", Model: "claude-sonnet-4-6"}
 	backend.mu.Unlock()
 	newSession(t, conn, "/work/proj")
 

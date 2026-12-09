@@ -267,6 +267,143 @@ func TestSmoke(t *testing.T) {
 		assert.Contains(t, ed2.resetText(), "SHARED_TWO")
 	})
 
+	t.Run("config_options_thought_level_and_mode", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
+		defer cancel()
+		cwd := smokeProject(t)
+
+		ed := newSmokeEditor(acp.ClientCapabilities{
+			Session: &acp.ClientSessionCapabilities{
+				ConfigOptions: &acp.SessionConfigOptionsCapabilities{
+					Boolean: &acp.BooleanConfigOptionCapabilities{},
+				},
+			},
+		})
+		b := startSmokeBridge(t, ctx, smokeConfig{
+			args:   []string{"--crush-url", serverURL},
+			editor: ed,
+		})
+		defer b.close(t)
+
+		s1 := newSmokeSession(t, ctx, b.conn, cwd, primary)
+		s2 := newSmokeSession(t, ctx, b.conn, cwd, primary)
+
+		// Verify mode config option is present and starts on coder.
+		modeOpt := modeSelector(t, s1.ConfigOptions)
+		assert.Equal(t, acp.SessionConfigValueId("coder"), modeOpt.CurrentValue)
+
+		// Switch mode via session/set_config_option and check synchronization.
+		setModeResp, err := b.conn.SetSessionConfigOption(ctx, acp.SetSessionConfigOptionRequest{
+			ValueId: &acp.SetSessionConfigOptionValueId{SessionId: s1.SessionId, ConfigId: "mode", Value: "plan"},
+		})
+		require.NoError(t, err)
+		assert.Equal(t, acp.SessionConfigValueId("plan"), modeSelector(t, setModeResp.ConfigOptions).CurrentValue)
+		assert.Eventually(t, func() bool {
+			return slices.Contains(ed.modeUpdatesOf(s1.SessionId), acp.SessionModeId("plan")) &&
+				slices.Contains(ed.modeUpdatesOf(s2.SessionId), acp.SessionModeId("plan")) &&
+				hasModeConfigUpdate(ed.configUpdatesOf(s2.SessionId), "plan")
+		}, 10*time.Second, 25*time.Millisecond, "set_config_option(mode) should sync legacy modes and other sessions")
+
+		// Switch mode back via legacy session/set_mode and check config_option_update.
+		_, err = b.conn.SetSessionMode(ctx, acp.SetSessionModeRequest{SessionId: s1.SessionId, ModeId: "coder"})
+		require.NoError(t, err)
+		assert.Eventually(t, func() bool {
+			return hasModeConfigUpdate(ed.configUpdatesOf(s1.SessionId), "coder") &&
+				slices.Contains(ed.modeUpdatesOf(s2.SessionId), acp.SessionModeId("coder")) &&
+				hasModeConfigUpdate(ed.configUpdatesOf(s2.SessionId), "coder")
+		}, 10*time.Second, 25*time.Millisecond, "session/set_mode should sync configOptions on every session")
+
+		// Exercise thought_level on s1 if primary (or another model on the same provider) supports it.
+		opts := setModeResp.ConfigOptions
+		thoughtOpt, hasThought := findThoughtOption(opts)
+		if !hasThought {
+			// Check whether primary itself has thought_level after selecting it via SetSessionConfigOption.
+			selResp, err := b.conn.SetSessionConfigOption(ctx, acp.SetSessionConfigOptionRequest{
+				ValueId: &acp.SetSessionConfigOptionValueId{SessionId: s1.SessionId, ConfigId: "model", Value: primary},
+			})
+			require.NoError(t, err)
+			opts = selResp.ConfigOptions
+			thoughtOpt, hasThought = findThoughtOption(opts)
+		}
+		if !hasThought {
+			// Look for a reasoning-capable model on the same provider as primary.
+			provider, _, _ := strings.Cut(string(primary), "/")
+			sel := modelSelector(t, opts)
+			if sel.Options.Ungrouped != nil {
+				for _, o := range *sel.Options.Ungrouped {
+					if !strings.HasPrefix(string(o.Value), provider+"/") || o.Value == primary {
+						continue
+					}
+					r, err := b.conn.SetSessionConfigOption(ctx, acp.SetSessionConfigOptionRequest{
+						ValueId: &acp.SetSessionConfigOptionValueId{SessionId: s1.SessionId, ConfigId: "model", Value: o.Value},
+					})
+					if err != nil {
+						continue
+					}
+					if cand, ok := findThoughtOption(r.ConfigOptions); ok {
+						thoughtOpt, hasThought = cand, true
+						break
+					}
+				}
+			}
+		}
+		if hasThought {
+			ws, err := crush.New(serverURL).OpenWorkspace(ctx, cwd)
+			require.NoError(t, err)
+			beforeS2, err := ws.SessionModel(ctx, string(s2.SessionId))
+			require.NoError(t, err)
+
+			switch {
+			case thoughtOpt.Select != nil:
+				require.NotNil(t, thoughtOpt.Select.Options.Ungrouped)
+				target := thoughtOpt.Select.CurrentValue
+				for _, o := range *thoughtOpt.Select.Options.Ungrouped {
+					if o.Value != thoughtOpt.Select.CurrentValue {
+						target = o.Value
+						break
+					}
+				}
+				resp, err := b.conn.SetSessionConfigOption(ctx, acp.SetSessionConfigOptionRequest{
+					ValueId: &acp.SetSessionConfigOptionValueId{SessionId: s1.SessionId, ConfigId: "thought_level", Value: target},
+				})
+				require.NoError(t, err)
+				got, ok := findThoughtOption(resp.ConfigOptions)
+				require.True(t, ok)
+				require.NotNil(t, got.Select)
+				assert.Equal(t, target, got.Select.CurrentValue)
+				afterS1, err := ws.SessionModel(ctx, string(s1.SessionId))
+				require.NoError(t, err)
+				assert.Equal(t, string(target), afterS1.Selected.ReasoningEffort, "Crush should record the updated reasoning_effort on s1")
+			case thoughtOpt.Boolean != nil:
+				target := !thoughtOpt.Boolean.CurrentValue
+				resp, err := b.conn.SetSessionConfigOption(ctx, acp.SetSessionConfigOptionRequest{
+					Boolean: &acp.SetSessionConfigOptionBoolean{SessionId: s1.SessionId, ConfigId: "thought_level", Type: "boolean", Value: target},
+				})
+				require.NoError(t, err)
+				got, ok := findThoughtOption(resp.ConfigOptions)
+				require.True(t, ok)
+				require.NotNil(t, got.Boolean)
+				assert.Equal(t, target, got.Boolean.CurrentValue)
+				afterS1, err := ws.SessionModel(ctx, string(s1.SessionId))
+				require.NoError(t, err)
+				assert.Equal(t, target, afterS1.Selected.Think, "Crush should record the updated think flag on s1")
+			}
+
+			afterS2, err := ws.SessionModel(ctx, string(s2.SessionId))
+			require.NoError(t, err)
+			assert.Equal(t, beforeS2.Selected, afterS2.Selected, "changing thought_level on s1 must not change s2")
+
+			// Confirm a real turn succeeds with the updated thought_level.
+			reply, err := b.turn(ctx, s1.SessionId, acp.TextBlock("Reply with exactly: THOUGHT_OK"))
+			require.NoError(t, err)
+			assert.Equal(t, acp.StopReasonEndTurn, reply.StopReason)
+			assert.Contains(t, ed.resetText(), "THOUGHT_OK")
+		} else {
+			t.Logf("no reasoning-capable model offered under %s's provider; skipping live thought_level turn", primary)
+		}
+		assert.Empty(t, ed.protocolViolations(), "the bridge broke ACP's rules")
+	})
+
 	t.Run("models", func(t *testing.T) {
 		for i, model := range models {
 			partner := models[0]
@@ -1313,20 +1450,22 @@ type smokeEditor struct {
 	outputOnce        sync.Once
 	output            chan struct{}
 
-	texts       map[acp.SessionId]*strings.Builder
-	toolOut     strings.Builder
-	active      map[acp.SessionId]bool
-	calls       map[acp.ToolCallId]trackedCall
-	maxOpen     int
-	violations  []string
-	updateCount int
-	plans       [][]acp.PlanEntry
-	chunks      int
-	interrupted map[acp.SessionId]bool
-	usage       []acp.SessionUsageUpdate
-	titles      map[acp.SessionId][]string // from session_info_update
-	commands    map[acp.SessionId][]acp.AvailableCommand
-	compactions []acp.SessionCompactionUpdate
+	texts         map[acp.SessionId]*strings.Builder
+	toolOut       strings.Builder
+	active        map[acp.SessionId]bool
+	calls         map[acp.ToolCallId]trackedCall
+	maxOpen       int
+	violations    []string
+	updateCount   int
+	plans         [][]acp.PlanEntry
+	chunks        int
+	interrupted   map[acp.SessionId]bool
+	usage         []acp.SessionUsageUpdate
+	titles        map[acp.SessionId][]string // from session_info_update
+	commands      map[acp.SessionId][]acp.AvailableCommand
+	compactions   []acp.SessionCompactionUpdate
+	modeUpdates   map[acp.SessionId][]acp.SessionModeId
+	configUpdates map[acp.SessionId][][]acp.SessionConfigOption
 }
 
 // titlesOf returns the titles session_info_update sent for sid, in order.
@@ -1356,10 +1495,58 @@ func newSmokeEditor(caps acp.ClientCapabilities) *smokeEditor {
 		active: map[acp.SessionId]bool{},
 		calls:  map[acp.ToolCallId]trackedCall{},
 
-		interrupted: map[acp.SessionId]bool{},
-		titles:      map[acp.SessionId][]string{},
-		commands:    map[acp.SessionId][]acp.AvailableCommand{},
+		interrupted:   map[acp.SessionId]bool{},
+		titles:        map[acp.SessionId][]string{},
+		commands:      map[acp.SessionId][]acp.AvailableCommand{},
+		modeUpdates:   map[acp.SessionId][]acp.SessionModeId{},
+		configUpdates: map[acp.SessionId][][]acp.SessionConfigOption{},
 	}
+}
+
+func (e *smokeEditor) modeUpdatesOf(sid acp.SessionId) []acp.SessionModeId {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return slices.Clone(e.modeUpdates[sid])
+}
+
+func (e *smokeEditor) configUpdatesOf(sid acp.SessionId) [][]acp.SessionConfigOption {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return slices.Clone(e.configUpdates[sid])
+}
+
+func modeSelector(t *testing.T, opts []acp.SessionConfigOption) *acp.SessionConfigOptionSelect {
+	t.Helper()
+	for _, o := range opts {
+		if o.Select != nil && o.Select.Category != nil && *o.Select.Category == acp.SessionConfigOptionCategoryMode {
+			return o.Select
+		}
+	}
+	require.FailNow(t, "no mode selector offered")
+	return nil
+}
+
+func findThoughtOption(opts []acp.SessionConfigOption) (acp.SessionConfigOption, bool) {
+	for _, o := range opts {
+		if o.Select != nil && o.Select.Category != nil && *o.Select.Category == acp.SessionConfigOptionCategoryThoughtLevel {
+			return o, true
+		}
+		if o.Boolean != nil && o.Boolean.Category != nil && *o.Boolean.Category == acp.SessionConfigOptionCategoryThoughtLevel {
+			return o, true
+		}
+	}
+	return acp.SessionConfigOption{}, false
+}
+
+func hasModeConfigUpdate(updates [][]acp.SessionConfigOption, want acp.SessionConfigValueId) bool {
+	for _, opts := range updates {
+		for _, o := range opts {
+			if o.Select != nil && o.Select.Category != nil && *o.Select.Category == acp.SessionConfigOptionCategoryMode && o.Select.CurrentValue == want {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // commandsOf returns the slash commands last advertised to sid.
@@ -1417,6 +1604,12 @@ func (e *smokeEditor) SessionUpdate(_ context.Context, n acp.SessionNotification
 	}
 	if c := u.CompactionUpdate; c != nil {
 		e.compactions = append(e.compactions, *c)
+	}
+	if m := u.CurrentModeUpdate; m != nil {
+		e.modeUpdates[n.SessionId] = append(e.modeUpdates[n.SessionId], m.CurrentModeId)
+	}
+	if cfg := u.ConfigOptionUpdate; cfg != nil {
+		e.configUpdates[n.SessionId] = append(e.configUpdates[n.SessionId], cfg.ConfigOptions)
 	}
 	if v := u.UsageUpdate; v != nil {
 		e.usage = append(e.usage, *v)

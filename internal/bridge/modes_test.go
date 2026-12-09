@@ -119,3 +119,137 @@ func TestReconnectRestoresTheModeOnTheServer(t *testing.T) {
 		return fmt.Sprint(backend.agentsSet()) == "[plan plan]"
 	}, 5*time.Second, 10*time.Millisecond, "the bridge sets plan again, so the reported mode is the real one")
 }
+
+func setModeConfig(t *testing.T, conn *acp.ClientSideConnection, sid acp.SessionId, mode string) (acp.SetSessionConfigOptionResponse, error) {
+	t.Helper()
+	return conn.SetSessionConfigOption(t.Context(), acp.SetSessionConfigOptionRequest{
+		ValueId: &acp.SetSessionConfigOptionValueId{
+			SessionId: sid, ConfigId: "mode", Value: acp.SessionConfigValueId(mode),
+		},
+	})
+}
+
+func TestSetModeSynchronizesConfigOptionsOnEverySession(t *testing.T) {
+	t.Parallel()
+	backend := withReasoningModels(newFakeCrush("", nil))
+	backend.ids = []string{"sess-1", "sess-2"}
+	ed := &editor{}
+	var events eventCounter
+	conn := connect(t, backend, ed, events.option())
+	first := openSession(t, conn).SessionId
+	second := newSession(t, conn, "/work/proj")
+
+	// Give each session its own model and thought_level so we verify
+	// config_option_update preserves each session's own selections.
+	_, err := setThoughtLevel(t, conn, first, "high")
+	require.NoError(t, err)
+	_, err = setModel(t, conn, second, "anthropic/claude-sonnet-4-6")
+	require.NoError(t, err)
+	_, err = setThoughtLevel(t, conn, second, "on")
+	require.NoError(t, err)
+
+	require.NoError(t, setMode(t, conn, first, "plan"))
+
+	require.Eventually(t, func() bool {
+		return len(ed.configOptionUpdates()[first]) == 1 &&
+			len(ed.configOptionUpdates()[second]) == 1 &&
+			len(ed.modeUpdates()[second]) == 1
+	}, 2*time.Second, 10*time.Millisecond)
+	events.syncEditor(t, backend, ed, string(first))
+
+	require.Empty(t, ed.modeUpdates()[first], "the requesting session already knows its legacy mode")
+	require.Equal(t, []acp.SessionModeId{"plan"}, ed.modeUpdates()[second])
+
+	firstOpts := ed.configOptionUpdates()[first][0]
+	require.Equal(t, acp.SessionConfigValueId("openai/gpt-5"), modelOption(t, firstOpts).CurrentValue)
+	require.Equal(t, acp.SessionConfigValueId("high"), thoughtSelectOption(t, firstOpts).CurrentValue)
+	require.Equal(t, acp.SessionConfigValueId("plan"), modeOption(t, firstOpts).CurrentValue)
+
+	secondOpts := ed.configOptionUpdates()[second][0]
+	require.Equal(t, acp.SessionConfigValueId("anthropic/claude-sonnet-4-6"), modelOption(t, secondOpts).CurrentValue)
+	require.Equal(t, acp.SessionConfigValueId("on"), thoughtSelectOption(t, secondOpts).CurrentValue)
+	require.Equal(t, acp.SessionConfigValueId("plan"), modeOption(t, secondOpts).CurrentValue)
+}
+
+func TestSetConfigOptionModeSynchronizesLegacyModesAndOtherSessions(t *testing.T) {
+	t.Parallel()
+	backend := withReasoningModels(newFakeCrush("", nil))
+	backend.ids = []string{"sess-1", "sess-2", "sess-3"}
+	ed := &editor{}
+	var events eventCounter
+	conn := connect(t, backend, ed, events.option())
+	first := openSession(t, conn).SessionId
+	second := newSession(t, conn, "/work/proj")
+
+	// Pin second session to a different model so we verify per-session preservation.
+	_, err := setModel(t, conn, second, "anthropic/claude-sonnet-4-6")
+	require.NoError(t, err)
+
+	resp, err := setModeConfig(t, conn, first, "plan")
+	require.NoError(t, err)
+	require.Equal(t, []string{"plan"}, backend.agents)
+	require.Equal(t, acp.SessionConfigValueId("plan"), modeOption(t, resp.ConfigOptions).CurrentValue)
+	require.Equal(t, acp.SessionConfigValueId("openai/gpt-5"), modelOption(t, resp.ConfigOptions).CurrentValue)
+
+	require.Eventually(t, func() bool {
+		return len(ed.modeUpdates()[first]) == 1 &&
+			len(ed.modeUpdates()[second]) == 1 &&
+			len(ed.configOptionUpdates()[second]) == 1
+	}, 2*time.Second, 10*time.Millisecond)
+	events.syncEditor(t, backend, ed, string(first))
+
+	require.Equal(t, []acp.SessionModeId{"plan"}, ed.modeUpdates()[first], "requesting session receives current_mode_update")
+	require.Empty(t, ed.configOptionUpdates()[first], "requesting session already got configOptions in its response")
+	require.Equal(t, []acp.SessionModeId{"plan"}, ed.modeUpdates()[second])
+
+	secondOpts := ed.configOptionUpdates()[second][0]
+	require.Equal(t, acp.SessionConfigValueId("anthropic/claude-sonnet-4-6"), modelOption(t, secondOpts).CurrentValue)
+	require.Equal(t, acp.SessionConfigValueId("plan"), modeOption(t, secondOpts).CurrentValue)
+
+	third, err := conn.NewSession(t.Context(), acp.NewSessionRequest{Cwd: "/work/proj", McpServers: []acp.McpServer{}})
+	require.NoError(t, err)
+	require.Equal(t, acp.SessionModeId("plan"), third.Modes.CurrentModeId)
+	require.Equal(t, acp.SessionConfigValueId("plan"), modeOption(t, third.ConfigOptions).CurrentValue)
+}
+
+func TestSetConfigOptionModeRejectsUnknownAndBusy(t *testing.T) {
+	t.Parallel()
+	t.Run("unknown mode", func(t *testing.T) {
+		t.Parallel()
+		backend := withModels(newFakeCrush("sess-1", nil))
+		conn := connect(t, backend, &editor{})
+		sid := openSession(t, conn).SessionId
+
+		_, err := setModeConfig(t, conn, sid, "task")
+		var reqErr *acp.RequestError
+		require.ErrorAs(t, err, &reqErr)
+		require.Equal(t, acp.NewInvalidParams(nil).Code, reqErr.Code)
+		require.Empty(t, backend.agents)
+	})
+	t.Run("busy server", func(t *testing.T) {
+		t.Parallel()
+		backend := withModels(newFakeCrush("sess-1", nil))
+		backend.agentErr = fmt.Errorf("set main agent: %w", crush.ErrBusy)
+		conn := connect(t, backend, &editor{})
+		sid := openSession(t, conn).SessionId
+
+		_, err := setModeConfig(t, conn, sid, "plan")
+		require.ErrorContains(t, err, "busy")
+		next, err := conn.NewSession(t.Context(), acp.NewSessionRequest{Cwd: "/work/proj", McpServers: []acp.McpServer{}})
+		require.NoError(t, err)
+		require.Equal(t, acp.SessionConfigValueId("coder"), modeOption(t, next.ConfigOptions).CurrentValue)
+	})
+	t.Run("boolean rejected", func(t *testing.T) {
+		t.Parallel()
+		backend := withModels(newFakeCrush("sess-1", nil))
+		conn := connect(t, backend, &editor{})
+		sid := openSession(t, conn).SessionId
+
+		_, err := conn.SetSessionConfigOption(t.Context(), acp.SetSessionConfigOptionRequest{
+			Boolean: &acp.SetSessionConfigOptionBoolean{SessionId: sid, ConfigId: "mode", Type: "boolean", Value: true},
+		})
+		var reqErr *acp.RequestError
+		require.ErrorAs(t, err, &reqErr)
+		require.Equal(t, acp.NewInvalidParams(nil).Code, reqErr.Code)
+	})
+}

@@ -13,8 +13,9 @@ import (
 type dirSlot uint8
 
 const (
-	slotMode     dirSlot = iota + 1 // Crush's main agent, as current_mode_update
-	slotCommands                    // the commands, as available_commands_update
+	slotMode       dirSlot = iota + 1 // Crush's main agent, as current_mode_update
+	slotModeConfig                    // Crush's main agent in configOptions, as config_option_update
+	slotCommands                      // the commands, as available_commands_update
 )
 
 // dirValue is a slot's latest value.
@@ -24,7 +25,7 @@ type dirValue struct {
 	// told is the value in comparable form, so a session whose attach
 	// response carried it is not sent it again.
 	told   any
-	render func() acp.SessionUpdate
+	render func(*session) acp.SessionUpdate
 }
 
 // dirState is what concerns the whole directory, as last shown. The
@@ -93,20 +94,30 @@ func (a *Agent) sendDir(ctx context.Context, s *session, id string, slot dirSlot
 		ctx = turn
 	}
 	s.markSeen(slot, v.gen)
-	a.send(ctx, acp.SessionId(id), v.render())
+	a.send(ctx, acp.SessionId(id), v.render(s))
 }
 
-// modeValue is the directory value for Crush's main agent.
+// modeValue is the directory value for Crush's main agent as a legacy mode update.
 func modeValue(mode acp.SessionModeId, seq uint64) dirValue {
-	return dirValue{seq: seq, told: mode, render: func() acp.SessionUpdate {
+	return dirValue{seq: seq, told: mode, render: func(*session) acp.SessionUpdate {
 		return acp.SessionUpdate{CurrentModeUpdate: &acp.SessionCurrentModeUpdate{
 			CurrentModeId: mode, SessionUpdate: "current_mode_update",
 		}}
 	}}
 }
 
+// modeConfigValue is the directory value for Crush's main agent as a full
+// config_option_update built from each session's own model and thought_level.
+func modeConfigValue(mode acp.SessionModeId, seq uint64) dirValue {
+	return dirValue{seq: seq, told: mode, render: func(s *session) acp.SessionUpdate {
+		return acp.SessionUpdate{ConfigOptionUpdate: &acp.SessionConfigOptionUpdate{
+			ConfigOptions: s.configWithMode(mode), SessionUpdate: "config_option_update",
+		}}
+	}}
+}
+
 // tellMode records, under the directory's lock, that the session's attach
-// response carries mode.
+// response carries mode in both modes and configOptions.
 func (a *Agent) tellMode(id string, mode acp.SessionModeId) {
 	s := a.visibleSession(id)
 	if s == nil {
@@ -119,6 +130,7 @@ func (a *Agent) tellMode(id string, mode acp.SessionModeId) {
 	w.trMu.Lock()
 	defer w.trMu.Unlock()
 	s.told(w, slotMode, mode)
+	s.told(w, slotModeConfig, mode)
 }
 
 // showSession makes the directory's values the session has not seen reach the
@@ -137,10 +149,15 @@ func (a *Agent) showSession(ctx context.Context, id string) {
 	a.show(ctx, w, id, s)
 }
 
-// publishMode shows the directory's new main agent to its other sessions. It
-// runs apart from the request that changed the mode, so that request never
-// waits for the directory's lock, which an editor write may hold.
-func (a *Agent) publishMode(ctx context.Context, cwd, origin string, mode acp.SessionModeId, seq uint64) {
+// publishMode shows the directory's new main agent to its sessions, keeping
+// legacy modes and configOptions synchronized. When viaConfig is false
+// (session/set_mode), origin already knows the mode and receives only
+// config_option_update; when viaConfig is true (session/set_config_option),
+// origin's response carries configOptions and it receives only
+// current_mode_update. Every other session receives both. It runs apart from
+// the request that changed the mode, so that request never waits for the
+// directory's lock, which an editor write may hold.
+func (a *Agent) publishMode(ctx context.Context, cwd, origin string, mode acp.SessionModeId, seq uint64, viaConfig bool) {
 	defer a.publishing(seq, true)
 	a.publishing(seq, false)
 	w := a.dir(cwd)
@@ -149,7 +166,12 @@ func (a *Agent) publishMode(ctx context.Context, cwd, origin string, mode acp.Se
 	}
 	w.trMu.Lock()
 	defer w.trMu.Unlock()
-	a.publish(ctx, cwd, w, slotMode, modeValue(mode, seq), origin)
+	modeOrigin, configOrigin := origin, ""
+	if viaConfig {
+		modeOrigin, configOrigin = "", origin
+	}
+	a.publish(ctx, cwd, w, slotMode, modeValue(mode, seq), modeOrigin)
+	a.publish(ctx, cwd, w, slotModeConfig, modeConfigValue(mode, seq), configOrigin)
 	a.log.DebugContext(ctx, "mode shown to the directory's sessions", "cwd", cwd, "mode", string(mode))
 }
 
@@ -162,5 +184,6 @@ func (a *Agent) showDirectory(ctx context.Context, w *workspace, id string, mode
 		return // the session belongs to another directory's lock
 	}
 	s.told(w, slotMode, mode)
+	s.told(w, slotModeConfig, mode)
 	a.show(ctx, w, id, s)
 }
