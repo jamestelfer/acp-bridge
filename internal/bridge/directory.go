@@ -190,7 +190,14 @@ func (a *Agent) publishMode(ctx context.Context, cwd, origin string, mode acp.Se
 	// every session when a newer publication superseded this one), is sent
 	// them on their own, with the directory's mode as it is now.
 	for _, id := range slices.Sorted(maps.Keys(changed)) {
-		if s := a.visibleSession(id); s != nil && !sent[id] {
+		s := a.visibleSession(id)
+		switch {
+		case s == nil || sent[id]:
+		case viaConfig && id == origin:
+			// It follows the response that carries the older options, or
+			// the editor would end on those.
+			a.tap.afterReply(ctx, func() { a.sendConfig(ctx, s, id) })
+		default:
 			a.sendConfig(ctx, s, id)
 		}
 	}

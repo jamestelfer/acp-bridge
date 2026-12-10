@@ -183,7 +183,6 @@ func (t *acpTap) inbound(line []byte) []byte {
 	}
 	ctx, span := diag.Start(t.ctx, diag.OpACPIn, opts...)
 	t.wire(ctx, diag.In, body, "")
-	t.arrived(m.Method, p.SessionID, span.Context().SpanID)
 
 	call := &acpCall{ctx: ctx, span: span}
 	t.mu.Lock()
@@ -195,8 +194,11 @@ func (t *acpTap) inbound(line []byte) []byte {
 
 	stamped, ok := stampTraceparent(line, span.Context().Traceparent())
 	if !ok {
+		// Its handler cannot read the span ID back, so it is not known by it.
+		t.arrived(m.Method, p.SessionID, "")
 		return line
 	}
+	t.arrived(m.Method, p.SessionID, span.Context().SpanID)
 	return stamped
 }
 

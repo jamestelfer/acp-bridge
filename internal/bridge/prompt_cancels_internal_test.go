@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/coder/acp-go-sdk"
+	"github.com/jamestelfer/acp-bridge/internal/diag"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -157,4 +158,26 @@ func TestTapReadsTheSessionWhateverTheConfigIDIs(t *testing.T) {
 	t.Parallel()
 	p := paramsOf([]byte(`{"jsonrpc":"2.0","method":"session/cancel","params":{"configId":7,"sessionId":"s1"}}`))
 	assert.Equal(t, "s1", p.SessionID)
+}
+
+func TestTapRecordsNoKeyForAMessageItCannotStamp(t *testing.T) {
+	t.Parallel()
+	tap := newACPTap(t.Context(), func(string, string) []diag.SpanContext { return nil })
+	var keys []string
+	tap.arrived = func(_, _, key string) { keys = append(keys, key) }
+
+	tap.inbound([]byte(`{"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"s1","_meta":7}}` + "\n"))
+	tap.inbound([]byte(`{"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"s1"}}` + "\n"))
+
+	require.Len(t, keys, 2)
+	assert.Empty(t, keys[0], "the handler cannot read a key back from an unstamped message")
+	assert.NotEmpty(t, keys[1])
+}
+
+func TestAnUnstampedCancelLeavesNothingBehind(t *testing.T) {
+	t.Parallel()
+	var c promptCancels
+	c.arrived(acp.AgentMethodSessionCancel, "s1", "")
+	c.cancel("", "s1")
+	assertEmpty(t, &c)
 }
