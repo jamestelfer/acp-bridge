@@ -111,11 +111,23 @@ func (a *Agent) flush(ctx context.Context, cwd string) {
 // the sender's stamp carries to the diagnostic file. A failure is logged and
 // does not stop the updates behind it: later ones may still get through.
 func (a *Agent) send(ctx context.Context, sid acp.SessionId, update acp.SessionUpdate) {
+	a.sendBuilt(ctx, sid, nil, func() acp.SessionUpdate { return update })
+}
+
+// sendBuilt is send for an update that build makes as it is written, so one
+// drawn from the session's state carries that state as the editor receives
+// it, not as it was when queued. guard, when set, is held from building the
+// update until it is written.
+func (a *Agent) sendBuilt(ctx context.Context, sid acp.SessionId, guard sync.Locker, build func() acp.SessionUpdate) {
 	// The write may run after the request that queued it has returned, which
 	// ends ctx; the update is still owed to the editor.
 	ctx = context.WithoutCancel(ctx)
 	write := func() {
-		if err := a.editor.SessionUpdate(ctx, acp.SessionNotification{SessionId: sid, Update: update}); err != nil {
+		if guard != nil {
+			guard.Lock()
+			defer guard.Unlock()
+		}
+		if err := a.editor.SessionUpdate(ctx, acp.SessionNotification{SessionId: sid, Update: build()}); err != nil {
 			a.log.WarnContext(ctx, "session update not delivered", "session_id", string(sid), "error", err)
 		}
 	}

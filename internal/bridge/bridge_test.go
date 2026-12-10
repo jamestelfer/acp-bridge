@@ -221,8 +221,11 @@ type fakeCrush struct {
 	// onModels runs at the start of every Models call, with no lock held; a
 	// test uses it to do something while a session attaches.
 	onModels func()
-	script   trace
-	onCancel trace // replayed when the session is cancelled
+	// onSessionModel runs as SessionModel returns, after it has read the
+	// session's selection, with no lock held.
+	onSessionModel func()
+	script         trace
+	onCancel       trace // replayed when the session is cancelled
 	// onCancelOf, when it has an entry for a session, is replayed instead of
 	// onCancel when that session is cancelled.
 	onCancelOf map[string]trace
@@ -261,6 +264,8 @@ type fakeCrush struct {
 	setModels       []crush.SelectedModel          // SetSessionModel calls' models, in order
 	pins            map[string]crush.SelectedModel // the model each session is pinned to
 	sessionModelErr error                          // returned by SessionModel when set
+	readBackErr     error                          // returned by SessionModel once a model has been set
+	unlisted        []crush.Model                  // models Crush runs sessions on but no longer lists
 	agents          []string
 	agentErr        error
 	currents        []string
@@ -424,9 +429,21 @@ func (f *fakeCrush) Models(context.Context) (crush.Models, error) {
 // pin, else the directory's default, with what the configuration says of it.
 func (f *fakeCrush) SessionModel(_ context.Context, id string) (crush.ActiveModel, error) {
 	f.mu.Lock()
-	defer f.mu.Unlock()
+	hook := f.onSessionModel
+	active, err := f.sessionModelLocked(id)
+	f.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
+	return active, err
+}
+
+func (f *fakeCrush) sessionModelLocked(id string) (crush.ActiveModel, error) {
 	if f.sessionModelErr != nil {
 		return crush.ActiveModel{}, f.sessionModelErr
+	}
+	if f.readBackErr != nil && len(f.setModels) > 0 {
+		return crush.ActiveModel{}, f.readBackErr
 	}
 	sel, ok := f.pins[id]
 	if !ok {
@@ -435,7 +452,7 @@ func (f *fakeCrush) SessionModel(_ context.Context, id string) (crush.ActiveMode
 	if sel.Model == "" {
 		return crush.ActiveModel{}, nil
 	}
-	for _, m := range f.models.Available {
+	for _, m := range slices.Concat(f.models.Available, f.unlisted) {
 		if m.Provider == sel.Provider && m.ID == sel.Model {
 			m.ProviderName = ""
 			return crush.ActiveModel{Model: m, Selected: sel}, nil

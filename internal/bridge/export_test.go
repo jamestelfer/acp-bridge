@@ -3,6 +3,7 @@ package bridge
 import (
 	"context"
 	"io"
+	"sync"
 
 	"github.com/coder/acp-go-sdk"
 
@@ -84,6 +85,20 @@ func WithCommandsAdvertised(f func(sessionID string)) Option {
 // about its state.
 func WithAgent(f func(*Agent)) Option {
 	return func(a *Agent) { f(a) }
+}
+
+// HoldWrites stalls the editor writes queued in cwd's directory, from the next
+// one on, until release is called.
+func (a *Agent) HoldWrites(cwd string) (release func()) {
+	w := a.dir(cwd)
+	gate, held := make(chan struct{}), make(chan struct{})
+	w.out.later(func() {
+		close(held)
+		<-gate
+	})
+	<-held
+	var once sync.Once
+	return func() { once.Do(func() { close(gate) }) }
 }
 
 // SessionShown reports whether the editor is known to have the session.

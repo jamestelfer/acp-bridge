@@ -3,7 +3,10 @@ package bridge_test
 import (
 	"encoding/json/v2"
 	"errors"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/coder/acp-go-sdk"
 	"github.com/gkampitakis/go-snaps/snaps"
@@ -679,4 +682,192 @@ func TestUnlistedCurrentEffortLevelIsStillOffered(t *testing.T) {
 	sel := thoughtSelectOption(t, openSession(t, conn).ConfigOptions)
 	assert.Equal(t, acp.SessionConfigValueId("custom"), sel.CurrentValue)
 	assert.Contains(t, values(sel), acp.SessionConfigValueId("custom"))
+}
+
+// A change is never built on the directory's default, which the bridge shows
+// only for display when it cannot read the session's own selection.
+func TestSelectionIsNotChangedWhenTheSessionModelCannotBeRead(t *testing.T) {
+	t.Parallel()
+	pinned := crush.SelectedModel{Provider: "openai", Model: "o3", ReasoningEffort: "low"}
+	backend := withReasoningModels(newFakeCrush("sess-1", nil))
+	backend.pins = map[string]crush.SelectedModel{"sess-1": pinned}
+	conn := connect(t, backend, &editor{})
+	sid := openSession(t, conn).SessionId
+	backend.mu.Lock()
+	backend.sessionModelErr = errors.New("GET /agent/sessions/sess-1: 500 Internal Server Error")
+	backend.mu.Unlock()
+
+	_, err := setThoughtLevel(t, conn, sid, "high")
+	require.Error(t, err, "the default, gpt-5, offers high too")
+	_, err = setModel(t, conn, sid, "openai/gpt-5")
+	require.Error(t, err, "re-selecting the default would keep its settings, not the session's")
+
+	assert.Empty(t, backend.setModels)
+	assert.Equal(t, pinned, backend.pins["sess-1"])
+}
+
+// When Crush accepts a change but cannot report the session's selection
+// afterwards, the response shows the selection written.
+func TestChangeShowsTheSelectionWrittenWhenItCannotBeReadBack(t *testing.T) {
+	t.Parallel()
+	readBack := errors.New("GET /agent/sessions/sess-1: 500 Internal Server Error")
+
+	t.Run("thought level", func(t *testing.T) {
+		t.Parallel()
+		backend := withReasoningModels(newFakeCrush("sess-1", nil))
+		backend.models.Current.ReasoningEffort = "low"
+		backend.readBackErr = readBack
+		logs := &logCapture{}
+		conn := connect(t, backend, &editor{}, bridge.WithLogger(logs.logger()))
+		sid := openSession(t, conn).SessionId
+
+		resp, err := setThoughtLevel(t, conn, sid, "high")
+		require.NoError(t, err)
+
+		assert.Equal(t, acp.SessionConfigValueId("high"), thoughtSelectOption(t, resp.ConfigOptions).CurrentValue)
+		rec := logs.await(t, "session model not read back; showing the selection written")
+		assert.Equal(t, "WARN", rec["level"])
+	})
+
+	t.Run("model", func(t *testing.T) {
+		t.Parallel()
+		backend := withReasoningModels(newFakeCrush("sess-1", nil))
+		backend.readBackErr = readBack
+		conn := connect(t, backend, &editor{})
+		sid := openSession(t, conn).SessionId
+
+		resp, err := setModel(t, conn, sid, "anthropic/claude-sonnet-4-6")
+		require.NoError(t, err)
+
+		assert.Equal(t, acp.SessionConfigValueId("anthropic/claude-sonnet-4-6"), modelOption(t, resp.ConfigOptions).CurrentValue)
+		assert.Equal(t, acp.SessionConfigValueId("off"), thoughtSelectOption(t, resp.ConfigOptions).CurrentValue,
+			"the new model's thinking toggle replaces gpt-5's effort levels")
+	})
+}
+
+// A session pinned to a model that Crush runs but no longer lists keeps the
+// reasoning control that model's metadata describes.
+func TestSessionOnAnUnlistedModelKeepsItsReasoningOption(t *testing.T) {
+	t.Parallel()
+	backend := withReasoningModels(newFakeCrush("sess-1", nil))
+	backend.unlisted = []crush.Model{{
+		Provider: "retired", ID: "thinker",
+		Reasoning: crush.Reasoning{
+			Thinking:           crush.ThinkingAlways,
+			DefaultEffortLevel: "low",
+			EffortLevels:       []crush.EffortLevel{{Value: "low"}, {Value: "high"}},
+		},
+	}}
+	backend.pins = map[string]crush.SelectedModel{"sess-1": {Provider: "retired", Model: "thinker", ReasoningEffort: "low"}}
+	conn := connect(t, backend, &editor{})
+
+	resp := openSession(t, conn)
+
+	require.Equal(t, []acp.SessionConfigId{"model", "thought_level", "mode"}, configOptionIDs(resp.ConfigOptions))
+	sel := thoughtSelectOption(t, resp.ConfigOptions)
+	assert.Equal(t, acp.SessionConfigValueId("low"), sel.CurrentValue)
+	assert.Equal(t, []acp.SessionConfigValueId{"low", "high"}, values(sel))
+
+	setResp, err := setThoughtLevel(t, conn, resp.SessionId, "high")
+	require.NoError(t, err)
+	assert.Equal(t, acp.SessionConfigValueId("high"), thoughtSelectOption(t, setResp.ConfigOptions).CurrentValue)
+	assert.Equal(t, []crush.SelectedModel{{Provider: "retired", Model: "thinker", ReasoningEffort: "high"}}, backend.setModels)
+}
+
+// A thought_level change that read the session's selection before a model
+// change landed does not write that older selection back over it.
+func TestConcurrentSelectionChangesDoNotUndoEachOther(t *testing.T) {
+	t.Parallel()
+	backend := withReasoningModels(newFakeCrush("sess-1", nil))
+	conn := connect(t, backend, &editor{})
+	sid := openSession(t, conn).SessionId
+
+	read, release := make(chan struct{}), make(chan struct{})
+	var first atomic.Bool
+	backend.mu.Lock()
+	backend.onSessionModel = func() {
+		if first.CompareAndSwap(false, true) { // only the first read waits, so later ones are not held behind it
+			close(read)
+			<-release
+		}
+	}
+	backend.mu.Unlock()
+
+	thought := make(chan error, 1)
+	go func() {
+		_, err := setThoughtLevel(t, conn, sid, "high")
+		thought <- err
+	}()
+	select { // the thought_level change holds gpt-5, the selection it read
+	case <-read:
+	case <-time.After(2 * time.Second):
+		require.FailNow(t, "the thought_level change never read the session's model")
+	}
+	model := make(chan error, 1)
+	go func() {
+		_, err := setModel(t, conn, sid, "anthropic/claude-sonnet-4-6")
+		model <- err
+	}()
+	var modelErr error
+	modelDone := false
+	select { // a model change that is not held back lands now
+	case modelErr = <-model:
+		modelDone = true
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(release)
+	require.NoError(t, <-thought)
+	if !modelDone {
+		modelErr = <-model
+	}
+	require.NoError(t, modelErr)
+
+	backend.mu.Lock()
+	defer backend.mu.Unlock()
+	assert.Equal(t, crush.ModelRef{Provider: "anthropic", Model: "claude-sonnet-4-6"}, backend.pins["sess-1"].Ref(),
+		"the model change is not undone")
+}
+
+// A mode change through session/set_config_option answers with the mode the
+// directory is on once its model reads finish, not the one it asked for, when
+// another session changed the mode meanwhile.
+func TestModeConfigResponseCarriesALaterModeChange(t *testing.T) {
+	t.Parallel()
+	backend := withModels(newFakeCrush("", nil))
+	backend.ids = []string{"sess-A", "sess-B"}
+	conn := connect(t, backend, &editor{})
+	a := openSession(t, conn).SessionId
+	b := newSession(t, conn, "/work/proj")
+
+	reading, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	backend.mu.Lock()
+	backend.onModels = func() {
+		once.Do(func() {
+			close(reading)
+			<-release
+		})
+	}
+	backend.mu.Unlock()
+
+	type answer struct {
+		resp acp.SetSessionConfigOptionResponse
+		err  error
+	}
+	answered := make(chan answer, 1)
+	go func() {
+		resp, err := setModeConfig(t, conn, a, "plan")
+		answered <- answer{resp, err}
+	}()
+	select {
+	case <-reading:
+	case <-time.After(2 * time.Second):
+		require.FailNow(t, "the mode change never read the models")
+	}
+	require.NoError(t, setMode(t, conn, b, "coder"))
+	close(release)
+
+	got := <-answered
+	require.NoError(t, got.err)
+	assert.Equal(t, acp.SessionConfigValueId("coder"), modeOption(t, got.resp.ConfigOptions).CurrentValue)
 }

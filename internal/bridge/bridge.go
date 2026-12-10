@@ -322,6 +322,15 @@ type session struct {
 	// last computed, so a directory mode change can emit config_option_update
 	// with each session's own selections without calling Crush under trMu.
 	nonModeConfig atomic.Pointer[[]acp.SessionConfigOption]
+	// selMu serializes the bridge's reads and changes of the session's model
+	// selection, from reading it to recording nonModeConfig, so a change never
+	// writes back a selection that another change has replaced.
+	selMu sync.Mutex
+	// configMu is held by a config_option_update's write from reading
+	// nonModeConfig until the editor has the update, and by each change of
+	// nonModeConfig, so a response that follows a change also follows any
+	// update carrying the options it replaced.
+	configMu sync.Mutex
 }
 
 // turnEnd is how a turn finished: a stop reason from Crush, or an error when
@@ -372,6 +381,8 @@ func (s *session) announce(id acp.ToolCallId) bool {
 // thought_level) for subsequent directory-wide mode updates.
 func (s *session) setNonModeConfig(opts []acp.SessionConfigOption) {
 	cp := slices.Clone(opts)
+	s.configMu.Lock()
+	defer s.configMu.Unlock()
 	s.nonModeConfig.Store(&cp)
 }
 

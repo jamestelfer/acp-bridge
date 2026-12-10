@@ -4,6 +4,7 @@ import (
 	"context"
 	"maps"
 	"slices"
+	"sync"
 
 	"github.com/coder/acp-go-sdk"
 )
@@ -26,6 +27,9 @@ type dirValue struct {
 	// response carried it is not sent it again.
 	told   any
 	render func(*session) acp.SessionUpdate
+	// config is set when render reads the session's config options, so the
+	// write holds the session's configMu.
+	config bool
 }
 
 // dirState is what concerns the whole directory, as last shown. The
@@ -94,7 +98,11 @@ func (a *Agent) sendDir(ctx context.Context, s *session, id string, slot dirSlot
 		ctx = turn
 	}
 	s.markSeen(slot, v.gen)
-	a.send(ctx, acp.SessionId(id), v.render(s))
+	var guard sync.Locker
+	if v.config {
+		guard = &s.configMu
+	}
+	a.sendBuilt(ctx, acp.SessionId(id), guard, func() acp.SessionUpdate { return v.render(s) })
 }
 
 // modeValue is the directory value for Crush's main agent as a legacy mode update.
@@ -109,7 +117,7 @@ func modeValue(mode acp.SessionModeId, seq uint64) dirValue {
 // modeConfigValue is the directory value for Crush's main agent as a full
 // config_option_update built from each session's own model and thought_level.
 func modeConfigValue(mode acp.SessionModeId, seq uint64) dirValue {
-	return dirValue{seq: seq, told: mode, render: func(s *session) acp.SessionUpdate {
+	return dirValue{seq: seq, told: mode, config: true, render: func(s *session) acp.SessionUpdate {
 		return acp.SessionUpdate{ConfigOptionUpdate: &acp.SessionConfigOptionUpdate{
 			ConfigOptions: s.configWithMode(mode), SessionUpdate: "config_option_update",
 		}}

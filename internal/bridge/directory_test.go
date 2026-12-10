@@ -28,8 +28,12 @@ type rawLine struct {
 	Params struct {
 		SessionID string `json:"sessionId"`
 		Update    struct {
-			Kind string `json:"sessionUpdate"`
-			Mode string `json:"currentModeId"`
+			Kind          string `json:"sessionUpdate"`
+			Mode          string `json:"currentModeId"`
+			ConfigOptions []struct {
+				ID           string `json:"id"`
+				CurrentValue any    `json:"currentValue"`
+			} `json:"configOptions"`
 		} `json:"update"`
 	} `json:"params"`
 }
@@ -131,6 +135,56 @@ func TestModeChangeDuringAnotherSessionsNewSessionFollowsItsResponse(t *testing.
 		}
 	case <-time.After(150 * time.Millisecond):
 	}
+}
+
+// A config_option_update queued for a session before its model changes, and
+// written after the change's response, carries the new model: the editor does
+// not end on the one the response replaced.
+func TestConfigUpdateWrittenAfterAModelChangeCarriesTheNewModel(t *testing.T) {
+	t.Parallel()
+	backend := withModels(newFakeCrush("", nil))
+	backend.ids = []string{"sess-A", "sess-B"}
+	published := make(chan struct{}, 4)
+	var agent atomic.Pointer[bridge.Agent]
+	r := startRaw(t, backend, bridge.WithAgent(func(a *bridge.Agent) { agent.Store(a) }),
+		bridge.WithModePublishing(func(_ uint64, done bool) {
+			if done {
+				published <- struct{}{}
+			}
+		}))
+	r.send(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}`)
+	r.responseTo(1)
+	r.send(`{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/work/proj","mcpServers":[]}}`)
+	r.responseTo(2)
+	r.send(`{"jsonrpc":"2.0","id":3,"method":"session/new","params":{"cwd":"/work/proj","mcpServers":[]}}`)
+	r.responseTo(3)
+
+	release := agent.Load().HoldWrites("/work/proj")
+	t.Cleanup(release)
+	r.send(`{"jsonrpc":"2.0","id":4,"method":"session/set_mode","params":{"sessionId":"sess-A","modeId":"plan"}}`)
+	r.responseTo(4)
+	select { // sess-B's config_option_update is queued, on the default model
+	case <-published:
+	case <-time.After(2 * time.Second):
+		require.FailNow(t, "the mode change was never published")
+	}
+	r.send(`{"jsonrpc":"2.0","id":5,"method":"session/set_config_option","params":{"sessionId":"sess-B","configId":"model","value":"anthropic/claude-sonnet-4-6"}}`)
+	r.responseTo(5)
+	release()
+
+	var models []any
+	for len(models) == 0 {
+		l := parseRaw(t, r.next())
+		if l.Params.SessionID != "sess-B" || l.Params.Update.Kind != "config_option_update" {
+			continue
+		}
+		for _, o := range l.Params.Update.ConfigOptions {
+			if o.ID == "model" {
+				models = append(models, o.CurrentValue)
+			}
+		}
+	}
+	assert.Equal(t, []any{"anthropic/claude-sonnet-4-6"}, models)
 }
 
 // A session attached after the mode changed learns it from its response, and
