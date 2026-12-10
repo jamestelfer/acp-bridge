@@ -36,6 +36,10 @@ type timing struct {
 	// the common case; later ones wait up to ReconnectMax while the server
 	// restarts.
 	ReconnectMin, ReconnectMax time.Duration
+	// RefreshWait bounds the re-read of the sessions' model options before a
+	// mode change is shown to the directory; past it, the cached options are
+	// shown.
+	RefreshWait time.Duration
 	// LearnTreeWait bounds the REST walk up from a child the bridge meets
 	// before any event named its parent.
 	LearnTreeWait time.Duration
@@ -68,6 +72,7 @@ func defaultTiming() timing {
 		ReconnectWait:   30 * time.Second,
 		ReconnectMin:    100 * time.Millisecond,
 		ReconnectMax:    5 * time.Second,
+		RefreshWait:     5 * time.Second,
 		LearnTreeWait:   5 * time.Second,
 		FinishGrace:     time.Second,
 		GrantWait:       10 * time.Second,

@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/jamestelfer/acp-bridge/internal/bridge"
 	"github.com/jamestelfer/acp-bridge/internal/crush"
 )
 
@@ -266,12 +267,7 @@ func TestDirectoryModeUpdateShowsASelectionAnotherClientChanged(t *testing.T) {
 
 	// Another Crush client pins the second session to a model the bridge did
 	// not choose.
-	backend.mu.Lock()
-	if backend.pins == nil {
-		backend.pins = map[string]crush.SelectedModel{}
-	}
-	backend.pins[string(second)] = crush.SelectedModel{Provider: "anthropic", Model: "claude-sonnet-4-6", Think: true}
-	backend.mu.Unlock()
+	pinElsewhere(backend, second)
 
 	require.NoError(t, setMode(t, conn, first, "plan"))
 
@@ -279,4 +275,92 @@ func TestDirectoryModeUpdateShowsASelectionAnotherClientChanged(t *testing.T) {
 	opts := ed.configOptionUpdates()[second][0]
 	assert.Equal(t, acp.SessionConfigValueId("anthropic/claude-sonnet-4-6"), modelOption(t, opts).CurrentValue)
 	assert.Equal(t, acp.SessionConfigValueId("on"), thoughtSelectOption(t, opts).CurrentValue)
+}
+
+// pinElsewhere pins sid as another Crush client would, without the bridge.
+func pinElsewhere(backend *fakeCrush, sid acp.SessionId) {
+	backend.mu.Lock()
+	defer backend.mu.Unlock()
+	if backend.pins == nil {
+		backend.pins = map[string]crush.SelectedModel{}
+	}
+	backend.pins[string(sid)] = crush.SelectedModel{Provider: "anthropic", Model: "claude-sonnet-4-6", Think: true}
+}
+
+func TestModeChangeOriginIsSentASelectionChangedAfterItsResponse(t *testing.T) {
+	t.Parallel()
+	backend := withReasoningModels(newFakeCrush("", nil))
+	backend.ids = []string{"sess-1", "sess-2"}
+	ed := &editor{}
+	answered := make(chan struct{})
+	conn := connect(t, backend, ed, bridge.WithModePublishing(func(_ uint64, done bool) {
+		if !done {
+			<-answered // the publication starts after the response is read
+		}
+	}))
+	first := openSession(t, conn).SessionId
+	newSession(t, conn, "/work/proj")
+
+	resp, err := setModeConfig(t, conn, first, "plan")
+	require.NoError(t, err)
+	require.Equal(t, acp.SessionConfigValueId("openai/gpt-5"), modelOption(t, resp.ConfigOptions).CurrentValue)
+	pinElsewhere(backend, first)
+	close(answered)
+
+	require.Eventually(t, func() bool { return len(ed.configOptionUpdates()[first]) == 1 }, 2*time.Second, 10*time.Millisecond)
+	opts := ed.configOptionUpdates()[first][0]
+	assert.Equal(t, acp.SessionConfigValueId("anthropic/claude-sonnet-4-6"), modelOption(t, opts).CurrentValue)
+	assert.Equal(t, acp.SessionConfigValueId("plan"), modeOption(t, opts).CurrentValue)
+}
+
+func TestSupersededModePublicationStillShowsARefreshedSelection(t *testing.T) {
+	t.Parallel()
+	backend := withReasoningModels(newFakeCrush("", nil))
+	backend.ids = []string{"sess-1", "sess-2"}
+	ed := &editor{}
+	releaseFirst := make(chan struct{})
+	secondDone := make(chan struct{})
+	conn := connect(t, backend, ed, bridge.WithModePublishing(func(seq uint64, done bool) {
+		switch {
+		case seq == 1 && !done:
+			<-releaseFirst
+		case seq == 2 && done:
+			close(secondDone)
+		}
+	}))
+	first := openSession(t, conn).SessionId
+	second := newSession(t, conn, "/work/proj")
+
+	require.NoError(t, setMode(t, conn, first, "plan"))
+	require.NoError(t, setMode(t, conn, first, "coder"))
+	<-secondDone // the newer publication has reached the editor
+	pinElsewhere(backend, second)
+	close(releaseFirst) // the older one refreshes, then is dropped
+
+	require.Eventually(t, func() bool { return len(ed.configOptionUpdates()[second]) == 2 }, 2*time.Second, 10*time.Millisecond)
+	opts := ed.configOptionUpdates()[second][1]
+	assert.Equal(t, acp.SessionConfigValueId("anthropic/claude-sonnet-4-6"), modelOption(t, opts).CurrentValue)
+	assert.Equal(t, acp.SessionConfigValueId("coder"), modeOption(t, opts).CurrentValue, "the directory's mode now, not the dropped one")
+}
+
+func TestStalledModelReadDoesNotHoldBackAModeChange(t *testing.T) {
+	t.Parallel()
+	backend := withReasoningModels(newFakeCrush("", nil))
+	backend.ids = []string{"sess-1", "sess-2"}
+	ed := &editor{}
+	conn := connect(t, backend, ed, bridge.WithTiming(func(tm *bridge.Timing) { tm.RefreshWait = 50 * time.Millisecond }))
+	first := openSession(t, conn).SessionId
+	second := newSession(t, conn, "/work/proj")
+	stall := make(chan struct{})
+	t.Cleanup(func() { close(stall) })
+	backend.mu.Lock()
+	backend.modelsStall = stall
+	backend.mu.Unlock()
+
+	require.NoError(t, setMode(t, conn, first, "plan"))
+
+	require.Eventually(t, func() bool { return len(ed.configOptionUpdates()[second]) == 1 }, time.Second, 10*time.Millisecond)
+	opts := ed.configOptionUpdates()[second][0]
+	assert.Equal(t, acp.SessionConfigValueId("openai/gpt-5"), modelOption(t, opts).CurrentValue, "the cached options")
+	assert.Equal(t, acp.SessionConfigValueId("plan"), modeOption(t, opts).CurrentValue)
 }

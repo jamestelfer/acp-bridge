@@ -10,6 +10,7 @@ import (
 	"io"
 	"log/slog"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -119,10 +120,9 @@ func Serve(ctx context.Context, open Opener, in io.Reader, out io.Writer, opts .
 		}
 		return nil, ""
 	}}
-	a.tap = newACPTap(ctx, func(method, sessionID string) []diag.SpanContext {
-		a.promptCancels.arrived(method, sessionID) // the tap reads lines in the order they arrive
-		return a.turnLinks(method, sessionID)
-	})
+	a.tap = newACPTap(ctx, a.turnLinks)
+	a.tap.arrived = a.promptCancels.arrived // the tap reads lines in the order they arrive
+	a.tap.answered = a.promptCancels.retire
 	gate := make(chan struct{})
 	conn := acp.NewConnection(a.handleACP, a.tap.writer(out), gatedReader{r: a.tap.reader(in), open: gate})
 	conn.SetLogger(a.log) // the SDK's records go to the diagnostic file
@@ -396,11 +396,17 @@ func (s *session) announce(id acp.ToolCallId) bool {
 
 // setNonModeConfig records the session's non-mode config options (model and
 // thought_level) for subsequent directory-wide mode updates.
-func (s *session) setNonModeConfig(opts []acp.SessionConfigOption) {
+// It reports whether they differ from the options held before.
+func (s *session) setNonModeConfig(opts []acp.SessionConfigOption) bool {
 	cp := slices.Clone(opts)
 	s.configMu.Lock()
 	defer s.configMu.Unlock()
+	var old []acp.SessionConfigOption
+	if p := s.nonModeConfig.Load(); p != nil {
+		old = *p
+	}
 	s.nonModeConfig.Store(&cp)
+	return !reflect.DeepEqual(old, cp)
 }
 
 func (s *session) setReasoning(r sessionReasoning) {

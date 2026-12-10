@@ -673,16 +673,18 @@ func (a *Agent) setModeOption(ctx context.Context, sid acp.SessionId, req acp.Se
 	}, nil
 }
 
-// refreshConfigs re-reads each session of cwd's model and thought_level
-// options, so a directory's config_option_update shows a selection another
-// Crush client has changed since the bridge last read it. A session whose
-// selection cannot be read keeps the options it has.
+// refreshConfigs re-reads the model and thought_level options of each session
+// of cwd the editor knows, so a directory's config_option_update shows a
+// selection another Crush client has changed since the bridge last read it. It
+// returns the sessions whose options changed.
 //
-// Only sessions the editor knows are refreshed: a session still being opened
-// reads its options itself, and waiting for it would hold the update back. No
-// Crush call runs under w.trMu, so the sessions are chosen under it and read
-// after it is released.
-func (a *Agent) refreshConfigs(ctx context.Context, cwd string, w *workspace) {
+// The models are read once, and every read shares one RefreshWait deadline;
+// past it, or when Crush cannot answer, a session keeps the options it has. A
+// session with a change of its own in progress is skipped: that change records
+// fresh options and answers with them. Only sessions the editor knows are
+// refreshed: a session still being opened reads its options itself. No Crush
+// call runs under w.trMu, so the sessions are chosen under it and read after.
+func (a *Agent) refreshConfigs(ctx context.Context, cwd string, w *workspace) map[string]bool {
 	w.trMu.Lock()
 	known := map[string]*session{}
 	for id, s := range a.sessionsIn(cwd) {
@@ -691,25 +693,37 @@ func (a *Agent) refreshConfigs(ctx context.Context, cwd string, w *workspace) {
 		}
 	}
 	w.trMu.Unlock()
-	for _, id := range slices.Sorted(maps.Keys(known)) {
-		a.refreshConfig(ctx, a.backend(cwd), id, known[id])
+	if len(known) == 0 {
+		return nil
 	}
-}
-
-func (a *Agent) refreshConfig(ctx context.Context, backend Backend, sid string, s *session) {
-	s.selMu.Lock()
-	defer s.selMu.Unlock()
+	ctx, cancel := context.WithTimeout(ctx, a.timing.RefreshWait)
+	defer cancel()
+	backend := a.backend(cwd)
 	models, err := backend.Models(ctx)
 	if err != nil {
-		a.log.WarnContext(ctx, "session options not refreshed", "session_id", sid, "error", err)
-		return
+		a.log.WarnContext(ctx, "session options not refreshed", "cwd", cwd, "error", err)
+		return nil
 	}
-	models, current, hasCurrent, err := sessionModel(ctx, backend, sid, models)
+	changed := map[string]bool{}
+	for _, id := range slices.Sorted(maps.Keys(known)) {
+		if a.refreshConfig(ctx, backend, id, known[id], models) {
+			changed[id] = true
+		}
+	}
+	return changed
+}
+
+func (a *Agent) refreshConfig(ctx context.Context, backend Backend, sid string, s *session, listed crush.Models) bool {
+	if !s.selMu.TryLock() {
+		return false
+	}
+	defer s.selMu.Unlock()
+	models, current, hasCurrent, err := sessionModel(ctx, backend, sid, listed)
 	if err != nil {
 		a.log.WarnContext(ctx, "session options not refreshed", "session_id", sid, "error", err)
-		return
+		return false
 	}
 	a.noteWindow(ctx, sid, current.Window)
-	s.setNonModeConfig(nonModeOptions(models, current, hasCurrent, a.clientCaps()))
 	s.setReasoning(sessionReasoning{effort: models.Current.ReasoningEffort, think: models.Current.Think})
+	return s.setNonModeConfig(nonModeOptions(models, current, hasCurrent, a.clientCaps()))
 }
