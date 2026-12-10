@@ -21,7 +21,7 @@ The bridge uses `acp.NewConnection` directly in `internal/bridge`, retaining the
 - Toggleable-only models (`thinking: "toggleable"` with no `effort_levels`): `supportsReasoningEffort: true`, `reasoningEffort: "off"`, and `reasoningEfforts` for `off` (default) and `on`.
 - Non-reasoning models and always-on models with no selectable effort levels: `supportsReasoningEffort: false`.
 
-The bridge handles `session/set_model` (`{sessionId, modelId}`) using the same per-session pinning logic as `session/set_config_option` for `model`. It resets reasoning to the target model's default, ignores any `_meta.reasoningEffort` on the request, answers `{}`, and sends a `config_option_update` so editors tracking `configOptions` stay synchronised.
+The bridge handles `session/set_model` (`{sessionId, modelId}`) using the same per-session pinning logic as `session/set_config_option` for `model`. When the target differs from the session's current model, it resets reasoning to the target model's default; re-selecting the current model keeps its reasoning settings, as `session/set_config_option` does. It ignores any `_meta.reasoningEffort` on the request, answers `{}`, and sends a `config_option_update` so editors tracking `configOptions` stay synchronised.
 
 This amends [ADR 17](0017-models-per-session.md)'s "no `models` field" rule; per-session pinning and `configOptions` semantics remain unchanged.
 
@@ -30,4 +30,4 @@ This amends [ADR 17](0017-models-per-session.md)'s "no `models` field" rule; per
 - Paseo and T3 Code populate each model's real reasoning options during discovery instead of copying the startup model's `thought_level` across the catalogue.
 - Editors that prefer `session/set_model` when `models` is advertised switch models without hitting `-32601 Method not found`.
 - Attaching the same `_meta` to `configOptions` model choices makes the bridge ready when editors read per-model metadata from `configOptions`.
-- `internal/bridge` maintains its own ACP method dispatch table and per-session prompt cancellation over `acp.Connection` instead of relying on `acp.AgentSideConnection`.
+- `internal/bridge` maintains its own ACP method dispatch table and per-session prompt cancellation over `acp.Connection` instead of relying on `acp.AgentSideConnection`. The SDK's ordering of a `session/cancel` against the prompt it follows is not available to it, so the bridge orders them itself from the order the ACP tap reads lines (`promptCancels` in `internal/bridge/conn.go`).
