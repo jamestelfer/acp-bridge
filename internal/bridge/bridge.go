@@ -119,7 +119,10 @@ func Serve(ctx context.Context, open Opener, in io.Reader, out io.Writer, opts .
 		}
 		return nil, ""
 	}}
-	a.tap = newACPTap(ctx, a.turnLinks)
+	a.tap = newACPTap(ctx, func(method, sessionID string) []diag.SpanContext {
+		a.promptCancels.arrived(method, sessionID) // the tap reads lines in the order they arrive
+		return a.turnLinks(method, sessionID)
+	})
 	gate := make(chan struct{})
 	conn := acp.NewConnection(a.handleACP, a.tap.writer(out), gatedReader{r: a.tap.reader(in), open: gate})
 	conn.SetLogger(a.log) // the SDK's records go to the diagnostic file
