@@ -3,6 +3,7 @@ package crush
 import (
 	"cmp"
 	"context"
+	"encoding/json/jsontext"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -57,6 +58,9 @@ type SelectedModel struct {
 	FrequencyPenalty *float64       `json:"frequency_penalty,omitzero"`
 	PresencePenalty  *float64       `json:"presence_penalty,omitzero"`
 	ProviderOptions  map[string]any `json:"provider_options,omitempty"`
+	// Extra holds the members Crush sends that this struct does not name, so
+	// pinning a selection writes back what a newer Crush added.
+	Extra map[string]jsontext.Value `json:",embed"`
 }
 
 // Ref returns the provider and model ID of s.

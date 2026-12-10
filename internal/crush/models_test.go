@@ -317,3 +317,31 @@ func TestReasoningCanReason(t *testing.T) {
 	require.False(t, (crush.Reasoning{Thinking: crush.ThinkingNever}).CanReason())
 	require.False(t, (crush.Reasoning{}).CanReason())
 }
+
+func TestSetSessionModelWritesBackMembersItDoesNotName(t *testing.T) {
+	ws, srv := openFake(t, map[string]http.HandlerFunc{
+		"GET /v1/workspaces/ws-1/agent/sessions/{sid}": func(w http.ResponseWriter, r *http.Request) {
+			writeJSON(w, map[string]any{
+				"id":    r.PathValue("sid"),
+				"model": map[string]any{"id": "m", "name": "M"},
+				"model_cfg": map[string]any{
+					"provider": "p", "model": "m", "reasoning_effort": "high",
+					"future_knob": map[string]any{"depth": 3},
+				},
+			})
+		},
+		"POST /v1/workspaces/ws-1/agent/sessions/{sid}/model": func(http.ResponseWriter, *http.Request) {},
+	})
+
+	active, err := ws.SessionModel(t.Context(), "sess-1")
+	require.NoError(t, err)
+	active.Selected.ReasoningEffort = "low"
+	require.NoError(t, ws.SetSessionModel(t.Context(), "sess-1", active.Selected))
+
+	require.Equal(t, map[string]any{
+		"model": map[string]any{
+			"provider": "p", "model": "m", "reasoning_effort": "low",
+			"future_knob": map[string]any{"depth": float64(3)},
+		},
+	}, srv.last().Body)
+}

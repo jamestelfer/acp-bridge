@@ -7,6 +7,8 @@ import (
 	"sync"
 
 	"github.com/coder/acp-go-sdk"
+
+	"github.com/jamestelfer/acp-bridge/internal/diag"
 )
 
 const agentMethodSessionSetModel = "session/set_model"
@@ -68,6 +70,22 @@ func decodeParams[T any, P validatablePtr[T]](raw acp.ExtRequest) (T, *acp.Reque
 	return p, nil
 }
 
+// messageKey identifies an inbound message as the ACP tap saw it: the span ID
+// the tap stamped into its _meta.traceparent. It is empty when the message was
+// not stamped.
+func messageKey(params acp.ExtRequest) string {
+	var p struct {
+		Meta struct {
+			Traceparent string `json:"traceparent"`
+		} `json:"_meta"`
+	}
+	_ = json.Unmarshal(params, &p, decodeOptions) // best effort, as the tap's
+	if remote, ok := diag.ParseTraceparent(p.Meta.Traceparent); ok {
+		return remote.SpanID
+	}
+	return ""
+}
+
 func toReqErr(err error) *acp.RequestError {
 	if err == nil {
 		return nil
@@ -108,24 +126,29 @@ func (a *Agent) handleACP(ctx context.Context, method string, params acp.ExtRequ
 	case acp.AgentMethodSessionList:
 		return dispatchRequest(ctx, params, a.ListSessions)
 	case acp.AgentMethodSessionPrompt:
+		key := messageKey(params)
 		req, reqErr := decodeParams[acp.PromptRequest](params)
 		if reqErr != nil {
-			return nil, reqErr
+			return nil, reqErr // the tap retires its arrival when the error is written
 		}
+		// Registered only once valid, so a malformed prompt never replaces
+		// the one running.
 		reqCtx, cancel := context.WithCancel(ctx)
-		donePrompt := a.promptCancels.register(string(req.SessionId), cancel)
+		donePrompt := a.promptCancels.register(key, string(req.SessionId), cancel)
+		defer donePrompt()
 		resp, err := a.Prompt(reqCtx, req)
-		donePrompt()
 		if err != nil {
 			return nil, toReqErr(err)
 		}
 		return resp, nil
 	case acp.AgentMethodSessionCancel:
+		key := messageKey(params)
 		req, reqErr := decodeParams[acp.CancelNotification](params)
 		if reqErr != nil {
+			a.promptCancels.retire(key)
 			return nil, reqErr
 		}
-		a.promptCancels.cancel(string(req.SessionId))
+		a.promptCancels.cancel(key, string(req.SessionId))
 		if err := a.Cancel(ctx, req); err != nil {
 			return nil, toReqErr(err)
 		}
@@ -141,44 +164,152 @@ func (a *Agent) handleACP(ctx context.Context, method string, params acp.ExtRequ
 	}
 }
 
-// promptCancelEntry tracks the cancel function of one active session/prompt.
-type promptCancelEntry struct {
-	cancel context.CancelFunc
-}
-
-// promptCancels tracks the active prompt's cancel function per session so
-// session/cancel interrupts it immediately.
+// promptCancels tracks, per session, the prompts in flight and their cancel
+// functions, so session/cancel interrupts the prompts the editor sent before
+// it, and only those.
+//
+// The library runs a notification's handler apart from the request handlers,
+// so a session/cancel can run before the session/prompt sent ahead of it has
+// registered. The ACP tap reads every line in the order it arrives, so it
+// records each prompt as it arrives (arrived), and marks the session's prompts
+// in flight when a session/cancel arrives. A prompt is known by the tap's span
+// ID for it, which its handler reads back from the stamped _meta.traceparent
+// (messageKey). A prompt the tap counted but whose handler never runs, such as
+// one the library rejects after $/cancel_request, is retired when its response
+// is written. Every session ID is the tap's reading of the message, so the tap
+// and the handlers never disagree on the session.
 type promptCancels struct {
-	mu     sync.Mutex
-	active map[string]*promptCancelEntry
+	mu      sync.Mutex
+	seq     uint64
+	prompts map[string]*promptEntry          // by key
+	bySess  map[string]map[*promptEntry]bool // in-flight prompts by session
+	cancels map[string]string                // session/cancel key → session, until its handler runs
 }
 
-func (c *promptCancels) register(sessionID string, cancel context.CancelFunc) func() {
+// promptEntry is one session/prompt in flight.
+type promptEntry struct {
+	key       string
+	sessionID string
+	seq       uint64             // arrival order
+	cancelled bool               // a session/cancel arrived after it
+	cancel    context.CancelFunc // set once its handler has registered
+}
+
+// arrived records, in the order the editor sent them, the messages that bear on
+// prompt cancellation. key is the tap's span ID for the message.
+func (c *promptCancels) arrived(method, sessionID, key string) {
+	if sessionID == "" || key == "" {
+		return
+	}
 	c.mu.Lock()
-	if c.active == nil {
-		c.active = map[string]*promptCancelEntry{}
+	defer c.mu.Unlock()
+	c.init()
+	switch method {
+	case acp.AgentMethodSessionPrompt:
+		c.seq++
+		e := &promptEntry{key: key, sessionID: sessionID, seq: c.seq}
+		c.prompts[key] = e
+		c.add(e)
+	case acp.AgentMethodSessionCancel:
+		for e := range c.bySess[sessionID] {
+			e.cancelled = true
+		}
+		c.cancels[key] = sessionID
 	}
-	if prev, ok := c.active[sessionID]; ok {
-		prev.cancel()
+}
+
+// register makes cancel the cancel function of the prompt known by key and
+// returns the function the prompt calls when it returns. It cancels the prompt
+// at once when a session/cancel arrived after it or a newer prompt of the
+// session already runs, and otherwise cancels the older prompts it replaces.
+func (c *promptCancels) register(key, sessionID string, cancel context.CancelFunc) func() {
+	c.mu.Lock()
+	c.init()
+	e := c.prompts[key]
+	if e == nil { // not seen by the tap: it is the newest
+		c.seq++
+		e = &promptEntry{key: key, sessionID: sessionID, seq: c.seq}
+		c.add(e)
 	}
-	entry := &promptCancelEntry{cancel: cancel}
-	c.active[sessionID] = entry
+	e.cancel = cancel
+	for other := range c.bySess[e.sessionID] {
+		switch {
+		case other == e || other.cancel == nil:
+		case other.seq > e.seq:
+			e.cancelled = true
+		default:
+			other.cancel()
+		}
+	}
+	if e.cancelled {
+		cancel()
+	}
 	c.mu.Unlock()
 	return func() {
 		cancel()
 		c.mu.Lock()
-		if c.active[sessionID] == entry {
-			delete(c.active, sessionID)
-		}
-		c.mu.Unlock()
+		defer c.mu.Unlock()
+		c.remove(e)
 	}
 }
 
-func (c *promptCancels) cancel(sessionID string) {
+// cancel interrupts the prompts that the session/cancel known by key was sent
+// after. A cancel the tap did not see cancels every prompt of sessionID.
+func (c *promptCancels) cancel(key, sessionID string) {
 	c.mu.Lock()
-	if entry, ok := c.active[sessionID]; ok {
-		entry.cancel()
-		delete(c.active, sessionID)
+	defer c.mu.Unlock()
+	c.init()
+	tapSession, seen := c.cancels[key]
+	delete(c.cancels, key)
+	if seen {
+		sessionID = tapSession
 	}
-	c.mu.Unlock()
+	for e := range c.bySess[sessionID] {
+		if (e.cancelled || !seen) && e.cancel != nil {
+			e.cancel()
+		}
+	}
+}
+
+// retire forgets the message known by key once it has been answered, whether
+// or not its handler ran.
+func (c *promptCancels) retire(key string) {
+	if key == "" {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.init()
+	delete(c.cancels, key)
+	if e := c.prompts[key]; e != nil {
+		c.remove(e)
+	}
+}
+
+func (c *promptCancels) init() {
+	if c.prompts == nil {
+		c.prompts = map[string]*promptEntry{}
+		c.bySess = map[string]map[*promptEntry]bool{}
+		c.cancels = map[string]string{}
+	}
+}
+
+func (c *promptCancels) add(e *promptEntry) {
+	if c.bySess[e.sessionID] == nil {
+		c.bySess[e.sessionID] = map[*promptEntry]bool{}
+	}
+	c.bySess[e.sessionID][e] = true
+}
+
+// remove drops e, and only e: a later prompt with the same key is another entry.
+func (c *promptCancels) remove(e *promptEntry) {
+	if c.prompts[e.key] == e {
+		delete(c.prompts, e.key)
+	}
+	if set := c.bySess[e.sessionID]; set != nil {
+		delete(set, e)
+		if len(set) == 0 {
+			delete(c.bySess, e.sessionID)
+		}
+	}
 }

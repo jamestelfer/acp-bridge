@@ -221,6 +221,9 @@ type fakeCrush struct {
 	// onModels runs at the start of every Models call, with no lock held; a
 	// test uses it to do something while a session attaches.
 	onModels func()
+	// modelsStall, when set, holds every Models call until it is closed or the
+	// call's context ends, as a stalled GET /config does.
+	modelsStall chan struct{}
 	// onSessionModel runs as SessionModel returns, after it has read the
 	// session's selection, with no lock held.
 	onSessionModel func()
@@ -413,12 +416,19 @@ func (f *fakeCrush) SetMainAgent(_ context.Context, id string) error {
 	return nil
 }
 
-func (f *fakeCrush) Models(context.Context) (crush.Models, error) {
+func (f *fakeCrush) Models(ctx context.Context) (crush.Models, error) {
 	f.mu.Lock()
-	hook := f.onModels
+	hook, stall := f.onModels, f.modelsStall
 	f.mu.Unlock()
 	if hook != nil {
 		hook()
+	}
+	if stall != nil {
+		select {
+		case <-stall:
+		case <-ctx.Done():
+			return crush.Models{}, ctx.Err()
+		}
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()

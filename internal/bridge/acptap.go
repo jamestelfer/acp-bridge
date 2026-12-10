@@ -27,6 +27,13 @@ type acpTap struct {
 	ctx     context.Context // the serve context: the logger, no span
 	linkFor func(method, sessionID string) []diag.SpanContext
 
+	// arrived is told of each inbound request or notification, in the order
+	// the lines arrive, with the span ID that identifies it to its handler.
+	arrived func(method, sessionID, spanID string)
+	// answered is told the span ID of each inbound request whose response is
+	// being written.
+	answered func(spanID string)
+
 	mu     sync.Mutex
 	in     map[string]*acpCall // inbound requests awaiting a response, by JSON-RPC id
 	out    map[string]*acpCall // outbound requests awaiting a response, by JSON-RPC id
@@ -55,6 +62,7 @@ type acpCall struct {
 func newACPTap(ctx context.Context, linkFor func(method, sessionID string) []diag.SpanContext) *acpTap {
 	return &acpTap{
 		ctx: ctx, linkFor: linkFor,
+		arrived: func(string, string, string) {}, answered: func(string) {},
 		in: map[string]*acpCall{}, out: map[string]*acpCall{}, bySpan: map[string]*acpCall{},
 		replied: make(chan struct{}),
 	}
@@ -91,11 +99,19 @@ type rpcMessage struct {
 // rpcParams is what the tap reads from a message's params.
 type rpcParams struct {
 	SessionID string         `json:"sessionId"`
-	ConfigID  string         `json:"configId"`
+	ConfigID  jsontext.Value `json:"configId"`
 	RequestID jsontext.Value `json:"requestId"`
 	Meta      struct {
 		Traceparent string `json:"traceparent"`
 	} `json:"_meta"`
+}
+
+// configID is params' configId when it is a string; another type does not
+// stop the tap reading the other params.
+func (p rpcParams) configID() string {
+	var id string
+	_ = json.Unmarshal(p.ConfigID, &id, decodeOptions)
+	return id
 }
 
 func (m rpcMessage) isRequest() bool  { return m.Method != "" && len(m.ID) > 0 }
@@ -155,8 +171,8 @@ func (t *acpTap) inbound(line []byte) []byte {
 	if p.SessionID != "" {
 		attrs = append(attrs, slog.String("session_id", p.SessionID))
 	}
-	if m.Method == "session/set_config_option" && p.ConfigID != "" {
-		attrs = append(attrs, slog.String("config_id", p.ConfigID))
+	if id := p.configID(); m.Method == "session/set_config_option" && id != "" {
+		attrs = append(attrs, slog.String("config_id", id))
 	}
 	opts := []diag.StartOption{diag.Attrs(attrs...)}
 	if remote, ok := diag.ParseTraceparent(p.Meta.Traceparent); ok {
@@ -178,8 +194,11 @@ func (t *acpTap) inbound(line []byte) []byte {
 
 	stamped, ok := stampTraceparent(line, span.Context().Traceparent())
 	if !ok {
+		// Its handler cannot read the span ID back, so it is not known by it.
+		t.arrived(m.Method, p.SessionID, "")
 		return line
 	}
+	t.arrived(m.Method, p.SessionID, span.Context().SpanID)
 	return stamped
 }
 
@@ -281,6 +300,7 @@ func (t *acpTap) outboundResponse(m rpcMessage, body []byte) (answers bool, afte
 		return false, nil
 	}
 	t.wire(call.ctx, diag.Out, body, "")
+	t.answered(call.span.Context().SpanID)
 	finish(call, m)
 	if m.Error != nil {
 		return true, nil // an error response has nothing to follow it

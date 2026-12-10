@@ -43,9 +43,10 @@ type dirState struct {
 // session the editor knows there, in ID order. origin, when set, is the session
 // whose own response carries the value. A value older than the one held is
 // dropped. The caller holds w.trMu.
-func (a *Agent) publish(ctx context.Context, cwd string, w *workspace, slot dirSlot, v dirValue, origin string) {
+// It returns the sessions it sent v to.
+func (a *Agent) publish(ctx context.Context, cwd string, w *workspace, slot dirSlot, v dirValue, origin string) map[string]bool {
 	if old, ok := w.dir.last[slot]; ok && old.seq >= v.seq {
-		return
+		return nil
 	}
 	w.dir.gen++
 	v.gen = w.dir.gen
@@ -53,6 +54,7 @@ func (a *Agent) publish(ctx context.Context, cwd string, w *workspace, slot dirS
 		w.dir.last = map[dirSlot]dirValue{}
 	}
 	w.dir.last[slot] = v
+	sent := map[string]bool{}
 	sessions := a.sessionsIn(cwd)
 	for _, id := range slices.Sorted(maps.Keys(sessions)) {
 		s := sessions[id]
@@ -61,8 +63,10 @@ func (a *Agent) publish(ctx context.Context, cwd string, w *workspace, slot dirS
 			s.markSeen(slot, v.gen)
 		case s.shown:
 			a.sendDir(ctx, s, id, slot, v)
+			sent[id] = true
 		} // a session the editor does not know yet is sent it by show
 	}
+	return sent
 }
 
 // show marks s as known to the editor and sends it each directory value it has
@@ -172,6 +176,7 @@ func (a *Agent) publishMode(ctx context.Context, cwd, origin string, mode acp.Se
 	if w == nil {
 		return
 	}
+	changed := a.refreshConfigs(ctx, cwd, w)
 	w.trMu.Lock()
 	defer w.trMu.Unlock()
 	modeOrigin, configOrigin := origin, ""
@@ -179,8 +184,37 @@ func (a *Agent) publishMode(ctx context.Context, cwd, origin string, mode acp.Se
 		modeOrigin, configOrigin = "", origin
 	}
 	a.publish(ctx, cwd, w, slotMode, modeValue(mode, seq), modeOrigin)
-	a.publish(ctx, cwd, w, slotModeConfig, modeConfigValue(mode, seq), configOrigin)
+	sent := a.publish(ctx, cwd, w, slotModeConfig, modeConfigValue(mode, seq), configOrigin)
+	// A session whose options the refresh changed, and that this publication
+	// did not reach (the origin, whose response may predate the refresh, or
+	// every session when a newer publication superseded this one), is sent
+	// them on their own, with the directory's mode as it is now.
+	for _, id := range slices.Sorted(maps.Keys(changed)) {
+		s := a.visibleSession(id)
+		switch {
+		case s == nil || sent[id]:
+		case viaConfig && id == origin:
+			// It follows the response that carries the older options, or
+			// the editor would end on those.
+			a.tap.afterReply(ctx, func() { a.sendConfig(ctx, s, id) })
+		default:
+			a.sendConfig(ctx, s, id)
+		}
+	}
 	a.log.DebugContext(ctx, "mode shown to the directory's sessions", "cwd", cwd, "mode", string(mode))
+}
+
+// sendConfig sends the session its config options, built as the update is
+// written, with the directory's mode then.
+func (a *Agent) sendConfig(ctx context.Context, s *session, id string) {
+	if turn, ok := a.spans.ctxFor(s, "", ""); ok {
+		ctx = turn
+	}
+	a.sendBuilt(ctx, acp.SessionId(id), &s.configMu, func() acp.SessionUpdate {
+		return acp.SessionUpdate{ConfigOptionUpdate: &acp.SessionConfigOptionUpdate{
+			ConfigOptions: s.configWithMode(a.currentMode(s.cwd)), SessionUpdate: "config_option_update",
+		}}
+	})
 }
 
 // showDirectory is what an attach that carries its own state does, with the
