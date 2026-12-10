@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/coder/acp-go-sdk"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/jamestelfer/acp-bridge/internal/crush"
@@ -252,4 +253,30 @@ func TestSetConfigOptionModeRejectsUnknownAndBusy(t *testing.T) {
 		require.ErrorAs(t, err, &reqErr)
 		require.Equal(t, acp.NewInvalidParams(nil).Code, reqErr.Code)
 	})
+}
+
+func TestDirectoryModeUpdateShowsASelectionAnotherClientChanged(t *testing.T) {
+	t.Parallel()
+	backend := withReasoningModels(newFakeCrush("", nil))
+	backend.ids = []string{"sess-1", "sess-2"}
+	ed := &editor{}
+	conn := connect(t, backend, ed)
+	first := openSession(t, conn).SessionId
+	second := newSession(t, conn, "/work/proj")
+
+	// Another Crush client pins the second session to a model the bridge did
+	// not choose.
+	backend.mu.Lock()
+	if backend.pins == nil {
+		backend.pins = map[string]crush.SelectedModel{}
+	}
+	backend.pins[string(second)] = crush.SelectedModel{Provider: "anthropic", Model: "claude-sonnet-4-6", Think: true}
+	backend.mu.Unlock()
+
+	require.NoError(t, setMode(t, conn, first, "plan"))
+
+	require.Eventually(t, func() bool { return len(ed.configOptionUpdates()[second]) == 1 }, 2*time.Second, 10*time.Millisecond)
+	opts := ed.configOptionUpdates()[second][0]
+	assert.Equal(t, acp.SessionConfigValueId("anthropic/claude-sonnet-4-6"), modelOption(t, opts).CurrentValue)
+	assert.Equal(t, acp.SessionConfigValueId("on"), thoughtSelectOption(t, opts).CurrentValue)
 }

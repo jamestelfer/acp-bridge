@@ -90,13 +90,13 @@ func TestModeChangeDuringAnotherSessionsNewSessionFollowsItsResponse(t *testing.
 	r.responseTo(2)
 
 	released := make(chan struct{})
-	var once sync.Once
+	var held atomic.Bool // only the first Models call is held; a concurrent one, such as a refresh, goes on
 	backend.mu.Lock()
 	backend.onModels = func() {
-		once.Do(func() {
+		if held.CompareAndSwap(false, true) {
 			r.send(`{"jsonrpc":"2.0","id":4,"method":"session/set_mode","params":{"sessionId":"sess-A","modeId":"plan"}}`)
 			<-released
-		})
+		}
 	}
 	backend.mu.Unlock()
 

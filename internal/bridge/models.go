@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"unicode"
@@ -670,4 +671,45 @@ func (a *Agent) setModeOption(ctx context.Context, sid acp.SessionId, req acp.Se
 	return acp.SetSessionConfigOptionResponse{
 		ConfigOptions: append(nonMode, modeConfigOption(a.currentMode(s.cwd))),
 	}, nil
+}
+
+// refreshConfigs re-reads each session of cwd's model and thought_level
+// options, so a directory's config_option_update shows a selection another
+// Crush client has changed since the bridge last read it. A session whose
+// selection cannot be read keeps the options it has.
+//
+// Only sessions the editor knows are refreshed: a session still being opened
+// reads its options itself, and waiting for it would hold the update back. No
+// Crush call runs under w.trMu, so the sessions are chosen under it and read
+// after it is released.
+func (a *Agent) refreshConfigs(ctx context.Context, cwd string, w *workspace) {
+	w.trMu.Lock()
+	known := map[string]*session{}
+	for id, s := range a.sessionsIn(cwd) {
+		if s.shown {
+			known[id] = s
+		}
+	}
+	w.trMu.Unlock()
+	for _, id := range slices.Sorted(maps.Keys(known)) {
+		a.refreshConfig(ctx, a.backend(cwd), id, known[id])
+	}
+}
+
+func (a *Agent) refreshConfig(ctx context.Context, backend Backend, sid string, s *session) {
+	s.selMu.Lock()
+	defer s.selMu.Unlock()
+	models, err := backend.Models(ctx)
+	if err != nil {
+		a.log.WarnContext(ctx, "session options not refreshed", "session_id", sid, "error", err)
+		return
+	}
+	models, current, hasCurrent, err := sessionModel(ctx, backend, sid, models)
+	if err != nil {
+		a.log.WarnContext(ctx, "session options not refreshed", "session_id", sid, "error", err)
+		return
+	}
+	a.noteWindow(ctx, sid, current.Window)
+	s.setNonModeConfig(nonModeOptions(models, current, hasCurrent, a.clientCaps()))
+	s.setReasoning(sessionReasoning{effort: models.Current.ReasoningEffort, think: models.Current.Think})
 }

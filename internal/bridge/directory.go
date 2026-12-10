@@ -172,6 +172,7 @@ func (a *Agent) publishMode(ctx context.Context, cwd, origin string, mode acp.Se
 	if w == nil {
 		return
 	}
+	a.refreshConfigs(ctx, cwd, w)
 	w.trMu.Lock()
 	defer w.trMu.Unlock()
 	modeOrigin, configOrigin := origin, ""
