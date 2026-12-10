@@ -59,7 +59,7 @@ func startRawWith(t *testing.T, open bridge.Opener, opts ...bridge.Option) *rawB
 	}
 	go func() {
 		defer close(r.done)
-		_ = bridge.Serve(ctx, open, inR, outW, append([]bridge.Option{bridge.WithTiming(shortTiming), r.events.option()}, opts...)...)
+		_ = bridge.Serve(ctx, open, inR, outW, append([]bridge.Option{bridge.WithLogger(diag.LoggerFrom(base)), bridge.WithTiming(shortTiming), r.events.option()}, opts...)...)
 		_ = outW.Close()
 	}()
 	go func() {
@@ -510,13 +510,15 @@ func isSubscribeTrace(rec *diagtest.Capture, trace string) bool {
 
 // tappedPair joins an agent-side connection to an editor through the taps, and
 // returns the tap, the diagnostics it recorded, and the connection.
-func tappedPair(t *testing.T, ed *editor) (*bridge.ACPTap, *diagtest.Capture, *acp.AgentSideConnection, context.Context) {
+func tappedPair(t *testing.T, ed *editor) (*bridge.ACPTap, *diagtest.Capture, *acp.Connection, context.Context) {
 	t.Helper()
 	ctx, rec := diagtest.NewUnchecked(t)
 	tap := bridge.NewACPTap(ctx)
 	toAgentR, toAgentW := io.Pipe()
 	toEditorR, toEditorW := io.Pipe()
-	conn := acp.NewAgentSideConnection(&bridge.Agent{}, tap.Writer(toEditorW), tap.Reader(toAgentR))
+	conn := acp.NewConnection(func(_ context.Context, method string, _ acp.ExtRequest) (any, *acp.RequestError) {
+		return nil, acp.NewMethodNotFound(method)
+	}, tap.Writer(toEditorW), tap.Reader(toAgentR))
 	acp.NewClientSideConnection(ed, toAgentW, toEditorR)
 	t.Cleanup(func() { _ = toAgentW.Close(); _ = toEditorW.Close() })
 	return tap, rec, conn, ctx
@@ -666,13 +668,15 @@ func countEnds(rec *diagtest.Capture, op string) int {
 
 // rawEditorLines runs the agent connection through the taps into a pipe the
 // test reads directly, so it sees the bytes the editor would receive.
-func rawEditorLines(t *testing.T) (*diagtest.Capture, *acp.AgentSideConnection, context.Context, <-chan string) {
+func rawEditorLines(t *testing.T) (*diagtest.Capture, *acp.Connection, context.Context, <-chan string) {
 	t.Helper()
 	ctx, rec := diagtest.NewUnchecked(t)
 	tap := bridge.NewACPTap(ctx)
 	toAgentR, toAgentW := io.Pipe()
 	toEditorR, toEditorW := io.Pipe()
-	conn := acp.NewAgentSideConnection(&bridge.Agent{}, tap.Writer(toEditorW), tap.Reader(toAgentR))
+	conn := acp.NewConnection(func(_ context.Context, method string, _ acp.ExtRequest) (any, *acp.RequestError) {
+		return nil, acp.NewMethodNotFound(method)
+	}, tap.Writer(toEditorW), tap.Reader(toAgentR))
 	lines := make(chan string, 16)
 	go func() {
 		sc := bufio.NewScanner(toEditorR)

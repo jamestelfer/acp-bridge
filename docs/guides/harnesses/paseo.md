@@ -46,7 +46,7 @@ Paseo runs any ACP agent directly from `~/.paseo/config.json` and needs no Paseo
    paseo provider diagnostic crush
    ```
 
-   `paseo provider diagnostic crush` reports `modes=2` and lists the models from your enabled providers. Run `paseo provider models crush` to confirm the default model.
+   `paseo provider diagnostic crush` reports `modes=2` and lists the models from your enabled providers. Run `paseo provider models crush --json` to confirm the default model and each model's per-model `thinkingOptionIds` populated from `models.availableModels` `_meta` ([ADR 20](../../adr/0020-models-and-per-model-reasoning-metadata.md)).
 
 ## Refresh cached models
 

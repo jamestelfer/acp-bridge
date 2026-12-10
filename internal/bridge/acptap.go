@@ -91,6 +91,7 @@ type rpcMessage struct {
 // rpcParams is what the tap reads from a message's params.
 type rpcParams struct {
 	SessionID string         `json:"sessionId"`
+	ConfigID  string         `json:"configId"`
 	RequestID jsontext.Value `json:"requestId"`
 	Meta      struct {
 		Traceparent string `json:"traceparent"`
@@ -153,6 +154,9 @@ func (t *acpTap) inbound(line []byte) []byte {
 	}
 	if p.SessionID != "" {
 		attrs = append(attrs, slog.String("session_id", p.SessionID))
+	}
+	if m.Method == "session/set_config_option" && p.ConfigID != "" {
+		attrs = append(attrs, slog.String("config_id", p.ConfigID))
 	}
 	opts := []diag.StartOption{diag.Attrs(attrs...)}
 	if remote, ok := diag.ParseTraceparent(p.Meta.Traceparent); ok {

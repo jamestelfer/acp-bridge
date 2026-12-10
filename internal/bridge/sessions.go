@@ -19,6 +19,11 @@ var _ acp.AgentLoader = (*Agent)(nil)
 // LoadSession attaches to a stored Crush session and replays its messages to
 // the editor as session updates, before answering.
 func (a *Agent) LoadSession(ctx context.Context, req acp.LoadSessionRequest) (acp.LoadSessionResponse, error) {
+	resp, err := a.loadSessionWithModels(ctx, req)
+	return resp.LoadSessionResponse, err
+}
+
+func (a *Agent) loadSessionWithModels(ctx context.Context, req acp.LoadSessionRequest) (loadSessionResponse, error) {
 	ctx = a.adopt(ctx, req.Meta)
 	sid := string(req.SessionId)
 	var messages []jsontext.Value
@@ -28,14 +33,17 @@ func (a *Agent) LoadSession(ctx context.Context, req acp.LoadSessionRequest) (ac
 		return err
 	})
 	if err != nil {
-		return acp.LoadSessionResponse{}, err
+		return loadSessionResponse{}, err
 	}
 
 	a.replay(ctx, req.Cwd, reopened.stored, reopened.modes.CurrentModeId, messages)
 	a.flush(ctx, req.Cwd) // the history reaches the editor before the response
 	a.advertiseCommands(ctx, sid, req.Cwd)
 	a.log.InfoContext(ctx, "session loaded", "session_id", sid, "cwd", req.Cwd, "messages", len(messages))
-	return acp.LoadSessionResponse{ConfigOptions: reopened.config, Modes: reopened.modes}, nil
+	return loadSessionResponse{
+		ConfigOptions: reopened.config, Modes: reopened.modes,
+		Models: reopened.models,
+	}, nil
 }
 
 // replay sends a stored session's messages to the editor in full, then its
@@ -173,10 +181,15 @@ func timestamp(t time.Time) string {
 
 // ResumeSession attaches to a stored Crush session without replaying it.
 func (a *Agent) ResumeSession(ctx context.Context, req acp.ResumeSessionRequest) (acp.ResumeSessionResponse, error) {
+	resp, err := a.resumeSessionWithModels(ctx, req)
+	return resp.ResumeSessionResponse, err
+}
+
+func (a *Agent) resumeSessionWithModels(ctx context.Context, req acp.ResumeSessionRequest) (resumeSessionResponse, error) {
 	ctx = a.adopt(ctx, req.Meta)
 	reopened, err := a.reopen(ctx, req.Cwd, string(req.SessionId), nil)
 	if err != nil {
-		return acp.ResumeSessionResponse{}, err
+		return resumeSessionResponse{}, err
 	}
 	w := a.dir(req.Cwd)
 	w.trMu.Lock()
@@ -187,13 +200,17 @@ func (a *Agent) ResumeSession(ctx context.Context, req acp.ResumeSessionRequest)
 	a.flush(ctx, req.Cwd)
 	a.advertiseCommands(ctx, string(req.SessionId), req.Cwd)
 	a.log.InfoContext(ctx, "session resumed", "session_id", string(req.SessionId), "cwd", req.Cwd)
-	return acp.ResumeSessionResponse{ConfigOptions: reopened.config, Modes: reopened.modes}, nil
+	return resumeSessionResponse{
+		ConfigOptions: reopened.config, Modes: reopened.modes,
+		Models: reopened.models,
+	}, nil
 }
 
 // reopened is the state an editor receives for a stored session it attaches
 // to.
 type reopened struct {
 	config []acp.SessionConfigOption
+	models *sessionModelState
 	modes  *acp.SessionModeState
 	stored crush.Session
 }
@@ -216,7 +233,8 @@ func (a *Agent) reopen(ctx context.Context, cwd, sid string, before func(Backend
 		return reopened{}, err
 	}
 	a.showTitleSinceAttach(cwd, sid, stored.Title)
-	return reopened{config: a.sessionConfig(ctx, backend, sid, modes.CurrentModeId), modes: modes, stored: stored}, nil
+	cfg := a.sessionConfig(ctx, backend, sid, modes.CurrentModeId)
+	return reopened{config: cfg.options, models: cfg.models, modes: modes, stored: stored}, nil
 }
 
 // ListSessions lists the conversations Crush holds for a directory, newest

@@ -88,7 +88,7 @@ linters:
           msg: fmt.Print* writes to stdout, which carries ACP. Write to an injected io.Writer or log through the diag logger.
         - pattern: ^slog\.New(Text|JSON)Handler$
           msg: diagnostic output is built in internal/diag only (diag.Open, diag.NewLogger), so every record carries trace context.
-        - pattern: AgentSideConnection.*(SessionUpdate|RequestPermission|CreateElicitation)
+        - pattern: Connection.*(SendNotification|SendRequestNoResult)|^acp\.SendRequest$
           msg: send to the editor through the editorConn wrapper in internal/bridge/editor.go, which stamps the sender's trace context.
 
     staticcheck:

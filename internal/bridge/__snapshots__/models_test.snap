@@ -9,26 +9,98 @@
   "name": "Model",
   "options": [
    {
+    "_meta": {
+     "reasoningEffort": "off",
+     "reasoningEfforts": [
+      {
+       "default": true,
+       "id": "off",
+       "label": "Off",
+       "value": "off"
+      },
+      {
+       "id": "on",
+       "label": "On",
+       "value": "on"
+      }
+     ],
+     "supportsReasoningEffort": true
+    },
     "description": "Anthropic",
     "name": "Claude Sonnet 4.6",
     "value": "anthropic/claude-sonnet-4-6"
    },
    {
+    "_meta": {
+     "supportsReasoningEffort": false
+    },
     "description": "DeepSeek",
     "name": "DeepSeek R1",
     "value": "deepseek/deepseek-r1"
    },
    {
+    "_meta": {
+     "supportsReasoningEffort": false
+    },
     "description": "OpenAI",
     "name": "GPT-4o",
     "value": "openai/gpt-4o"
    },
    {
+    "_meta": {
+     "reasoningEffort": "medium",
+     "reasoningEfforts": [
+      {
+       "id": "low",
+       "label": "Low",
+       "value": "low"
+      },
+      {
+       "default": true,
+       "id": "medium",
+       "label": "Medium",
+       "value": "medium"
+      },
+      {
+       "id": "high",
+       "label": "High",
+       "value": "high"
+      },
+      {
+       "id": "xhigh",
+       "label": "X-High",
+       "value": "xhigh"
+      }
+     ],
+     "supportsReasoningEffort": true
+    },
     "description": "OpenAI",
     "name": "GPT-5",
     "value": "openai/gpt-5"
    },
    {
+    "_meta": {
+     "reasoningEffort": "medium",
+     "reasoningEfforts": [
+      {
+       "id": "low",
+       "label": "Low",
+       "value": "low"
+      },
+      {
+       "default": true,
+       "id": "medium",
+       "label": "Medium",
+       "value": "medium"
+      },
+      {
+       "id": "high",
+       "label": "High",
+       "value": "high"
+      }
+     ],
+     "supportsReasoningEffort": true
+    },
     "description": "OpenAI",
     "name": "o3",
     "value": "openai/o3"
@@ -95,26 +167,98 @@
   "name": "Model",
   "options": [
    {
+    "_meta": {
+     "reasoningEffort": "off",
+     "reasoningEfforts": [
+      {
+       "default": true,
+       "id": "off",
+       "label": "Off",
+       "value": "off"
+      },
+      {
+       "id": "on",
+       "label": "On",
+       "value": "on"
+      }
+     ],
+     "supportsReasoningEffort": true
+    },
     "description": "Anthropic",
     "name": "Claude Sonnet 4.6",
     "value": "anthropic/claude-sonnet-4-6"
    },
    {
+    "_meta": {
+     "supportsReasoningEffort": false
+    },
     "description": "DeepSeek",
     "name": "DeepSeek R1",
     "value": "deepseek/deepseek-r1"
    },
    {
+    "_meta": {
+     "supportsReasoningEffort": false
+    },
     "description": "OpenAI",
     "name": "GPT-4o",
     "value": "openai/gpt-4o"
    },
    {
+    "_meta": {
+     "reasoningEffort": "medium",
+     "reasoningEfforts": [
+      {
+       "id": "low",
+       "label": "Low",
+       "value": "low"
+      },
+      {
+       "default": true,
+       "id": "medium",
+       "label": "Medium",
+       "value": "medium"
+      },
+      {
+       "id": "high",
+       "label": "High",
+       "value": "high"
+      },
+      {
+       "id": "xhigh",
+       "label": "X-High",
+       "value": "xhigh"
+      }
+     ],
+     "supportsReasoningEffort": true
+    },
     "description": "OpenAI",
     "name": "GPT-5",
     "value": "openai/gpt-5"
    },
    {
+    "_meta": {
+     "reasoningEffort": "medium",
+     "reasoningEfforts": [
+      {
+       "id": "low",
+       "label": "Low",
+       "value": "low"
+      },
+      {
+       "default": true,
+       "id": "medium",
+       "label": "Medium",
+       "value": "medium"
+      },
+      {
+       "id": "high",
+       "label": "High",
+       "value": "high"
+      }
+     ],
+     "supportsReasoningEffort": true
+    },
     "description": "OpenAI",
     "name": "o3",
     "value": "openai/o3"
@@ -163,26 +307,98 @@
   "name": "Model",
   "options": [
    {
+    "_meta": {
+     "reasoningEffort": "off",
+     "reasoningEfforts": [
+      {
+       "default": true,
+       "id": "off",
+       "label": "Off",
+       "value": "off"
+      },
+      {
+       "id": "on",
+       "label": "On",
+       "value": "on"
+      }
+     ],
+     "supportsReasoningEffort": true
+    },
     "description": "Anthropic",
     "name": "Claude Sonnet 4.6",
     "value": "anthropic/claude-sonnet-4-6"
    },
    {
+    "_meta": {
+     "supportsReasoningEffort": false
+    },
     "description": "DeepSeek",
     "name": "DeepSeek R1",
     "value": "deepseek/deepseek-r1"
    },
    {
+    "_meta": {
+     "supportsReasoningEffort": false
+    },
     "description": "OpenAI",
     "name": "GPT-4o",
     "value": "openai/gpt-4o"
    },
    {
+    "_meta": {
+     "reasoningEffort": "medium",
+     "reasoningEfforts": [
+      {
+       "id": "low",
+       "label": "Low",
+       "value": "low"
+      },
+      {
+       "default": true,
+       "id": "medium",
+       "label": "Medium",
+       "value": "medium"
+      },
+      {
+       "id": "high",
+       "label": "High",
+       "value": "high"
+      },
+      {
+       "id": "xhigh",
+       "label": "X-High",
+       "value": "xhigh"
+      }
+     ],
+     "supportsReasoningEffort": true
+    },
     "description": "OpenAI",
     "name": "GPT-5",
     "value": "openai/gpt-5"
    },
    {
+    "_meta": {
+     "reasoningEffort": "medium",
+     "reasoningEfforts": [
+      {
+       "id": "low",
+       "label": "Low",
+       "value": "low"
+      },
+      {
+       "default": true,
+       "id": "medium",
+       "label": "Medium",
+       "value": "medium"
+      },
+      {
+       "id": "high",
+       "label": "High",
+       "value": "high"
+      }
+     ],
+     "supportsReasoningEffort": true
+    },
     "description": "OpenAI",
     "name": "o3",
     "value": "openai/o3"
@@ -241,16 +457,25 @@
   "name": "Model",
   "options": [
    {
+    "_meta": {
+     "supportsReasoningEffort": false
+    },
     "description": "Anthropic",
     "name": "Claude Sonnet 4.6",
     "value": "anthropic/claude-sonnet-4-6"
    },
    {
+    "_meta": {
+     "supportsReasoningEffort": false
+    },
     "description": "OpenRouter",
     "name": "qwen/qwen3-coder",
     "value": "openrouter/qwen/qwen3-coder"
    },
    {
+    "_meta": {
+     "supportsReasoningEffort": false
+    },
     "description": "Google Vertex AI",
     "name": "Gemini 4 Hydrogen",
     "value": "vertexai/gemini-4-hydrogen"
@@ -279,4 +504,109 @@
   "type": "select"
  }
 ]
+---
+
+[TestSessionResponsesIncludeModelsWithPerModelReasoningMeta/session/new - 1]
+{
+ "availableModels": [
+  {
+   "_meta": {
+    "reasoningEffort": "off",
+    "reasoningEfforts": [
+     {
+      "default": true,
+      "id": "off",
+      "label": "Off",
+      "value": "off"
+     },
+     {
+      "id": "on",
+      "label": "On",
+      "value": "on"
+     }
+    ],
+    "supportsReasoningEffort": true
+   },
+   "description": "Anthropic",
+   "modelId": "anthropic/claude-sonnet-4-6",
+   "name": "Claude Sonnet 4.6"
+  },
+  {
+   "_meta": {
+    "supportsReasoningEffort": false
+   },
+   "description": "DeepSeek",
+   "modelId": "deepseek/deepseek-r1",
+   "name": "DeepSeek R1"
+  },
+  {
+   "_meta": {
+    "supportsReasoningEffort": false
+   },
+   "description": "OpenAI",
+   "modelId": "openai/gpt-4o",
+   "name": "GPT-4o"
+  },
+  {
+   "_meta": {
+    "reasoningEffort": "medium",
+    "reasoningEfforts": [
+     {
+      "id": "low",
+      "label": "Low",
+      "value": "low"
+     },
+     {
+      "default": true,
+      "id": "medium",
+      "label": "Medium",
+      "value": "medium"
+     },
+     {
+      "id": "high",
+      "label": "High",
+      "value": "high"
+     },
+     {
+      "id": "xhigh",
+      "label": "X-High",
+      "value": "xhigh"
+     }
+    ],
+    "supportsReasoningEffort": true
+   },
+   "description": "OpenAI",
+   "modelId": "openai/gpt-5",
+   "name": "GPT-5"
+  },
+  {
+   "_meta": {
+    "reasoningEffort": "medium",
+    "reasoningEfforts": [
+     {
+      "id": "low",
+      "label": "Low",
+      "value": "low"
+     },
+     {
+      "default": true,
+      "id": "medium",
+      "label": "Medium",
+      "value": "medium"
+     },
+     {
+      "id": "high",
+      "label": "High",
+      "value": "high"
+     }
+    ],
+    "supportsReasoningEffort": true
+   },
+   "description": "OpenAI",
+   "modelId": "openai/o3",
+   "name": "o3"
+  }
+ ],
+ "currentModelId": "openai/gpt-5"
+}
 ---

@@ -3,6 +3,8 @@ package bridge_test
 import (
 	"encoding/json/v2"
 	"errors"
+	"fmt"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -870,4 +872,210 @@ func TestModeConfigResponseCarriesALaterModeChange(t *testing.T) {
 	got := <-answered
 	require.NoError(t, got.err)
 	assert.Equal(t, acp.SessionConfigValueId("coder"), modeOption(t, got.resp.ConfigOptions).CurrentValue)
+}
+
+// wireResponse decodes a JSON-RPC response line into its result and error.
+type wireResponse struct {
+	ID     int               `json:"id"`
+	Result map[string]any    `json:"result"`
+	Error  *acp.RequestError `json:"error"`
+}
+
+func decodeWireResponse(t *testing.T, line string) wireResponse {
+	t.Helper()
+	var resp wireResponse
+	require.NoError(t, json.Unmarshal([]byte(line), &resp))
+	return resp
+}
+
+func TestSessionResponsesIncludeModelsWithPerModelReasoningMeta(t *testing.T) {
+	t.Parallel()
+
+	t.Run("session/new", func(t *testing.T) {
+		t.Parallel()
+		backend := withReasoningModels(newFakeCrush("sess-1", nil))
+		r := startRaw(t, backend)
+		r.send(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}`)
+		r.next()
+
+		r.send(`{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/work/proj","mcpServers":[]}}`)
+		resp := decodeWireResponse(t, r.next())
+		require.Nil(t, resp.Error)
+
+		modelsJSON, err := json.Marshal(resp.Result["models"], json.Deterministic(true))
+		require.NoError(t, err)
+		snaps.MatchJSON(t, modelsJSON)
+	})
+
+	t.Run("session/load", func(t *testing.T) {
+		t.Parallel()
+		backend := withReasoningModels(newFakeCrush("sess-1", nil))
+		backend.stored = []crush.Session{{ID: "sess-1", Title: "Stored"}}
+		r := startRaw(t, backend)
+		r.send(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}`)
+		r.next()
+
+		r.send(`{"jsonrpc":"2.0","id":2,"method":"session/load","params":{"sessionId":"sess-1","cwd":"/work/proj","mcpServers":[]}}`)
+		resp := decodeWireResponse(t, r.next())
+		require.Nil(t, resp.Error)
+
+		models, ok := resp.Result["models"].(map[string]any)
+		require.True(t, ok, "session/load must include models: %v", resp.Result)
+		assert.Equal(t, "openai/gpt-5", models["currentModelId"])
+		avail, ok := models["availableModels"].([]any)
+		require.True(t, ok)
+		assert.Len(t, avail, 5)
+	})
+
+	t.Run("session/resume", func(t *testing.T) {
+		t.Parallel()
+		backend := withReasoningModels(newFakeCrush("sess-1", nil))
+		backend.stored = []crush.Session{{ID: "sess-1", Title: "Stored"}}
+		r := startRaw(t, backend)
+		r.send(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}`)
+		r.next()
+
+		r.send(`{"jsonrpc":"2.0","id":2,"method":"session/resume","params":{"sessionId":"sess-1","cwd":"/work/proj","mcpServers":[]}}`)
+		resp := decodeWireResponse(t, r.next())
+		require.Nil(t, resp.Error)
+
+		models, ok := resp.Result["models"].(map[string]any)
+		require.True(t, ok, "session/resume must include models: %v", resp.Result)
+		assert.Equal(t, "openai/gpt-5", models["currentModelId"])
+		avail, ok := models["availableModels"].([]any)
+		require.True(t, ok)
+		assert.Len(t, avail, 5)
+	})
+
+	t.Run("omitted when Crush offers no models", func(t *testing.T) {
+		t.Parallel()
+		backend := newFakeCrush("sess-1", nil)
+		r := startRaw(t, backend)
+		r.send(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}`)
+		r.next()
+
+		r.send(`{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/work/proj","mcpServers":[]}}`)
+		resp := decodeWireResponse(t, r.next())
+		require.Nil(t, resp.Error)
+		assert.NotContains(t, resp.Result, "models")
+	})
+}
+
+func TestSessionSetModelPinsModelAndEmitsConfigOptionUpdate(t *testing.T) {
+	t.Parallel()
+	backend := withReasoningModels(newFakeCrush("sess-1", nil))
+	r := startRaw(t, backend)
+	r.send(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}`)
+	r.next()
+	r.send(`{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/work/proj","mcpServers":[]}}`)
+	r.next()
+
+	// Switch to toggleable model; _meta.reasoningEffort is ignored per ADR 20.
+	r.send(`{"jsonrpc":"2.0","id":3,"method":"session/set_model","params":{"sessionId":"sess-1","modelId":"anthropic/claude-sonnet-4-6","_meta":{"reasoningEffort":"high"}}}`)
+	first := r.next()
+	second := r.next()
+
+	var setResp wireResponse
+	var updateLine string
+	if strings.Contains(first, `"method":"session/update"`) {
+		updateLine = first
+		setResp = decodeWireResponse(t, second)
+	} else {
+		setResp = decodeWireResponse(t, first)
+		updateLine = second
+	}
+
+	require.Nil(t, setResp.Error)
+	assert.Empty(t, setResp.Result, "session/set_model returns {}")
+	require.Len(t, backend.setModels, 1)
+	assert.Equal(t, crush.SelectedModel{
+		Provider:  "anthropic",
+		Model:     "claude-sonnet-4-6",
+		MaxTokens: 64000,
+		Think:     false,
+	}, backend.setModels[0], "reasoning resets to target default and _meta.reasoningEffort is ignored")
+
+	var notif struct {
+		Params acp.SessionNotification `json:"params"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(updateLine), &notif))
+	require.NotNil(t, notif.Params.Update.ConfigOptionUpdate)
+	opts := notif.Params.Update.ConfigOptionUpdate.ConfigOptions
+	assert.Equal(t, acp.SessionConfigValueId("anthropic/claude-sonnet-4-6"), modelOption(t, opts).CurrentValue)
+	assert.Equal(t, acp.SessionConfigValueId("off"), thoughtSelectOption(t, opts).CurrentValue)
+}
+
+func TestSessionSetModelErrors(t *testing.T) {
+	t.Parallel()
+	backend := withReasoningModels(newFakeCrush("sess-1", nil))
+	r := startRaw(t, backend)
+	r.send(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}`)
+	r.next()
+	r.send(`{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/work/proj","mcpServers":[]}}`)
+	r.next()
+
+	cases := map[string]struct {
+		params string
+		code   int
+	}{
+		"missing modelId": {params: `{"sessionId":"sess-1"}`, code: -32602},
+		"missing session": {params: `{"modelId":"openai/gpt-5"}`, code: -32602},
+		"unknown model":   {params: `{"sessionId":"sess-1","modelId":"openai/does-not-exist"}`, code: -32602},
+		"unknown session": {params: `{"sessionId":"no-such","modelId":"openai/gpt-5"}`, code: -32603},
+	}
+	id := 10
+	for name, tc := range cases {
+		id++
+		r.send(fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"session/set_model","params":%s}`, id, tc.params))
+		resp := decodeWireResponse(t, r.next())
+		require.NotNil(t, resp.Error, "case %s should return an error", name)
+		assert.Equal(t, tc.code, resp.Error.Code, "case %s error code", name)
+	}
+}
+
+func TestConfigTelemetryAtInfoLevel(t *testing.T) {
+	t.Parallel()
+	tr := loadTrace(t, "http-bash-allow.sse").firstTurn(t, "end_turn")
+	sid := tr.sessionID(t)
+	backend := withReasoningModels(newFakeCrush(sid, tr))
+	r := startRaw(t, backend, bridge.WithRunIDs(func() string { return "run-1" }))
+	r.send(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}`)
+	r.next()
+	r.send(`{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/work/proj","mcpServers":[]}}`)
+	r.next()
+
+	// Initial session config log.
+	initLogs := r.rec.Find("session config initialized")
+	require.Len(t, initLogs, 1)
+	assert.Equal(t, sid, initLogs[0].String("session_id"))
+	assert.Equal(t, "openai/gpt-5", initLogs[0].String("model"))
+	assert.Equal(t, "medium", initLogs[0].String("thought_level"))
+	assert.Equal(t, "coder", initLogs[0].String("mode"))
+
+	// session/set_config_option records config_id on its acp.in span.
+	r.send(fmt.Sprintf(`{"jsonrpc":"2.0","id":3,"method":"session/set_config_option","params":{"sessionId":%q,"configId":"thought_level","value":"high"}}`, sid))
+	r.next()
+	start, _ := spanOf(t, r.rec, "acp.in", "session/set_config_option")
+	assert.Equal(t, "thought_level", start.String("config_id"))
+
+	// Prompt span.end includes active reasoning_effort.
+	r.send(fmt.Sprintf(`{"jsonrpc":"2.0","id":4,"method":"session/prompt","params":{"sessionId":%q,"prompt":[{"type":"text","text":"hi"}]}}`, sid))
+	for {
+		line := r.next()
+		if strings.Contains(line, `"id":4`) {
+			break
+		}
+	}
+	_, promptEnd := spanOf(t, r.rec, "acp.in", "session/prompt")
+	assert.Equal(t, "high", promptEnd.String("reasoning_effort"))
+
+	// model changed logs reasoning_effort, think, and thought_level_available.
+	r.send(fmt.Sprintf(`{"jsonrpc":"2.0","id":5,"method":"session/set_config_option","params":{"sessionId":%q,"configId":"model","value":"openai/gpt-4o"}}`, sid))
+	r.next()
+	modelLogs := r.rec.Find("model changed")
+	require.Len(t, modelLogs, 1)
+	assert.Equal(t, "openai/gpt-4o", modelLogs[0].String("model"))
+	assert.Empty(t, modelLogs[0].String("reasoning_effort"))
+	assert.Equal(t, false, modelLogs[0]["think"])
+	assert.Equal(t, false, modelLogs[0]["thought_level_available"])
 }
