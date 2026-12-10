@@ -3,7 +3,7 @@ crush         = "0.105.0"
 gcloud        = "594.0.1"
 go            = "1.27.4"
 golangci-lint = "2.15.0"
-goreleaser    = "2.20.3"
+goreleaser    = "2.20.4"
 just          = "1.59.0"
 node          = "26.14.0"
 
