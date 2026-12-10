@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.7.0](https://github.com/jamestelfer/acp-bridge/compare/v0.6.0...v0.7.0) (2026-12-10)
+
+
+### Features
+
+* expose reasoning and mode as session config options ([#233](https://github.com/jamestelfer/acp-bridge/issues/233)) ([acce612](https://github.com/jamestelfer/acp-bridge/commit/acce612ec724060c88a218368bddad8b60d22514))
+
+
+### Bug Fixes
+
+* cancel a prompt whose session/cancel runs before it registers ([#238](https://github.com/jamestelfer/acp-bridge/issues/238)) ([523b924](https://github.com/jamestelfer/acp-bridge/commit/523b924c6cd5d0e822ecaef8d9dd9b5efbd0eee7))
+* **deps:** update dependency go to v1.27.5 ([#231](https://github.com/jamestelfer/acp-bridge/issues/231)) ([e26f0e1](https://github.com/jamestelfer/acp-bridge/commit/e26f0e1c61db53e1e66c907d6bc81ddc04ebde06))
+* **deps:** update dependency goreleaser to v2.20.4 ([#234](https://github.com/jamestelfer/acp-bridge/issues/234)) ([f1f623f](https://github.com/jamestelfer/acp-bridge/commit/f1f623fe812280ff33acbe3edd71bec3a9ae24de))
+* **deps:** update go dependencies ([#232](https://github.com/jamestelfer/acp-bridge/issues/232)) ([7a43082](https://github.com/jamestelfer/acp-bridge/commit/7a4308245b88956a8f9a26b08b68622be3643a5f))
+
 ## [0.6.0](https://github.com/jamestelfer/acp-bridge/compare/v0.5.0...v0.6.0) (2026-12-07)
 
 
