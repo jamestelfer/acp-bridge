@@ -295,10 +295,12 @@ func (s *Server) workspaceRoutes(mux *http.ServeMux, hooks Hooks) {
 		if hooks.OnSubscribe != nil {
 			drop = hooks.OnSubscribe(r.URL.Query().Get("client_id"))
 		}
-		w.Header().Set("Content-Type", "text/event-stream")
-		w.(http.Flusher).Flush()
+		// Subscribe before the headers go out: a client that sees the stream open
+		// may publish at once, and an event sent before the subscription is missed.
 		events, unsubscribe := s.subs.add()
 		defer unsubscribe()
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.(http.Flusher).Flush()
 		for {
 			select {
 			case <-r.Context().Done():
