@@ -15,16 +15,16 @@ import (
 // editorConn sends to the editor with the sender's trace context stamped into
 // each message's _meta.traceparent, which the writer tap reads to attribute the
 // line and strips before the editor sees it.
-type editorConn struct{ conn *acp.AgentSideConnection }
+type editorConn struct{ conn *acp.Connection }
 
 func (e editorConn) SessionUpdate(ctx context.Context, n acp.SessionNotification) error {
 	n.Meta = stampedMeta(ctx, n.Meta)
-	return e.conn.SessionUpdate(ctx, n)
+	return e.conn.SendNotification(ctx, acp.ClientMethodSessionUpdate, n)
 }
 
 func (e editorConn) RequestPermission(ctx context.Context, r acp.RequestPermissionRequest) (acp.RequestPermissionResponse, error) {
 	r.Meta = stampedMeta(ctx, r.Meta)
-	return e.conn.RequestPermission(ctx, r)
+	return acp.SendRequest[acp.RequestPermissionResponse](e.conn, ctx, acp.ClientMethodSessionRequestPermission, r)
 }
 
 func (e editorConn) CreateElicitation(ctx context.Context, r acp.CreateElicitationRequest) (acp.CreateElicitationResponse, error) {
@@ -33,7 +33,7 @@ func (e editorConn) CreateElicitation(ctx context.Context, r acp.CreateElicitati
 		form.Meta = stampedMeta(ctx, form.Meta)
 		r.Form = &form
 	}
-	return e.conn.CreateElicitation(ctx, r)
+	return acp.SendRequest[acp.CreateElicitationResponse](e.conn, ctx, acp.ClientMethodElicitationCreate, r)
 }
 
 // stampedMeta is meta with the traceparent of the span in ctx, or meta as it is

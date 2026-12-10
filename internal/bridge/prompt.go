@@ -153,7 +153,7 @@ func localPath(uri string) (string, bool) {
 
 // checkVision fails when p carries an image and the session's model is known
 // not to accept one: Crush would drop the image without telling the model.
-// When the model cannot be identified, Crush decides.
+// When the model cannot be identified among those Crush lists, Crush decides.
 func (a *Agent) checkVision(ctx context.Context, backend Backend, sid string, p crush.Prompt) error {
 	if !slices.ContainsFunc(p.Attachments, func(att crush.Attachment) bool { return isImage(att.MimeType) }) {
 		return nil
@@ -163,7 +163,8 @@ func (a *Agent) checkVision(ctx context.Context, backend Backend, sid string, p 
 		a.log.WarnContext(ctx, "model capabilities unknown; sending the image", "error", err)
 		return nil
 	}
-	_, m, ok := a.withSessionModel(ctx, backend, sid, models)
+	models, _, _ = a.withSessionModel(ctx, backend, sid, models)
+	m, ok := models.CurrentModel()
 	if !ok {
 		return nil
 	}

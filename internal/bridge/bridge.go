@@ -40,8 +40,8 @@ type Backend interface {
 	Events(ctx context.Context) (<-chan []byte, error)
 	Ping(ctx context.Context) error
 	Models(ctx context.Context) (crush.Models, error)
-	SessionModel(ctx context.Context, sessionID string) (crush.Model, error)
-	SetSessionModel(ctx context.Context, sessionID string, m crush.ModelRef) error
+	SessionModel(ctx context.Context, sessionID string) (crush.ActiveModel, error)
+	SetSessionModel(ctx context.Context, sessionID string, m crush.SelectedModel) error
 	SetMainAgent(ctx context.Context, agentID string) error
 	Sessions(ctx context.Context) ([]crush.Session, error)
 	Messages(ctx context.Context, sessionID string) ([]jsontext.Value, error)
@@ -108,8 +108,8 @@ func Serve(ctx context.Context, open Opener, in io.Reader, out io.Writer, opts .
 		opt(a)
 	}
 	// The library starts reading in, and dispatching requests to a, before
-	// NewAgentSideConnection returns. The gate holds its reads until the
-	// connection is wired, so no handler sees a half-built connection.
+	// NewConnection returns. The gate holds its reads until the connection is
+	// wired, so no handler sees a half-built connection.
 	a.spans = turnTrace{serve: ctx, lookup: func(id string) (*session, string) {
 		if s := a.reportableSession(id); s != nil {
 			return s, ""
@@ -121,7 +121,7 @@ func Serve(ctx context.Context, open Opener, in io.Reader, out io.Writer, opts .
 	}}
 	a.tap = newACPTap(ctx, a.turnLinks)
 	gate := make(chan struct{})
-	conn := acp.NewAgentSideConnection(a, a.tap.writer(out), gatedReader{r: a.tap.reader(in), open: gate})
+	conn := acp.NewConnection(a.handleACP, a.tap.writer(out), gatedReader{r: a.tap.reader(in), open: gate})
 	conn.SetLogger(a.log) // the SDK's records go to the diagnostic file
 	a.editor = editorConn{conn: conn}
 	close(gate)
@@ -226,6 +226,10 @@ type Agent struct {
 	// calls already past that check.
 	closing  bool
 	creating sync.WaitGroup
+
+	// promptCancels tracks the active session/prompt cancel function per
+	// session so session/cancel interrupts it.
+	promptCancels promptCancels
 }
 
 // errClosing refuses work that arrives while the bridge shuts down.
@@ -317,6 +321,30 @@ type session struct {
 	// can report it again against the new window.
 	window    atomic.Int64
 	lastUsage atomic.Pointer[usage]
+
+	// nonModeConfig holds the session's model and thought_level options as
+	// last computed, so a directory mode change can emit config_option_update
+	// with each session's own selections without calling Crush under trMu.
+	nonModeConfig atomic.Pointer[[]acp.SessionConfigOption]
+	// selMu serializes the bridge's reads and changes of the session's model
+	// selection, from reading it to recording nonModeConfig, so a change never
+	// writes back a selection that another change has replaced.
+	selMu sync.Mutex
+	// configMu is held by a config_option_update's write from reading
+	// nonModeConfig until the editor has the update, and by each change of
+	// nonModeConfig, so a response that follows a change also follows any
+	// update carrying the options it replaced.
+	configMu sync.Mutex
+
+	// reasoning holds the session's active reasoning_effort and think flags as
+	// last observed, for prompt span telemetry.
+	reasoning atomic.Pointer[sessionReasoning]
+}
+
+// sessionReasoning is the active reasoning configuration on a session.
+type sessionReasoning struct {
+	effort string
+	think  bool
 }
 
 // turnEnd is how a turn finished: a stop reason from Crush, or an error when
@@ -361,6 +389,37 @@ func (s *session) announce(id acp.ToolCallId) bool {
 	}
 	s.announced[id] = true
 	return true
+}
+
+// setNonModeConfig records the session's non-mode config options (model and
+// thought_level) for subsequent directory-wide mode updates.
+func (s *session) setNonModeConfig(opts []acp.SessionConfigOption) {
+	cp := slices.Clone(opts)
+	s.configMu.Lock()
+	defer s.configMu.Unlock()
+	s.nonModeConfig.Store(&cp)
+}
+
+func (s *session) setReasoning(r sessionReasoning) {
+	s.reasoning.Store(&r)
+}
+
+func (s *session) activeReasoning() sessionReasoning {
+	if p := s.reasoning.Load(); p != nil {
+		return *p
+	}
+	return sessionReasoning{}
+}
+
+// configWithMode returns the session's full config options with mode appended.
+func (s *session) configWithMode(mode acp.SessionModeId) []acp.SessionConfigOption {
+	var base []acp.SessionConfigOption
+	if p := s.nonModeConfig.Load(); p != nil {
+		base = *p
+	}
+	out := make([]acp.SessionConfigOption, 0, len(base)+1)
+	out = append(out, base...)
+	return append(out, modeConfigOption(mode))
 }
 
 // resetAnnounced forgets previously announced tool calls before a session/load
@@ -431,11 +490,16 @@ const newSessionTitle = "ACP"
 
 // NewSession creates a Crush session and starts following its events.
 func (a *Agent) NewSession(ctx context.Context, req acp.NewSessionRequest) (acp.NewSessionResponse, error) {
+	resp, err := a.newSessionWithModels(ctx, req)
+	return resp.NewSessionResponse, err
+}
+
+func (a *Agent) newSessionWithModels(ctx context.Context, req acp.NewSessionRequest) (newSessionResponse, error) {
 	ctx = a.adopt(ctx, req.Meta)
 	a.mu.Lock()
 	if a.closing {
 		a.mu.Unlock()
-		return acp.NewSessionResponse{}, errClosing
+		return newSessionResponse{}, errClosing
 	}
 	a.creating.Add(1)
 	a.mu.Unlock()
@@ -443,11 +507,11 @@ func (a *Agent) NewSession(ctx context.Context, req acp.NewSessionRequest) (acp.
 
 	backend, err := a.workspace(ctx, req.Cwd)
 	if err != nil {
-		return acp.NewSessionResponse{}, err
+		return newSessionResponse{}, err
 	}
 	id, err := backend.NewSession(ctx, newSessionTitle)
 	if err != nil {
-		return acp.NewSessionResponse{}, err
+		return newSessionResponse{}, err
 	}
 	a.knowTitle(req.Cwd, id, newSessionTitle)
 	modes, err := a.attach(ctx, backend, id, req.Cwd)
@@ -458,7 +522,7 @@ func (a *Agent) NewSession(ctx context.Context, req acp.NewSessionRequest) (acp.
 		if derr := backend.DeleteSession(dctx, id); derr != nil {
 			a.log.WarnContext(ctx, "empty session not deleted", "session_id", id, "cwd", req.Cwd, "error", derr)
 		}
-		return acp.NewSessionResponse{}, err
+		return newSessionResponse{}, err
 	}
 	a.mu.Lock()
 	a.sessions[id].created = true
@@ -466,16 +530,18 @@ func (a *Agent) NewSession(ctx context.Context, req acp.NewSessionRequest) (acp.
 	a.mu.Unlock()
 	if closing {
 		// Clean-up waits for this call, then deletes the session.
-		return acp.NewSessionResponse{}, errClosing
+		return newSessionResponse{}, errClosing
 	}
 	a.log.InfoContext(ctx, "session created", "session_id", id, "cwd", req.Cwd)
 	a.tap.addEndAttrs(ctx, slog.String("session_id", id))
+	cfg := a.sessionConfig(ctx, backend, id, modes.CurrentModeId)
 	a.tellMode(id, modes.CurrentModeId)
 	a.advertiseCommands(ctx, id, req.Cwd)
-	return acp.NewSessionResponse{
+	return newSessionResponse{
 		SessionId:     acp.SessionId(id),
-		ConfigOptions: a.sessionConfig(ctx, backend, id),
+		ConfigOptions: cfg.options,
 		Modes:         modes,
+		Models:        cfg.models,
 	}, nil
 }
 
@@ -589,12 +655,12 @@ func (a *Agent) runPrompt(ctx context.Context, s *session, id acp.SessionId, p c
 	}
 	a.closeChildCalls(s, id)
 	a.flush(ctx, s.cwd) // the turn's last updates reach the editor before the response
-	return a.answer(ctx, end)
+	return a.answer(ctx, s, end)
 }
 
 // answer is the response to a prompt that ended with end.
-func (a *Agent) answer(ctx context.Context, end turnEnd) (acp.PromptResponse, error) {
-	a.recordTurnEnd(ctx, end)
+func (a *Agent) answer(ctx context.Context, s *session, end turnEnd) (acp.PromptResponse, error) {
+	a.recordTurnEnd(ctx, s, end)
 	if end.err != nil {
 		a.log.ErrorContext(ctx, "prompt failed", "error", end.err)
 		if reqErr, ok := errors.AsType[*acp.RequestError](end.err); ok {
@@ -607,13 +673,26 @@ func (a *Agent) answer(ctx context.Context, end turnEnd) (acp.PromptResponse, er
 
 // recordTurnEnd puts how the prompt's run ended on the prompt span's end
 // record.
-func (a *Agent) recordTurnEnd(ctx context.Context, end turnEnd) {
+func (a *Agent) recordTurnEnd(ctx context.Context, s *session, end turnEnd) {
 	reason := string(end.reason)
 	if end.err != nil {
 		reason = "error"
 	}
-	a.tap.addEndAttrs(ctx, slog.String("provider", end.provider), slog.String("model", end.model),
-		slog.String("stop_reason", reason))
+	attrs := []slog.Attr{
+		slog.String("provider", end.provider),
+		slog.String("model", end.model),
+		slog.String("stop_reason", reason),
+	}
+	if s != nil {
+		r := s.activeReasoning()
+		if r.effort != "" {
+			attrs = append(attrs, slog.String("reasoning_effort", r.effort))
+		}
+		if r.think {
+			attrs = append(attrs, slog.Bool("think", true))
+		}
+	}
+	a.tap.addEndAttrs(ctx, attrs...)
 }
 
 // Cancel stops the running turn, and the held subagents with a run in flight.

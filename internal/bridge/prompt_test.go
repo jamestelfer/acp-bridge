@@ -19,7 +19,7 @@ import (
 
 // visionModels has a current model that accepts images.
 var visionModels = crush.Models{
-	Current: crush.ModelRef{Provider: "vertexai", Model: "gemini"},
+	Current: crush.SelectedModel{Provider: "vertexai", Model: "gemini"},
 	Available: []crush.Model{
 		{Provider: "vertexai", ID: "gemini", Name: "Gemini", Vision: true},
 		{Provider: "vertexai", ID: "text-only", Name: "Text Only"},
@@ -247,7 +247,7 @@ func TestUnsupportedPromptContentIsRefused(t *testing.T) {
 func TestImageIsRefusedWhenTheModelCannotSeeIt(t *testing.T) {
 	t.Parallel()
 	backend := attachmentBackend(t)
-	backend.models.Current = crush.ModelRef{Provider: "vertexai", Model: "text-only"}
+	backend.models.Current = crush.SelectedModel{Provider: "vertexai", Model: "text-only"}
 	logs := &logCapture{}
 	conn := connect(t, backend, &editor{}, bridge.WithLogger(logs.logger()))
 	sid := start(t, conn)
@@ -264,7 +264,7 @@ func TestImageIsRefusedWhenTheModelCannotSeeIt(t *testing.T) {
 func TestSessionWhoseImageWasRefusedIsStillDeletedWhenEmpty(t *testing.T) {
 	t.Parallel()
 	backend := attachmentBackend(t)
-	backend.models.Current = crush.ModelRef{Provider: "vertexai", Model: "text-only"}
+	backend.models.Current = crush.SelectedModel{Provider: "vertexai", Model: "text-only"}
 	backend.stored = []crush.Session{{ID: backend.sessionID}}
 	srv := serveOne(t, backend)
 	sid := start(t, srv.conn)
@@ -280,7 +280,7 @@ func TestSessionWhoseImageWasRefusedIsStillDeletedWhenEmpty(t *testing.T) {
 func TestImageIsSentWhenTheModelIsUnknown(t *testing.T) {
 	t.Parallel()
 	backend := attachmentBackend(t)
-	backend.models = crush.Models{Current: crush.ModelRef{Provider: "custom", Model: "unlisted"}}
+	backend.models = crush.Models{Current: crush.SelectedModel{Provider: "custom", Model: "unlisted"}}
 	conn := connect(t, backend, &editor{})
 	sid := start(t, conn)
 
@@ -293,7 +293,7 @@ func TestImageIsSentWhenTheModelIsUnknown(t *testing.T) {
 func TestImageIsCheckedAgainstTheSessionsOwnModel(t *testing.T) {
 	t.Parallel()
 	backend := attachmentBackend(t)
-	backend.pins = map[string]crush.ModelRef{backend.sessionID: {Provider: "vertexai", Model: "text-only"}}
+	backend.pins = map[string]crush.SelectedModel{backend.sessionID: {Provider: "vertexai", Model: "text-only"}}
 	conn := connect(t, backend, &editor{})
 	sid := start(t, conn)
 

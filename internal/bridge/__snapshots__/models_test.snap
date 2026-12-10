@@ -1,4 +1,452 @@
 
+[TestConfigOptionsEffortLevelsSnapshot - 1]
+[
+ {
+  "category": "model",
+  "currentValue": "openai/gpt-5",
+  "description": "The model Crush uses for this session. Changing it affects only this session, from its next turn.",
+  "id": "model",
+  "name": "Model",
+  "options": [
+   {
+    "_meta": {
+     "reasoningEffort": "off",
+     "reasoningEfforts": [
+      {
+       "default": true,
+       "id": "off",
+       "label": "Off",
+       "value": "off"
+      },
+      {
+       "id": "on",
+       "label": "On",
+       "value": "on"
+      }
+     ],
+     "supportsReasoningEffort": true
+    },
+    "description": "Anthropic",
+    "name": "Claude Sonnet 4.6",
+    "value": "anthropic/claude-sonnet-4-6"
+   },
+   {
+    "_meta": {
+     "supportsReasoningEffort": false
+    },
+    "description": "DeepSeek",
+    "name": "DeepSeek R1",
+    "value": "deepseek/deepseek-r1"
+   },
+   {
+    "_meta": {
+     "supportsReasoningEffort": false
+    },
+    "description": "OpenAI",
+    "name": "GPT-4o",
+    "value": "openai/gpt-4o"
+   },
+   {
+    "_meta": {
+     "reasoningEffort": "medium",
+     "reasoningEfforts": [
+      {
+       "id": "low",
+       "label": "Low",
+       "value": "low"
+      },
+      {
+       "default": true,
+       "id": "medium",
+       "label": "Medium",
+       "value": "medium"
+      },
+      {
+       "id": "high",
+       "label": "High",
+       "value": "high"
+      },
+      {
+       "id": "xhigh",
+       "label": "X-High",
+       "value": "xhigh"
+      }
+     ],
+     "supportsReasoningEffort": true
+    },
+    "description": "OpenAI",
+    "name": "GPT-5",
+    "value": "openai/gpt-5"
+   },
+   {
+    "_meta": {
+     "reasoningEffort": "medium",
+     "reasoningEfforts": [
+      {
+       "id": "low",
+       "label": "Low",
+       "value": "low"
+      },
+      {
+       "default": true,
+       "id": "medium",
+       "label": "Medium",
+       "value": "medium"
+      },
+      {
+       "id": "high",
+       "label": "High",
+       "value": "high"
+      }
+     ],
+     "supportsReasoningEffort": true
+    },
+    "description": "OpenAI",
+    "name": "o3",
+    "value": "openai/o3"
+   }
+  ],
+  "type": "select"
+ },
+ {
+  "category": "thought_level",
+  "currentValue": "medium",
+  "description": "The reasoning effort Crush uses for this session. Changing it affects only this session, from its next turn.",
+  "id": "thought_level",
+  "name": "Reasoning Effort",
+  "options": [
+   {
+    "name": "Low",
+    "value": "low"
+   },
+   {
+    "name": "Medium",
+    "value": "medium"
+   },
+   {
+    "name": "High",
+    "value": "high"
+   },
+   {
+    "name": "X-High",
+    "value": "xhigh"
+   }
+  ],
+  "type": "select"
+ },
+ {
+  "category": "mode",
+  "currentValue": "coder",
+  "description": "The main agent Crush uses for this workspace. Changing it affects every session in the workspace.",
+  "id": "mode",
+  "name": "Mode",
+  "options": [
+   {
+    "description": "Executes coding tasks, with every tool available.",
+    "name": "Coder",
+    "value": "coder"
+   },
+   {
+    "description": "Analyses and prepares implementation plans without modifying files.",
+    "name": "Plan",
+    "value": "plan"
+   }
+  ],
+  "type": "select"
+ }
+]
+---
+
+[TestConfigOptionsToggleableThinkingGatesBooleanOnClientCapability/boolean_when_client_supports_it - 1]
+[
+ {
+  "category": "model",
+  "currentValue": "anthropic/claude-sonnet-4-6",
+  "description": "The model Crush uses for this session. Changing it affects only this session, from its next turn.",
+  "id": "model",
+  "name": "Model",
+  "options": [
+   {
+    "_meta": {
+     "reasoningEffort": "off",
+     "reasoningEfforts": [
+      {
+       "default": true,
+       "id": "off",
+       "label": "Off",
+       "value": "off"
+      },
+      {
+       "id": "on",
+       "label": "On",
+       "value": "on"
+      }
+     ],
+     "supportsReasoningEffort": true
+    },
+    "description": "Anthropic",
+    "name": "Claude Sonnet 4.6",
+    "value": "anthropic/claude-sonnet-4-6"
+   },
+   {
+    "_meta": {
+     "supportsReasoningEffort": false
+    },
+    "description": "DeepSeek",
+    "name": "DeepSeek R1",
+    "value": "deepseek/deepseek-r1"
+   },
+   {
+    "_meta": {
+     "supportsReasoningEffort": false
+    },
+    "description": "OpenAI",
+    "name": "GPT-4o",
+    "value": "openai/gpt-4o"
+   },
+   {
+    "_meta": {
+     "reasoningEffort": "medium",
+     "reasoningEfforts": [
+      {
+       "id": "low",
+       "label": "Low",
+       "value": "low"
+      },
+      {
+       "default": true,
+       "id": "medium",
+       "label": "Medium",
+       "value": "medium"
+      },
+      {
+       "id": "high",
+       "label": "High",
+       "value": "high"
+      },
+      {
+       "id": "xhigh",
+       "label": "X-High",
+       "value": "xhigh"
+      }
+     ],
+     "supportsReasoningEffort": true
+    },
+    "description": "OpenAI",
+    "name": "GPT-5",
+    "value": "openai/gpt-5"
+   },
+   {
+    "_meta": {
+     "reasoningEffort": "medium",
+     "reasoningEfforts": [
+      {
+       "id": "low",
+       "label": "Low",
+       "value": "low"
+      },
+      {
+       "default": true,
+       "id": "medium",
+       "label": "Medium",
+       "value": "medium"
+      },
+      {
+       "id": "high",
+       "label": "High",
+       "value": "high"
+      }
+     ],
+     "supportsReasoningEffort": true
+    },
+    "description": "OpenAI",
+    "name": "o3",
+    "value": "openai/o3"
+   }
+  ],
+  "type": "select"
+ },
+ {
+  "category": "thought_level",
+  "currentValue": true,
+  "description": "Whether Crush enables thinking for this session. Changing it affects only this session, from its next turn.",
+  "id": "thought_level",
+  "name": "Thinking",
+  "type": "boolean"
+ },
+ {
+  "category": "mode",
+  "currentValue": "coder",
+  "description": "The main agent Crush uses for this workspace. Changing it affects every session in the workspace.",
+  "id": "mode",
+  "name": "Mode",
+  "options": [
+   {
+    "description": "Executes coding tasks, with every tool available.",
+    "name": "Coder",
+    "value": "coder"
+   },
+   {
+    "description": "Analyses and prepares implementation plans without modifying files.",
+    "name": "Plan",
+    "value": "plan"
+   }
+  ],
+  "type": "select"
+ }
+]
+---
+
+[TestConfigOptionsToggleableThinkingGatesBooleanOnClientCapability/select_fallback_without_boolean_capability - 1]
+[
+ {
+  "category": "model",
+  "currentValue": "anthropic/claude-sonnet-4-6",
+  "description": "The model Crush uses for this session. Changing it affects only this session, from its next turn.",
+  "id": "model",
+  "name": "Model",
+  "options": [
+   {
+    "_meta": {
+     "reasoningEffort": "off",
+     "reasoningEfforts": [
+      {
+       "default": true,
+       "id": "off",
+       "label": "Off",
+       "value": "off"
+      },
+      {
+       "id": "on",
+       "label": "On",
+       "value": "on"
+      }
+     ],
+     "supportsReasoningEffort": true
+    },
+    "description": "Anthropic",
+    "name": "Claude Sonnet 4.6",
+    "value": "anthropic/claude-sonnet-4-6"
+   },
+   {
+    "_meta": {
+     "supportsReasoningEffort": false
+    },
+    "description": "DeepSeek",
+    "name": "DeepSeek R1",
+    "value": "deepseek/deepseek-r1"
+   },
+   {
+    "_meta": {
+     "supportsReasoningEffort": false
+    },
+    "description": "OpenAI",
+    "name": "GPT-4o",
+    "value": "openai/gpt-4o"
+   },
+   {
+    "_meta": {
+     "reasoningEffort": "medium",
+     "reasoningEfforts": [
+      {
+       "id": "low",
+       "label": "Low",
+       "value": "low"
+      },
+      {
+       "default": true,
+       "id": "medium",
+       "label": "Medium",
+       "value": "medium"
+      },
+      {
+       "id": "high",
+       "label": "High",
+       "value": "high"
+      },
+      {
+       "id": "xhigh",
+       "label": "X-High",
+       "value": "xhigh"
+      }
+     ],
+     "supportsReasoningEffort": true
+    },
+    "description": "OpenAI",
+    "name": "GPT-5",
+    "value": "openai/gpt-5"
+   },
+   {
+    "_meta": {
+     "reasoningEffort": "medium",
+     "reasoningEfforts": [
+      {
+       "id": "low",
+       "label": "Low",
+       "value": "low"
+      },
+      {
+       "default": true,
+       "id": "medium",
+       "label": "Medium",
+       "value": "medium"
+      },
+      {
+       "id": "high",
+       "label": "High",
+       "value": "high"
+      }
+     ],
+     "supportsReasoningEffort": true
+    },
+    "description": "OpenAI",
+    "name": "o3",
+    "value": "openai/o3"
+   }
+  ],
+  "type": "select"
+ },
+ {
+  "category": "thought_level",
+  "currentValue": "off",
+  "description": "Whether Crush enables thinking for this session. Changing it affects only this session, from its next turn.",
+  "id": "thought_level",
+  "name": "Thinking",
+  "options": [
+   {
+    "name": "Off",
+    "value": "off"
+   },
+   {
+    "name": "On",
+    "value": "on"
+   }
+  ],
+  "type": "select"
+ },
+ {
+  "category": "mode",
+  "currentValue": "coder",
+  "description": "The main agent Crush uses for this workspace. Changing it affects every session in the workspace.",
+  "id": "mode",
+  "name": "Mode",
+  "options": [
+   {
+    "description": "Executes coding tasks, with every tool available.",
+    "name": "Coder",
+    "value": "coder"
+   },
+   {
+    "description": "Analyses and prepares implementation plans without modifying files.",
+    "name": "Plan",
+    "value": "plan"
+   }
+  ],
+  "type": "select"
+ }
+]
+---
+
 [TestNewSessionOffersCrushsModels - 1]
 [
  {
@@ -9,22 +457,156 @@
   "name": "Model",
   "options": [
    {
+    "_meta": {
+     "supportsReasoningEffort": false
+    },
     "description": "Anthropic",
     "name": "Claude Sonnet 4.6",
     "value": "anthropic/claude-sonnet-4-6"
    },
    {
+    "_meta": {
+     "supportsReasoningEffort": false
+    },
     "description": "OpenRouter",
     "name": "qwen/qwen3-coder",
     "value": "openrouter/qwen/qwen3-coder"
    },
    {
+    "_meta": {
+     "supportsReasoningEffort": false
+    },
     "description": "Google Vertex AI",
     "name": "Gemini 4 Hydrogen",
     "value": "vertexai/gemini-4-hydrogen"
    }
   ],
   "type": "select"
+ },
+ {
+  "category": "mode",
+  "currentValue": "coder",
+  "description": "The main agent Crush uses for this workspace. Changing it affects every session in the workspace.",
+  "id": "mode",
+  "name": "Mode",
+  "options": [
+   {
+    "description": "Executes coding tasks, with every tool available.",
+    "name": "Coder",
+    "value": "coder"
+   },
+   {
+    "description": "Analyses and prepares implementation plans without modifying files.",
+    "name": "Plan",
+    "value": "plan"
+   }
+  ],
+  "type": "select"
  }
 ]
+---
+
+[TestSessionResponsesIncludeModelsWithPerModelReasoningMeta/session/new - 1]
+{
+ "availableModels": [
+  {
+   "_meta": {
+    "reasoningEffort": "off",
+    "reasoningEfforts": [
+     {
+      "default": true,
+      "id": "off",
+      "label": "Off",
+      "value": "off"
+     },
+     {
+      "id": "on",
+      "label": "On",
+      "value": "on"
+     }
+    ],
+    "supportsReasoningEffort": true
+   },
+   "description": "Anthropic",
+   "modelId": "anthropic/claude-sonnet-4-6",
+   "name": "Claude Sonnet 4.6"
+  },
+  {
+   "_meta": {
+    "supportsReasoningEffort": false
+   },
+   "description": "DeepSeek",
+   "modelId": "deepseek/deepseek-r1",
+   "name": "DeepSeek R1"
+  },
+  {
+   "_meta": {
+    "supportsReasoningEffort": false
+   },
+   "description": "OpenAI",
+   "modelId": "openai/gpt-4o",
+   "name": "GPT-4o"
+  },
+  {
+   "_meta": {
+    "reasoningEffort": "medium",
+    "reasoningEfforts": [
+     {
+      "id": "low",
+      "label": "Low",
+      "value": "low"
+     },
+     {
+      "default": true,
+      "id": "medium",
+      "label": "Medium",
+      "value": "medium"
+     },
+     {
+      "id": "high",
+      "label": "High",
+      "value": "high"
+     },
+     {
+      "id": "xhigh",
+      "label": "X-High",
+      "value": "xhigh"
+     }
+    ],
+    "supportsReasoningEffort": true
+   },
+   "description": "OpenAI",
+   "modelId": "openai/gpt-5",
+   "name": "GPT-5"
+  },
+  {
+   "_meta": {
+    "reasoningEffort": "medium",
+    "reasoningEfforts": [
+     {
+      "id": "low",
+      "label": "Low",
+      "value": "low"
+     },
+     {
+      "default": true,
+      "id": "medium",
+      "label": "Medium",
+      "value": "medium"
+     },
+     {
+      "id": "high",
+      "label": "High",
+      "value": "high"
+     }
+    ],
+    "supportsReasoningEffort": true
+   },
+   "description": "OpenAI",
+   "modelId": "openai/o3",
+   "name": "o3"
+  }
+ ],
+ "currentModelId": "openai/gpt-5"
+}
 ---

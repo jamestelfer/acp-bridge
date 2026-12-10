@@ -28,8 +28,12 @@ type rawLine struct {
 	Params struct {
 		SessionID string `json:"sessionId"`
 		Update    struct {
-			Kind string `json:"sessionUpdate"`
-			Mode string `json:"currentModeId"`
+			Kind          string `json:"sessionUpdate"`
+			Mode          string `json:"currentModeId"`
+			ConfigOptions []struct {
+				ID           string `json:"id"`
+				CurrentValue any    `json:"currentValue"`
+			} `json:"configOptions"`
 		} `json:"update"`
 	} `json:"params"`
 }
@@ -54,11 +58,11 @@ func (r *rawBridge) responseTo(id int) (before []rawLine) {
 	}
 }
 
-func modeUpdatesOf(lines []rawLine, session string) []string {
-	var out []string
+func updatesFor(lines []rawLine, session string) []rawLine {
+	var out []rawLine
 	for _, l := range lines {
-		if l.Method == "session/update" && l.Params.SessionID == session && l.Params.Update.Kind == "current_mode_update" {
-			out = append(out, l.Params.Update.Mode)
+		if l.Method == "session/update" && l.Params.SessionID == session {
+			out = append(out, l)
 		}
 	}
 	return out
@@ -98,7 +102,7 @@ func TestModeChangeDuringAnotherSessionsNewSessionFollowsItsResponse(t *testing.
 
 	r.send(`{"jsonrpc":"2.0","id":3,"method":"session/new","params":{"cwd":"/work/proj","mcpServers":[]}}`)
 	beforeSetMode := r.responseTo(4)
-	assert.Empty(t, modeUpdatesOf(beforeSetMode, "sess-B"), "the new session's ID is not known to the editor yet")
+	assert.Empty(t, updatesFor(beforeSetMode, "sess-B"), "the new session's ID is not known to the editor yet")
 	select { // the change has reached the directory before B's response is let go
 	case <-published:
 	case <-time.After(2 * time.Second):
@@ -107,17 +111,80 @@ func TestModeChangeDuringAnotherSessionsNewSessionFollowsItsResponse(t *testing.
 	close(released)
 
 	beforeNew := r.responseTo(3)
-	assert.Empty(t, modeUpdatesOf(beforeNew, "sess-B"), "B's response comes before any update for B")
-	next := parseRaw(t, r.next())
-	assert.Equal(t, "session/update", next.Method)
-	assert.Equal(t, "sess-B", next.Params.SessionID)
-	assert.Equal(t, "current_mode_update", next.Params.Update.Kind)
-	assert.Equal(t, "plan", next.Params.Update.Mode)
+	assert.Empty(t, updatesFor(beforeNew, "sess-B"), "B's response comes before any update for B")
+	var gotB []rawLine
+	for len(gotB) < 2 {
+		l := parseRaw(t, r.next())
+		if l.Params.SessionID == "sess-A" && l.Params.Update.Kind == "config_option_update" {
+			continue // sess-A's own config_option_update from session/set_mode
+		}
+		gotB = append(gotB, l)
+	}
+	assert.Equal(t, "session/update", gotB[0].Method)
+	assert.Equal(t, "sess-B", gotB[0].Params.SessionID)
+	assert.Equal(t, "current_mode_update", gotB[0].Params.Update.Kind)
+	assert.Equal(t, "plan", gotB[0].Params.Update.Mode)
+	assert.Equal(t, "session/update", gotB[1].Method)
+	assert.Equal(t, "sess-B", gotB[1].Params.SessionID)
+	assert.Equal(t, "config_option_update", gotB[1].Params.Update.Kind)
 	select {
 	case line := <-r.lines:
-		assert.Failf(t, "a second line followed", "%s", line) // no other change is in flight
+		l := parseRaw(t, line)
+		if l.Params.SessionID != "sess-A" || l.Params.Update.Kind != "config_option_update" {
+			assert.Failf(t, "an unexpected line followed", "%s", line) // no other change is in flight
+		}
 	case <-time.After(150 * time.Millisecond):
 	}
+}
+
+// A config_option_update queued for a session before its model changes, and
+// written after the change's response, carries the new model: the editor does
+// not end on the one the response replaced.
+func TestConfigUpdateWrittenAfterAModelChangeCarriesTheNewModel(t *testing.T) {
+	t.Parallel()
+	backend := withModels(newFakeCrush("", nil))
+	backend.ids = []string{"sess-A", "sess-B"}
+	published := make(chan struct{}, 4)
+	var agent atomic.Pointer[bridge.Agent]
+	r := startRaw(t, backend, bridge.WithAgent(func(a *bridge.Agent) { agent.Store(a) }),
+		bridge.WithModePublishing(func(_ uint64, done bool) {
+			if done {
+				published <- struct{}{}
+			}
+		}))
+	r.send(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}`)
+	r.responseTo(1)
+	r.send(`{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/work/proj","mcpServers":[]}}`)
+	r.responseTo(2)
+	r.send(`{"jsonrpc":"2.0","id":3,"method":"session/new","params":{"cwd":"/work/proj","mcpServers":[]}}`)
+	r.responseTo(3)
+
+	release := agent.Load().HoldWrites("/work/proj")
+	t.Cleanup(release)
+	r.send(`{"jsonrpc":"2.0","id":4,"method":"session/set_mode","params":{"sessionId":"sess-A","modeId":"plan"}}`)
+	r.responseTo(4)
+	select { // sess-B's config_option_update is queued, on the default model
+	case <-published:
+	case <-time.After(2 * time.Second):
+		require.FailNow(t, "the mode change was never published")
+	}
+	r.send(`{"jsonrpc":"2.0","id":5,"method":"session/set_config_option","params":{"sessionId":"sess-B","configId":"model","value":"anthropic/claude-sonnet-4-6"}}`)
+	r.responseTo(5)
+	release()
+
+	var models []any
+	for len(models) == 0 {
+		l := parseRaw(t, r.next())
+		if l.Params.SessionID != "sess-B" || l.Params.Update.Kind != "config_option_update" {
+			continue
+		}
+		for _, o := range l.Params.Update.ConfigOptions {
+			if o.ID == "model" {
+				models = append(models, o.CurrentValue)
+			}
+		}
+	}
+	assert.Equal(t, []any{"anthropic/claude-sonnet-4-6"}, models)
 }
 
 // A session attached after the mode changed learns it from its response, and
@@ -161,6 +228,7 @@ func TestSessionAttachedAfterAModeChangeGetsNoModeUpdate(t *testing.T) {
 			assert.Equal(t, acp.SessionModeId("plan"), modes.CurrentModeId)
 			events.syncEditor(t, backend, ed, "sess-A") // every update queued before the marker has arrived
 			assert.Empty(t, ed.modeUpdates()["sess-old"])
+			assert.Empty(t, ed.configOptionUpdates()["sess-old"])
 		})
 	}
 }
@@ -291,6 +359,8 @@ func TestAnOlderModeChangePublishedLateDoesNotOverrideALaterOne(t *testing.T) {
 	require.Eventually(t, func() bool { return len(ed.modeUpdates()[b]) > 0 }, 2*time.Second, 5*time.Millisecond)
 	events.syncEditor(t, backend, ed, string(a)) // a late update from the older change would be ahead of the marker
 	assert.Equal(t, []acp.SessionModeId{"coder"}, ed.modeUpdates()[b], "only the later change is shown, and the older never replaces it")
+	require.Len(t, ed.configOptionUpdates()[b], 1)
+	assert.Equal(t, acp.SessionConfigValueId("coder"), modeOption(t, ed.configOptionUpdates()[b][0]).CurrentValue)
 }
 
 // A response is written before the functions registered with afterReply run:

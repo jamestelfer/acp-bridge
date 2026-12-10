@@ -3,6 +3,7 @@ package bridge
 import (
 	"context"
 	"io"
+	"sync"
 
 	"github.com/coder/acp-go-sdk"
 
@@ -18,13 +19,16 @@ type QuestionHandler interface {
 // ChatFallbackQuestionHandler is the default strategy.
 type ChatFallbackQuestionHandler = chatFallbackQuestionHandler
 
+// Timing is every duration the bridge waits for.
+type Timing = timing
+
+// ACPTap is the ACP line tap, exported for tests.
+type ACPTap = acpTap
+
 // WithQuestionHandler replaces the question strategy.
 func WithQuestionHandler(h QuestionHandler) Option {
 	return func(a *Agent) { a.questions = h }
 }
-
-// Timing is every duration the bridge waits for.
-type Timing = timing
 
 // DefaultTiming is what production runs with.
 func DefaultTiming() Timing { return defaultTiming() }
@@ -47,9 +51,6 @@ func WithRunIDs(next func() string) Option {
 	return func(a *Agent) { a.newRunID = next }
 }
 
-// ACPTap is the ACP line tap, exported for tests.
-type ACPTap = acpTap
-
 // NewACPTap makes a tap whose handlers adopt nothing.
 func NewACPTap(ctx context.Context) *ACPTap {
 	return newACPTap(ctx, func(string, string) []diag.SpanContext { return nil })
@@ -60,7 +61,7 @@ func (t *acpTap) Writer(w io.Writer) io.Writer { return t.writer(w) }
 func (t *acpTap) Shutdown(reason string)       { t.shutdown(reason) }
 
 // Editor is how the bridge sends to the editor with a trace context stamped on.
-func Editor(conn *acp.AgentSideConnection) interface {
+func Editor(conn *acp.Connection) interface {
 	SessionUpdate(context.Context, acp.SessionNotification) error
 	RequestPermission(context.Context, acp.RequestPermissionRequest) (acp.RequestPermissionResponse, error)
 	CreateElicitation(context.Context, acp.CreateElicitationRequest) (acp.CreateElicitationResponse, error)
@@ -84,6 +85,20 @@ func WithCommandsAdvertised(f func(sessionID string)) Option {
 // about its state.
 func WithAgent(f func(*Agent)) Option {
 	return func(a *Agent) { f(a) }
+}
+
+// HoldWrites stalls the editor writes queued in cwd's directory, from the next
+// one on, until release is called.
+func (a *Agent) HoldWrites(cwd string) (release func()) {
+	w := a.dir(cwd)
+	gate, held := make(chan struct{}), make(chan struct{})
+	w.out.later(func() {
+		close(held)
+		<-gate
+	})
+	<-held
+	var once sync.Once
+	return func() { once.Do(func() { close(gate) }) }
 }
 
 // SessionShown reports whether the editor is known to have the session.

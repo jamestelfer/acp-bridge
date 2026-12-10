@@ -32,8 +32,8 @@ type contractFake struct {
 }
 
 var (
-	contractLarge = crush.ModelRef{Provider: "prov", Model: "large-1"}
-	contractOther = crush.ModelRef{Provider: "prov", Model: "other-2"}
+	contractLarge = crush.SelectedModel{Provider: "prov", Model: "large-1"}
+	contractOther = crush.SelectedModel{Provider: "prov", Model: "other-2", ReasoningEffort: "high", MaxTokens: 16000}
 )
 
 var (
@@ -47,7 +47,7 @@ var (
 )
 
 // refOf is the pin that names the model a session runs on.
-func refOf(m crush.Model) crush.ModelRef { return crush.ModelRef{Provider: m.Provider, Model: m.ID} }
+func refOf(m crush.ActiveModel) crush.SelectedModel { return m.Selected }
 
 func newContractFakeCrush(t *testing.T) *contractFake {
 	t.Helper()

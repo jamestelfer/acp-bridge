@@ -18,12 +18,12 @@ import (
 )
 
 // vertexModel is a Vertex AI model as Crush's config names it.
-var vertexModel = crush.ModelRef{Provider: "vertexai", Model: "gemini-4-hydrogen"}
+var vertexModel = crush.SelectedModel{Provider: "vertexai", Model: "gemini-4-hydrogen"}
 
 // noProviderCrush is a Crush whose configured model's provider was dropped
 // for missing credentials: it lists no models and refuses every prompt, as
 // Crush 0.102.0 does.
-func noProviderCrush(current crush.ModelRef) *fakeCrush {
+func noProviderCrush(current crush.SelectedModel) *fakeCrush {
 	f := newFakeCrush("sess-1", nil)
 	f.models = crush.Models{Current: current}
 	f.promptErr = fmt.Errorf("prompt: POST /workspaces/ws-1/agent: agent coordinator not initialized: %w", crush.ErrNoProvider)
@@ -70,7 +70,7 @@ func TestPromptRefusedForMissingCredentialsNamesTheProviderAndItsVariables(t *te
 
 func TestPromptRefusedWithNoProviderConfiguredSaysSo(t *testing.T) {
 	t.Parallel()
-	backend := noProviderCrush(crush.ModelRef{})
+	backend := noProviderCrush(crush.SelectedModel{})
 	conn := connect(t, backend, &editor{})
 	sid := start(t, conn)
 
@@ -82,7 +82,7 @@ func TestPromptRefusedWithNoProviderConfiguredSaysSo(t *testing.T) {
 
 func TestPromptRefusedForAnUnknownProviderNamesIt(t *testing.T) {
 	t.Parallel()
-	backend := noProviderCrush(crush.ModelRef{Provider: "my-proxy", Model: "m"})
+	backend := noProviderCrush(crush.SelectedModel{Provider: "my-proxy", Model: "m"})
 	conn := connect(t, backend, &editor{})
 	sid := start(t, conn)
 

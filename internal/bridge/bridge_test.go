@@ -221,8 +221,11 @@ type fakeCrush struct {
 	// onModels runs at the start of every Models call, with no lock held; a
 	// test uses it to do something while a session attaches.
 	onModels func()
-	script   trace
-	onCancel trace // replayed when the session is cancelled
+	// onSessionModel runs as SessionModel returns, after it has read the
+	// session's selection, with no lock held.
+	onSessionModel func()
+	script         trace
+	onCancel       trace // replayed when the session is cancelled
 	// onCancelOf, when it has an entry for a session, is replayed instead of
 	// onCancel when that session is cancelled.
 	onCancelOf map[string]trace
@@ -258,9 +261,11 @@ type fakeCrush struct {
 	notResolved     bool              // Crush replies that the answer did not resolve the batch (another client did)
 	models          crush.Models
 	modelsErr       error
-	setModels       []crush.ModelRef          // SetSessionModel calls' models, in order
-	pins            map[string]crush.ModelRef // the model each session is pinned to
-	sessionModelErr error                     // returned by SessionModel when set
+	setModels       []crush.SelectedModel          // SetSessionModel calls' models, in order
+	pins            map[string]crush.SelectedModel // the model each session is pinned to
+	sessionModelErr error                          // returned by SessionModel when set
+	readBackErr     error                          // returned by SessionModel once a model has been set
+	unlisted        []crush.Model                  // models Crush runs sessions on but no longer lists
 	agents          []string
 	agentErr        error
 	currents        []string
@@ -422,34 +427,46 @@ func (f *fakeCrush) Models(context.Context) (crush.Models, error) {
 
 // SessionModel reports the model a session runs on as Crush v0.105.0 does: its
 // pin, else the directory's default, with what the configuration says of it.
-func (f *fakeCrush) SessionModel(_ context.Context, id string) (crush.Model, error) {
+func (f *fakeCrush) SessionModel(_ context.Context, id string) (crush.ActiveModel, error) {
 	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.sessionModelErr != nil {
-		return crush.Model{}, f.sessionModelErr
+	hook := f.onSessionModel
+	active, err := f.sessionModelLocked(id)
+	f.mu.Unlock()
+	if hook != nil {
+		hook()
 	}
-	ref, ok := f.pins[id]
-	if !ok {
-		ref = f.models.Current
-	}
-	if ref.Model == "" {
-		return crush.Model{}, nil
-	}
-	for _, m := range f.models.Available {
-		if m.Provider == ref.Provider && m.ID == ref.Model {
-			m.ProviderName = ""
-			return m, nil
-		}
-	}
-	return crush.Model{Provider: ref.Provider, ID: ref.Model}, nil
+	return active, err
 }
 
-func (f *fakeCrush) SetSessionModel(_ context.Context, id string, m crush.ModelRef) error {
+func (f *fakeCrush) sessionModelLocked(id string) (crush.ActiveModel, error) {
+	if f.sessionModelErr != nil {
+		return crush.ActiveModel{}, f.sessionModelErr
+	}
+	if f.readBackErr != nil && len(f.setModels) > 0 {
+		return crush.ActiveModel{}, f.readBackErr
+	}
+	sel, ok := f.pins[id]
+	if !ok {
+		sel = f.models.Current
+	}
+	if sel.Model == "" {
+		return crush.ActiveModel{}, nil
+	}
+	for _, m := range slices.Concat(f.models.Available, f.unlisted) {
+		if m.Provider == sel.Provider && m.ID == sel.Model {
+			m.ProviderName = ""
+			return crush.ActiveModel{Model: m, Selected: sel}, nil
+		}
+	}
+	return crush.ActiveModel{Model: crush.Model{Provider: sel.Provider, ID: sel.Model}, Selected: sel}, nil
+}
+
+func (f *fakeCrush) SetSessionModel(_ context.Context, id string, m crush.SelectedModel) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.setModels = append(f.setModels, m)
 	if f.pins == nil {
-		f.pins = map[string]crush.ModelRef{}
+		f.pins = map[string]crush.SelectedModel{}
 	}
 	f.pins[id] = m
 	return nil

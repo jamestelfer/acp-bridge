@@ -349,7 +349,7 @@ func TestFakeCrushDeleteScriptsAndRestart(t *testing.T) {
 	assert.Len(t, f.scriptFor("a"), 1)
 	assert.Len(t, f.scriptFor("b"), 2)
 
-	require.NoError(t, f.SetSessionModel(ctx, "b", crush.ModelRef{Provider: "p", Model: "m"}))
+	require.NoError(t, f.SetSessionModel(ctx, "b", crush.SelectedModel{Provider: "p", Model: "m"}))
 	f.restart()
 	assert.Empty(t, f.pins)
 

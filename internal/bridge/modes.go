@@ -17,6 +17,9 @@ const (
 	modePlan  acp.SessionModeId = "plan"
 )
 
+// modeConfigID identifies the mode selector among a session's config options.
+const modeConfigID acp.SessionConfigId = "mode"
+
 var (
 	coderDescription = "Executes coding tasks, with every tool available."
 	planDescription  = "Analyses and prepares implementation plans without modifying files."
@@ -30,6 +33,26 @@ func modeState(current acp.SessionModeId) *acp.SessionModeState {
 	return &acp.SessionModeState{AvailableModes: crushModes, CurrentModeId: current}
 }
 
+// modeConfigOption describes Crush's main agent as an ACP session config option.
+func modeConfigOption(current acp.SessionModeId) acp.SessionConfigOption {
+	choices := make(acp.SessionConfigSelectOptionsUngrouped, 0, len(crushModes))
+	for _, m := range crushModes {
+		choices = append(choices, acp.SessionConfigSelectOption{
+			Value:       acp.SessionConfigValueId(m.Id),
+			Name:        m.Name,
+			Description: m.Description,
+		})
+	}
+	opt := acp.NewSessionConfigOptionSelect(acp.SessionConfigValueId(current), acp.SessionConfigSelectOptions{Ungrouped: &choices})
+	category := acp.SessionConfigOptionCategoryMode
+	description := "The main agent Crush uses for this workspace. Changing it affects every session in the workspace."
+	opt.Select.Id = modeConfigID
+	opt.Select.Name = "Mode"
+	opt.Select.Category = &category
+	opt.Select.Description = &description
+	return opt
+}
+
 // modeLocked returns Crush's active agent for cwd. Crush offers no way to read
 // it, so the bridge tracks what it set; a.mu must be held.
 func (a *Agent) modeLocked(cwd string) acp.SessionModeId {
@@ -39,35 +62,52 @@ func (a *Agent) modeLocked(cwd string) acp.SessionModeId {
 	return modeCoder
 }
 
+// currentMode returns Crush's tracked active agent for cwd.
+func (a *Agent) currentMode(cwd string) acp.SessionModeId {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.modeLocked(cwd)
+}
+
 // SetSessionMode switches Crush's main agent. Crush keeps one agent per
 // directory, so every session there changes mode, and the others are told.
 func (a *Agent) SetSessionMode(ctx context.Context, req acp.SetSessionModeRequest) (acp.SetSessionModeResponse, error) {
 	ctx = a.adopt(ctx, req.Meta)
-	if req.ModeId != modeCoder && req.ModeId != modePlan {
-		return acp.SetSessionModeResponse{}, acp.NewInvalidParams(map[string]string{
-			"error": fmt.Sprintf("crush has no %q mode", req.ModeId),
+	if err := a.applyMode(ctx, req.SessionId, req.ModeId, false); err != nil {
+		return acp.SetSessionModeResponse{}, err
+	}
+	return acp.SetSessionModeResponse{}, nil
+}
+
+// applyMode validates and switches Crush's main agent for the directory of sid,
+// then notifies sessions in that directory so legacy modes and configOptions
+// stay synchronized.
+func (a *Agent) applyMode(ctx context.Context, sid acp.SessionId, mode acp.SessionModeId, viaConfig bool) error {
+	if mode != modeCoder && mode != modePlan {
+		return acp.NewInvalidParams(map[string]string{
+			"error": fmt.Sprintf("crush has no %q mode", mode),
 		})
 	}
-	s, err := a.lookup(req.SessionId)
+	s, err := a.lookup(sid)
 	if err != nil {
-		return acp.SetSessionModeResponse{}, err
+		return err
 	}
 
-	if err := a.backend(s.cwd).SetMainAgent(ctx, string(req.ModeId)); err != nil {
-		a.log.WarnContext(ctx, "mode change failed", "session_id", string(req.SessionId), "mode", string(req.ModeId), "error", err)
+	if err := a.backend(s.cwd).SetMainAgent(ctx, string(mode)); err != nil {
+		a.log.WarnContext(ctx, "mode change failed", "session_id", string(sid), "mode", string(mode), "error", err)
 		if errors.Is(err, crush.ErrBusy) {
-			return acp.SetSessionModeResponse{}, internalError("crush is busy; change mode when the turn ends")
+			return internalError("crush is busy; change mode when the turn ends")
 		}
-		return acp.SetSessionModeResponse{}, err
+		return err
 	}
 
 	a.mu.Lock()
-	a.modes[s.cwd] = req.ModeId
+	a.modes[s.cwd] = mode
 	a.modeSeq++
 	seq := a.modeSeq
 	a.mu.Unlock()
-	a.log.InfoContext(ctx, "mode changed", "session_id", string(req.SessionId), "mode", string(req.ModeId), "cwd", s.cwd)
+	a.log.InfoContext(ctx, "mode changed", "session_id", string(sid), "mode", string(mode), "cwd", s.cwd)
 
-	go a.publishMode(context.WithoutCancel(ctx), s.cwd, string(req.SessionId), req.ModeId, seq)
-	return acp.SetSessionModeResponse{}, nil
+	go a.publishMode(context.WithoutCancel(ctx), s.cwd, string(sid), mode, seq, viaConfig)
+	return nil
 }
