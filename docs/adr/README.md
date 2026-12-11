@@ -20,7 +20,7 @@ Each record states one decision, its context and its consequences. Records are n
 | [0014](0014-diagnostic-traces-through-meta-traceparent.md) | Record diagnostics as traces, carried through `_meta.traceparent` | Accepted |
 | [0015](0015-hold-prompt-until-dispatched-subagents-report.md) | Hold the prompt until the subagent work it started has reported | Proposed |
 | [0016](0016-launch-shared-server-via-reexec-intermediate.md) | Launch the shared server through a re-exec'd intermediate | Accepted |
-| [0017](0017-models-per-session.md) | Switch models per session | Accepted; "no `models` field" rule amended by [0020](0020-models-and-per-model-reasoning-metadata.md) |
+| [0017](0017-models-per-session.md) | Switch models per session | Accepted; "no `models` field" rule amended by [0020](0020-models-and-per-model-reasoning-metadata.md); pin-restart consequence amended for [#159](https://github.com/jamestelfer/acp-bridge/issues/159) |
 | [0018](0018-compaction-as-acp-compaction-updates.md) | Show Crush's compaction as ACP compaction updates, with a chat fallback | Accepted |
 | [0019](0019-slash-commands-from-crush.md) | Advertise and run Crush's commands as ACP slash commands | Accepted |
 | [0020](0020-models-and-per-model-reasoning-metadata.md) | Expose per-model reasoning metadata and `session/set_model` | Accepted |

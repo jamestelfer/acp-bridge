@@ -163,7 +163,7 @@ func (a *Agent) checkVision(ctx context.Context, backend Backend, sid string, p 
 		a.log.WarnContext(ctx, "model capabilities unknown; sending the image", "error", err)
 		return nil
 	}
-	models, _, _ = a.withSessionModel(ctx, backend, sid, models)
+	models, _, _, _ = a.withSessionModel(ctx, backend, sid, models)
 	m, ok := models.CurrentModel()
 	if !ok {
 		return nil
