@@ -331,12 +331,18 @@ type session struct {
 	nonModeConfig atomic.Pointer[[]acp.SessionConfigOption]
 	// selMu serializes the bridge's reads and changes of the session's model
 	// selection, from reading it to recording nonModeConfig, so a change never
-	// writes back a selection that another change has replaced. It guards pin.
+	// writes back a selection that another change has replaced. Changes of pin
+	// happen under it.
 	selMu sync.Mutex
-	// pin is the selection the bridge last pinned the session to, which a
-	// reconnect to a server that lost its pins applies again (#159); nil when
-	// the bridge has not pinned the session, or could not restore its pin.
-	pin *crush.SelectedModel
+	// pin is the selection the session was last seen pinned to: the one the
+	// bridge pinned, or one another client pinned that a read has seen since.
+	// A reconnect to a server that lost its pins applies it again (#159). It
+	// is nil when the session has no pin to restore.
+	pin atomic.Pointer[crush.SelectedModel]
+	// restoreDue is set when a reconnect reaches a server that lost the pins,
+	// and cleared once pin has been restored or dropped. While it is set, a
+	// read of the session's selection shows Crush's fallback, not a pin.
+	restoreDue atomic.Bool
 	// configMu is held by a config_option_update's write from reading
 	// nonModeConfig until the editor has the update, and by each change of
 	// nonModeConfig, so a response that follows a change also follows any
@@ -415,13 +421,6 @@ func (s *session) setNonModeConfig(opts []acp.SessionConfigOption) bool {
 
 func (s *session) setReasoning(r sessionReasoning) {
 	s.reasoning.Store(&r)
-}
-
-// pinned reports whether the bridge holds a pin for the session to restore.
-func (s *session) pinned() bool {
-	s.selMu.Lock()
-	defer s.selMu.Unlock()
-	return s.pin != nil
 }
 
 func (s *session) activeReasoning() sessionReasoning {
@@ -607,6 +606,7 @@ func (a *Agent) preparePrompt(ctx context.Context, req acp.PromptRequest) (crush
 	if err := a.awaitConnected(ctx, s.cwd); err != nil {
 		return crush.Prompt{}, nil, err
 	}
+	a.restoreBeforePrompt(ctx, s, string(req.SessionId))
 	if err := a.checkVision(ctx, a.backend(s.cwd), string(req.SessionId), p); err != nil {
 		return crush.Prompt{}, nil, a.refuseContent(ctx, req.SessionId, err)
 	}
@@ -1339,6 +1339,7 @@ func (a *Agent) reconnect(cwd string, w *workspace) <-chan []byte {
 			continue
 		}
 
+		a.pinsLost(cwd) // before any prompt can reach the new server
 		a.mu.Lock()
 		a.workspaces[cwd].be = b
 		w.stream.Store(&stream)
@@ -1354,8 +1355,8 @@ func (a *Agent) reconnect(cwd string, w *workspace) <-chan []byte {
 	}
 }
 
-// catchUpAfterReconnect restores the directory's model pins, reports its
-// sessions to Crush and catches them up, under one bound. The new event stream
+// catchUpAfterReconnect reports the directory's sessions to Crush, catches
+// them up and restores their model pins, under one bound. The new event stream
 // waits for it, so when the bound expires the stream goes on, and the sessions
 // it did not reach are logged: their permission requests may not be
 // re-delivered and what they missed may not have been sent. A prompt sent once
@@ -1364,10 +1365,10 @@ func (a *Agent) reconnect(cwd string, w *workspace) <-chan []byte {
 func (a *Agent) catchUpAfterReconnect(ctx context.Context, b Backend, cwd string, w *workspace) {
 	ctx, cancel := context.WithTimeout(ctx, a.timing.CatchUpWait)
 	defer cancel()
-	a.restorePins(ctx, b, cwd)
 	unreported := a.reportSessions(ctx, b, cwd)
 	caughtUp := a.catchUpSessions(ctx, b, cwd, w)
 	a.catchUpCompactions(ctx, b, cwd, w)
+	a.restorePins(ctx, b, cwd)
 	if caughtUp {
 		for id, s := range a.sessionsIn(cwd) {
 			if !slices.Contains(unreported, id) {

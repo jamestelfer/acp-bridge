@@ -268,6 +268,7 @@ type fakeCrush struct {
 	pins            map[string]crush.SelectedModel // the model each session is pinned to
 	sessionModelErr error                          // returned by SessionModel when set
 	setModelErr     error                          // returned by SetSessionModel when set
+	setModelStall   chan struct{}                  // SetSessionModel waits on it, or for its context, when set
 	readBackErr     error                          // returned by SessionModel once a model has been set
 	unlisted        []crush.Model                  // models Crush runs sessions on but no longer lists
 	agents          []string
@@ -472,7 +473,17 @@ func (f *fakeCrush) sessionModelLocked(id string) (crush.ActiveModel, error) {
 	return crush.ActiveModel{Model: crush.Model{Provider: sel.Provider, ID: sel.Model}, Selected: sel}, nil
 }
 
-func (f *fakeCrush) SetSessionModel(_ context.Context, id string, m crush.SelectedModel) error {
+func (f *fakeCrush) SetSessionModel(ctx context.Context, id string, m crush.SelectedModel) error {
+	f.mu.Lock()
+	stall := f.setModelStall
+	f.mu.Unlock()
+	if stall != nil {
+		select {
+		case <-stall:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.setModels = append(f.setModels, m)

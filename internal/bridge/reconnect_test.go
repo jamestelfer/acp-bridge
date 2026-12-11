@@ -1164,7 +1164,26 @@ func TestReconnectRestoresTheSessionsModelPin(t *testing.T) {
 	}, 5*time.Second, 10*time.Millisecond, "the bridge pins the session again, reasoning included")
 	reported(t, backend, sid)
 	assert.Equal(t, 3, backend.setModelCalls(), "the pin is restored once")
+	syncEditor(t, backend, ed, sid)
 	assert.Empty(t, ed.configOptionUpdates(), "the session's options did not change, so the editor is not told")
+}
+
+// syncEditor waits until the editor has every update the bridge queued for
+// sid so far, by sending an event of the new stream behind them.
+func syncEditor(t *testing.T, backend *fakeCrush, ed *editor, sid acp.SessionId) {
+	t.Helper()
+	title := syncMarker + string(sid)
+	arrived := ed.expectMarker(title)
+	marker, err := json.Marshal(map[string]any{"type": "session", "payload": map[string]any{
+		"type": "updated", "payload": map[string]any{"id": string(sid), "title": title},
+	}})
+	require.NoError(t, err)
+	backend.push(trace{marker})
+	select {
+	case <-arrived:
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, "the editor did not receive the marker")
+	}
 }
 
 func TestPinOfAModelNoLongerOfferedKeepsCrushsChoiceAfterTheReconnect(t *testing.T) {
@@ -1223,4 +1242,67 @@ func reported(t *testing.T, backend *fakeCrush, sid acp.SessionId) {
 		cur := backend.currentSessions()
 		return len(cur) == 2 && cur[1] == string(sid)
 	}, 5*time.Second, 10*time.Millisecond, "the reconnect goes on to report the session")
+}
+
+func TestPinTheReconnectCouldNotRestoreInTimeIsRestoredBeforeTheNextPrompt(t *testing.T) {
+	t.Parallel()
+	tr := loadTrace(t, "long-text-cancel.sse")
+	backend := withModels(newFakeCrush(tr.sessionID(t), tr.firstTurn(t, "end_turn")))
+	logs := &logCapture{}
+	ed := &editor{}
+	conn := connect(t, backend, ed, bridge.WithLogger(logs.logger()),
+		withTiming(func(tm *bridge.Timing) { tm.CatchUpWait = 200 * time.Millisecond }))
+	sid := start(t, conn)
+	_, err := setModel(t, conn, sid, "anthropic/claude-sonnet-4-6")
+	require.NoError(t, err)
+	want, ok := backend.pinOf(string(sid))
+	require.True(t, ok)
+
+	backend.mu.Lock()
+	backend.setModelStall = make(chan struct{}) // Crush does not answer the pin in time
+	backend.mu.Unlock()
+	backend.restart()
+	logs.await(t, "model pin not restored in time; the next prompt restores it")
+	_, pinned := backend.pinOf(string(sid))
+	require.False(t, pinned)
+
+	var atPrompt atomic.Pointer[crush.SelectedModel]
+	backend.mu.Lock()
+	backend.setModelStall = nil
+	backend.beforePrompt = func() {
+		if got, ok := backend.pinOf(string(sid)); ok {
+			atPrompt.Store(&got)
+		}
+	}
+	backend.mu.Unlock()
+	resp := prompt(t, conn, sid, tcpPrompt)
+
+	require.Equal(t, acp.StopReasonEndTurn, resp.StopReason)
+	require.NotNil(t, atPrompt.Load(), "the pin is restored before the prompt reaches Crush")
+	assert.Equal(t, want, *atPrompt.Load())
+	assert.Empty(t, ed.configOptionUpdates(), "the editor already shows the pinned model")
+}
+
+func TestReconnectRestoresAPinAnotherClientSetOnceTheBridgeHasSeenIt(t *testing.T) {
+	t.Parallel()
+	backend := withReasoningModels(newFakeCrush("", nil))
+	backend.ids = []string{"sess-1", "sess-2"}
+	ed := &editor{}
+	conn := connect(t, backend, ed)
+	first := openSession(t, conn).SessionId
+	second := newSession(t, conn, "/work/proj")
+	_, err := setModel(t, conn, second, "openai/gpt-4o")
+	require.NoError(t, err)
+	pinElsewhere(backend, second) // another Crush client pins it
+	require.NoError(t, setMode(t, conn, first, "plan"))
+	require.Eventually(t, func() bool { return len(ed.configOptionUpdates()[second]) == 1 }, 2*time.Second, 10*time.Millisecond,
+		"the bridge reads the other client's pin")
+	want, _ := backend.pinOf(string(second))
+
+	backend.restart()
+
+	require.Eventually(t, func() bool {
+		got, ok := backend.pinOf(string(second))
+		return ok && assert.ObjectsAreEqual(want, got)
+	}, 5*time.Second, 10*time.Millisecond, "the reconnect restores the pin the bridge last saw, not its own older one")
 }
