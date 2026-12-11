@@ -174,6 +174,6 @@ Crush reads its own environment variables when `acp-bridge` starts or opens a wo
 
 | Variable | Effect |
 | --- | --- |
-| `CRUSH_SERVER_IDLE_TIMEOUT` | Seconds an idle `crush server` stays up before exiting (default `60`). `--managed` sets this to `86400` unless already set. A value of `0` exits immediately on idle. |
+| `CRUSH_SERVER_IDLE_TIMEOUT` | Seconds a spawned `crush server` (one with `CRUSH_SPAWNED_SERVER` set, as the `--shared` server has) stays up with no workspace held before exiting (default `60`). A value of `0` exits immediately on idle. Other servers, including `--managed` and `--crush-url` ones, ignore it; `--managed` still sets it to `86400` unless already set. |
 | `CRUSH_CLIENT_SERVER` | Set to `1` on the Crush TUI so it attaches to the shared server instead of opening the SQLite database directly. |
 | Provider variables | Provider credentials such as `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, or `VERTEXAI_PROJECT` and `VERTEXAI_LOCATION`. See [provider credentials](../guides/provider-credentials.md). |

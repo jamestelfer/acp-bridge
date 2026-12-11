@@ -40,7 +40,7 @@ Shared mode joins Crush's per-user shared server, the same server `CRUSH_CLIENT_
    acp-bridge --shared --crush-socket /tmp/my-crush.sock
    ```
 
-The started server outlives the bridge and exits after Crush's idle timeout (60 seconds after the last client leaves). Its logs go to `acp-bridge/shared-server.log` in the user cache directory. If the server restarts, the bridge reconnects automatically and starts a replacement server when needed.
+The started server outlives the bridge. It closes a workspace 10 seconds after its last client's event stream drops, and exits after Crush's idle timeout, 60 seconds after that. Its logs go to `acp-bridge/shared-server.log` in the user cache directory. If the server restarts, the bridge reconnects automatically and starts a replacement server when needed.
 
 Windows `--shared` support is cross-compiled and tested against `fakecrush`, not verified live on Windows. Use `--managed` if `--shared` fails on Windows.
 

@@ -13,7 +13,7 @@ Crush resolves environment-variable credentials (such as `ANTHROPIC_API_KEY`, `O
 
 | Server mode | Where to set provider environment variables | How to apply changes |
 | --- | --- | --- |
-| `--shared` | The bridge's `env` in your editor config, and any Crush TUI sharing the server | Stop all clients of the shared server and wait 60 seconds for its idle timeout |
+| `--shared` | The bridge's `env` in your editor config, and any Crush TUI sharing the server | Stop all clients of the shared server and wait 70 seconds for it to close the workspace and exit |
 | `--managed` | The bridge's `env` in your editor config | Restart the bridge (reopen the agent in your editor) |
 | External server (local) | Either the bridge's `env` or the shell that starts `crush server` | Restart `crush server` |
 | External server (remote) | The environment of the process running `crush server` on the remote host | Restart `crush server` on the remote host |
@@ -48,7 +48,7 @@ The first client to open a project directory sets that directory's environment o
    ```
 
 2. Apply the updated environment according to your server mode (see [Credential location](#credential-location)):
-   - **`--shared`:** Stop every client using the shared server (all editor agents and Crush TUIs), wait 60 seconds for its idle timeout, and reopen the agent in your editor.
+   - **`--shared`:** Stop every client using the shared server (all editor agents and Crush TUIs), wait 70 seconds for it to close the workspace and exit, and reopen the agent in your editor.
    - **`--managed`:** Restart the agent in your editor so the bridge starts a new child server.
    - **External server:** Restart `crush server`, and reload the agent in your editor if you changed its `env`.
 3. Open a new session and check the model selector in your editor. Models from every enabled provider appear when credentials resolve successfully.
