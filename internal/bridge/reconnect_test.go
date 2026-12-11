@@ -1306,3 +1306,52 @@ func TestReconnectRestoresAPinAnotherClientSetOnceTheBridgeHasSeenIt(t *testing.
 		return ok && assert.ObjectsAreEqual(want, got)
 	}, 5*time.Second, 10*time.Millisecond, "the reconnect restores the pin the bridge last saw, not its own older one")
 }
+
+func TestReconnectToTheWorkspaceCrushStillHoldsLeavesItsPinsAlone(t *testing.T) {
+	t.Parallel()
+	backend := withReasoningModels(newFakeCrush("sess-1", nil))
+	logs := &logCapture{}
+	conn := connect(t, backend, &editor{}, bridge.WithLogger(logs.logger()))
+	sid := openSession(t, conn).SessionId
+	_, err := setModel(t, conn, sid, "openai/gpt-4o")
+	require.NoError(t, err)
+	pinElsewhere(backend, sid) // another client pins it; the bridge has not read it
+	want, _ := backend.pinOf(string(sid))
+
+	backend.kill() // the stream ends, and Crush keeps the workspace and its pins
+
+	logs.await(t, "crush reconnected")
+	got, ok := backend.pinOf(string(sid))
+	require.True(t, ok)
+	assert.Equal(t, want, got, "the other client's pin stands")
+	assert.Equal(t, 1, backend.setModelCalls(), "nothing is pinned again")
+}
+
+func TestPinCrushDidNotAnswerIsRestoredBeforeTheNextPrompt(t *testing.T) {
+	t.Parallel()
+	tr := loadTrace(t, "long-text-cancel.sse")
+	backend := withModels(newFakeCrush(tr.sessionID(t), tr.firstTurn(t, "end_turn")))
+	logs := &logCapture{}
+	conn := connect(t, backend, &editor{}, bridge.WithLogger(logs.logger()))
+	sid := start(t, conn)
+	_, err := setModel(t, conn, sid, "anthropic/claude-sonnet-4-6")
+	require.NoError(t, err)
+	want, _ := backend.pinOf(string(sid))
+
+	backend.mu.Lock()
+	backend.setModelErr = errors.New("connection reset by peer")
+	backend.sessionModelErr = errors.New("connection refused")
+	backend.mu.Unlock()
+	backend.restart()
+	logs.await(t, "model pin not restored: crush did not answer; the next prompt restores it")
+
+	backend.mu.Lock()
+	backend.setModelErr, backend.sessionModelErr = nil, nil
+	backend.mu.Unlock()
+	resp := prompt(t, conn, sid, tcpPrompt)
+
+	require.Equal(t, acp.StopReasonEndTurn, resp.StopReason)
+	got, ok := backend.pinOf(string(sid))
+	require.True(t, ok, "the pin is restored before the prompt")
+	assert.Equal(t, want, got)
+}

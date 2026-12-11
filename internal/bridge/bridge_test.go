@@ -268,6 +268,8 @@ type fakeCrush struct {
 	pins            map[string]crush.SelectedModel // the model each session is pinned to
 	sessionModelErr error                          // returned by SessionModel when set
 	setModelErr     error                          // returned by SetSessionModel when set
+	generation      atomic.Int32                   // restarts so far
+	workspace       atomic.Int32                   // the generation the workspace was last opened in, its ID
 	setModelStall   chan struct{}                  // SetSessionModel waits on it, or for its context, when set
 	readBackErr     error                          // returned by SessionModel once a model has been set
 	unlisted        []crush.Model                  // models Crush runs sessions on but no longer lists
@@ -569,6 +571,7 @@ func (f *fakeCrush) Events(context.Context) (<-chan []byte, error) {
 // open is what a fresh workspace open returns: the backend, known to the
 // server again.
 func (f *fakeCrush) open() *fakeCrush {
+	f.workspace.Store(f.generation.Load())
 	f.stale.Store(false)
 	f.gone.Store(false)
 	return f
@@ -580,9 +583,14 @@ func (f *fakeCrush) current() chan []byte {
 	return f.events
 }
 
+// ID is the workspace's ID. Reopening it after a restart changes it, as Crush
+// gives a workspace it opens afresh a new one.
+func (f *fakeCrush) ID() string { return fmt.Sprintf("ws-%d", f.workspace.Load()) }
+
 // restart ends the event stream as a server restart does: the server answers
 // but no longer knows the workspace until it is opened again.
 func (f *fakeCrush) restart() {
+	f.generation.Add(1) // a restarted server opens the workspace afresh
 	f.stale.Store(true)
 	f.mu.Lock()
 	clear(f.pins) // Crush keeps pins in memory, so a restart loses them

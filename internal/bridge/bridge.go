@@ -1308,6 +1308,7 @@ func (a *Agent) reconnect(cwd string, w *workspace) <-chan []byte {
 		opts = append(opts, diag.Links(*lost))
 	}
 	rctx, span := diag.Start(a.serveCtx, diag.OpReconnect, opts...)
+	prevID := workspaceID(a.backend(cwd))
 
 	delay := a.timing.ReconnectMin
 	for attempt := 1; ; attempt++ {
@@ -1339,7 +1340,9 @@ func (a *Agent) reconnect(cwd string, w *workspace) <-chan []byte {
 			continue
 		}
 
-		a.pinsLost(cwd) // before any prompt can reach the new server
+		if id := workspaceID(b); id == "" || id != prevID {
+			a.pinsLost(cwd) // before any prompt can reach the new server
+		}
 		a.mu.Lock()
 		a.workspaces[cwd].be = b
 		w.stream.Store(&stream)
