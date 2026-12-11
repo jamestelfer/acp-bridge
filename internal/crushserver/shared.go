@@ -50,6 +50,12 @@ var ErrSharedUnsupported = errors.New("the current user's ID is unknown, so Crus
 // maxSocketPath is the macOS sun_path limit, which Crush also applies.
 const maxSocketPath = 104
 
+// spawnedServerVar marks a `crush server` as started on a client's behalf.
+// Crush (internal/cmd/root.go, spawnedServerEnv, since 0.103.0) sets it when
+// its own client spawns a server. Without it, `crush server` disables its idle
+// shutdown and keeps every workspace it has hosted until it is killed.
+const spawnedServerVar = "CRUSH_SPAWNED_SERVER"
+
 // DefaultSocket returns the address of Crush's per-user shared server,
 // without its URL scheme. It mirrors Crush's own rule (Crush 0.102.0,
 // internal/server.DefaultHost).
@@ -99,8 +105,10 @@ func SharedURL(socket string) string {
 // a short-lived intermediate (`spawn-detached`) so that once the intermediate
 // exits it is no longer a descendant of this process; it survives both the
 // bridge exiting and a supervisor killing the bridge's process tree by parent
-// pid (except where a PID namespace or non-breakaway Windows job constrains it),
-// and exits on Crush's own idle timeout once its last client leaves.
+// pid (except where a PID namespace or non-breakaway Windows job constrains it).
+// It carries CRUSH_SPAWNED_SERVER=1, as a server Crush's own client spawns
+// does, so it closes each workspace once its clients leave and exits on Crush's
+// idle timeout once the last one does.
 // Several bridges may call it at once. Each may start a server; Crush lets one
 // bind the address and the rest exit, so EnsureShared waits for the address to
 // answer rather than for its own server. On Unix, Crush's <socket>.lock guards
@@ -127,7 +135,8 @@ func EnsureShared(ctx context.Context, opts SharedOptions) error {
 	if socket != DefaultSocket() {
 		args = append(args, "--host", SharedURL(socket))
 	}
-	pid, err := startDetached(ctx, opts.Spawner, binary, args, logFile)
+	env := []string{spawnedServerVar + "=1"}
+	pid, err := startDetached(ctx, opts.Spawner, binary, args, env, logFile)
 	if err != nil {
 		return err
 	}
@@ -237,8 +246,10 @@ func SpawnDetachedCommand(stdout, stderr io.Writer, exitUsage int) *cli.Command 
 
 // startDetached re-executes spawner (or the current executable when empty) as
 // a short-lived `spawn-detached` intermediate, waits for it to exit, and
-// returns the started child's pid.
-func startDetached(ctx context.Context, spawner, binary string, args []string, logFile string) (int, error) {
+// returns the started child's pid. The intermediate, and so the child, gets
+// this process's environment with env's KEY=value entries added; an entry in
+// env overrides an inherited one with the same key.
+func startDetached(ctx context.Context, spawner, binary string, args, env []string, logFile string) (int, error) {
 	if spawner == "" {
 		var err error
 		spawner, err = os.Executable()
@@ -255,6 +266,7 @@ func startDetached(ctx context.Context, spawner, binary string, args []string, l
 		stdout.Reset()
 		stderr.Reset()
 		cmd := exec.CommandContext(ctx, spawner, cmdArgs...) //nolint:gosec // spawner is this executable (or a test double)
+		cmd.Env = append(os.Environ(), env...)
 		cmd.Stdout = &stdout
 		cmd.Stderr = &stderr
 		return cmd

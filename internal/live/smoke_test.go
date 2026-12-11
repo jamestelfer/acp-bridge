@@ -265,6 +265,18 @@ func TestSmoke(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, acp.StopReasonEndTurn, r2.StopReason)
 		assert.Contains(t, ed2.resetText(), "SHARED_TWO")
+
+		// The bridges start the server as Crush's own client does, marked
+		// CRUSH_SPAWNED_SERVER, so it honours CRUSH_SERVER_IDLE_TIMEOUT once
+		// both leave (#125). The wait covers Crush's 10-second detach grace.
+		b1.close(t)
+		b2.close(t)
+		client := crush.New(crushserver.SharedURL(sock))
+		assert.Eventually(t, func() bool {
+			pingCtx, pingCancel := context.WithTimeout(context.Background(), time.Second)
+			defer pingCancel()
+			return client.Ping(pingCtx) != nil
+		}, 30*time.Second, 250*time.Millisecond, "the shared server on %s did not exit once its clients left", sock)
 	})
 
 	t.Run("config_options_thought_level_and_mode", func(t *testing.T) {
@@ -2376,9 +2388,9 @@ func isolatedNoCredsEnv(home, cfgDir, dataDir, cacheDir string) []string {
 }
 
 // stopSharedServer stops, when the test ends, the shared server that the
-// test's --shared bridges started on sock. Crush runs a server started with
-// plain `crush server` until it is signalled: it ignores
-// CRUSH_SERVER_IDLE_TIMEOUT and refuses a shutdown request (#124).
+// test's --shared bridges started on sock, if it is still running. The server
+// normally exits on its idle timeout once the bridges leave (#125); this stops
+// it when that fails, or when the test ends before the bridges close (#124).
 //
 // The server that hosts cwd's workspace records its PID in the data-directory
 // lock, <cwd>/.crush/crush.lock. cwd is private to the test, so that PID is

@@ -98,6 +98,19 @@ func TestEnsureSharedStartsADetachedServerThatOutlivesTheBridge(t *testing.T) {
 	require.NotEmpty(t, fakeCall(t, addr, http.MethodGet, "/_fake/pid"), "the server keeps running after the bridge lets go")
 	require.Empty(t, fakeCall(t, addr, http.MethodGet, "/_fake/env?name=CRUSH_SERVER_IDLE_TIMEOUT"),
 		"a shared server keeps Crush's idle timeout, so it exits once every client leaves")
+	require.Equal(t, "1", fakeCall(t, addr, http.MethodGet, "/_fake/env?name=CRUSH_SPAWNED_SERVER"),
+		"Crush applies its idle timeout only to a server marked as spawned for a client")
+}
+
+func TestEnsureSharedMarksTheServerSpawnedOverAnEmptyInheritedValue(t *testing.T) {
+	opts, addr := sharedTarget(t)
+	stopShared(t, addr)
+	t.Setenv("CRUSH_SPAWNED_SERVER", "")
+
+	require.NoError(t, crushserver.EnsureShared(t.Context(), opts))
+
+	require.Equal(t, "1", fakeCall(t, addr, http.MethodGet, "/_fake/env?name=CRUSH_SPAWNED_SERVER"),
+		"Crush treats an empty value as unset, so the bridge's own value must win")
 }
 
 func TestEnsureSharedReusesARunningServer(t *testing.T) {
