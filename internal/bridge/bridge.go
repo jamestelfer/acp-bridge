@@ -1352,14 +1352,19 @@ func (a *Agent) reconnect(cwd string, w *workspace) <-chan []byte {
 		}
 		a.mu.Unlock()
 		a.catchUpAfterReconnect(rctx, b, cwd, w)
+		// The pins are restored apart from the reconnect, which the new event
+		// stream waits for: restoring records each session's options, which
+		// waits for the editor to read the updates already sent. A prompt
+		// restores its session's pin first if this has not.
+		go a.restorePins(context.WithoutCancel(rctx), b, cwd)
 		a.log.InfoContext(rctx, "crush reconnected", "cwd", cwd, "attempt", attempt)
 		span.End(slog.Int("attempts", attempt))
 		return events
 	}
 }
 
-// catchUpAfterReconnect reports the directory's sessions to Crush, catches
-// them up and restores their model pins, under one bound. The new event stream
+// catchUpAfterReconnect reports the directory's sessions to Crush and catches
+// them up, under one bound. The new event stream
 // waits for it, so when the bound expires the stream goes on, and the sessions
 // it did not reach are logged: their permission requests may not be
 // re-delivered and what they missed may not have been sent. A prompt sent once
@@ -1371,7 +1376,6 @@ func (a *Agent) catchUpAfterReconnect(ctx context.Context, b Backend, cwd string
 	unreported := a.reportSessions(ctx, b, cwd)
 	caughtUp := a.catchUpSessions(ctx, b, cwd, w)
 	a.catchUpCompactions(ctx, b, cwd, w)
-	a.restorePins(ctx, b, cwd)
 	if caughtUp {
 		for id, s := range a.sessionsIn(cwd) {
 			if !slices.Contains(unreported, id) {

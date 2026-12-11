@@ -1320,7 +1320,7 @@ func TestReconnectToTheWorkspaceCrushStillHoldsLeavesItsPinsAlone(t *testing.T) 
 
 	backend.kill() // the stream ends, and Crush keeps the workspace and its pins
 
-	logs.await(t, "crush reconnected")
+	logs.await(t, "model pins restored after the reconnect")
 	got, ok := backend.pinOf(string(sid))
 	require.True(t, ok)
 	assert.Equal(t, want, got, "the other client's pin stands")
@@ -1354,4 +1354,64 @@ func TestPinCrushDidNotAnswerIsRestoredBeforeTheNextPrompt(t *testing.T) {
 	got, ok := backend.pinOf(string(sid))
 	require.True(t, ok, "the pin is restored before the prompt")
 	assert.Equal(t, want, got)
+}
+
+func TestPinWhoseCallTimedOutIsRestoredBeforeTheNextPrompt(t *testing.T) {
+	t.Parallel()
+	tr := loadTrace(t, "long-text-cancel.sse")
+	backend := withModels(newFakeCrush(tr.sessionID(t), tr.firstTurn(t, "end_turn")))
+	logs := &logCapture{}
+	conn := connect(t, backend, &editor{}, bridge.WithLogger(logs.logger()))
+	sid := start(t, conn)
+	_, err := setModel(t, conn, sid, "anthropic/claude-sonnet-4-6")
+	require.NoError(t, err)
+	want, _ := backend.pinOf(string(sid))
+
+	backend.mu.Lock()
+	backend.setModelErr = fmt.Errorf("crush did not answer within 30s: %w", context.DeadlineExceeded)
+	backend.mu.Unlock()
+	backend.restart()
+	logs.await(t, "model pin not restored in time; the next prompt restores it")
+
+	backend.mu.Lock()
+	backend.setModelErr = nil
+	backend.mu.Unlock()
+	resp := prompt(t, conn, sid, tcpPrompt)
+
+	require.Equal(t, acp.StopReasonEndTurn, resp.StopReason)
+	got, ok := backend.pinOf(string(sid))
+	require.True(t, ok, "a call that timed out did not refuse the pin")
+	assert.Equal(t, want, got)
+}
+
+func TestDroppedPinWhoseSessionCouldNotBeReadIsShownBeforeTheNextPrompt(t *testing.T) {
+	t.Parallel()
+	tr := loadTrace(t, "long-text-cancel.sse")
+	backend := withModels(newFakeCrush(tr.sessionID(t), tr.firstTurn(t, "end_turn")))
+	logs := &logCapture{}
+	ed := &editor{}
+	conn := connect(t, backend, ed, bridge.WithLogger(logs.logger()))
+	sid := start(t, conn)
+	_, err := setModel(t, conn, sid, "anthropic/claude-sonnet-4-6")
+	require.NoError(t, err)
+
+	backend.unoffer("anthropic", "claude-sonnet-4-6")
+	backend.mu.Lock()
+	backend.sessionModelErr = errors.New("connection refused")
+	backend.mu.Unlock()
+	backend.restart()
+	logs.await(t, "model pin not restored: crush no longer offers the model")
+	logs.await(t, "model pins restored after the reconnect")
+	require.Empty(t, ed.configOptionUpdates(), "the session could not be read, so the editor has nothing new")
+
+	backend.mu.Lock()
+	backend.sessionModelErr = nil
+	backend.mu.Unlock()
+	resp := prompt(t, conn, sid, tcpPrompt)
+
+	require.Equal(t, acp.StopReasonEndTurn, resp.StopReason)
+	assert.Equal(t, acp.SessionConfigValueId("vertexai/gemini-4-hydrogen"), awaitModelUpdate(t, ed, sid),
+		"the editor is shown the model Crush runs the session on")
+	_, pinned := backend.pinOf(string(sid))
+	assert.False(t, pinned, "a dropped pin is not applied again")
 }

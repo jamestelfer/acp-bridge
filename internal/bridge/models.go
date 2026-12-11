@@ -3,6 +3,7 @@ package bridge
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"reflect"
@@ -737,23 +738,24 @@ func (a *Agent) refreshConfig(ctx context.Context, backend Backend, sid string, 
 		return false
 	}
 	defer s.selMu.Unlock()
-	return a.rereadConfigLocked(ctx, backend, sid, s, listed)
+	changed, _ := a.rereadConfigLocked(ctx, backend, sid, s, listed)
+	return changed
 }
 
 // rereadConfigLocked reads the session's selection from Crush and records its
 // options, context window and reasoning, with s.selMu held. It reports whether
-// the options changed. When Crush cannot answer, the session keeps the options
-// it has.
-func (a *Agent) rereadConfigLocked(ctx context.Context, backend Backend, sid string, s *session, listed crush.Models) bool {
+// the options changed, and whether Crush answered. When Crush cannot answer,
+// the session keeps the options it has.
+func (a *Agent) rereadConfigLocked(ctx context.Context, backend Backend, sid string, s *session, listed crush.Models) (changed, read bool) {
 	models, current, hasCurrent, err := sessionModel(ctx, backend, sid, listed)
 	if err != nil {
 		a.log.WarnContext(ctx, "session options not refreshed", "session_id", sid, "error", err)
-		return false
+		return false, false
 	}
 	observePin(s, models.Current)
 	a.noteWindow(ctx, sid, current.Window)
 	s.setReasoning(sessionReasoning{effort: models.Current.ReasoningEffort, think: models.Current.Think})
-	return s.setNonModeConfig(nonModeOptions(models, current, hasCurrent, a.clientCaps()))
+	return s.setNonModeConfig(nonModeOptions(models, current, hasCurrent, a.clientCaps())), true
 }
 
 // workspaceID is the ID Crush gave the workspace b opened, or "" when b
@@ -777,15 +779,19 @@ func (a *Agent) pinsLost(cwd string) {
 	}
 }
 
-// restorePins restores the pins of cwd's sessions that are due, under the
-// reconnect's bound. A session whose selection the bridge is changing or
-// restoring meanwhile is left to that; one the bound cuts off stays due, and
-// its next prompt restores it.
+// restorePins restores the pins of cwd's sessions that are due, within
+// CatchUpWait, after a reconnect. A session whose selection the bridge is
+// changing or restoring meanwhile is left to that; one the bound cuts off stays
+// due, and its next prompt restores it. It stops when the bridge does.
 func (a *Agent) restorePins(ctx context.Context, b Backend, cwd string) {
+	ctx, cancel := context.WithTimeout(ctx, a.timing.CatchUpWait)
+	defer cancel()
+	defer context.AfterFunc(a.serveCtx, cancel)()
 	sessions := a.sessionsIn(cwd)
 	ids := slices.DeleteFunc(slices.Sorted(maps.Keys(sessions)), func(id string) bool {
 		return !sessions[id].restoreDue.Load()
 	})
+	defer a.log.DebugContext(ctx, "model pins restored after the reconnect", "cwd", cwd, "sessions", ids)
 	if len(ids) == 0 {
 		return
 	}
@@ -830,40 +836,52 @@ func (a *Agent) restoreBeforePrompt(ctx context.Context, s *session, sid string)
 
 // restorePinLocked pins s to its recorded selection again, with s.selMu held,
 // then reads the session's selection back. A selection Crush no longer
-// offers, or one it refuses, is dropped: the session keeps Crush's model. A
-// pin the call could not settle, because ctx ended or Crush did not answer,
-// stays due. It reports
-// whether the session's options changed, as they do when the pin is dropped.
+// offers, or one it refuses, is dropped: the session keeps Crush's model. The
+// restore stays due until Crush has settled the pin and answered the read, so
+// a pin that timed out or went unanswered is tried again, and a dropped one is
+// read again, by the next prompt. It reports whether the session's options
+// changed, as they do when the pin is dropped.
 func (a *Agent) restorePinLocked(ctx context.Context, b Backend, sid string, s *session, models crush.Models) bool {
 	if !s.restoreDue.Load() || a.session(sid) != s {
 		return false // restored meanwhile, or the session is gone
 	}
-	pin := s.pin.Load()
-	if pin == nil {
-		s.restoreDue.Store(false)
+	if pin := s.pin.Load(); pin != nil && !a.applyPinLocked(ctx, b, sid, s, *pin, models) {
 		return false
 	}
+	changed, read := a.rereadConfigLocked(ctx, b, sid, s, models)
+	if read {
+		s.restoreDue.Store(false)
+	}
+	return changed
+}
+
+// applyPinLocked pins sid to pin, with s.selMu held. A selection Crush no
+// longer offers, or one Crush refuses, is dropped. It reports whether the pin
+// was settled, restored or dropped; one Crush did not answer in time is not.
+func (a *Agent) applyPinLocked(ctx context.Context, b Backend, sid string, s *session, pin crush.SelectedModel, models crush.Models) bool {
 	model := string(modelValue(pin.Ref()))
 	if _, offered := models.Model(pin.Ref()); !offered {
 		a.log.WarnContext(ctx, "model pin not restored: crush no longer offers the model", "session_id", sid, "model", model)
 		s.pin.Store(nil)
-	} else if err := b.SetSessionModel(ctx, sid, *pin); err != nil {
-		if ctx.Err() != nil {
-			a.log.WarnContext(ctx, "model pin not restored in time; the next prompt restores it", "session_id", sid, "model", model, "error", err)
-			return false
-		}
-		// A Crush that answers a read of the session refused the pin; one
-		// that does not may never have received it.
-		if _, _, _, rerr := sessionModel(ctx, b, sid, models); rerr != nil {
-			a.log.WarnContext(ctx, "model pin not restored: crush did not answer; the next prompt restores it", "session_id", sid, "model", model, "error", err)
-			return false
-		}
-		a.log.WarnContext(ctx, "model pin not restored: crush refused it", "session_id", sid, "model", model, "error", err)
-		s.pin.Store(nil)
-	} else {
+		return true
+	}
+	err := b.SetSessionModel(ctx, sid, pin)
+	switch {
+	case err == nil:
 		a.log.InfoContext(ctx, "model pin restored", "session_id", sid, "model", model,
 			"reasoning_effort", pin.ReasoningEffort, "think", pin.Think)
+		return true
+	case ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded):
+		a.log.WarnContext(ctx, "model pin not restored in time; the next prompt restores it", "session_id", sid, "model", model, "error", err)
+		return false
 	}
-	s.restoreDue.Store(false)
-	return a.rereadConfigLocked(ctx, b, sid, s, models)
+	// A Crush that answers a read of the session refused the pin; one that
+	// does not may never have received it.
+	if _, _, _, rerr := sessionModel(ctx, b, sid, models); rerr != nil {
+		a.log.WarnContext(ctx, "model pin not restored: crush did not answer; the next prompt restores it", "session_id", sid, "model", model, "error", err)
+		return false
+	}
+	a.log.WarnContext(ctx, "model pin not restored: crush refused it", "session_id", sid, "model", model, "error", err)
+	s.pin.Store(nil)
+	return true
 }
