@@ -19,6 +19,13 @@ version Crush reports when the workspace is opened, so a trace says which
 Crush recorded it. Readers that take only "data:" lines ignore it. The script
 stops, writing nothing, if Crush reports no version.
 
+A PROMPT of "/compact", optionally followed by instructions, compacts the
+session through POST .../agent/sessions/{sid}/summarize instead, and a PROMPT
+of "/undo-compact" undoes the latest compaction through DELETE on the same
+path. Both wait for Crush's answer rather than for a finish. A PROMPT of
+"/wait SECS" pauses for SECS seconds, such as for Crush to record session
+memory in the background before a compaction.
+
 Questions from Crush's question tool are answered too: yes to a yes_no
 question, the first choice of a single_choice or multi_choice question, and
 FREE_TEXT_ANSWER to a free_text question.
@@ -352,7 +359,9 @@ def follow(base, ws, client, action, out, tree, turn_done, done, times, triggers
         elif ev["type"] == "message":
             m = ev["payload"]["payload"]
             for part in m.get("parts") or []:
+                # A compaction's summary finishes no turn.
                 if (part["type"] == "finish" and m["role"] == "assistant"
+                        and not m.get("is_summary_message")
                         and m.get("session_id") == tree.root
                         and part["data"].get("reason") in TURN_END_REASONS):
                     turn_done.set()
@@ -446,6 +455,22 @@ def main(argv):
             # failure that the clear above wiped is still caught here.
             if failure:
                 raise SystemExit(failure[0])
+            if p == "/compact" or p.startswith("/compact "):
+                instructions = p[len("/compact"):].strip()
+                times.row("-", "compact", "", sid, instructions[:50])
+                call(base, "POST", f"/workspaces/{ws}/agent/sessions/{quote(sid)}/summarize",
+                     {"instructions": instructions} if instructions else None)
+                print("compacted", file=sys.stderr)
+                continue
+            if p.startswith("/wait "):
+                times.row("-", "wait", "", sid, p[len("/wait "):])
+                time.sleep(float(p[len("/wait "):]))
+                continue
+            if p == "/undo-compact":
+                times.row("-", "undo_compact", "", sid, "")
+                call(base, "DELETE", f"/workspaces/{ws}/agent/sessions/{quote(sid)}/summarize")
+                print("compaction undone", file=sys.stderr)
+                continue
             body = prompt_body(sid, p)
             times.row("-", "prompt", "", sid, f"run_id={body.get('run_id', '-')} {p[:50]}")
             call(base, "POST", f"/workspaces/{ws}/agent", body)
