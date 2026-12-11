@@ -147,7 +147,9 @@ From `v0.105.0` ([charmbracelet/crush#4345][crush-4345]), each session runs on i
 2. Otherwise, a session that has replied uses its last reply's model while Crush still offers it.
 3. Otherwise, the session follows the workspace's `models.large` default until its first turn pins it.
 
-Model pins live in memory, so a server restart falls back to each session's last reply model. The bridge pins sessions without editing `.crush/crush.json` ([ADR 17](../adr/0017-models-per-session.md)).
+Model pins live in memory, so a server restart falls back to each session's last reply model. The bridge pins sessions without editing `.crush/crush.json` ([ADR 17](../adr/0017-models-per-session.md)), and pins them again after a restart ([#159](https://github.com/jamestelfer/acp-bridge/issues/159)).
+
+Pinning publishes no event (`coordinator.SetSessionModel` in `internal/agent/shared_models.go` only updates `sessionModels`). A client learns of another client's pin only by reading `GET …/agent/sessions/{sid}`.
 
 The server holds one main agent (`coder` or `plan`) per workspace in memory, starting on `coder`. No endpoint reads the current main agent back ([ADR 3](../adr/0003-bridge-tracks-mode.md)).
 

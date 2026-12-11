@@ -267,6 +267,7 @@ type fakeCrush struct {
 	setModels       []crush.SelectedModel          // SetSessionModel calls' models, in order
 	pins            map[string]crush.SelectedModel // the model each session is pinned to
 	sessionModelErr error                          // returned by SessionModel when set
+	setModelErr     error                          // returned by SetSessionModel when set
 	readBackErr     error                          // returned by SessionModel once a model has been set
 	unlisted        []crush.Model                  // models Crush runs sessions on but no longer lists
 	agents          []string
@@ -475,6 +476,9 @@ func (f *fakeCrush) SetSessionModel(_ context.Context, id string, m crush.Select
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.setModels = append(f.setModels, m)
+	if f.setModelErr != nil {
+		return f.setModelErr
+	}
 	if f.pins == nil {
 		f.pins = map[string]crush.SelectedModel{}
 	}

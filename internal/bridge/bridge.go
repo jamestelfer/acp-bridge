@@ -331,8 +331,12 @@ type session struct {
 	nonModeConfig atomic.Pointer[[]acp.SessionConfigOption]
 	// selMu serializes the bridge's reads and changes of the session's model
 	// selection, from reading it to recording nonModeConfig, so a change never
-	// writes back a selection that another change has replaced.
+	// writes back a selection that another change has replaced. It guards pin.
 	selMu sync.Mutex
+	// pin is the selection the bridge last pinned the session to, which a
+	// reconnect to a server that lost its pins applies again (#159); nil when
+	// the bridge has not pinned the session, or could not restore its pin.
+	pin *crush.SelectedModel
 	// configMu is held by a config_option_update's write from reading
 	// nonModeConfig until the editor has the update, and by each change of
 	// nonModeConfig, so a response that follows a change also follows any
@@ -411,6 +415,13 @@ func (s *session) setNonModeConfig(opts []acp.SessionConfigOption) bool {
 
 func (s *session) setReasoning(r sessionReasoning) {
 	s.reasoning.Store(&r)
+}
+
+// pinned reports whether the bridge holds a pin for the session to restore.
+func (s *session) pinned() bool {
+	s.selMu.Lock()
+	defer s.selMu.Unlock()
+	return s.pin != nil
 }
 
 func (s *session) activeReasoning() sessionReasoning {
@@ -1343,15 +1354,17 @@ func (a *Agent) reconnect(cwd string, w *workspace) <-chan []byte {
 	}
 }
 
-// catchUpAfterReconnect reports the directory's sessions to Crush and catches
-// them up, under one bound. The new event stream waits for it, so when the
-// bound expires the stream goes on, and the sessions it did not reach are
-// logged: their permission requests may not be re-delivered and what they missed
-// may not have been sent. A prompt sent once the connection is back is not held
-// for it; one already waiting is released when it ends.
+// catchUpAfterReconnect restores the directory's model pins, reports its
+// sessions to Crush and catches them up, under one bound. The new event stream
+// waits for it, so when the bound expires the stream goes on, and the sessions
+// it did not reach are logged: their permission requests may not be
+// re-delivered and what they missed may not have been sent. A prompt sent once
+// the connection is back is not held for it; one already waiting is released
+// when it ends.
 func (a *Agent) catchUpAfterReconnect(ctx context.Context, b Backend, cwd string, w *workspace) {
 	ctx, cancel := context.WithTimeout(ctx, a.timing.CatchUpWait)
 	defer cancel()
+	a.restorePins(ctx, b, cwd)
 	unreported := a.reportSessions(ctx, b, cwd)
 	caughtUp := a.catchUpSessions(ctx, b, cwd, w)
 	a.catchUpCompactions(ctx, b, cwd, w)

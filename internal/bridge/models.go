@@ -557,6 +557,7 @@ func (a *Agent) pinSessionModel(ctx context.Context, sid acp.SessionId, modelID 
 		a.log.ErrorContext(ctx, "model change failed", "session_id", string(sid), "model", string(modelID), "error", err)
 		return nil, err
 	}
+	s.pin = &next
 
 	models, current, hasCurrent := a.readBack(ctx, be, string(sid), models, next, target)
 	a.noteWindow(ctx, string(sid), current.Window)
@@ -642,6 +643,7 @@ func (a *Agent) setThoughtLevelOption(ctx context.Context, sid acp.SessionId, re
 		a.log.ErrorContext(ctx, "thought level change failed", "session_id", string(sid), "model", string(modelValue(next.Ref())), "error", err)
 		return acp.SetSessionConfigOptionResponse{}, err
 	}
+	s.pin = &next
 	a.log.InfoContext(ctx, "thought level changed", "session_id", string(sid), "model", string(modelValue(next.Ref())),
 		"reasoning_effort", next.ReasoningEffort, "think", next.Think)
 
@@ -718,6 +720,14 @@ func (a *Agent) refreshConfig(ctx context.Context, backend Backend, sid string, 
 		return false
 	}
 	defer s.selMu.Unlock()
+	return a.rereadConfigLocked(ctx, backend, sid, s, listed)
+}
+
+// rereadConfigLocked reads the session's selection from Crush and records its
+// options, context window and reasoning, with s.selMu held. It reports whether
+// the options changed. When Crush cannot answer, the session keeps the options
+// it has.
+func (a *Agent) rereadConfigLocked(ctx context.Context, backend Backend, sid string, s *session, listed crush.Models) bool {
 	models, current, hasCurrent, err := sessionModel(ctx, backend, sid, listed)
 	if err != nil {
 		a.log.WarnContext(ctx, "session options not refreshed", "session_id", sid, "error", err)
@@ -726,4 +736,58 @@ func (a *Agent) refreshConfig(ctx context.Context, backend Backend, sid string, 
 	a.noteWindow(ctx, sid, current.Window)
 	s.setReasoning(sessionReasoning{effort: models.Current.ReasoningEffort, think: models.Current.Think})
 	return s.setNonModeConfig(nonModeOptions(models, current, hasCurrent, a.clientCaps()))
+}
+
+// restorePins pins each session of cwd that the bridge pinned to that
+// selection again, after a reconnect to a server that lost its pins with the
+// workspace (#159). A selection Crush no longer offers, or one it refuses, is
+// dropped: the session keeps the model Crush chose, and the editor is sent the
+// session's options. Each restored session's options and context window are
+// read back either way, so usage_update reports against the right window.
+//
+// A pin another Crush client set while this bridge was connected is not seen,
+// since Crush emits no event for one: restoring the bridge's own pin replaces
+// it.
+func (a *Agent) restorePins(ctx context.Context, b Backend, cwd string) {
+	sessions := a.sessionsIn(cwd)
+	ids := slices.DeleteFunc(slices.Sorted(maps.Keys(sessions)), func(id string) bool {
+		return !sessions[id].pinned()
+	})
+	if len(ids) == 0 {
+		return
+	}
+	models, err := b.Models(ctx)
+	if err != nil {
+		a.log.WarnContext(ctx, "model pins not restored after the reconnect", "cwd", cwd, "sessions", ids, "error", err)
+		return
+	}
+	for _, id := range ids {
+		if a.restorePin(ctx, b, id, sessions[id], models) {
+			a.sendConfig(ctx, sessions[id], id)
+		}
+	}
+}
+
+// restorePin pins s to the selection the bridge recorded for it, then reads
+// the session's selection back. It reports whether the session's options
+// changed, as they do when the recorded selection could not be restored.
+func (a *Agent) restorePin(ctx context.Context, b Backend, sid string, s *session, models crush.Models) bool {
+	s.selMu.Lock()
+	defer s.selMu.Unlock()
+	pin := s.pin
+	if pin == nil {
+		return false
+	}
+	model := string(modelValue(pin.Ref()))
+	if _, offered := models.Model(pin.Ref()); !offered {
+		a.log.WarnContext(ctx, "model pin not restored: crush no longer offers the model", "session_id", sid, "model", model)
+		s.pin = nil
+	} else if err := b.SetSessionModel(ctx, sid, *pin); err != nil {
+		a.log.WarnContext(ctx, "model pin not restored", "session_id", sid, "model", model, "error", err)
+		s.pin = nil
+	} else {
+		a.log.InfoContext(ctx, "model pin restored", "session_id", sid, "model", model,
+			"reasoning_effort", pin.ReasoningEffort, "think", pin.Think)
+	}
+	return a.rereadConfigLocked(ctx, b, sid, s, models)
 }

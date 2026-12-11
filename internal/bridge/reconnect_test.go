@@ -1107,3 +1107,120 @@ func TestSessionWithARunningPromptStaysStaleWhenItsMessagesCouldNotBeRead(t *tes
 
 	assert.True(t, agent.Load().SessionStale(string(sid)), "its turn was not caught up")
 }
+
+// pinOf is the selection Crush holds for a session, and whether it holds one.
+func (f *fakeCrush) pinOf(id string) (crush.SelectedModel, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	sel, ok := f.pins[id]
+	return sel, ok
+}
+
+// setModelCalls is the number of SetSessionModel calls so far.
+func (f *fakeCrush) setModelCalls() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.setModels)
+}
+
+// unoffer drops a model from those Crush offers, as a provider that lost its
+// credentials across a restart does.
+func (f *fakeCrush) unoffer(provider, id string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.models.Available = slices.DeleteFunc(f.models.Available, func(m crush.Model) bool {
+		return m.Provider == provider && m.ID == id
+	})
+}
+
+// awaitModelUpdate waits for the session's first config_option_update and
+// returns the model it shows.
+func awaitModelUpdate(t *testing.T, ed *editor, sid acp.SessionId) acp.SessionConfigValueId {
+	t.Helper()
+	require.Eventually(t, func() bool { return len(ed.configOptionUpdates()[sid]) > 0 },
+		5*time.Second, 10*time.Millisecond, "the editor is told the session's options")
+	return modelOption(t, ed.configOptionUpdates()[sid][0]).CurrentValue
+}
+
+func TestReconnectRestoresTheSessionsModelPin(t *testing.T) {
+	t.Parallel()
+	backend := withReasoningModels(newFakeCrush("sess-1", nil))
+	ed := &editor{}
+	conn := connect(t, backend, ed)
+	sid := openSessionWithCaps(t, conn, acp.ClientCapabilities{}).SessionId
+	_, err := setModel(t, conn, sid, "anthropic/claude-sonnet-4-6")
+	require.NoError(t, err)
+	_, err = setThoughtLevel(t, conn, sid, "on")
+	require.NoError(t, err)
+	want, ok := backend.pinOf(string(sid))
+	require.True(t, ok)
+	require.True(t, want.Think, "the pin carries the session's reasoning")
+
+	backend.restart() // Crush forgets the pin
+
+	require.Eventually(t, func() bool {
+		got, ok := backend.pinOf(string(sid))
+		return ok && assert.ObjectsAreEqual(want, got)
+	}, 5*time.Second, 10*time.Millisecond, "the bridge pins the session again, reasoning included")
+	reported(t, backend, sid)
+	assert.Equal(t, 3, backend.setModelCalls(), "the pin is restored once")
+	assert.Empty(t, ed.configOptionUpdates(), "the session's options did not change, so the editor is not told")
+}
+
+func TestPinOfAModelNoLongerOfferedKeepsCrushsChoiceAfterTheReconnect(t *testing.T) {
+	t.Parallel()
+	tr := loadTrace(t, "bash-permission.sse")
+	backend := withWindows(newFakeCrush(tr.sessionID(t), tr))
+	ed := &editor{onPermission: allow}
+	conn := connect(t, backend, ed)
+	sid := start(t, conn)
+	prompt(t, conn, sid, bashPrompt)
+	awaitUsage(t, ed, 3)
+	_, err := setModel(t, conn, sid, "anthropic/claude-sonnet-4-6")
+	require.NoError(t, err)
+	require.Equal(t, int64(200_000), awaitUsage(t, ed, 4)[3].Size)
+
+	backend.unoffer("anthropic", "claude-sonnet-4-6")
+	backend.restart()
+
+	assert.Equal(t, acp.SessionConfigValueId("vertexai/gemini-4-hydrogen"), awaitModelUpdate(t, ed, sid),
+		"the editor is shown the model Crush runs the session on")
+	got := awaitUsage(t, ed, 5)
+	assert.Equal(t, int64(1_000_000), got[len(got)-1].Size, "usage is reported against that model's window")
+	_, pinned := backend.pinOf(string(sid))
+	assert.False(t, pinned, "the bridge does not pin a model Crush no longer offers")
+	assert.Equal(t, 1, backend.setModelCalls())
+
+	backend.restart()
+	resubscribed(t, backend, 3)
+	assert.Equal(t, 1, backend.setModelCalls(), "a dropped pin is not restored by a later reconnect")
+}
+
+func TestRefusedPinKeepsCrushsChoiceAfterTheReconnect(t *testing.T) {
+	t.Parallel()
+	backend := withModels(newFakeCrush("sess-1", nil))
+	ed := &editor{}
+	conn := connect(t, backend, ed)
+	sid := openSession(t, conn).SessionId
+	_, err := setModel(t, conn, sid, "anthropic/claude-sonnet-4-6")
+	require.NoError(t, err)
+
+	backend.mu.Lock()
+	backend.setModelErr = errors.New("model cannot be built")
+	backend.mu.Unlock()
+	backend.restart()
+
+	assert.Equal(t, acp.SessionConfigValueId("vertexai/gemini-4-hydrogen"), awaitModelUpdate(t, ed, sid),
+		"the reconnect goes on, and the editor is shown the model Crush runs the session on")
+	reported(t, backend, sid)
+}
+
+// reported waits until the reconnect has reported sid to Crush again, which it
+// does after it restores the pins.
+func reported(t *testing.T, backend *fakeCrush, sid acp.SessionId) {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		cur := backend.currentSessions()
+		return len(cur) == 2 && cur[1] == string(sid)
+	}, 5*time.Second, 10*time.Millisecond, "the reconnect goes on to report the session")
+}
