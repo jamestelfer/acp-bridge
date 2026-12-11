@@ -45,8 +45,8 @@ func (t *Translator) summary(change string, msg *crushevent.Message) []Update {
 	return withSession(append(out, u), msg.SessionID)
 }
 
-// summaryParts is a summary message's text and its finish, nil until it has
-// one. Reasoning is not part of the summary.
+// summaryParts is a summary message's text, without Crush's footer, and its
+// finish, nil until it has one. Reasoning is not part of the summary.
 func summaryParts(msg *crushevent.Message) (string, *crushevent.Finish) {
 	var text strings.Builder
 	var finish *crushevent.Finish
@@ -62,8 +62,35 @@ func summaryParts(msg *crushevent.Message) (string, *crushevent.Finish) {
 			finish = p.Finish
 		}
 	}
-	return text.String(), finish
+	return summaryBody(text.String()), finish
 }
+
+// The tags around the footer Crush 1.0.0 appends to a summary once the model
+// has written it (compaction.Info.Render in Crush).
+const (
+	footerStart = "<compaction_info"
+	footerEnd   = "</compaction_info>"
+)
+
+// summaryBody is a summary without its footer: the counts and lines Crush
+// writes for the model, such as where the replaced messages' transcript is.
+// The session memory Crush records sits before the footer and stays. Crush
+// appends the footer last, so a summary keeps its text unless it ends in a
+// whole footer: one from Crush 0.105.0 has none, and one that quotes the tag
+// keeps the quote.
+func summaryBody(text string) string {
+	trimmed := strings.TrimRight(text, whitespace)
+	if !strings.HasSuffix(trimmed, footerEnd) {
+		return text
+	}
+	body, _, found := strings.CutLast(trimmed, footerStart)
+	if !found {
+		return text
+	}
+	return strings.TrimRight(body, whitespace)
+}
+
+const whitespace = " \t\r\n"
 
 func compactionStatus(f *crushevent.Finish) CompactionStatus {
 	switch f.Reason {

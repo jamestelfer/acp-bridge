@@ -369,7 +369,7 @@ func (f *fakeCrush) Sessions(context.Context) ([]crush.Session, error) {
 
 // Messages returns what Crush would store for the history, or else the
 // script: the last snapshot of each message, in the order the messages first
-// appeared.
+// appeared, without the messages it deleted.
 func (f *fakeCrush) Messages(_ context.Context, sessionID string) ([]jsontext.Value, error) {
 	f.messageReads.Add(1)
 	if err := cmp.Or(f.failure("messages:"+sessionID), f.failure("messages")); err != nil {
@@ -385,6 +385,7 @@ func (f *fakeCrush) Messages(_ context.Context, sessionID string) ([]jsontext.Va
 		var ev struct {
 			Type    string `json:"type"`
 			Payload struct {
+				Type    string         `json:"type"`
 				Payload jsontext.Value `json:"payload"`
 			} `json:"payload"`
 		}
@@ -402,10 +403,15 @@ func (f *fakeCrush) Messages(_ context.Context, sessionID string) ([]jsontext.Va
 			order = append(order, msg.ID)
 		}
 		last[msg.ID] = ev.Payload.Payload
+		if ev.Payload.Type == "deleted" {
+			last[msg.ID] = nil
+		}
 	}
 	out := make([]jsontext.Value, 0, len(order))
 	for _, id := range order {
-		out = append(out, last[id])
+		if last[id] != nil {
+			out = append(out, last[id])
+		}
 	}
 	return out, nil
 }
