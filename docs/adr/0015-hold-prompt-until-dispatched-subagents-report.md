@@ -1,6 +1,6 @@
 # 15. Hold the prompt until the subagent work it started has reported
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Date**: 2026-12-02
 
 ## Context
