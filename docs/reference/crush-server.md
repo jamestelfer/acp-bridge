@@ -29,7 +29,8 @@ All paths are under `/v1`. Workspace paths are under `/v1/workspaces/{id}`, wher
 | `POST …/questions/answer` | `batch_request_id`, `responses` | Answers a question batch. Each response carries `request_id` and one of `selected_ids`, `yes`, or `fill_in_text` (none skips the question), plus optional `notes` (`_question` applies to the whole question). Returns `resolved`. |
 | `POST …/questions/cancel` | `batch_request_id` | Cancels a question batch, failing the `question` tool and ending the turn. Returns `resolved`. |
 | `POST …/agent/main` | `agent_id` | Switches the workspace's main agent (`coder` or `plan`). |
-| `POST …/agent/sessions/{sid}/summarize` | — | Compacts a session: the model writes a summary that replaces the session's history in later turns. Answers once the summary is stored; the summary streams meanwhile as a `message` marked `is_summary_message`. Publishes no `run_complete`. Leaves an empty session as it is. Cancelling the session deletes the unfinished summary. |
+| `POST …/agent/sessions/{sid}/summarize` | — | Compacts a session: the model writes a summary that stands in for older messages in later turns (see [Compaction](#compaction)). Answers once the summary is stored; the summary streams meanwhile as a `message` marked `is_summary_message`. Publishes no `run_complete`. Leaves an empty session as it is. Cancelling the session deletes the unfinished summary. From `v1.0.0`, accepts an optional body `{"instructions": "…"}`. |
+| `DELETE …/agent/sessions/{sid}/summarize` | — | From `v1.0.0`, undoes the session's latest compaction: deletes its summary message and restores the previous one, or the whole history. Fails when there is nothing to undo. |
 | `GET …/skills` | — | Lists the workspace's skills: `id` (the path of its `SKILL.md`), `name`, `description`, `label` (the TUI command name, such as `project:name`), `source`, and `user_invocable`. |
 | `POST …/skills/read` | `skill_id` | Returns a skill's base64 `content` (its `SKILL.md`) and `result.name`. |
 | `GET …/mcp/prompts` | — | Lists the prompts of connected MCP servers: `id` (`<client_id>:<prompt_id>`), `title`, `description`, `client_id`, `prompt_id`, and `arguments` (`id`, `title`, `description`, `required`). |
@@ -74,7 +75,7 @@ Whole session records matching `GET …/sessions`, emitted on creation and every
 Whole-message snapshots resent as content grows. Carries `id`, `session_id`, `role`, `provider`, `model`, and `parts` (`text`, `reasoning`, `tool_call`, `tool_result`, `finish`).
 
 - A turn-ending assistant `finish` part has `reason` set to `end_turn`, `canceled`, `max_tokens`, `error`, `content_filter`, or `unknown`. An `error` finish carries `message` (title) and `details`.
-- A summary message from `POST …/summarize` carries `is_summary_message: true`, both on the stream and in stored messages. It is an assistant message with `text` and `reasoning` parts, ending in a `finish` part. A cancelled summary is removed with a `deleted` change.
+- A summary message from `POST …/summarize` carries `is_summary_message: true`, both on the stream and in stored messages. It is an assistant message with `text` and `reasoning` parts, ending in a `finish` part. A cancelled summary is removed with a `deleted` change. From `v1.0.0` its text ends with generated text the model did not write; see [Compaction](#compaction).
 - Tool result metadata for `edit` and `multiedit` carries `old_content` and `new_content` (omitted when empty). A `write` result carries only a unified `diff`.
 
 ### `run_complete`
@@ -115,6 +116,26 @@ Carries `session_id`, `tool_call_id`, `granted`, `denied`, and `cancelled`; it n
 ### Stream drops
 
 Crush closes the SSE stream of a slow client; events published while unsubscribed are lost. A client may resubscribe with the same `client_id` while the workspace exists (a restarted server answers `404`). Calling `POST …/current-session` again re-delivers pending permission requests and question batches.
+
+## Compaction
+
+A compaction writes a summary message that stands in for part of a session's history in later turns. Crush compacts when a client calls `POST …/summarize`, or on its own when the context fills.
+
+Up to `v0.105.0`, the summary replaces the whole history: the model sees it and the messages after it.
+
+From `v1.0.0`, compaction keeps the most recent messages verbatim and summarises only the older ones:
+
+- The kept tail defaults to 15% of the model's context window. `option compaction tail-tokens N` in a `crushrc` sets it, capped at 25% of the window.
+- The session records the first kept message as `summary_cut_message_id`. The summary is stored after the kept messages but is sent to the model before them.
+- Replaced messages stay stored, and `GET …/sessions/{sid}/messages` lists them all, every summary included, in creation order.
+- Each compaction adds a summary message. Undo (`DELETE …/summarize`) deletes the latest one with a `deleted` change and restores the previous one. A stored session can therefore hold several summaries, and only the latest is active.
+- After the model finishes, Crush appends two blocks to the summary's text, in the same update as the `finish` part:
+  - The recorded session memories, when `option compaction observe-memory true` is set: "Durable conclusions:" and "What happened:", one `- [e-<id>] <text>` entry per line.
+  - A footer for the model: `<compaction_info replaced_messages="…" replaced_tokens="…" kept_messages="…" kept_tokens="…" transcript_path="…" observed="…">`, then sentences restating the counts and pointing the model at the transcript of the replaced messages, then `</compaction_info>`. `transcript_path` and `observed` are omitted when empty or zero.
+- The Crush TUI shows the memories with the summary, hides the footer, and shows its counts as a note. The bridge hides the footer and does not show the counts ([ADR 21](../adr/0021-compaction-summary-without-crush-footer.md)).
+- Automatic compaction publishes `agent_event` notifications of type `summarize`. The bridge does not read them.
+
+`testdata/compact-tail.sse` (three compactions with a kept tail, the last undone) and `testdata/compact-memory.sse` (with `observe-memory`) record this against `v1.0.0`.
 
 ## Deadlines
 
