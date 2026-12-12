@@ -77,6 +77,7 @@ The result is `promptRequired` when:
 - no turn is running, or the turn has sent its last reply;
 - another Crush client's turn is running, or the prompt is queued behind one;
 - another Crush client has added a message to the turn;
+- the turn runs a skill without arguments that was queued behind another turn;
 - a permission request or a question waits for an answer;
 - the prompt is being cancelled;
 - the session is being compacted, by `/compact` or by Crush itself;
