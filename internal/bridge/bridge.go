@@ -121,8 +121,8 @@ func Serve(ctx context.Context, open Opener, in io.Reader, out io.Writer, opts .
 		return nil, ""
 	}}
 	a.tap = newACPTap(ctx, a.turnLinks)
-	a.tap.arrived = a.promptCancels.arrived // the tap reads lines in the order they arrive
-	a.tap.answered = a.promptCancels.retire
+	a.tap.arrived = a.messageArrived // the tap reads lines in the order they arrive
+	a.tap.answered = a.messageAnswered
 	gate := make(chan struct{})
 	conn := acp.NewConnection(a.handleACP, a.tap.writer(out), gatedReader{r: a.tap.reader(in), open: gate})
 	conn.SetLogger(a.log) // the SDK's records go to the diagnostic file
@@ -233,6 +233,9 @@ type Agent struct {
 	// promptCancels tracks the active session/prompt cancel function per
 	// session so session/cancel interrupts it.
 	promptCancels promptCancels
+	// modeTurns has the mode changes of a directory reach Crush one at a
+	// time, in the order the editor sent them.
+	modeTurns modeTurns
 }
 
 // errClosing refuses work that arrives while the bridge shuts down.
@@ -861,13 +864,8 @@ func (a *Agent) connect(ctx context.Context, cwd string, subscribeRoot bool) (Ba
 	if err != nil {
 		return nil, nil, diag.SpanContext{}, fmt.Errorf("open %s: %w", cwd, err)
 	}
-	a.mu.Lock()
-	mode, ok := a.modes[cwd]
-	a.mu.Unlock()
-	if ok {
-		if err := b.SetMainAgent(ctx, string(mode)); err != nil {
-			return nil, nil, diag.SpanContext{}, fmt.Errorf("restore mode %s in %s: %w", mode, cwd, err)
-		}
+	if err := a.restoreMode(ctx, b, cwd); err != nil {
+		return nil, nil, diag.SpanContext{}, err
 	}
 	var (
 		events <-chan []byte

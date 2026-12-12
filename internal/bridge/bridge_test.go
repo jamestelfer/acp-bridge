@@ -275,25 +275,28 @@ type fakeCrush struct {
 	unlisted        []crush.Model                  // models Crush runs sessions on but no longer lists
 	agents          []string
 	agentErr        error
-	currents        []string
-	currentErr      error            // returned by SetCurrentSession when set
-	currentErrFor   map[string]error // returned by SetCurrentSession for those sessions
-	onCurrent       func(id string)  // called by SetCurrentSession, as Crush records the client's view
-	deleted         []string
-	deleteErr       error
-	stored          []crush.Session // returned by Sessions
-	history         trace           // the stored messages' source when set; else script
-	down            atomic.Bool
-	stale           atomic.Bool                                       // the server restarted and no longer knows the workspace
-	gone            atomic.Bool                                       // nothing answers: Ping fails
-	subscribes      atomic.Int32                                      // Events calls that succeeded
-	summarized      []string                                          // Summarize calls' sessions, in order
-	onSummarize     func(ctx context.Context, sessionID string) error // runs Summarize when set
-	skills          []crush.Skill
-	skillContent    map[string]crush.SkillContent // ReadSkill's answer, by skill ID
-	mcpPrompts      []crush.MCPPrompt
-	mcpExpanded     map[string]string   // GetMCPPrompt's answer, by client_id:prompt_id
-	mcpArgs         []map[string]string // GetMCPPrompt calls' arguments, in order
+	// onAgentSet runs once SetMainAgent has applied the agent id, with no lock
+	// held, and returns the call's error: a test uses it to hold the answer.
+	onAgentSet    func(ctx context.Context, id string) error
+	currents      []string
+	currentErr    error            // returned by SetCurrentSession when set
+	currentErrFor map[string]error // returned by SetCurrentSession for those sessions
+	onCurrent     func(id string)  // called by SetCurrentSession, as Crush records the client's view
+	deleted       []string
+	deleteErr     error
+	stored        []crush.Session // returned by Sessions
+	history       trace           // the stored messages' source when set; else script
+	down          atomic.Bool
+	stale         atomic.Bool                                       // the server restarted and no longer knows the workspace
+	gone          atomic.Bool                                       // nothing answers: Ping fails
+	subscribes    atomic.Int32                                      // Events calls that succeeded
+	summarized    []string                                          // Summarize calls' sessions, in order
+	onSummarize   func(ctx context.Context, sessionID string) error // runs Summarize when set
+	skills        []crush.Skill
+	skillContent  map[string]crush.SkillContent // ReadSkill's answer, by skill ID
+	mcpPrompts    []crush.MCPPrompt
+	mcpExpanded   map[string]string   // GetMCPPrompt's answer, by client_id:prompt_id
+	mcpArgs       []map[string]string // GetMCPPrompt calls' arguments, in order
 
 	// runs are the run IDs of the prompts sent, in order. The run_complete
 	// events of the prompted session that a prompt replays or push sends
@@ -416,13 +419,18 @@ func (f *fakeCrush) Messages(_ context.Context, sessionID string) ([]jsontext.Va
 	return out, nil
 }
 
-func (f *fakeCrush) SetMainAgent(_ context.Context, id string) error {
+func (f *fakeCrush) SetMainAgent(ctx context.Context, id string) error {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	if f.agentErr != nil {
+		defer f.mu.Unlock()
 		return f.agentErr
 	}
 	f.agents = append(f.agents, id)
+	hook := f.onAgentSet
+	f.mu.Unlock()
+	if hook != nil {
+		return hook(ctx, id)
+	}
 	return nil
 }
 

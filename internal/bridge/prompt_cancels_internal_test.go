@@ -164,7 +164,7 @@ func TestTapRecordsNoKeyForAMessageItCannotStamp(t *testing.T) {
 	t.Parallel()
 	tap := newACPTap(t.Context(), func(string, string) []diag.SpanContext { return nil })
 	var keys []string
-	tap.arrived = func(_, _, key string) { keys = append(keys, key) }
+	tap.arrived = func(_ string, _ rpcParams, key string) { keys = append(keys, key) }
 
 	tap.inbound([]byte(`{"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"s1","_meta":7}}` + "\n"))
 	tap.inbound([]byte(`{"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"s1"}}` + "\n"))

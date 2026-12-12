@@ -191,7 +191,7 @@ Model pins live in memory with the workspace. A server restart, or a spawned ser
 
 Pinning publishes no event (`coordinator.SetSessionModel` in `internal/agent/shared_models.go` only updates `sessionModels`). A client learns of another client's pin only by reading `GET …/agent/sessions/{sid}`.
 
-The server holds one main agent (`coder` or `plan`) per workspace in memory, starting on `coder`. No endpoint reads the current main agent back ([ADR 3](../adr/0003-bridge-tracks-mode.md)).
+The server holds one main agent (`coder` or `plan`) per workspace in memory, starting on `coder`. `POST …/agent/main` ignores the request's context (`Backend.SetMainAgent` in `internal/backend/agent.go`), so a client that gives up on a request the server has read still changes the agent. No endpoint reads the current main agent back ([ADR 3](../adr/0003-bridge-tracks-mode.md)).
 
 ## Environment and agent initialisation
 
