@@ -217,7 +217,7 @@ func (a *Agent) reopen(ctx context.Context, cwd, sid string, before func(Backend
 			return reopened{}, err
 		}
 	}
-	mode, err := a.attach(ctx, backend, sid, cwd)
+	mode, err := a.attach(ctx, backend, sid, cwd, false)
 	if err != nil {
 		return reopened{}, err
 	}

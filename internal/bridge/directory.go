@@ -158,9 +158,13 @@ func (a *Agent) showSession(ctx context.Context, id string) {
 // correctMode makes up for a session/load or session/resume response that
 // carries mode, once it is written. An update with a later mode may have reached
 // the editor first, and the response put the older mode back, so the later one is
-// sent again. Nothing overtakes a session/new response, which tells the editor
+// sent again. written is the number of the mode recorded when the response was
+// written: a change after that follows the response anyway. Nothing overtakes a session/new response, which tells the editor
 // the session's ID.
-func (a *Agent) correctMode(ctx context.Context, id string, mode modeRecord) {
+func (a *Agent) correctMode(ctx context.Context, id string, mode modeRecord, written uint64) {
+	if written <= mode.seq {
+		return
+	}
 	s := a.visibleSession(id)
 	if s == nil {
 		return
@@ -171,12 +175,8 @@ func (a *Agent) correctMode(ctx context.Context, id string, mode modeRecord) {
 	}
 	w.trMu.Lock()
 	defer w.trMu.Unlock()
-	now := a.currentMode(s.cwd).seq
-	if now <= mode.seq {
-		return
-	}
-	s.carried = mode.seq // what the editor has now, whatever another attach is to send
-	s.overtaken = now    // when it is still to be published, publish sends it
+	s.carried = mode.seq  // what the editor has now, whatever another attach is to send
+	s.overtaken = written // when it is still to be published, publish sends it
 	delete(s.seen, slotMode)
 	delete(s.seen, slotModeConfig)
 	a.show(ctx, w, id, s)

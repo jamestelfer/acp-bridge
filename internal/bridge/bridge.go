@@ -215,6 +215,9 @@ type Agent struct {
 	// advertised, when set, is called with each session once its commands
 	// have been advertised after its response.
 	advertised func(sessionID string)
+	// answering runs when a session/set_config_option response has its mode,
+	// before it is written; only tests set it.
+	answering func()
 
 	mu         sync.Mutex
 	workspaces map[string]*workspace    // by directory
@@ -549,7 +552,7 @@ func (a *Agent) newSessionWithModels(ctx context.Context, req acp.NewSessionRequ
 		return newSessionResponse{}, err
 	}
 	a.knowTitle(req.Cwd, id, newSessionTitle)
-	mode, err := a.attach(ctx, backend, id, req.Cwd)
+	mode, err := a.attach(ctx, backend, id, req.Cwd, true)
 	if err != nil {
 		// The editor never learns the ID, so nothing can use the session.
 		dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), a.timing.CleanupWait)
@@ -560,7 +563,6 @@ func (a *Agent) newSessionWithModels(ctx context.Context, req acp.NewSessionRequ
 		return newSessionResponse{}, err
 	}
 	a.mu.Lock()
-	a.sessions[id].created = true
 	closing := a.closing
 	a.mu.Unlock()
 	if closing {
@@ -582,14 +584,15 @@ func (a *Agent) newSessionWithModels(ctx context.Context, req acp.NewSessionRequ
 
 // attach reports the session to Crush as the one this client views, and
 // starts tracking it. It returns the directory's mode, read from Crush,
-// for the response.
-func (a *Agent) attach(ctx context.Context, backend Backend, id, cwd string) (modeRecord, error) {
+// for the response. created says that this bridge made the session; it is recorded
+// before the read, because a shutdown may drop the session meanwhile.
+func (a *Agent) attach(ctx context.Context, backend Backend, id, cwd string, created bool) (modeRecord, error) {
 	if err := backend.SetCurrentSession(ctx, id); err != nil {
 		return modeRecord{}, err
 	}
 	a.mu.Lock()
 	if _, ok := a.sessions[id]; !ok {
-		a.sessions[id] = &session{cwd: cwd}
+		a.sessions[id] = &session{cwd: cwd, created: created}
 	}
 	a.mu.Unlock()
 	return a.syncMode(ctx, backend, cwd, id), nil

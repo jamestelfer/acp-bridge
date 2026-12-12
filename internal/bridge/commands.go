@@ -160,9 +160,11 @@ func sameCommand(x, y command) bool {
 // reopened, when set, is the mode a session/load or session/resume response
 // carries.
 func (a *Agent) advertiseCommands(ctx context.Context, id, cwd string, reopened *modeRecord) {
+	var written uint64
+	a.tap.beforeReply(ctx, func() { written = a.currentMode(cwd).seq })
 	a.tap.afterReply(ctx, func() {
 		if reopened != nil {
-			a.correctMode(ctx, id, *reopened)
+			a.correctMode(ctx, id, *reopened, written)
 		}
 		a.showSession(ctx, id)
 		a.refreshCommands(ctx, cwd)

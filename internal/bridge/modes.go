@@ -178,7 +178,7 @@ func (a *Agent) restoreMode(ctx context.Context, b Backend, cwd string, kept boo
 	a.mu.Lock()
 	recorded, ok := a.modes[cwd]
 	a.mu.Unlock()
-	if !ok {
+	if !ok && !kept {
 		return nil
 	}
 	mode, read := a.readMode(ctx, b, cwd)

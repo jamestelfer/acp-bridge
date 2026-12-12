@@ -260,12 +260,14 @@ func (g *gatedCrush) SetCurrentSession(ctx context.Context, id string) error {
 	return g.fakeCrush.SetCurrentSession(ctx, id)
 }
 
-func receive(t *testing.T, c <-chan struct{}, what string) {
+func receive[T any](t *testing.T, c <-chan T, what string) T {
 	t.Helper()
 	select {
-	case <-c:
+	case v := <-c:
+		return v
 	case <-time.After(5 * time.Second):
 		require.FailNow(t, what)
+		panic("unreachable")
 	}
 }
 
@@ -319,4 +321,32 @@ func TestSessionCreatedDuringCleanUpIsDeleted(t *testing.T) {
 
 	assert.Equal(t, []string{"sess-1"}, backend.deletedSessions())
 	receive(t, answered, "session/new never answered")
+}
+
+// A signal drops the sessions while a session/new still waits to read the mode.
+// The bridge goes on, and deletes the session the editor never learns of.
+func TestSessionDroppedWhileItsModeIsReadIsDeleted(t *testing.T) {
+	t.Parallel()
+	backend := newFakeCrush("sess-1", nil)
+	backend.stored = []crush.Session{{ID: "sess-1"}}
+	reading, release := make(chan struct{}), make(chan struct{})
+	backend.answerReads(func(context.Context) (string, error) {
+		close(reading)
+		<-release
+		return "coder", nil
+	})
+	base, rec := diagtest.NewUnchecked(t)
+	srv := serveIn(t, base, func(context.Context, string) (bridge.Backend, error) { return backend, nil }, &editor{}, nil)
+	initialize(t, srv.conn)
+	go func() {
+		_, _ = srv.conn.NewSession(t.Context(), acp.NewSessionRequest{Cwd: "/work/proj", McpServers: []acp.McpServer{}})
+	}()
+	receive(t, reading, "session/new never read the mode")
+
+	srv.cancel()
+	awaitSpanStart(t, rec, "cleanup") // the sessions are dropped
+	close(release)
+	srv.wait(t)
+
+	assert.Equal(t, []string{"sess-1"}, backend.deletedSessions())
 }

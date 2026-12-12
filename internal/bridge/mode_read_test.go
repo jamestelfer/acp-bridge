@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -115,7 +116,7 @@ func TestOpeningASessionReportsTheModeAnotherClientSet(t *testing.T) {
 			assert.Equal(t, acp.SessionModeId("plan"), modes.CurrentModeId)
 			assert.Equal(t, acp.SessionConfigValueId("plan"), modeOption(t, options).CurrentValue)
 			assert.Empty(t, backend.agentsSet(), "reading the mode changes nothing in Crush")
-			<-published
+			receive(t, published, "the mode was never published")
 			assert.Never(t, func() bool { return len(ed.modeUpdates()) > 0 || len(ed.configOptionUpdates()) > 0 },
 				50*time.Millisecond, 5*time.Millisecond, "the response carried the mode, so no update repeats it")
 		})
@@ -274,7 +275,7 @@ func TestASlowModeChangeDoesNotHoldUpANewSession(t *testing.T) {
 	assert.Equal(t, acp.SessionModeId("coder"), second.Modes.CurrentModeId)
 	assert.Equal(t, reads, backend.agentReadCount(), "the read waits its turn behind the change")
 	close(held.release)
-	require.NoError(t, <-result)
+	require.NoError(t, receive(t, result, "session/set_mode never answered"))
 	assert.Eventually(t, func() bool {
 		got := ed.modeUpdates()[second.SessionId]
 		return len(got) == 1 && got[0] == "plan"
@@ -288,6 +289,8 @@ func TestAModeReadDoesNotReplaceALaterChange(t *testing.T) {
 	backend, ed, conn := modeServer(t)
 	first := newModes(t, conn).SessionId
 	reading, release := make(chan struct{}), make(chan struct{})
+	letGo := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(letGo)
 	backend.answerReads(func(context.Context) (string, error) {
 		backend.answerReads(nil)
 		close(reading)
@@ -299,13 +302,13 @@ func TestAModeReadDoesNotReplaceALaterChange(t *testing.T) {
 		_, err := conn.NewSession(t.Context(), acp.NewSessionRequest{Cwd: "/work/proj", McpServers: []acp.McpServer{}})
 		opened <- err
 	}()
-	<-reading
+	receive(t, reading, "session/new never read the mode")
 	result := make(chan error, 1)
 	go func() { result <- setMode(t, conn, first, "plan") }()
 	stillOnly(t, backend)
-	close(release)
-	require.NoError(t, <-opened)
-	require.NoError(t, <-result)
+	letGo()
+	require.NoError(t, receive(t, opened, "session/new never answered"))
+	require.NoError(t, receive(t, result, "session/set_mode never answered"))
 
 	assert.Equal(t, acp.SessionModeId("plan"), newModes(t, conn).Modes.CurrentModeId)
 	assert.Eventually(t, func() bool {
@@ -324,12 +327,15 @@ func TestReconnectRestoresAPlanReadFromCrush(t *testing.T) {
 	backend.setElsewhere("plan")
 	require.Equal(t, acp.SessionModeId("plan"), newModes(t, conn).Modes.CurrentModeId)
 
+	require.Eventually(t, func() bool { return len(ed.modeUpdates()[sid]) == 1 }, 2*time.Second, 5*time.Millisecond)
+
 	backend.restart() // a restarted server starts on coder
 
 	require.Eventually(t, func() bool { return len(backend.agentsSet()) == 2 }, 5*time.Second, 5*time.Millisecond)
 	assert.Equal(t, []string{"coder", "plan"}, backend.agentsSet())
 	require.Equal(t, acp.SessionModeId("plan"), newModes(t, conn).Modes.CurrentModeId)
-	assert.Equal(t, []acp.SessionModeId{"plan"}, ed.modeUpdates()[sid], "the restart shows the editor nothing")
+	assert.Never(t, func() bool { return len(ed.modeUpdates()[sid]) > 1 }, 50*time.Millisecond, 5*time.Millisecond,
+		"the restart shows the editor nothing")
 }
 
 // A fresh server refuses the plan the bridge only read while another client's
@@ -443,6 +449,56 @@ func TestReconnectKeepsAModeChangedElsewhereWhenTheServerKeptTheWorkspace(t *tes
 	assert.Equal(t, []string{"coder"}, backend.agentsSet(), "the bridge sets nothing again")
 }
 
+// A read that failed when the session opened leaves no record. A reconnect to the
+// workspace Crush kept reads the mode all the same.
+func TestReconnectReadsAModeNeverReadBefore(t *testing.T) {
+	t.Parallel()
+	backend, ed, conn := modeServer(t)
+	backend.answerReads(func(context.Context) (string, error) { return "", errors.New("main agent: 500") })
+	sid := newModes(t, conn).SessionId
+	backend.setElsewhere("plan")
+	backend.answerReads(nil)
+
+	backend.kill()
+
+	require.Eventually(t, func() bool { return len(ed.modeUpdates()[sid]) == 1 }, 5*time.Second, 5*time.Millisecond)
+	assert.Equal(t, []acp.SessionModeId{"plan"}, ed.modeUpdates()[sid])
+	assert.Empty(t, backend.agentsSet())
+}
+
+// When a later mode reaches a session before a session/set_config_option
+// response that carries the older one, the session's options are sent again.
+func TestAModePublishedBeforeAConfigResponseIsSentAgainAfterIt(t *testing.T) {
+	t.Parallel()
+	backend := withModels(newFakeCrush("", nil))
+	entered, release := make(chan struct{}), make(chan struct{})
+	letGo := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(letGo)
+	r := startRawSessions(t, backend, []string{"/work/proj", "/work/proj"}, bridge.WithConfigAnswering(func() {
+		close(entered)
+		<-release
+	}))
+	r.sendSetModeOption(100, "sess-1", "coder")
+	receive(t, entered, "the response was never built")
+	r.sendSetMode(101, "sess-2", "plan")
+
+	isPlan := func(line string) bool {
+		return strings.Contains(line, `"config_option_update"`) && strings.Contains(line, `"sess-1"`) && strings.Contains(line, `"currentValue":"plan"`)
+	}
+	for !isPlan(r.next()) { // the update overtakes the response
+	}
+	letGo()
+	for {
+		line := r.next()
+		if l := parseRaw(t, line); l.ID != nil && *l.ID == 100 {
+			require.Contains(t, line, `"currentValue":"coder"`)
+			break
+		}
+	}
+	for !isPlan(r.next()) { // next fails the test when nothing more arrives
+	}
+}
+
 // When a later mode reaches an open session while it is being loaded, the load's
 // response still carries the older one, so the later mode is sent again after it.
 func TestAModePublishedDuringALoadIsSentAgainAfterTheResponse(t *testing.T) {
@@ -451,6 +507,8 @@ func TestAModePublishedDuringALoadIsSentAgainAfterTheResponse(t *testing.T) {
 	r := startRawSessions(t, backend, []string{"/work/proj", "/work/proj"})
 	// The first Models call from here is the load's, after it has read the mode.
 	entered, release := make(chan struct{}), make(chan struct{})
+	letGo := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(letGo)
 	var held atomic.Bool
 	backend.mu.Lock()
 	backend.onModels = func() {
@@ -461,7 +519,7 @@ func TestAModePublishedDuringALoadIsSentAgainAfterTheResponse(t *testing.T) {
 	}
 	backend.mu.Unlock()
 	r.send(`{"jsonrpc":"2.0","id":100,"method":"session/load","params":{"sessionId":"sess-1","cwd":"/work/proj","mcpServers":[]}}`)
-	<-entered
+	receive(t, entered, "the load never read the models")
 	r.sendSetMode(101, "sess-2", "plan")
 
 	isPlan := func(line string) bool {
@@ -469,7 +527,7 @@ func TestAModePublishedDuringALoadIsSentAgainAfterTheResponse(t *testing.T) {
 	}
 	for !isPlan(r.next()) { // the update overtakes the response
 	}
-	close(release)
+	letGo()
 	for {
 		line := r.next()
 		if l := parseRaw(t, line); l.ID != nil && *l.ID == 100 {
@@ -487,6 +545,8 @@ func TestAModeSetDuringALoadIsSentToItsOwnSessionAfterTheResponse(t *testing.T) 
 	t.Parallel()
 	backend := withModels(newFakeCrush("", nil))
 	publish, advertised := make(chan struct{}), make(chan string, 4)
+	letPublish := sync.OnceFunc(func() { close(publish) })
+	t.Cleanup(letPublish)
 	r := startRawSessions(t, backend, []string{"/work/proj"},
 		bridge.WithCommandsAdvertised(func(id string) { advertised <- id }),
 		bridge.WithModePublishing(func(_ uint64, done bool) {
@@ -494,8 +554,10 @@ func TestAModeSetDuringALoadIsSentToItsOwnSessionAfterTheResponse(t *testing.T) 
 				<-publish
 			}
 		}))
-	<-advertised // of session/new
+	receive(t, advertised, "session/new was never followed up")
 	entered, release := make(chan struct{}), make(chan struct{})
+	letGo := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(letGo)
 	var held atomic.Bool
 	backend.mu.Lock()
 	backend.onModels = func() {
@@ -506,18 +568,19 @@ func TestAModeSetDuringALoadIsSentToItsOwnSessionAfterTheResponse(t *testing.T) 
 	}
 	backend.mu.Unlock()
 	r.send(`{"jsonrpc":"2.0","id":100,"method":"session/load","params":{"sessionId":"sess-1","cwd":"/work/proj","mcpServers":[]}}`)
-	<-entered
+	receive(t, entered, "the load never read the models")
 	r.sendSetMode(101, "sess-1", "plan")
 	r.responseTo(101)
-	close(release)
+	letGo()
 	for line := r.next(); ; line = r.next() {
 		if l := parseRaw(t, line); l.ID != nil && *l.ID == 100 {
 			require.Contains(t, line, `"currentModeId":"coder"`)
 			break
 		}
 	}
-	<-advertised // the load's follow-up has run, with the change still unpublished
-	close(publish)
+	// The load's follow-up runs with the change still unpublished.
+	receive(t, advertised, "the load was never followed up")
+	letPublish()
 
 	for line := r.next(); !strings.Contains(line, `"current_mode_update"`); line = r.next() {
 	}
@@ -530,6 +593,8 @@ func TestANewSessionIsNotSentAModeOlderThanItsResponse(t *testing.T) {
 	t.Parallel()
 	advertised := make(chan string, 4)
 	release := make(chan struct{})
+	letGo := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(letGo)
 	backend, ed, conn := modeServer(t,
 		bridge.WithCommandsAdvertised(func(id string) { advertised <- id }),
 		bridge.WithModePublishing(func(seq uint64, done bool) {
@@ -538,7 +603,7 @@ func TestANewSessionIsNotSentAModeOlderThanItsResponse(t *testing.T) {
 			}
 		}))
 	first := newModes(t, conn).SessionId
-	require.Equal(t, string(first), <-advertised)
+	require.Equal(t, string(first), receive(t, advertised, "session/new was never followed up"))
 	require.NoError(t, setMode(t, conn, first, "coder"))
 	require.Eventually(t, func() bool { return len(ed.configOptionUpdates()[first]) == 1 }, 2*time.Second, 5*time.Millisecond)
 	backend.setElsewhere("plan")
@@ -546,8 +611,9 @@ func TestANewSessionIsNotSentAModeOlderThanItsResponse(t *testing.T) {
 	second := newModes(t, conn)
 
 	assert.Equal(t, acp.SessionModeId("plan"), second.Modes.CurrentModeId)
-	require.Equal(t, string(second.SessionId), <-advertised)
-	assert.Empty(t, ed.modeUpdates()[second.SessionId])
-	assert.Empty(t, ed.configOptionUpdates()[second.SessionId])
-	close(release)
+	require.Equal(t, string(second.SessionId), receive(t, advertised, "session/new was never followed up"))
+	assert.Never(t, func() bool {
+		return len(ed.modeUpdates()[second.SessionId]) > 0 || len(ed.configOptionUpdates()[second.SessionId]) > 0
+	}, 50*time.Millisecond, 5*time.Millisecond)
+	letGo()
 }
