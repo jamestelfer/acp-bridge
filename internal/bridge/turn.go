@@ -162,7 +162,10 @@ func (s *session) beginPrompt(p *prompt, rootBusy bool) error {
 	s.gens++
 	p.gen = s.gens
 	if rootBusy || s.phase == phaseExternal {
-		p.root, p.queued = rootOther, true
+		p.queued = true
+		if !s.ended {
+			p.root = rootOther
+		}
 	}
 	s.prompt, s.phase = p, phaseRunning
 	return nil
@@ -401,6 +404,7 @@ func (s *session) streamEnded() (transition, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.stale = true
+	s.ended = false // another may have begun unseen
 	if s.phase != phaseExternal {
 		return transition{}, false
 	}

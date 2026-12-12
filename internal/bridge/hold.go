@@ -307,7 +307,10 @@ func (a *Agent) cancelAfterDisconnect(ctx context.Context, s *session, p *prompt
 	var targets []string
 	st := s.status()
 	steered := s.maySteerRun(p) && st.Root != rootOther
-	if st.Own != "" && (!p.ownRunEnded() || a.work.Busy(sid) || steered) {
+	// A run that ended was the prompt's even when its message had no text to know
+	// it by, and so is what it left running.
+	owns := st.Own != "" || p.ownRunEnded() && st.Root.takesSteers()
+	if owns && (!p.ownRunEnded() || a.work.Busy(sid) || steered) {
 		targets = append(targets, sid)
 	}
 	targets = append(targets, a.work.BusyChildren(p.work)...)

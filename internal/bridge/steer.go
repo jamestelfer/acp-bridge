@@ -15,6 +15,7 @@ import (
 
 	"github.com/jamestelfer/acp-bridge/internal/crush"
 	"github.com/jamestelfer/acp-bridge/internal/crushevent"
+	"github.com/jamestelfer/acp-bridge/internal/translate"
 )
 
 // A steer is a message the editor adds to the turn that is running, without
@@ -319,11 +320,14 @@ func (s *session) stopSteers(p *prompt) <-chan struct{} {
 }
 
 // reopenSteers has p take steers again, after closeSteers for an end that did not
-// come about.
-func (s *session) reopenSteers(p *prompt) {
+// come about. ctx is the prompt's: session/cancel ends it before it stops the
+// steers, so the check under the lock leaves them stopped.
+func (s *session) reopenSteers(ctx context.Context, p *prompt) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	p.steers.closed = false
+	if ctx.Err() == nil {
+		p.steers.closed = false
+	}
 }
 
 // closeSteers has p take no more steers and waits, boundedly, for Crush to
@@ -385,6 +389,7 @@ func (s *session) noteUserMessage(m *crushevent.Message) *steerMessage {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.ended = false
 	p := s.prompt
 	if p == nil || p.userMessages[m.ID] {
 		return nil
@@ -463,6 +468,7 @@ func (s *session) noteCompaction(running bool) {
 func (s *session) noteTurnEnd(end turnEnd) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.ended = true
 	p := s.prompt
 	if p == nil {
 		return
@@ -471,4 +477,28 @@ func (s *session) noteTurnEnd(end turnEnd) {
 		p.steers.end = &end
 	}
 	p.root = rootNone
+}
+
+// missedTurnEnd records that the turn that ran when p began ended while the event
+// stream was down.
+func (s *session) missedTurnEnd(p *prompt) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if p.root == rootOther {
+		p.root = rootNone
+	}
+}
+
+// endsTurn reports whether the last reply in messages, as Crush stored them, ended
+// its turn. One that stopped on a tool call may not have.
+func endsTurn(messages []*crushevent.Message) bool {
+	for _, m := range slices.Backward(messages) {
+		if m.Role == "tool" || m.IsSummary {
+			continue
+		}
+		return m.Role == "assistant" && slices.ContainsFunc(m.Parts, func(part crushevent.Part) bool {
+			return part.Finish != nil && translate.EndsTurn(part.Finish.Reason)
+		})
+	}
+	return false
 }

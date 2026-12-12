@@ -853,6 +853,62 @@ func TestSteerJoinsARunThatWasTakenForLost(t *testing.T) {
 	s.answers(10, injected)
 }
 
+// Crush can compact the session and run its hooks between a turn's last reply and
+// the end of its run. A prompt sent then has a run of its own next.
+func TestSteerJoinsAPromptSentAsAnotherTurnEnds(t *testing.T) {
+	t.Parallel()
+	s := startSteering(t)
+	s.events(userText("u-0", "theirs"), reply("a-0", "tool_use", "for them"), reply("a-1", "end_turn", "done"))
+	s.running()
+
+	s.steer(10, "use tabs")
+
+	s.answers(10, injected)
+}
+
+// The end of the turn the prompt was queued behind can be lost with the stream.
+func TestSteerJoinsAQueuedPromptThatStartedInAStreamGap(t *testing.T) {
+	t.Parallel()
+	for finish, want := range map[string]string{"end_turn": injected, "tool_use": promptRequired} {
+		t.Run(finish, func(t *testing.T) {
+			t.Parallel()
+			s := startSteering(t)
+			s.events(userText("u-0", "theirs"), reply("a-0", "tool_use", "for them"))
+			s.prompt("hi")
+			s.crush.setBusy(steerSession, true)
+			s.crush.history = trace{[]byte(userText("u-0", "theirs")), []byte(reply("a-0", "tool_use", "for them")),
+				[]byte(reply("a-1", finish, "more")), []byte(userText("u-1", "hi")), []byte(reply("a-2", "tool_use", "working"))}
+			s.crush.drop()
+			s.logged("crush event stream resumed")
+
+			s.steer(10, "use tabs")
+
+			s.answers(10, want)
+		})
+	}
+}
+
+// The echo of a queued skill without arguments is not known, but what runs once
+// its own run has ended is its work.
+func TestDisconnectStopsTheReportTurnOfAQueuedSkill(t *testing.T) {
+	t.Parallel()
+	backend := newFakeCrush(steerSession, nil)
+	backend.skills = []crush.Skill{contractSkill}
+	backend.skillContent = map[string]crush.SkillContent{contractSkill.ID: {Name: contractSkill.Name, Content: []byte(contractSkillMD)}}
+	backend.setBusy(steerSession, true) // keeps the prompt held
+	s := startSteeringOn(t, backend)
+	name := s.skillCommand()
+	s.events(userText("u-0", "theirs"), reply("a-0", "tool_use", "for them"))
+	s.prompt("/" + name)
+	s.events(reply("a-1", "end_turn", "done"), userText("u-1", ""), reply("a-2", "end_turn", "ok"), runDone(steerRun, "a-2", ""),
+		report("u-3"), reply("a-3", "tool_use", "reading the report"))
+
+	require.NoError(t, s.in.Close())
+	<-s.done
+
+	assert.Equal(t, []string{steerSession}, backend.cancelled())
+}
+
 // Crush compacts a long session by itself, then carries the run on from a user
 // message of its own.
 func TestSteerAroundAnAutomaticCompaction(t *testing.T) {

@@ -171,3 +171,17 @@ func TestARefusedSteerIsNotWaitedFor(t *testing.T) {
 
 	assert.False(t, s.maySteerRun(p))
 }
+
+// session/cancel can stop the steers while a lost run's cancel is failing.
+func TestACancelledPromptDoesNotTakeSteersAgain(t *testing.T) {
+	t.Parallel()
+	a, s := turnAgent(), &session{}
+	p := steerablePrompt(t, a, s)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	s.stopSteers(p)
+
+	s.reopenSteers(ctx, p)
+
+	assert.False(t, a.status("root", s).steerable())
+}
