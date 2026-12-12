@@ -691,17 +691,7 @@ func (a *Agent) runPrompt(ctx context.Context, s *session, id acp.SessionId, p c
 	// is posted on a goroutine of its own, so there the read can come first.
 	go a.syncMode(context.WithoutCancel(ctx), a.backend(s.cwd), s.cwd, "")
 
-	var end turnEnd
-	select {
-	case end = <-h.ended:
-		if end.err == nil {
-			end = a.awaitWork(ctx, s, h, sid)
-		}
-	case <-h.handOff:
-		end = h.soFar()
-	case <-ctx.Done():
-		end = a.interrupted(ctx, s, h, sid)
-	}
+	end := a.awaitRun(ctx, s, h, sid)
 	a.finishShowing(ctx, s, id, h)
 	return a.answer(ctx, s, end)
 }
@@ -1135,22 +1125,33 @@ func (a *Agent) catchUp(ctx context.Context, b Backend, cwd string, w *workspace
 			continue
 		}
 		h := st.prompt
-		messages, err := b.Messages(ctx, id)
-		if err != nil {
+		// A run that ended in the gap and left no finish is not caught up, so
+		// the prompt checks for one from now on (lost_run.go).
+		h.streamResumed()
+		if _, err := a.catchUpOwn(ctx, b, w, s, id, st); err != nil {
 			a.log.WarnContext(ctx, "turn not caught up after the event stream closed", "session_id", id, "error", err)
 			behind[id] = true
 			continue
 		}
-		if turn, ok := ownTurn(a.parseStored(ctx, id, messages), st.Own, st.Pending); ok {
-			a.catchUpTurn(ctx, w, s, id, turn)
-		}
-		// Otherwise Crush has not stored the editor's prompt yet: it is
-		// queued, or not yet received. The live stream delivers its run.
-		if h != nil {
-			a.rebuildHold(ctx, b, w, h)
-		}
+		a.rebuildHold(ctx, b, w, h)
 	}
 	return behind
+}
+
+// catchUpOwn reads the session's stored messages and catches up on the turn of
+// the prompt st names. It reports false when Crush has not stored the prompt:
+// it is queued, or not yet received, and the live stream delivers its run, or
+// its run ended before Crush stored it.
+func (a *Agent) catchUpOwn(ctx context.Context, b Backend, w *workspace, s *session, id string, st turnStatus) (stored bool, err error) {
+	messages, err := b.Messages(ctx, id)
+	if err != nil {
+		return false, err
+	}
+	turn, stored := ownTurn(a.parseStored(ctx, id, messages), st.Own, st.Pending)
+	if stored {
+		a.catchUpTurn(ctx, w, s, id, turn)
+	}
+	return stored, nil
 }
 
 // catchUpTurn feeds turn, the stored messages from the prompt's own user

@@ -89,6 +89,16 @@ Carries `session_id`, `run_id`, `message_id`, `text`, `error`, and `cancelled`.
 - Prompts sent with a `run_id` always produce a dedicated `run_complete` echoing that `run_id`.
 - Crush's event fan-in can deliver `run_complete` slightly before the final `message` update carrying `finish`.
 - Stored messages from `GET …/sessions/{sid}/messages` never contain `run_complete`.
+- A queued prompt that a cancel drops stores no message, and neither does a run that fails before it starts. `run_complete` is the only record of either end.
+
+### Busy state and the prompt queue
+
+Read in Crush v0.105.0 (`internal/agent/agent.go`) and checked by `just live -run TestLostRun`:
+
+- `is_busy` on `GET …/agent/sessions/{sid}` is `true` from before `POST …/agent` answers until the run ends, and during a compaction. It does not count queued prompts.
+- A prompt queues only behind an active run or compaction. Crush starts it when that run ends.
+- `is_busy` is `false`, with prompts still queued, while the `TurnEnd` hooks of the run ahead and the `PreCompact` hooks of an automatic compaction run. A hook times out after 30 seconds by default, plus 1 second.
+- A run that ends with an error does not start the next queued prompt. The prompt stays queued in an idle session until the session's next run ends, or a cancel drops it.
 
 ### `agent_event`
 

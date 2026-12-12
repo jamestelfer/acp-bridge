@@ -49,6 +49,13 @@ type timing struct {
 	// event fan-in does not keep the two in order, so the final message update
 	// can arrive just after.
 	FinishGrace time.Duration
+	// LostRunQuiet is how long Crush must report a prompt's session idle, after
+	// the event stream dropped and resumed, before the bridge takes the prompt's
+	// run for one that ended in the gap. Crush also reports a session idle, with
+	// the next prompt still queued, while the hooks that end a turn or precede a
+	// compaction run: 31 s at most by default, longer when a hook sets its own
+	// timeout. LostRunCheck is the time between the checks.
+	LostRunQuiet, LostRunCheck time.Duration
 	// GrantWait bounds how long the answer to a permission request may take to
 	// reach Crush, counted from the moment the editor answers. The editor's own
 	// time to decide is not bounded.
@@ -83,6 +90,8 @@ func defaultTiming() timing {
 		RefreshWait:     5 * time.Second,
 		LearnTreeWait:   5 * time.Second,
 		FinishGrace:     time.Second,
+		LostRunQuiet:    90 * time.Second,
+		LostRunCheck:    5 * time.Second,
 		GrantWait:       10 * time.Second,
 		CatchUpWait:     5 * time.Second,
 		ModeTurnWait:    5 * time.Second,
