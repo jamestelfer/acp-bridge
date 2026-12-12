@@ -180,7 +180,9 @@ func (a *Agent) handleACP(ctx context.Context, method string, params acp.ExtRequ
 		}
 		return nil, nil
 	case acp.AgentMethodSessionSetMode:
-		defer a.modeTurns.retire(messageKey(params)) // an invalid request never takes its turn
+		// An invalid request never takes its turn. It is given up here, not only
+		// as the response is written, which a slow editor can hold up.
+		defer a.modeTurns.retire(messageKey(params))
 		return dispatchRequest(ctx, params, a.SetSessionMode)
 	case acp.AgentMethodSessionSetConfigOption:
 		defer a.modeTurns.retire(messageKey(params)) // as above, for the mode option

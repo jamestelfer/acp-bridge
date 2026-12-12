@@ -78,7 +78,8 @@ func TestAnUnstampedModeChangeJoinsTheLineAtItsHandler(t *testing.T) {
 func TestAModeTurnNobodyTakesLapses(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		m := modeTurns{wait: time.Second}
+		var lapsed []string
+		m := modeTurns{wait: time.Second, lapsed: func(cwd string) { lapsed = append(lapsed, cwd) }}
 		m.arrived("lost", "/a")
 		m.arrived("k2", "/a")
 
@@ -89,6 +90,7 @@ func TestAModeTurnNobodyTakesLapses(t *testing.T) {
 
 		time.Sleep(time.Minute) // a turn that was taken does not lapse
 		assert.Len(t, m.byDir["/a"], 1)
+		assert.Equal(t, []string{"/a"}, lapsed)
 		finish()
 		takeNow(t, &m, "lost", "/a")()
 		assert.Empty(t, m.byDir)

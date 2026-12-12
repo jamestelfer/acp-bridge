@@ -109,6 +109,9 @@ func Serve(ctx context.Context, open Opener, in io.Reader, out io.Writer, opts .
 		opt(a)
 	}
 	a.modeTurns.wait = a.timing.ModeTurnWait
+	a.modeTurns.lapsed = func(cwd string) {
+		a.log.WarnContext(ctx, "mode change not started in time; later ones go ahead", "cwd", cwd, "waited", a.timing.ModeTurnWait)
+	}
 	// The library starts reading in, and dispatching requests to a, before
 	// NewConnection returns. The gate holds its reads until the connection is
 	// wired, so no handler sees a half-built connection.

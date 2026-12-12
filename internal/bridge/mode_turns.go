@@ -28,6 +28,8 @@ import (
 // never waited for under a lock. mu is a leaf.
 type modeTurns struct {
 	wait time.Duration // timing.ModeTurnWait; set before the first turn
+	// lapsed, when set, is told the directory of each turn that nobody took.
+	lapsed func(cwd string)
 
 	mu     sync.Mutex
 	byDir  map[string][]*modeTurn // unfinished turns in order; the first is under way
@@ -78,15 +80,17 @@ func (m *modeTurns) take(ctx context.Context, key, cwd string) (finish func(), e
 }
 
 // retire gives up the turn of the change known by key when its handler has not
-// taken it.
-func (m *modeTurns) retire(key string) {
+// taken it, and reports whether it did.
+func (m *modeTurns) retire(key string) bool {
 	m.mu.Lock()
 	t := m.unused[key]
 	delete(m.unused, key)
 	m.mu.Unlock()
-	if t != nil {
-		m.finish(t)
+	if t == nil {
+		return false
 	}
+	m.finish(t)
+	return true
 }
 
 func (m *modeTurns) joinLocked(key, cwd string) *modeTurn {
@@ -106,7 +110,11 @@ func (m *modeTurns) joinLocked(key, cwd string) *modeTurn {
 func (m *modeTurns) start(t *modeTurn) {
 	close(t.up)
 	if t.key != "" {
-		time.AfterFunc(m.wait, func() { m.retire(t.key) })
+		time.AfterFunc(m.wait, func() {
+			if m.retire(t.key) && m.lapsed != nil {
+				m.lapsed(t.cwd)
+			}
+		})
 	}
 }
 
