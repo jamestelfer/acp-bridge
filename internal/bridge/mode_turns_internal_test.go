@@ -89,6 +89,7 @@ func TestAModeTurnNobodyTakesLapses(t *testing.T) {
 		assert.Equal(t, time.Second, time.Since(began))
 
 		time.Sleep(time.Minute) // a turn that was taken does not lapse
+		synctest.Wait()         // the timers' callbacks have returned
 		assert.Len(t, m.byDir["/a"], 1)
 		assert.Equal(t, []string{"/a"}, lapsed)
 		finish()
