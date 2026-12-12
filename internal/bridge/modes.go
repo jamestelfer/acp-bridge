@@ -10,8 +10,8 @@ import (
 	"github.com/jamestelfer/acp-bridge/internal/crush"
 )
 
-// Crush's main agents. Crush starts every workspace on coder; plan analyses
-// and plans without modifying files.
+// Crush's main agents. Crush starts a workspace on coder, unless its
+// default_mode option is plan; plan analyses and plans without modifying files.
 const (
 	modeCoder acp.SessionModeId = "coder"
 	modePlan  acp.SessionModeId = "plan"
@@ -53,17 +53,26 @@ func modeConfigOption(current acp.SessionModeId) acp.SessionConfigOption {
 	return opt
 }
 
-// modeLocked returns Crush's active agent for cwd. Crush offers no way to read
-// it, so the bridge tracks what it set; a.mu must be held.
-func (a *Agent) modeLocked(cwd string) acp.SessionModeId {
-	if m, ok := a.modes[cwd]; ok {
-		return m
-	}
-	return modeCoder
+// modeRecord is what the bridge knows of a directory's mode.
+type modeRecord struct {
+	mode acp.SessionModeId
+	own  bool // this bridge set it; false when it was only read from Crush
+	// seq orders the directory's modes: a later change has a higher number. It
+	// is zero until the mode first differs from coder or the bridge sets it.
+	seq uint64
 }
 
-// currentMode returns Crush's tracked active agent for cwd.
-func (a *Agent) currentMode(cwd string) acp.SessionModeId {
+// modeLocked returns Crush's active agent for cwd as the bridge last set or read
+// it, or coder before it has done either; a.mu must be held.
+func (a *Agent) modeLocked(cwd string) modeRecord {
+	if r, ok := a.modes[cwd]; ok {
+		return r
+	}
+	return modeRecord{mode: modeCoder}
+}
+
+// currentMode returns Crush's active agent for cwd, as last recorded.
+func (a *Agent) currentMode(cwd string) modeRecord {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.modeLocked(cwd)
@@ -79,26 +88,123 @@ func (a *Agent) SetSessionMode(ctx context.Context, req acp.SetSessionModeReques
 	return acp.SetSessionModeResponse{}, nil
 }
 
-// restoreMode sets the mode recorded for cwd on b, a workspace just opened. It
-// takes a turn, so it sets what a change still under way has recorded, and no
-// later change is overtaken by it.
-func (a *Agent) restoreMode(ctx context.Context, b Backend, cwd string) error {
+// readMode asks Crush for the main agent of the workspace b has open, within
+// ModeReadWait. It reports false when Crush does not answer, has no agent ready,
+// or names one that is not among crushModes. The caller holds a turn in the
+// directory, or the answer could be older than the mode recorded.
+func (a *Agent) readMode(ctx context.Context, b Backend, cwd string) (acp.SessionModeId, bool) {
+	ctx, cancel := context.WithTimeout(ctx, a.timing.ModeReadWait)
+	defer cancel()
+	agent, err := b.MainAgent(ctx)
+	mode := acp.SessionModeId(agent)
+	switch {
+	case err != nil:
+		a.log.WarnContext(ctx, "mode not read from crush", "cwd", cwd, "error", err)
+	case agent == "":
+		a.log.DebugContext(ctx, "mode not read from crush: no agent is ready", "cwd", cwd)
+	case !knownMode(mode):
+		a.log.WarnContext(ctx, "mode not read from crush: unknown agent", "cwd", cwd, "mode", agent)
+	default:
+		return mode, true
+	}
+	return "", false
+}
+
+// syncMode reads cwd's main agent from Crush, where another client may have
+// changed it, and returns it, or the mode last recorded when it cannot be read
+// within ModeReadWait. Crush publishes no event for a change, so this is how the
+// bridge learns of one. attaching, when set, is the session whose response will
+// carry the mode.
+//
+// It takes a turn, so its answer never replaces a later change, and so must not
+// be called with one held. Waiting for the turn counts towards ModeReadWait: a
+// slow change ahead is shown to the sessions once it is made.
+func (a *Agent) syncMode(ctx context.Context, b Backend, cwd, attaching string) modeRecord {
+	wait, cancel := context.WithTimeout(ctx, a.timing.ModeReadWait)
+	defer cancel()
+	finish, err := a.modeTurns.take(wait, "", cwd)
+	if err != nil {
+		a.log.DebugContext(ctx, "mode not read from crush: a mode change is under way", "cwd", cwd)
+		return a.currentMode(cwd)
+	}
+	defer finish()
+	mode, ok := a.readMode(wait, b, cwd)
+	if !ok {
+		return a.currentMode(cwd)
+	}
+	return a.adoptMode(ctx, cwd, mode, attaching)
+}
+
+// adoptMode records mode, just read from Crush, for cwd, and tells the
+// directory's sessions when it is not the one they were shown. attaching is as
+// for syncMode. It returns the record. The caller holds the turn the mode was
+// read in.
+func (a *Agent) adoptMode(ctx context.Context, cwd string, mode acp.SessionModeId, attaching string) modeRecord {
+	a.mu.Lock()
+	was := a.modeLocked(cwd)
+	if was.mode == mode {
+		a.modes[cwd] = was
+		a.mu.Unlock()
+		return was
+	}
+	a.modeSeq++
+	now := modeRecord{mode: mode, seq: a.modeSeq}
+	a.modes[cwd] = now
+	a.mu.Unlock()
+	a.log.InfoContext(ctx, "mode changed outside the bridge", "mode", string(mode), "was", string(was.mode), "cwd", cwd)
+	go a.publishMode(context.WithoutCancel(ctx), cwd, modeCarriers{modes: attaching, config: attaching}, mode, now.seq)
+	return now
+}
+
+// restoreMode makes the mode of b, a workspace just opened in cwd, and the mode
+// recorded for cwd agree. kept says that Crush still had the workspace.
+//
+// A workspace opened afresh has forgotten the mode, so a mode this bridge set is
+// set again, and so is a plan it read: the user last saw plan, which changes no
+// files. Otherwise Crush's mode is recorded, as it is for a workspace Crush kept.
+// A coder the bridge only read is never forced on Crush: the client that set the
+// mode there may already have restored a newer plan. Nor does a plan it only read
+// hold up the reconnect when Crush refuses it, as it does while another client's
+// turn runs or when it has no provider: Crush's mode stands.
+//
+// It takes a turn, so it restores what a change still under way has recorded, and
+// no later change is overtaken by it.
+func (a *Agent) restoreMode(ctx context.Context, b Backend, cwd string, kept bool) error {
 	finish, err := a.modeTurns.take(ctx, "", cwd)
 	if err != nil {
 		return err
 	}
 	defer finish()
 	a.mu.Lock()
-	mode, ok := a.modes[cwd]
+	recorded, ok := a.modes[cwd]
 	a.mu.Unlock()
-	if !ok {
+	if !ok && !kept {
 		return nil
 	}
-	if err := b.SetMainAgent(ctx, string(mode)); err != nil {
-		return fmt.Errorf("restore mode %s in %s: %w", mode, cwd, err)
+	mode, read := a.readMode(ctx, b, cwd)
+	if kept || (!recorded.own && recorded.mode != modePlan) {
+		if read {
+			a.adoptMode(ctx, cwd, mode, "")
+		}
+		return nil
+	}
+	if read && mode == recorded.mode {
+		return nil
+	}
+	if err := b.SetMainAgent(ctx, string(recorded.mode)); err != nil {
+		if !recorded.own && ctx.Err() == nil {
+			a.log.WarnContext(ctx, "mode read from crush not restored", "cwd", cwd, "mode", string(recorded.mode), "error", err)
+			if read {
+				a.adoptMode(ctx, cwd, mode, "")
+			}
+			return nil
+		}
+		return fmt.Errorf("restore mode %s in %s: %w", recorded.mode, cwd, err)
 	}
 	return nil
 }
+
+func knownMode(mode acp.SessionModeId) bool { return mode == modeCoder || mode == modePlan }
 
 // applyMode validates and switches Crush's main agent for the directory of sid,
 // then notifies sessions in that directory so legacy modes and configOptions
@@ -106,7 +212,7 @@ func (a *Agent) restoreMode(ctx context.Context, b Backend, cwd string) error {
 // order they arrived (modeTurns), so the mode recorded is the one Crush applied
 // last. A change that fails leaves the recorded mode as it was.
 func (a *Agent) applyMode(ctx context.Context, sid acp.SessionId, mode acp.SessionModeId, viaConfig bool) error {
-	if mode != modeCoder && mode != modePlan {
+	if !knownMode(mode) {
 		return acp.NewInvalidParams(map[string]string{
 			"error": fmt.Sprintf("crush has no %q mode", mode),
 		})
@@ -135,12 +241,16 @@ func (a *Agent) applyMode(ctx context.Context, sid acp.SessionId, mode acp.Sessi
 	}
 
 	a.mu.Lock()
-	a.modes[s.cwd] = mode
 	a.modeSeq++
 	seq := a.modeSeq
+	a.modes[s.cwd] = modeRecord{mode: mode, own: true, seq: seq}
 	a.mu.Unlock()
 	a.log.InfoContext(ctx, "mode changed", "session_id", string(sid), "mode", string(mode), "cwd", s.cwd)
 
-	go a.publishMode(ctx, s.cwd, string(sid), mode, seq, viaConfig)
+	carriers := modeCarriers{modes: string(sid)}
+	if viaConfig {
+		carriers = modeCarriers{config: string(sid)}
+	}
+	go a.publishMode(ctx, s.cwd, carriers, mode, seq)
 	return nil
 }

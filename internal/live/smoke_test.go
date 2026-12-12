@@ -258,6 +258,18 @@ func TestSmoke(t *testing.T) {
 		assert.Equal(t, acp.StopReasonEndTurn, r1.StopReason)
 		assert.Contains(t, ed1.resetText(), "SHARED_ONE")
 
+		// One bridge sees the mode another sets: when it opens a session, and
+		// when Crush accepts a prompt (the one below).
+		_, err = b1.conn.SetSessionMode(ctx, acp.SetSessionModeRequest{SessionId: s1.SessionId, ModeId: "plan"})
+		require.NoError(t, err)
+		s3 := newSmokeSession(t, ctx, b2.conn, cwd, primary)
+		assert.Equal(t, acp.SessionModeId("plan"), s3.Modes.CurrentModeId)
+		assert.Eventually(t, func() bool {
+			return slices.Equal(ed2.modeUpdatesOf(s2.SessionId), []acp.SessionModeId{"plan"})
+		}, 10*time.Second, 25*time.Millisecond, "opening a session tells the bridge's other session")
+		_, err = b1.conn.SetSessionMode(ctx, acp.SetSessionModeRequest{SessionId: s1.SessionId, ModeId: "coder"})
+		require.NoError(t, err)
+
 		r2, err := b2.conn.Prompt(ctx, acp.PromptRequest{
 			SessionId: s2.SessionId,
 			Prompt:    []acp.ContentBlock{acp.TextBlock("Reply with exactly: SHARED_TWO")},
@@ -265,6 +277,10 @@ func TestSmoke(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, acp.StopReasonEndTurn, r2.StopReason)
 		assert.Contains(t, ed2.resetText(), "SHARED_TWO")
+		assert.Eventually(t, func() bool {
+			return slices.Equal(ed2.modeUpdatesOf(s2.SessionId), []acp.SessionModeId{"plan", "coder"}) &&
+				slices.Equal(ed2.modeUpdatesOf(s3.SessionId), []acp.SessionModeId{"coder"})
+		}, 10*time.Second, 25*time.Millisecond, "a prompt tells every session of the bridge")
 
 		// The bridges start the server as Crush's own client does, marked
 		// CRUSH_SPAWNED_SERVER, so it honours CRUSH_SERVER_IDLE_TIMEOUT once

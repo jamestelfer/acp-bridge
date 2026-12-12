@@ -28,6 +28,7 @@ All paths are under `/v1`. Workspace paths are under `/v1/workspaces/{id}`, wher
 | `POST …/permissions/grant` | `action`, `permission` | Answers a permission request. `permission` is the received payload; `action` is `allow`, `allow_session`, or `deny`. Returns `resolved` (`false` if another client answered first). |
 | `POST …/questions/answer` | `batch_request_id`, `responses` | Answers a question batch. Each response carries `request_id` and one of `selected_ids`, `yes`, or `fill_in_text` (none skips the question), plus optional `notes` (`_question` applies to the whole question). Returns `resolved`. |
 | `POST …/questions/cancel` | `batch_request_id` | Cancels a question batch, failing the `question` tool and ending the turn. Returns `resolved`. |
+| `GET …/agent` | — | Returns `is_ready`, `is_busy`, `model`, `model_cfg`, and (from `v0.103.0`) `main_agent` (`coder` or `plan`), which is left out when no agent is ready. The bridge reads only `main_agent`. |
 | `POST …/agent/main` | `agent_id` | Switches the workspace's main agent (`coder` or `plan`). |
 | `POST …/agent/sessions/{sid}/summarize` | — | Compacts a session: the model writes a summary that stands in for older messages in later turns (see [Compaction](#compaction)). Answers once the summary is stored; the summary streams meanwhile as a `message` marked `is_summary_message`. Publishes no `run_complete`. Leaves an empty session as it is. Cancelling the session deletes the unfinished summary. From `v1.0.0`, accepts an optional body `{"instructions": "…"}`. |
 | `DELETE …/agent/sessions/{sid}/summarize` | — | From `v1.0.0`, undoes the session's active compaction: deletes its summary message, then makes the previous summary active or restores the whole history (see [Compaction](#compaction)). Fails when there is nothing to undo or the session is busy. |
@@ -191,7 +192,9 @@ Model pins live in memory with the workspace. A server restart, or a spawned ser
 
 Pinning publishes no event (`coordinator.SetSessionModel` in `internal/agent/shared_models.go` only updates `sessionModels`). A client learns of another client's pin only by reading `GET …/agent/sessions/{sid}`.
 
-The server holds one main agent (`coder` or `plan`) per workspace in memory, starting on `coder`. `POST …/agent/main` ignores the request's context (`Backend.SetMainAgent` in `internal/backend/agent.go`), so a client that gives up on a request the server has read still changes the agent. No endpoint reads the current main agent back ([ADR 3](../adr/0003-bridge-tracks-mode.md)).
+The server holds one main agent (`coder` or `plan`) per workspace in memory. A workspace opened afresh starts on `plan` when the `default_mode` option is `plan` and a client asks for an interactive agent, as the bridge does, and on `coder` otherwise. `POST …/agent/main` ignores the request's context (`Backend.SetMainAgent` in `internal/backend/agent.go`), so a client that gives up on a request the server has read still changes the agent. It answers `409` while any session on the main agent has a turn accepted or running, from before `POST …/agent` answers until the turn ends.
+
+Switching the main agent publishes no event ([#12](https://github.com/jamestelfer/acp-bridge/issues/12)). A client learns of another client's switch by reading `main_agent` from `GET …/agent`, which Crush's TUI polls. The bridge reads it when it opens a session and when Crush accepts a prompt ([ADR 22](../adr/0022-read-mode-from-crush.md)). `crush run` switches a workspace on `plan` to `coder` for its run, then back, unless another turn is running then (`useCoderAgent` in `internal/cmd/run.go`).
 
 ## Environment and agent initialisation
 

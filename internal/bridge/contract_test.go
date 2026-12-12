@@ -188,6 +188,21 @@ func TestCrushStandInsAnswerAlike(t *testing.T) {
 			_, err = c.backend.GetMCPPrompt(t.Context(), "gh", "nope", nil)
 			require.ErrorIs(t, err, crush.ErrNotFound)
 		},
+		"the main agent is coder until a client sets it, and again after a restart": func(t *testing.T, c *contractFake) {
+			agent, err := c.backend.MainAgent(t.Context())
+			require.NoError(t, err)
+			assert.Equal(t, "coder", agent)
+			require.NoError(t, c.backend.SetMainAgent(t.Context(), "plan"))
+			agent, err = c.backend.MainAgent(t.Context())
+			require.NoError(t, err)
+			assert.Equal(t, "plan", agent)
+
+			c.restart()
+
+			agent, err = c.reopen(t).MainAgent(t.Context())
+			require.NoError(t, err)
+			assert.Equal(t, "coder", agent)
+		},
 		"after a restart the workspace is not found until it is opened, and the pins are gone": func(t *testing.T, c *contractFake) {
 			id, err := c.backend.NewSession(t.Context(), "title")
 			require.NoError(t, err)

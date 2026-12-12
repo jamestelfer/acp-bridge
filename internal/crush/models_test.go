@@ -171,6 +171,25 @@ func TestSetMainAgentWhileBusyReturnsErrBusy(t *testing.T) {
 	require.ErrorIs(t, ws.SetMainAgent(t.Context(), "plan"), crush.ErrBusy)
 }
 
+func TestMainAgentReadsCrushsAgent(t *testing.T) {
+	for name, tc := range map[string]struct{ body, want string }{
+		"plan":                    {`{"is_busy":false,"is_ready":true,"main_agent":"plan"}`, "plan"},
+		"an agent not ready":      {`{"is_busy":false,"is_ready":false}`, ""},
+		"a server without a name": {`{"is_busy":false,"is_ready":true}`, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ws, _ := openFake(t, map[string]http.HandlerFunc{
+				"GET /v1/workspaces/ws-1/agent": func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(tc.body)) },
+			})
+
+			got, err := ws.MainAgent(t.Context())
+
+			require.NoError(t, err)
+			require.Equal(t, tc.want, got)
+		})
+	}
+}
+
 func TestModelsDecodesReasoningAndFullSelectedModel(t *testing.T) {
 	temp := 0.0
 	topP := 0.9

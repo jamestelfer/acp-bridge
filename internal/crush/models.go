@@ -213,11 +213,23 @@ func (w *Workspace) SetSessionModel(ctx context.Context, sessionID string, m Sel
 }
 
 // SetMainAgent switches the workspace's active agent, "coder" or "plan". The
-// server holds the choice in memory for the whole workspace, offers no way to
-// read it back, and starts on "coder". It returns ErrBusy while a turn runs.
+// server holds the choice in memory for the whole workspace (MainAgent reads it).
+// It returns ErrBusy while a turn runs.
 func (w *Workspace) SetMainAgent(ctx context.Context, agentID string) error {
 	if err := w.c.do(ctx, http.MethodPost, w.path("/agent/main"), map[string]string{"agent_id": agentID}, nil); err != nil {
 		return fmt.Errorf("set main agent: %w", err)
 	}
 	return nil
+}
+
+// MainAgent returns the workspace's active agent, "coder" or "plan", whichever
+// client set it. It is empty when Crush has no agent ready.
+func (w *Workspace) MainAgent(ctx context.Context) (string, error) {
+	var out struct {
+		MainAgent string `json:"main_agent"`
+	}
+	if err := w.c.do(ctx, http.MethodGet, w.path("/agent"), nil, &out); err != nil {
+		return "", fmt.Errorf("main agent: %w", err)
+	}
+	return out.MainAgent, nil
 }

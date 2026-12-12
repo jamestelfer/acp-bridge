@@ -44,6 +44,7 @@ type Backend interface {
 	SessionModel(ctx context.Context, sessionID string) (crush.ActiveModel, error)
 	SetSessionModel(ctx context.Context, sessionID string, m crush.SelectedModel) error
 	SetMainAgent(ctx context.Context, agentID string) error
+	MainAgent(ctx context.Context) (string, error)
 	Sessions(ctx context.Context) ([]crush.Session, error)
 	Messages(ctx context.Context, sessionID string) ([]jsontext.Value, error)
 	Session(ctx context.Context, sessionID string) (crush.Session, error)
@@ -94,7 +95,7 @@ func Serve(ctx context.Context, open Opener, in io.Reader, out io.Writer, opts .
 		open:       open,
 		workspaces: map[string]*workspace{},
 		reconnects: map[string]chan struct{}{},
-		modes:      map[string]acp.SessionModeId{},
+		modes:      map[string]modeRecord{},
 		sessions:   map[string]*session{},
 		tree:       tree,
 		work:       subagent.NewTracker(tree),
@@ -207,18 +208,22 @@ type Agent struct {
 	// been forwarded and its updates written. Tests use it to know the bridge
 	// has caught up.
 	afterEvent func()
-	// publishing runs, in a test, just before a mode change is published to the
-	// directory (done false) and just after (done true); seq is the change's number.
+	// publishing runs, in a test, just before a mode change, the bridge's or one
+	// read from Crush, is published to the directory (done false) and just after
+	// (done true); seq is the change's number.
 	publishing func(seq uint64, done bool)
 	// advertised, when set, is called with each session once its commands
 	// have been advertised after its response.
 	advertised func(sessionID string)
+	// answering runs when a session/set_config_option response has its mode,
+	// before it is written; only tests set it.
+	answering func()
 
 	mu         sync.Mutex
-	workspaces map[string]*workspace        // by directory
-	reconnects map[string]chan struct{}     // closed when a directory reconnects
-	modes      map[string]acp.SessionModeId // Crush's active agent, by directory
-	modeSeq    uint64                       // modes set so far, guarded by mu
+	workspaces map[string]*workspace    // by directory
+	reconnects map[string]chan struct{} // closed when a directory reconnects
+	modes      map[string]modeRecord    // Crush's active agent as last set or read, by directory
+	modeSeq    uint64                   // changes of modes so far, guarded by mu
 	sessions   map[string]*session
 	tree       *subagent.Tree    // which session each subagent's session descends from
 	work       *subagent.Tracker // the subagent work held prompts wait for
@@ -238,8 +243,8 @@ type Agent struct {
 	// promptCancels tracks the active session/prompt cancel function per
 	// session so session/cancel interrupts it.
 	promptCancels promptCancels
-	// modeTurns has the mode changes of a directory reach Crush one at a
-	// time, in the order the editor sent them.
+	// modeTurns has the mode changes and reads of a directory reach Crush one
+	// at a time, the changes in the order the editor sent them.
 	modeTurns modeTurns
 }
 
@@ -318,9 +323,15 @@ type session struct {
 	childOpen map[acp.ToolCallId]bool
 	// shown is set once the editor knows the session, and seen holds the
 	// generation of each directory value the session was last sent or told.
-	// The directory's trMu guards both.
-	shown bool
-	seen  map[dirSlot]uint64
+	// carried is the number of the mode in the session/new, session/load or
+	// session/resume response the editor has, or is about to have. overtaken is
+	// the number of a later mode that was set before such a response was
+	// written, so the editor needs it again even when it asked for it.
+	// The directory's trMu guards all four.
+	shown     bool
+	seen      map[dirSlot]uint64
+	carried   uint64
+	overtaken uint64
 
 	// announced holds the ACP tool call IDs this bridge has sent a tool_call
 	// notification for in this session, keyed by the ID as sent to the editor.
@@ -541,7 +552,7 @@ func (a *Agent) newSessionWithModels(ctx context.Context, req acp.NewSessionRequ
 		return newSessionResponse{}, err
 	}
 	a.knowTitle(req.Cwd, id, newSessionTitle)
-	modes, err := a.attach(ctx, backend, id, req.Cwd)
+	mode, err := a.attach(ctx, backend, id, req.Cwd, true)
 	if err != nil {
 		// The editor never learns the ID, so nothing can use the session.
 		dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), a.timing.CleanupWait)
@@ -552,7 +563,6 @@ func (a *Agent) newSessionWithModels(ctx context.Context, req acp.NewSessionRequ
 		return newSessionResponse{}, err
 	}
 	a.mu.Lock()
-	a.sessions[id].created = true
 	closing := a.closing
 	a.mu.Unlock()
 	if closing {
@@ -561,29 +571,31 @@ func (a *Agent) newSessionWithModels(ctx context.Context, req acp.NewSessionRequ
 	}
 	a.log.InfoContext(ctx, "session created", "session_id", id, "cwd", req.Cwd)
 	a.tap.addEndAttrs(ctx, slog.String("session_id", id))
-	cfg := a.sessionConfig(ctx, backend, id, modes.CurrentModeId)
-	a.tellMode(id, modes.CurrentModeId)
-	a.advertiseCommands(ctx, id, req.Cwd)
+	cfg := a.sessionConfig(ctx, backend, id, mode.mode)
+	a.tellMode(id, mode)
+	a.advertiseCommands(ctx, id, req.Cwd, nil)
 	return newSessionResponse{
 		SessionId:     acp.SessionId(id),
 		ConfigOptions: cfg.options,
-		Modes:         modes,
+		Modes:         modeState(mode.mode),
 		Models:        cfg.models,
 	}, nil
 }
 
 // attach reports the session to Crush as the one this client views, and
-// starts tracking it. It returns the directory's mode state.
-func (a *Agent) attach(ctx context.Context, backend Backend, id, cwd string) (*acp.SessionModeState, error) {
+// starts tracking it. It returns the directory's mode, read from Crush,
+// for the response. created says that this bridge made the session; it is recorded
+// before the read, because a shutdown may drop the session meanwhile.
+func (a *Agent) attach(ctx context.Context, backend Backend, id, cwd string, created bool) (modeRecord, error) {
 	if err := backend.SetCurrentSession(ctx, id); err != nil {
-		return nil, err
+		return modeRecord{}, err
 	}
 	a.mu.Lock()
-	defer a.mu.Unlock()
 	if _, ok := a.sessions[id]; !ok {
-		a.sessions[id] = &session{cwd: cwd}
+		a.sessions[id] = &session{cwd: cwd, created: created}
 	}
-	return modeState(a.modeLocked(cwd)), nil
+	a.mu.Unlock()
+	return a.syncMode(ctx, backend, cwd, id), nil
 }
 
 // Prompt runs one turn and returns when Crush reports it finished.
@@ -669,6 +681,11 @@ func (a *Agent) runPrompt(ctx context.Context, s *session, id acp.SessionId, p c
 		return acp.PromptResponse{}, err
 	}
 	s.promptPosted(h)
+	// Crush refuses a mode change from when it accepts the prompt until the
+	// run ends, so what is read now is the mode the run is in. It is read apart
+	// from the prompt, which neither waits for it nor fails with it. A compaction
+	// is posted on a goroutine of its own, so there the read can come first.
+	go a.syncMode(context.WithoutCancel(ctx), a.backend(s.cwd), s.cwd, "")
 
 	var end turnEnd
 	select {
@@ -858,18 +875,18 @@ func (a *Agent) openWorkspace(ctx context.Context, cwd string, w *workspace) {
 	go a.follow(events, cwd, w)
 }
 
-// connect opens cwd, restores the mode the bridge set there, and subscribes
-// to its events, which last until the bridge stops. A server that restarted
-// is back on coder, so the editor's mode would otherwise be wrong. It returns
+// connect opens cwd, restores the mode last known there (restoreMode), and
+// subscribes to its events, which last until the bridge stops. It returns
 // the span of the event stream. With subscribeRoot the stream opens under a
 // crush.subscribe trace of its own, linked to the operation in ctx; otherwise it
 // opens under the span in ctx, such as a reconnect.
 func (a *Agent) connect(ctx context.Context, cwd string, subscribeRoot bool) (Backend, <-chan []byte, diag.SpanContext, error) {
+	prevID := workspaceID(a.backend(cwd))
 	b, err := a.open(ctx, cwd)
 	if err != nil {
 		return nil, nil, diag.SpanContext{}, fmt.Errorf("open %s: %w", cwd, err)
 	}
-	if err := a.restoreMode(ctx, b, cwd); err != nil {
+	if err := a.restoreMode(ctx, b, cwd, sameWorkspace(b, prevID)); err != nil {
 		return nil, nil, diag.SpanContext{}, err
 	}
 	var (
@@ -1340,7 +1357,7 @@ func (a *Agent) reconnect(cwd string, w *workspace) <-chan []byte {
 			continue
 		}
 
-		if id := workspaceID(b); id == "" || id != prevID {
+		if !sameWorkspace(b, prevID) {
 			a.pinsLost(cwd) // before any prompt can reach the new server
 		}
 		a.mu.Lock()

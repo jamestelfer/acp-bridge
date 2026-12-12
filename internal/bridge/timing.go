@@ -62,6 +62,10 @@ type timing struct {
 	// the directory's later ones while its handler has not started. A handler
 	// starts at once unless the one for an earlier session/cancel still runs.
 	ModeTurnWait time.Duration
+	// ModeReadWait bounds a read of Crush's main agent, from waiting behind the
+	// directory's mode changes to Crush's answer. Past it, the mode last recorded
+	// stands. session/new, session/load and session/resume wait for the read.
+	ModeReadWait time.Duration
 }
 
 func defaultTiming() timing {
@@ -82,5 +86,6 @@ func defaultTiming() timing {
 		GrantWait:       10 * time.Second,
 		CatchUpWait:     5 * time.Second,
 		ModeTurnWait:    5 * time.Second,
+		ModeReadWait:    2 * time.Second,
 	}
 }

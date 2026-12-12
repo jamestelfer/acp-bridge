@@ -21,11 +21,8 @@ const (
 
 // dirValue is a slot's latest value.
 type dirValue struct {
-	gen uint64 // the directory's count of values published when this one was
-	seq uint64 // the order the value was set in, so a late publish cannot undo a later one
-	// told is the value in comparable form, so a session whose attach
-	// response carried it is not sent it again.
-	told   any
+	gen    uint64 // the directory's count of values published when this one was
+	seq    uint64 // the order the value was set in, so a late publish cannot undo a later one
 	render func(*session) acp.SessionUpdate
 	// config is set when render reads the session's config options, so the
 	// write holds the session's configMu.
@@ -59,7 +56,7 @@ func (a *Agent) publish(ctx context.Context, cwd string, w *workspace, slot dirS
 	for _, id := range slices.Sorted(maps.Keys(sessions)) {
 		s := sessions[id]
 		switch {
-		case id == origin:
+		case id == origin && v.seq > s.overtaken || s.carries(slot, v):
 			s.markSeen(slot, v.gen)
 		case s.shown:
 			a.sendDir(ctx, s, id, slot, v)
@@ -74,18 +71,16 @@ func (a *Agent) publish(ctx context.Context, cwd string, w *workspace, slot dirS
 func (a *Agent) show(ctx context.Context, w *workspace, id string, s *session) {
 	s.shown = true
 	for _, slot := range slices.Sorted(maps.Keys(w.dir.last)) {
-		if v := w.dir.last[slot]; s.seen[slot] < v.gen {
+		if v := w.dir.last[slot]; s.seen[slot] < v.gen && !s.carries(slot, v) {
 			a.sendDir(ctx, s, id, slot, v)
 		}
 	}
 }
 
-// told records that s's attach response carried value for slot, so the cached
-// value is not sent again if it is the same. The caller holds w.trMu.
-func (s *session) told(w *workspace, slot dirSlot, value any) {
-	if v, ok := w.dir.last[slot]; ok && v.told == value {
-		s.markSeen(slot, v.gen)
-	}
+// carries reports whether an attach response of s carries v, or a later mode, so
+// v must not follow it. The caller holds w.trMu.
+func (s *session) carries(slot dirSlot, v dirValue) bool {
+	return (slot == slotMode || slot == slotModeConfig) && v.seq <= s.carried
 }
 
 func (s *session) markSeen(slot dirSlot, gen uint64) {
@@ -111,7 +106,7 @@ func (a *Agent) sendDir(ctx context.Context, s *session, id string, slot dirSlot
 
 // modeValue is the directory value for Crush's main agent as a legacy mode update.
 func modeValue(mode acp.SessionModeId, seq uint64) dirValue {
-	return dirValue{seq: seq, told: mode, render: func(*session) acp.SessionUpdate {
+	return dirValue{seq: seq, render: func(*session) acp.SessionUpdate {
 		return acp.SessionUpdate{CurrentModeUpdate: &acp.SessionCurrentModeUpdate{
 			CurrentModeId: mode, SessionUpdate: "current_mode_update",
 		}}
@@ -121,7 +116,7 @@ func modeValue(mode acp.SessionModeId, seq uint64) dirValue {
 // modeConfigValue is the directory value for Crush's main agent as a full
 // config_option_update built from each session's own model and thought_level.
 func modeConfigValue(mode acp.SessionModeId, seq uint64) dirValue {
-	return dirValue{seq: seq, told: mode, config: true, render: func(s *session) acp.SessionUpdate {
+	return dirValue{seq: seq, config: true, render: func(s *session) acp.SessionUpdate {
 		return acp.SessionUpdate{ConfigOptionUpdate: &acp.SessionConfigOptionUpdate{
 			ConfigOptions: s.configWithMode(mode), SessionUpdate: "config_option_update",
 		}}
@@ -130,7 +125,7 @@ func modeConfigValue(mode acp.SessionModeId, seq uint64) dirValue {
 
 // tellMode records, under the directory's lock, that the session's attach
 // response carries mode in both modes and configOptions.
-func (a *Agent) tellMode(id string, mode acp.SessionModeId) {
+func (a *Agent) tellMode(id string, mode modeRecord) {
 	s := a.visibleSession(id)
 	if s == nil {
 		return
@@ -141,12 +136,11 @@ func (a *Agent) tellMode(id string, mode acp.SessionModeId) {
 	}
 	w.trMu.Lock()
 	defer w.trMu.Unlock()
-	s.told(w, slotMode, mode)
-	s.told(w, slotModeConfig, mode)
+	s.carried = max(s.carried, mode.seq)
 }
 
 // showSession makes the directory's values the session has not seen reach the
-// editor, once the editor knows the session.
+// editor, once the editor has the response that attached the session.
 func (a *Agent) showSession(ctx context.Context, id string) {
 	s := a.visibleSession(id)
 	if s == nil {
@@ -161,15 +155,47 @@ func (a *Agent) showSession(ctx context.Context, id string) {
 	a.show(ctx, w, id, s)
 }
 
+// correctMode makes up for a session/load or session/resume response that
+// carries mode, once it is written. An update with a later mode may have reached
+// the editor first, and the response put the older mode back, so the later one is
+// sent again. written is the number of the mode recorded when the response was
+// written: a change after that follows the response anyway. Nothing overtakes a session/new response, which tells the editor
+// the session's ID.
+func (a *Agent) correctMode(ctx context.Context, id string, mode modeRecord, written uint64) {
+	if written <= mode.seq {
+		return
+	}
+	s := a.visibleSession(id)
+	if s == nil {
+		return
+	}
+	w := a.dir(s.cwd)
+	if w == nil {
+		return
+	}
+	w.trMu.Lock()
+	defer w.trMu.Unlock()
+	s.carried = mode.seq  // what the editor has now, whatever another attach is to send
+	s.overtaken = written // when it is still to be published, publish sends it
+	delete(s.seen, slotMode)
+	delete(s.seen, slotModeConfig)
+	a.show(ctx, w, id, s)
+}
+
+// modeCarriers names the session whose own response carries a mode change, as
+// its current mode and in its configOptions. Each is empty when no response
+// does.
+type modeCarriers struct{ modes, config string }
+
 // publishMode shows the directory's new main agent to its sessions, keeping
-// legacy modes and configOptions synchronized. When viaConfig is false
-// (session/set_mode), origin already knows the mode and receives only
-// config_option_update; when viaConfig is true (session/set_config_option),
-// origin's response carries configOptions and it receives only
-// current_mode_update. Every other session receives both. It runs apart from
-// the request that changed the mode, so that request never waits for the
-// directory's lock, which an editor write may hold.
-func (a *Agent) publishMode(ctx context.Context, cwd, origin string, mode acp.SessionModeId, seq uint64, viaConfig bool) {
+// legacy modes and configOptions synchronized. The session that asked through
+// session/set_mode already knows the mode and receives only
+// config_option_update; one that asked through session/set_config_option has
+// configOptions in its response and receives only current_mode_update; one that
+// is attaching has both and receives neither. Every other session receives both.
+// It runs apart from the request that changed or read the mode, so that request
+// never waits for the directory's lock, which an editor write may hold.
+func (a *Agent) publishMode(ctx context.Context, cwd string, carriers modeCarriers, mode acp.SessionModeId, seq uint64) {
 	defer a.publishing(seq, true)
 	a.publishing(seq, false)
 	w := a.dir(cwd)
@@ -179,12 +205,8 @@ func (a *Agent) publishMode(ctx context.Context, cwd, origin string, mode acp.Se
 	changed := a.refreshConfigs(ctx, cwd, w)
 	w.trMu.Lock()
 	defer w.trMu.Unlock()
-	modeOrigin, configOrigin := origin, ""
-	if viaConfig {
-		modeOrigin, configOrigin = "", origin
-	}
-	a.publish(ctx, cwd, w, slotMode, modeValue(mode, seq), modeOrigin)
-	sent := a.publish(ctx, cwd, w, slotModeConfig, modeConfigValue(mode, seq), configOrigin)
+	a.publish(ctx, cwd, w, slotMode, modeValue(mode, seq), carriers.modes)
+	sent := a.publish(ctx, cwd, w, slotModeConfig, modeConfigValue(mode, seq), carriers.config)
 	// A session whose options the refresh changed, and that this publication
 	// did not reach (the origin, whose response may predate the refresh, or
 	// every session when a newer publication superseded this one), is sent
@@ -193,7 +215,7 @@ func (a *Agent) publishMode(ctx context.Context, cwd, origin string, mode acp.Se
 		s := a.visibleSession(id)
 		switch {
 		case s == nil || sent[id]:
-		case viaConfig && id == origin:
+		case id == carriers.config:
 			// It follows the response that carries the older options, or
 			// the editor would end on those.
 			a.tap.afterReply(ctx, func() { a.sendConfig(ctx, s, id) })
@@ -212,7 +234,7 @@ func (a *Agent) sendConfig(ctx context.Context, s *session, id string) {
 	}
 	a.sendBuilt(ctx, acp.SessionId(id), &s.configMu, func() acp.SessionUpdate {
 		return acp.SessionUpdate{ConfigOptionUpdate: &acp.SessionConfigOptionUpdate{
-			ConfigOptions: s.configWithMode(a.currentMode(s.cwd)), SessionUpdate: "config_option_update",
+			ConfigOptions: s.configWithMode(a.currentMode(s.cwd).mode), SessionUpdate: "config_option_update",
 		}}
 	})
 }
@@ -220,12 +242,11 @@ func (a *Agent) sendConfig(ctx context.Context, s *session, id string) {
 // showDirectory is what an attach that carries its own state does, with the
 // directory's lock held: it records that the response carries mode and sends
 // the editor the other values it has not seen, before the response.
-func (a *Agent) showDirectory(ctx context.Context, w *workspace, id string, mode acp.SessionModeId) {
+func (a *Agent) showDirectory(ctx context.Context, w *workspace, id string, mode modeRecord) {
 	s := a.visibleSession(id)
 	if s == nil || a.dir(s.cwd) != w {
 		return // the session belongs to another directory's lock
 	}
-	s.told(w, slotMode, mode)
-	s.told(w, slotModeConfig, mode)
+	s.carried = max(s.carried, mode.seq)
 	a.show(ctx, w, id, s)
 }

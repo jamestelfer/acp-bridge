@@ -277,7 +277,12 @@ type fakeCrush struct {
 	agentErr        error
 	// onAgentSet runs once SetMainAgent has applied the agent id, with no lock
 	// held, and returns the call's error: a test uses it to hold the answer.
-	onAgentSet    func(ctx context.Context, id string) error
+	onAgentSet func(ctx context.Context, id string) error
+	mainAgent  string // the agent last set; empty is coder, which Crush starts on
+	agentReads int    // MainAgent calls that reached a server which knows the workspace
+	// onAgentRead, when set, answers MainAgent in the server's place, with no
+	// lock held.
+	onAgentRead   func(ctx context.Context) (string, error)
 	currents      []string
 	currentErr    error            // returned by SetCurrentSession when set
 	currentErrFor map[string]error // returned by SetCurrentSession for those sessions
@@ -426,12 +431,35 @@ func (f *fakeCrush) SetMainAgent(ctx context.Context, id string) error {
 		return f.agentErr
 	}
 	f.agents = append(f.agents, id)
+	f.mainAgent = id
 	hook := f.onAgentSet
 	f.mu.Unlock()
 	if hook != nil {
 		return hook(ctx, id)
 	}
 	return nil
+}
+
+// MainAgent reports the agent last set by any client. Like the rest of Crush's
+// API it knows the workspace only until the server restarts.
+func (f *fakeCrush) MainAgent(ctx context.Context) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	if f.gone.Load() {
+		return "", errors.New("main agent: dial unix crush.sock: connect: connection refused")
+	}
+	if f.stale.Load() {
+		return "", fmt.Errorf("main agent: %w", crush.ErrNotFound)
+	}
+	f.mu.Lock()
+	f.agentReads++
+	hook, agent := f.onAgentRead, cmp.Or(f.mainAgent, "coder")
+	f.mu.Unlock()
+	if hook != nil {
+		return hook(ctx)
+	}
+	return agent, nil
 }
 
 func (f *fakeCrush) Models(ctx context.Context) (crush.Models, error) {
@@ -610,7 +638,8 @@ func (f *fakeCrush) restart() {
 	f.generation.Add(1) // a restarted server opens the workspace afresh
 	f.stale.Store(true)
 	f.mu.Lock()
-	clear(f.pins) // Crush keeps pins in memory, so a restart loses them
+	clear(f.pins) // Crush keeps pins and the main agent in memory, so a restart loses them
+	f.mainAgent = ""
 	f.mu.Unlock()
 	f.drop()
 }

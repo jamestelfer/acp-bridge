@@ -55,6 +55,8 @@ type acpCall struct {
 	// request. The span has ended abandoned; a response that still arrives is
 	// recorded but does not change that.
 	withdrawn bool
+	// before runs just before the response is written.
+	before []func()
 	// after runs once the successful response has been written to the editor.
 	after []func()
 }
@@ -310,6 +312,9 @@ func (t *acpTap) outboundResponse(m rpcMessage, body []byte) (answers bool, afte
 	t.wire(call.ctx, diag.Out, body, "")
 	t.answered(call.span.Context().SpanID)
 	finish(call, m)
+	for _, fn := range call.before {
+		fn()
+	}
 	if m.Error != nil {
 		return true, nil // an error response has nothing to follow it
 	}
@@ -363,17 +368,36 @@ func (t *acpTap) addEndAttrs(ctx context.Context, attrs ...slog.Attr) {
 // when the request fails or the write does. A request the tap does not know,
 // such as a call made directly on the Agent, runs fn at once.
 func (t *acpTap) afterReply(ctx context.Context, fn func()) {
-	var call *acpCall
-	if sc, ok := diag.SpanFrom(ctx); ok {
-		t.mu.Lock()
-		if call = t.bySpan[sc.SpanID]; call != nil {
-			call.after = append(call.after, fn)
-		}
-		t.mu.Unlock()
-	}
-	if call == nil {
+	if !t.onCall(ctx, func(call *acpCall) { call.after = append(call.after, fn) }) {
 		go fn()
 	}
+}
+
+// beforeReply runs fn just before the response to the inbound request ctx
+// belongs to is written. fn runs under the lock every line is written under, so
+// an update sent for a change made after fn follows the response. fn must not
+// send, or wait for anything that does. A request the tap does not know runs fn
+// at once.
+func (t *acpTap) beforeReply(ctx context.Context, fn func()) {
+	if !t.onCall(ctx, func(call *acpCall) { call.before = append(call.before, fn) }) {
+		fn()
+	}
+}
+
+// onCall changes the call of the inbound request ctx belongs to, with the tap's
+// lock held, and reports whether the tap knows it.
+func (t *acpTap) onCall(ctx context.Context, change func(*acpCall)) bool {
+	sc, ok := diag.SpanFrom(ctx)
+	if !ok {
+		return false
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	call := t.bySpan[sc.SpanID]
+	if call != nil {
+		change(call)
+	}
+	return call != nil
 }
 
 // endNotification ends the span of a notification, which has no response, once

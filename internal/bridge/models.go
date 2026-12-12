@@ -451,10 +451,29 @@ func (a *Agent) recordNonModeConfig(ctx context.Context, backend Backend, sid st
 
 // recordSelection records the session's options and active reasoning after a
 // model or thought_level change, and returns them with the directory's mode.
-func (a *Agent) recordSelection(s *session, sel crush.SelectedModel, nonMode []acp.SessionConfigOption) []acp.SessionConfigOption {
+func (a *Agent) recordSelection(ctx context.Context, sid string, s *session, sel crush.SelectedModel, nonMode []acp.SessionConfigOption) []acp.SessionConfigOption {
 	s.setNonModeConfig(nonMode)
 	s.setReasoning(sessionReasoning{effort: sel.ReasoningEffort, think: sel.Think})
-	return append(nonMode, modeConfigOption(a.currentMode(s.cwd)))
+	return append(nonMode, a.answeredMode(ctx, sid, s))
+}
+
+// answeredMode returns the directory's mode for the configOptions of a response
+// to the session. An update with a later mode may reach the editor before the
+// response, which puts the older mode back, so the session is then sent its
+// options again after it.
+func (a *Agent) answeredMode(ctx context.Context, sid string, s *session) acp.SessionConfigOption {
+	carried := a.currentMode(s.cwd)
+	var written uint64
+	a.tap.beforeReply(ctx, func() { written = a.currentMode(s.cwd).seq })
+	a.tap.afterReply(ctx, func() {
+		if written > carried.seq {
+			a.sendConfig(ctx, s, sid)
+		}
+	})
+	if a.answering != nil {
+		a.answering()
+	}
+	return modeConfigOption(carried.mode)
 }
 
 // SetSessionConfigOption updates a session's model, thought_level, or workspace
@@ -521,7 +540,7 @@ func (a *Agent) setSessionModel(ctx context.Context, req setSessionModelRequest)
 	}
 	a.sendBuilt(ctx, req.SessionID, &s.configMu, func() acp.SessionUpdate {
 		return acp.SessionUpdate{ConfigOptionUpdate: &acp.SessionConfigOptionUpdate{
-			ConfigOptions: s.configWithMode(a.currentMode(s.cwd)),
+			ConfigOptions: s.configWithMode(a.currentMode(s.cwd).mode),
 			SessionUpdate: "config_option_update",
 		}}
 	})
@@ -587,7 +606,7 @@ func (a *Agent) pinSessionModel(ctx context.Context, sid acp.SessionId, modelID 
 		"reasoning_effort", summary.reasoningEffort,
 		"think", summary.think,
 		"thought_level_available", summary.thoughtLevelAvailable)
-	return a.recordSelection(s, models.Current, nonMode), nil
+	return a.recordSelection(ctx, string(sid), s, models.Current, nonMode), nil
 }
 
 func (a *Agent) setThoughtLevelOption(ctx context.Context, sid acp.SessionId, req acp.SetSessionConfigOptionRequest) (acp.SetSessionConfigOptionResponse, error) {
@@ -667,7 +686,7 @@ func (a *Agent) setThoughtLevelOption(ctx context.Context, sid acp.SessionId, re
 
 	models, current, hasCurrent = a.readBack(ctx, be, string(sid), models, next, current)
 	return acp.SetSessionConfigOptionResponse{
-		ConfigOptions: a.recordSelection(s, models.Current, nonModeOptions(models, current, hasCurrent, a.clientCaps())),
+		ConfigOptions: a.recordSelection(ctx, string(sid), s, models.Current, nonModeOptions(models, current, hasCurrent, a.clientCaps())),
 	}, nil
 }
 
@@ -692,7 +711,7 @@ func (a *Agent) setModeOption(ctx context.Context, sid acp.SessionId, req acp.Se
 	// The mode is read after Crush's models: another change may have replaced
 	// this one meanwhile, and the response must not undo it.
 	return acp.SetSessionConfigOptionResponse{
-		ConfigOptions: append(nonMode, modeConfigOption(a.currentMode(s.cwd))),
+		ConfigOptions: append(nonMode, a.answeredMode(ctx, string(sid), s)),
 	}, nil
 }
 
@@ -762,14 +781,22 @@ func (a *Agent) rereadConfigLocked(ctx context.Context, backend Backend, sid str
 }
 
 // workspaceID is the ID Crush gave the workspace b opened, or "" when b
-// cannot say. Crush gives a workspace it opens afresh a new ID, and answers a
-// reopen of one it still holds, with its pins, with the same ID. A reconnect
-// that reaches a workspace with an unknown or new ID restores the pins.
+// cannot say.
 func workspaceID(b Backend) string {
 	if w, ok := b.(interface{ ID() string }); ok {
 		return w.ID()
 	}
 	return ""
+}
+
+// sameWorkspace reports whether b opened the workspace with the ID prevID, which
+// the bridge had open before. Crush gives a workspace it opens afresh a new ID, and
+// answers a reopen of one it still holds, with its pins and its main agent, with
+// the same ID. A reconnect that reaches a workspace with an unknown or new ID
+// restores both.
+func sameWorkspace(b Backend, prevID string) bool {
+	id := workspaceID(b)
+	return id != "" && id == prevID
 }
 
 // pinsLost marks the pins of cwd's sessions due to be restored, after a

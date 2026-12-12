@@ -165,6 +165,7 @@ type Server struct {
 
 	mu        sync.Mutex
 	pins      map[string]Model
+	mainAgent string   // the workspace's main agent; empty is coder
 	sessions  []string // in creation order, when Hooks.Stateful
 	created   int
 	forgotten bool // restarted, and not opened since
@@ -172,13 +173,15 @@ type Server struct {
 }
 
 // Restart makes the server restart as Crush does: it forgets the workspace
-// until a client opens it again, and the session pins it held in memory.
+// until a client opens it again, and the session pins and main agent it held in
+// memory.
 // Stored sessions survive.
 func (s *Server) Restart() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.forgotten = true
 	clear(s.pins)
+	s.mainAgent = ""
 }
 
 // Handler returns an http.Handler for the fake server.
@@ -315,9 +318,25 @@ func (s *Server) workspaceRoutes(mux *http.ServeMux, hooks Hooks) {
 	})
 }
 
-// agentRoutes serves the agent: a prompt, and a session's model and busy state.
+// agentRoutes serves the agent: a prompt, the main agent, and a session's model
+// and busy state.
 func (s *Server) agentRoutes(mux *http.ServeMux, hooks Hooks) {
 	mux.HandleFunc("POST /v1/workspaces/ws-1/agent", promptRoute(hooks, &s.subs))
+	mux.HandleFunc("GET /v1/workspaces/ws-1/agent", func(w http.ResponseWriter, _ *http.Request) {
+		s.mu.Lock()
+		agent := cmp.Or(s.mainAgent, "coder")
+		s.mu.Unlock()
+		_ = json.MarshalWrite(w, map[string]any{"is_ready": true, "is_busy": false, "main_agent": agent})
+	})
+	mux.HandleFunc("POST /v1/workspaces/ws-1/agent/main", func(_ http.ResponseWriter, r *http.Request) {
+		var body struct {
+			AgentID string `json:"agent_id"`
+		}
+		_ = json.UnmarshalRead(r.Body, &body)
+		s.mu.Lock()
+		s.mainAgent = body.AgentID
+		s.mu.Unlock()
+	})
 	// A session that is not pinned runs on the large model the hooks name, as
 	// in Crush; without one it runs on none, as in a workspace without an
 	// agent.
