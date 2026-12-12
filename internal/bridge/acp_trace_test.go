@@ -852,6 +852,8 @@ func promptLine(sid string, id, size int) string {
 
 // longLineWait is how long a test waits for the answer to a 10 MiB line, which
 // the race detector makes slow to parse.
+// Tests that send one are not parallel: they would starve the tests beside them
+// that measure time.
 const longLineWait = time.Minute
 
 // stampSize is how many bytes the tap adds to a request.
@@ -867,7 +869,6 @@ func stampSize(t *testing.T) int {
 // A line longer than the ACP library reads would end the connection, and with
 // it every session. The bridge answers the request itself instead.
 func TestRequestTooLongForTheLibraryIsRefusedAndTheConnectionLives(t *testing.T) {
-	t.Parallel()
 	backend := newFakeCrush("sess-1", nil)
 	r := startRaw(t, backend)
 	r.send(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}`)
@@ -900,7 +901,6 @@ func TestRequestTooLongForTheLibraryIsRefusedAndTheConnectionLives(t *testing.T)
 
 // The longest line the bridge passes on is one the library does read.
 func TestLongestRequestTheLibraryReadsIsServed(t *testing.T) {
-	t.Parallel()
 	tr := loadTrace(t, "long-text-cancel.sse")
 	sid := tr.sessionID(t)
 	backend := newFakeCrush(sid, tr.firstTurn(t, "end_turn"))
@@ -923,7 +923,6 @@ func TestLongestRequestTheLibraryReadsIsServed(t *testing.T) {
 // An editor that is not reading must not stop the bridge reading, and the
 // library's limit covers a newline the last line may lack.
 func TestRefusingALongRequestDoesNotHoldUpTheNextLine(t *testing.T) {
-	t.Parallel()
 	tap := bridge.NewACPTap(t.Context())
 	_, unread := io.Pipe()
 	t.Cleanup(func() { _ = unread.Close() })
