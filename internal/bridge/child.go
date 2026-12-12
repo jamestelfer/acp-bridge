@@ -98,6 +98,11 @@ func (a *Agent) forwardChild(u *translate.Update) {
 	if u.ToolCallID != "" {
 		c.ToolCallID = childToolCallID(u.SessionID, u.ToolCallID)
 	}
+	turn, _ := a.spans.ctxFor(s, "", "")
+	if u.Kind == translate.PermissionResolved {
+		a.permissionResolved(turn, s, acp.SessionId(root), &c)
+		return
+	}
 	id := acp.ToolCallId(c.ToolCallID)
 	if u.Kind == translate.SubagentReported {
 		id = reportID(u.MessageID)
@@ -111,7 +116,6 @@ func (a *Agent) forwardChild(u *translate.Update) {
 		a.requestPermission(s, &c, slog.String("child_session_id", u.SessionID))
 		return
 	}
-	turn, _ := a.spans.ctxFor(s, "", "")
 	a.relayChild(turn, s, acp.SessionId(root), id, &c, shown)
 }
 
@@ -122,16 +126,16 @@ func (a *Agent) relayChild(turn context.Context, s *session, sid acp.SessionId, 
 	case translate.ToolCallStarted:
 		if shown {
 			s.openChildCall(id)
-			a.startToolCall(s, sid, c)
+			a.startToolCall(turn, s, sid, c)
 		}
 	case translate.ToolCallInput:
 		if shown {
 			s.openChildCall(id)
-			a.toolCallInput(s, sid, c)
+			a.toolCallInput(turn, s, sid, c)
 		}
 	case translate.ToolCallFinished:
 		if s.closeChildCall(id) {
-			a.finishToolCall(s, sid, c)
+			a.finishToolCall(turn, s, sid, c)
 		}
 	case translate.SubagentReported:
 		if shown {

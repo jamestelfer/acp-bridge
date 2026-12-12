@@ -24,22 +24,13 @@ type questionHandler interface {
 	Handle(ctx context.Context, backend Backend, u translate.Update) error
 }
 
-func (a *Agent) questionEvent(s *session, u *translate.Update) {
-	if u.Kind == translate.QuestionAsked {
-		a.askQuestions(s, u)
-		return
-	}
-	s.withdrawQuestions(func(k *ask) bool { return k.id == u.BatchID })
-}
-
 // askQuestions shows a batch on its tool call, then hands it to the question
 // handler, unless it already is handling it.
-func (a *Agent) askQuestions(s *session, u *translate.Update) {
+func (a *Agent) askQuestions(_ context.Context, s *session, sid acp.SessionId, u *translate.Update) {
 	k := &ask{kind: askQuestions, id: u.BatchID, origin: u.SessionID, toolCallID: u.ToolCallID}
 	if !s.addAsk(k) {
 		return // re-delivered after a resubscribe while the handler works on it
 	}
-	sid := acp.SessionId(u.SessionID)
 	id := acp.ToolCallId(u.ToolCallID)
 	tool := a.ensureToolCall(s, sid, id, cmp.Or(u.ToolName, "question"), acp.ToolCallStatusPending)
 	// Paseo shows a request from the tool call it already holds, so the

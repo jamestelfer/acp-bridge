@@ -14,7 +14,7 @@ import (
 // showPlan sends a session's todo list to the editor as its plan, which the
 // editor replaces whole. The todos tool call that changed the list is shown
 // as well, as any other tool call.
-func (a *Agent) showPlan(ctx context.Context, sid acp.SessionId, u *translate.Update) {
+func (a *Agent) showPlan(ctx context.Context, _ *session, sid acp.SessionId, u *translate.Update) {
 	a.send(ctx, sid, acp.UpdatePlan(planEntries(u.Todos)...))
 }
 

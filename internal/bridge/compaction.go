@@ -19,7 +19,7 @@ const (
 // showCompaction shows one step of a compaction Crush runs in a session: as
 // ACP compaction updates to an editor that offered session.compaction, else as
 // the summary's text and a note when it ends. It never ends a turn.
-func (a *Agent) showCompaction(ctx context.Context, sid acp.SessionId, u *translate.Update) {
+func (a *Agent) showCompaction(ctx context.Context, _ *session, sid acp.SessionId, u *translate.Update) {
 	if a.clientCaps().sessionCompaction {
 		a.sendCompaction(ctx, sid, u)
 		return
