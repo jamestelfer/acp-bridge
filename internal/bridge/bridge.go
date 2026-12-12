@@ -1139,19 +1139,20 @@ func (a *Agent) catchUp(ctx context.Context, b Backend, cwd string, w *workspace
 }
 
 // catchUpOwn reads the session's stored messages and catches up on the turn of
-// the prompt st names. It reports false when Crush has not stored the prompt:
-// it is queued, or not yet received, and the live stream delivers its run, or
-// its run ended before Crush stored it.
-func (a *Agent) catchUpOwn(ctx context.Context, b Backend, w *workspace, s *session, id string, st turnStatus) (stored bool, err error) {
+// the prompt st names, which it returns. The turn is empty when Crush has not
+// stored the prompt: it is queued, or not yet received, and the live stream
+// delivers its run, or its run ended before Crush stored it.
+func (a *Agent) catchUpOwn(ctx context.Context, b Backend, w *workspace, s *session, id string, st turnStatus) ([]*crushevent.Message, error) {
 	messages, err := b.Messages(ctx, id)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	turn, stored := ownTurn(a.parseStored(ctx, id, messages), st.Own, st.Pending)
-	if stored {
-		a.catchUpTurn(ctx, w, s, id, turn)
+	if !stored {
+		return nil, nil
 	}
-	return stored, nil
+	a.catchUpTurn(ctx, w, s, id, turn)
+	return turn, nil
 }
 
 // catchUpTurn feeds turn, the stored messages from the prompt's own user

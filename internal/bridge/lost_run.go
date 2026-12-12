@@ -6,10 +6,11 @@ import (
 )
 
 // A run's run_complete is sent once and never stored, so one sent while the
-// event stream was down is lost. When the run stored a finish, the catch-up ends
-// the prompt on it. A run leaves none when it was dropped from Crush's queue or
-// failed before it answered. Nothing would end its prompt, so after a gap the
-// bridge asks Crush, until the prompt ends, whether the session is busy.
+// event stream was down is lost. The catch-up ends the prompt when the finish the
+// run stored is its last message. Other runs would leave their prompt waiting: a
+// run dropped from Crush's queue or failed before it answered stores no finish,
+// and one that ended on a tool call stores the tool's result after it. So after
+// a gap the bridge asks Crush, until the prompt ends, whether the session is busy.
 //
 // Crush reports a session busy from when it accepts a prompt until the run ends,
 // and it queues a prompt only behind a run that is busy. But it also reports the
@@ -90,9 +91,9 @@ func (a *Agent) looksIdle(ctx context.Context, s *session, p *prompt, sid string
 	}
 }
 
-// confirmLost makes sure that the prompt's run has ended before the prompt
-// fails. It reads the stored messages again, in case the catch-up could not, and
-// reports false when they end the run. It then cancels the session, so that a
+// confirmLost makes sure that the prompt's run has ended, and how is lost, before
+// the prompt fails. It reads the stored messages again, and reports false when
+// they end the run, as they can now that the session is idle. It then cancels the session, so that a
 // prompt Crush still has queued does not run once the editor was told it
 // failed; in an idle session with nothing queued the cancel does nothing. Crush
 // keeps a queue for each main agent and cancels only the current one's, so a
@@ -106,7 +107,7 @@ func (a *Agent) confirmLost(ctx context.Context, s *session, p *prompt, sid stri
 	}
 	rctx, cancel := context.WithTimeout(ctx, a.timing.RestCheckWait)
 	defer cancel()
-	stored, err := a.catchUpOwn(rctx, backend, w, s, sid, st)
+	turn, err := a.catchUpOwn(rctx, backend, w, s, sid, st)
 	if err != nil {
 		if ctx.Err() == nil {
 			a.log.WarnContext(ctx, "lost run not confirmed: its stored messages could not be read", "error", err)
@@ -114,7 +115,11 @@ func (a *Agent) confirmLost(ctx context.Context, s *session, p *prompt, sid stri
 		return false
 	}
 	// A run may have started meanwhile, and the cancel would stop it.
-	if p.ownRunEnded() || !a.looksIdle(ctx, s, p, sid) {
+	if !p.ownRunEnded() && !a.looksIdle(ctx, s, p, sid) {
+		return false
+	}
+	if p.ownRunEnded() || s.settleStoredTurn(turn) {
+		a.rebuildHold(rctx, backend, w, p) // the resubscribe may not have
 		return false
 	}
 	if err := backend.Cancel(rctx, sid); err != nil {
@@ -123,6 +128,6 @@ func (a *Agent) confirmLost(ctx context.Context, s *session, p *prompt, sid stri
 		}
 		return false
 	}
-	a.log.WarnContext(ctx, "run ended while the event stream was down and left no finish", "prompt_stored", stored)
+	a.log.WarnContext(ctx, "run ended while the event stream was down and left no finish", "prompt_stored", len(turn) > 0)
 	return true
 }

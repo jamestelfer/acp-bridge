@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -76,6 +77,24 @@ func TestLostRun(t *testing.T) {
 		require.NoError(t, r.err)
 		assert.Equal(t, acp.StopReasonEndTurn, r.resp.StopReason)
 		assert.Contains(t, l.bridge.ed.text(), "reply to QUEUED")
+	})
+
+	// The prompt's own run ends on a tool call while the stream is down. Crush
+	// stores the tool's result after the finish, and the prompt still ends as the
+	// run did.
+	t.Run("own_run_ends_on_a_tool_call_in_the_gap", func(t *testing.T) {
+		t.Parallel()
+		l := startLostRun(t, "")
+		done := l.promptAsync(t, "AHEAD CUTOFF")
+		require.Eventually(t, func() bool { return strings.Contains(l.model.asked(), "CUTOFF") }, 30*time.Second, 50*time.Millisecond)
+		open := l.proxy.gap()
+		l.model.end(http.StatusOK)
+		l.awaitIdle(t)
+		open()
+		r := awaitLostRun(t, done)
+		require.NoError(t, r.err)
+		assert.Equal(t, acp.StopReasonMaxTokens, r.resp.StopReason)
+		assert.Contains(t, l.bridge.ed.text(), "reply to CUTOFF")
 	})
 }
 
@@ -140,6 +159,19 @@ func startLostRun(t *testing.T, extra string) *lostRun {
 	return l
 }
 
+// promptAsync sends text as the editor's prompt.
+func (l *lostRun) promptAsync(t *testing.T, text string) <-chan lostRunResult {
+	t.Helper()
+	done := make(chan lostRunResult, 1)
+	go func() {
+		resp, err := l.bridge.conn.Prompt(t.Context(), acp.PromptRequest{
+			SessionId: acp.SessionId(l.sid), Prompt: []acp.ContentBlock{acp.TextBlock(text)},
+		})
+		done <- lostRunResult{resp, err}
+	}()
+	return done
+}
+
 // promptInAGap queues the editor's prompt behind another client's turn, then
 // runs during with the bridge's event stream down.
 func (l *lostRun) promptInAGap(t *testing.T, during func()) <-chan lostRunResult {
@@ -147,13 +179,7 @@ func (l *lostRun) promptInAGap(t *testing.T, during func()) <-chan lostRunResult
 	require.NoError(t, l.other.Prompt(t.Context(), l.sid, crush.Prompt{Text: "AHEAD", RunID: "ahead"}))
 	require.Eventually(t, func() bool { return strings.Contains(l.model.asked(), "AHEAD") }, 30*time.Second, 50*time.Millisecond,
 		"the turn ahead started")
-	done := make(chan lostRunResult, 1)
-	go func() {
-		resp, err := l.bridge.conn.Prompt(t.Context(), acp.PromptRequest{
-			SessionId: acp.SessionId(l.sid), Prompt: []acp.ContentBlock{acp.TextBlock("QUEUED")},
-		})
-		done <- lostRunResult{resp, err}
-	}()
+	done := l.promptAsync(t, "QUEUED")
 	select {
 	case <-l.proxy.prompted:
 	case <-time.After(30 * time.Second):
@@ -256,7 +282,8 @@ func (p *gapProxy) gap() (open func()) {
 }
 
 // scriptedModel is an OpenAI-compatible provider that replies to a prompt with
-// its text, and holds the reply to AHEAD until end.
+// its text, and holds the reply to AHEAD until end. Its reply to CUTOFF stops in
+// a tool call.
 type scriptedModel struct {
 	server *httptest.Server
 	ended  chan int
@@ -302,16 +329,22 @@ func newScriptedModel(t *testing.T) *scriptedModel {
 			}
 		}
 		name := "AHEAD"
-		for _, n := range []string{"QUEUED", "NEXT", "title"} {
+		for _, n := range []string{"QUEUED", "NEXT", "CUTOFF", "title"} {
 			if strings.Contains(last, n) {
 				name = n
 			}
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
-		for _, choice := range []string{
+		choices := []string{
 			`{"index":0,"delta":{"role":"assistant","content":"reply to ` + name + `"}}`,
 			`{"index":0,"delta":{},"finish_reason":"stop"}`,
-		} {
+		}
+		if name == "CUTOFF" { // the reply reaches the token limit in a tool call
+			choices = slices.Insert(choices[:1], 1,
+				`{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call-1","type":"function","function":{"name":"ls","arguments":"{}"}}]}}`,
+				`{"index":0,"delta":{},"finish_reason":"length"}`)
+		}
+		for _, choice := range choices {
 			_, _ = fmt.Fprintf(w, "data: {\"id\":\"c\",\"object\":\"chat.completion.chunk\",\"model\":\"script\",\"choices\":[%s]}\n\n", choice)
 		}
 		_, _ = fmt.Fprint(w, "data: [DONE]\n\n")

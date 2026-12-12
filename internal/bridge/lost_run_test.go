@@ -1,9 +1,11 @@
 package bridge_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -271,7 +273,9 @@ func TestBusyLastCheckStartsTheLostRunCountAgain(t *testing.T) {
 func TestLastCheckEndsThePromptOnAFinishTheResubscribeCouldNotRead(t *testing.T) {
 	t.Parallel()
 	stored := trace{gapPrompt, assistantText(gapSession, "a-1", "answer", "end_turn")}
-	g := promptThroughAGap(t, trace{gapPrompt}, stored, func(f *fakeCrush) { f.fail("messages", errors.New("timeout")) })
+	// The answer had started, so the bridge knows of a run in flight.
+	started := bytes.Replace(assistantText(gapSession, "a-1", "", ""), []byte(`"type":"updated"`), []byte(`"type":"created"`), 1)
+	g := promptThroughAGap(t, trace{gapPrompt, started}, stored, func(f *fakeCrush) { f.fail("messages", errors.New("timeout")) })
 	assert.Never(t, func() bool { return len(g.done) > 0 }, 100*time.Millisecond, 5*time.Millisecond,
 		"the prompt waits while the messages cannot be read")
 	g.heal("messages")
@@ -353,4 +357,57 @@ func TestCompactionIsNotTakenForALostRunAfterAStreamGap(t *testing.T) {
 	r := awaitPrompt(t, done)
 	require.NoError(t, r.err)
 	assert.Equal(t, acp.StopReasonEndTurn, r.resp.StopReason)
+}
+
+// Crush stores tool results and a compaction's summary after the message whose
+// finish ended the run. The catch-up does not end the prompt on that finish,
+// since Crush may still carry the run on. The last check does: the session has
+// been idle for too long.
+func TestLastCheckEndsThePromptOnAFinishThatIsNotItsLastMessage(t *testing.T) {
+	t.Parallel()
+	const call = `{"type":"text","data":{"text":"answer"}},` +
+		`{"type":"tool_call","data":{"id":"call-1","name":"bash","input":"{}","finished":true}},`
+	result := storedMessage(gapSession, "t-1", "tool",
+		`{"type":"tool_result","data":{"tool_call_id":"call-1","name":"bash","content":"denied","is_error":true}}`)
+	finished := func(reason, message string) []byte {
+		return storedMessage(gapSession, "a-1", "assistant",
+			call+`{"type":"finish","data":{"reason":"`+reason+`","message":"`+message+`"}}`)
+	}
+	summary := bytes.Replace(assistantText(gapSession, "s-1", "summary", "end_turn"),
+		[]byte(`"role":`), []byte(`"is_summary_message":true,"role":`), 1)
+	for _, tt := range []struct {
+		name    string
+		stored  trace
+		want    acp.StopReason
+		wantErr string
+	}{
+		{name: "permission denied", stored: trace{gapPrompt, finished("end_turn", ""), result}, want: acp.StopReasonEndTurn},
+		{name: "cancelled during a tool call", stored: trace{gapPrompt, finished("canceled", ""), result}, want: acp.StopReasonCancelled},
+		{name: "failed during a tool call", stored: trace{gapPrompt, finished("error", "Provider down"), result}, wantErr: "Provider down"},
+		{
+			name: "compacted after the answer", want: acp.StopReasonEndTurn,
+			stored: trace{gapPrompt, assistantText(gapSession, "a-1", "answer", "end_turn"), summary},
+		},
+		{
+			name: "another turn follows", want: acp.StopReasonEndTurn,
+			stored: trace{gapPrompt, finished("end_turn", ""), result, storedMessage(gapSession, "u-2", "user", `{"type":"text","data":{"text":"other"}}`)},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			g := promptThroughAGap(t, trace{gapPrompt}, tt.stored, func(f *fakeCrush) { f.setBusy(gapSession, true) })
+			g.stillWaits(t, "crush may carry the run on")
+			g.setBusy(gapSession, false)
+
+			r := awaitPrompt(t, g.done)
+			if tt.wantErr != "" {
+				require.ErrorContains(t, r.err, tt.wantErr)
+			} else {
+				require.NoError(t, r.err)
+				assert.Equal(t, tt.want, r.resp.StopReason)
+			}
+			assert.Equal(t, 1, strings.Count(agentText(g.ed), "answer"))
+			assert.Empty(t, g.cancelled())
+		})
+	}
 }
