@@ -159,7 +159,7 @@ This leaves six limits:
 ## Locking and ownership
 
 - `Agent.mu` guards the maps of directories, sessions, modes and pending reconnects, and each workspace's current backend. It is never held across network calls.
-- Each workspace's `trMu` is held while an event is translated and its updates are queued for the editor, so the translator's state and the queue's order agree. Nothing is written to the editor under it. `session/load` holds it while it queues the replay, so the live stream waits for that, not for the editor.
+- Each workspace's `trMu` is held while an event is translated and its updates are queued for the editor, so the translator's state and the queue's order agree. Queued writes run outside it. At shutdown, a [direct write](#lock-order) bypasses the queue and can run under it. `session/load` holds it while it queues the replay, so the live stream waits for that, not for the editor.
 - Each workspace has an ordered sender (`sender`, `Agent.send`): a FIFO of editor writes drained by one goroutine, so a `session/update` reaches the editor in the order it was queued and an editor that reads slowly delays only the updates behind it. The queue is unbounded, and a warning is logged once per directory when it reaches 1,024 writes, which means the editor has stopped reading: bounding it by blocking would bring back the stall the sender removes, and dropping an update would corrupt the editor's view. The stream, `session/new` and `session/set_mode` never wait for it. What must follow the updates waits on `Agent.flush`, which returns once everything queued before it is written (bounded by `ReplyWait`, and by the editor's connection closing): the response to `session/prompt`, `session/load` and `session/resume`, each permission request and question form, and the final shutdown. `session/new` does not flush, so a directory's backlog does not delay it; its directory fan-out is sent after its response. The relative order of a Crush event in the diagnostic log and the `acp out` line it caused is therefore not fixed, only each stream's own order. The replay only renders history (`renderHistory`): it never sets or clears a session's phase, hold, asks, echo match or spans, so loading a session that has a prompt held or a question pending leaves both as they were.
 - The directory's translator lives for the bridge's lifetime, across reconnects and loads.
 - No Crush call runs under `trMu`. An event of a child session whose parents the bridge does not know, such as one from before the client subscribed, is parked: the event stream goroutine puts it in the workspace's `park` queue for that session, and one goroutine reads the parents from Crush (at most `maxParentWalk` `GET …/sessions/{id}` calls, bounded by `LearnTreeWait`) and then handles the session's parked events, taking `trMu` for each. A session has one queue, so its events keep their order, and an event that arrives while the queue is being drained joins it. Events of other sessions are handled meanwhile, so a stuck lookup holds up neither `session/new`, `session/load` nor the root's updates; an update of the child and one of the root may reach the editor in either order. A held prompt (ADR 15) is not finished while any session of its directory has a queue, since the parked events may be the work it is held for: the prompt answers only after the child's work has reached the editor. The order between them is not kept: while a lookup is slow, the root's report can reach the editor before the child's tool calls (the root's updates continue). The queue ends within `LearnTreeWait`, and the drain wakes the prompt when it empties.
@@ -177,8 +177,39 @@ This leaves six limits:
   - A change that fails, including with `409`, leaves the recorded mode as it was and ends its turn. When Crush does not answer within the bound, or the connection breaks, the bridge cannot tell whether Crush applied the change; the next read of the mode settles it.
   - Publishing to the sessions runs outside the turn; its sequence number is assigned within it. A turn is never waited for with a lock held, and its holder takes only `Agent.mu`.
   - A read of the mode (`Agent.syncMode`) takes a turn as well, so its answer never replaces a later change. `session/new`, `session/load` and `session/resume` wait for it, and each prompt starts one on its own goroutine once Crush has accepted it. `ModeReadWait` (2 s) bounds the wait for the turn and the read together; past it, or when Crush names no mode the bridge offers, the recorded mode stands. A mode that differs from the record is recorded and published as a change is, with a number of its own; the session being opened is marked as having seen it, because its response carries it. Turns are not re-entrant, so `restoreMode`, which holds one, calls `readMode` directly. A reconnect replaces the workspace's backend only once the mode is restored, and a restarted server does not know the old workspace ID, so no read sees a fresh server's mode before the restore.
-- Lock order: a workspace's `trMu`, then any of the leaves (the sender's queue lock is one, held only to add or take a queued write; a write runs outside it; a workspace's park lock is never taken under `trMu`; it is held only to look at the queue and may take the tree and `Agent.mu` inside, and nothing is held while a lookup runs): `session.mu`, `Agent.mu`, the subagent tracker and tree, and the session's view, live output and trace locks. The leaves are not taken under one another (`session.mu` and the trace lock are never held together). `session.mu` guards the turn state and the asks; nothing is sent to the editor and no Crush call is made under it, and a cancel function runs after it is released.
 - `Agent.caps` holds the capabilities the first `initialize` offered; it is set once and read without a lock. Each question batch picks its strategy from it when the batch arrives (a form if the editor offered elicitation forms, else chat); a repeated `initialize` changes nothing. `Agent.questions`, when set (only by a test option), overrides that choice.
+
+### Lock order
+
+Locks are taken from the top of this table down: a goroutine that holds one takes only locks below it. Make a new lock a leaf unless another lock must be taken while it is held.
+
+| Order | Lock | Takes while held |
+| ----- | ---- | ---------------- |
+| 1 | A workspace's `park.mu` | `Tree.mu`, `Agent.mu` |
+| 2 | `session.selMu` | `trMu` (`resendUsage`) and what it takes, `configMu`, leaves |
+| 3 | A workspace's `trMu` | `Tracker.mu`, `Tree.mu`, leaves; in a direct write, also `configMu` and the writer locks |
+| 4 | `session.configMu` | `Agent.mu`, the writer locks |
+| 5 | The ACP library's write lock | `tapWriter.mu` and what it takes |
+| 6 | `tapWriter.mu` | Leaves: `acpTap.mu`, `promptCancels.mu`, `modeTurns.mu`, `Agent.mu` |
+| 7 | `subagent.Tracker.mu` | `Tree.mu` |
+| 8 | `subagent.Tree.mu` | `Agent.mu`, because `Tree.Subtree` runs its callback under the lock (`dropSession`) |
+| 9 | Leaves: `Agent.mu`, `session.mu`, the session's `trace.mu`, `viewsMu`, `announcedMu` and `liveOutputMu`, `sender.mu`, `acpTap.mu`, `promptCancels.mu`, `modeTurns.mu`, `settleRecorder.mu` | Nothing in this table, another leaf included |
+
+The order alone does not prevent every stall. These rules also apply:
+
+- `park.mu` and `trMu` are never held together.
+- No goroutine holds the same lock of two sessions or two directories.
+- Of these locks, only `selMu` is held across Crush calls.
+- `configMu` and the writer locks (rows 5 and 6) are held while the editor is written to. Code that holds `trMu` does not take them, except in a direct write, because a slow editor would then stall the event stream.
+- `Agent.send` and `Agent.sendBuilt` are called with no lock held, with `trMu`, or with `selMu` and `trMu`. The function given to `sendBuilt` may run under any of rows 2 to 4, so it takes only leaves and sends nothing.
+- `Agent.flush` and a mode turn are never waited for with a lock held.
+- Under `session.mu`, nothing is sent to the editor, and a cancel function runs after it is released.
+- The functions given to `acpTap.beforeReply`, and `acpTap.answered`, can run under the writer locks. They take only leaves and send nothing.
+- Logging is allowed under any lock: the log handler's own lock comes after the leaves.
+
+**Direct write:** `sendBuilt` writes to the editor at once, on the caller's goroutine, when the bridge no longer tracks the session. The update can then overtake queued ones. When the caller holds `trMu`, the directory waits for the editor, and so does `dropSession`, which takes `trMu` without a time limit. Only shutdown drops sessions today. A feature that calls `dropSession` while the bridge runs brings this path into normal operation.
+
+`internal/crushserver` has its own order: `Server.mu`, then a child's `tailMu`. The bridge calls it with none of the locks above held.
 
 ## Diagnostics
 
