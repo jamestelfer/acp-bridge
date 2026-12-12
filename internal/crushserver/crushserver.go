@@ -12,8 +12,8 @@
 // parent, so a port is picked by binding and releasing it, and another process
 // can take it before the child binds it. Start then tries another port. A
 // health check does not say whose server answered, so the child counts as
-// ready only once the system says that it, or a process it started, is
-// listening on the port.
+// ready once the system says that it, or a process it started, is listening on
+// the port. See maxUnsure for a system that does not say.
 package crushserver
 
 import (
@@ -66,7 +66,7 @@ const (
 	// the child running and the system not saying who is listening, for the
 	// child to be taken to be. One such failure proves nothing: on Linux it is
 	// also what a child that is exiting looks like. It comes to about half a
-	// second, and a child that could not bind exits sooner.
+	// second, and a child that cannot bind usually exits sooner.
 	maxUnsure      = 10
 	stopGrace      = 5 * time.Second
 	idleTimeoutVar = "CRUSH_SERVER_IDLE_TIMEOUT"
@@ -191,8 +191,8 @@ func (s *Server) launchAnywhere(ctx context.Context, opts Options) error {
 
 // setAddr makes addr the address of the children launched from now on.
 func (s *Server) setAddr(addr, dataDir string) {
-	s.addr, s.url = addr, "http://"+addr
-	s.args = []string{"server", "--host", s.url}
+	s.addr, s.url = addr, "http://"+boundAddr(addr)
+	s.args = []string{"server", "--host", "http://" + addr}
 	if dataDir != "" {
 		s.args = append(s.args, "-D", dataDir)
 	}
@@ -224,6 +224,23 @@ func (s *Server) Ensure(ctx context.Context) error {
 	}
 	s.log.InfoContext(ctx, "crush server restarting", "url", s.url)
 	return s.launch(ctx, time.Now().Add(s.timeout))
+}
+
+// boundAddr returns the address a server told to listen on addr binds. A host
+// name can stand for several, such as 127.0.0.1 and ::1 for localhost. The
+// server binds one, by the rule ResolveTCPAddr follows, but a client given the
+// name may reach another server on a different one. An IP address is returned
+// as it is, and so is a name that does not resolve, which the server reports.
+func boundAddr(addr string) string {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil || host == "" || net.ParseIP(host) != nil {
+		return addr
+	}
+	bound, err := net.ResolveTCPAddr("tcp", addr)
+	if err != nil {
+		return addr
+	}
+	return bound.String()
 }
 
 // launch starts a child, makes it the current one and waits until deadline for
@@ -278,6 +295,7 @@ func (s *Server) launch(ctx context.Context, deadline time.Time) error {
 	unsure := 0    // how many times in a row the system has not said who answered
 	ready := func(ctx context.Context) bool {
 		if !ping(ctx, client) {
+			unsure = 0
 			return false
 		}
 		mine, err := s.hooks.listening(ctx, c.pid, s.addr)

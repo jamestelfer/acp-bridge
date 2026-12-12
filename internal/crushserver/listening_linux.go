@@ -15,7 +15,7 @@ import (
 	"strings"
 )
 
-// parentPIDs returns the parent of every process.
+// parentPIDs returns the parent of every process that has not exited.
 func parentPIDs() (map[int]int, error) {
 	procs, err := os.ReadDir("/proc")
 	if err != nil {
@@ -33,8 +33,8 @@ func parentPIDs() (map[int]int, error) {
 		}
 		// "pid (name) state ppid …", where the name may hold anything.
 		rest := bytes.Fields(stat[bytes.LastIndexByte(stat, ')')+1:])
-		if len(rest) < 2 {
-			continue
+		if len(rest) < 2 || rest[0][0] == 'Z' || rest[0][0] == 'X' {
+			continue // it has exited, though its parent has yet to wait for it
 		}
 		if parent, err := strconv.Atoi(string(rest[1])); err == nil {
 			parents[pid] = parent

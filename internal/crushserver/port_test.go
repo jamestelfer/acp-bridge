@@ -151,6 +151,51 @@ func TestStartDoesNotTakeAPassingFailureToTellWhoListensAsProof(t *testing.T) {
 	assert.NotEqual(t, "http://"+other.addr, srv.URL())
 }
 
+// A child that is slow to bind can be running while the system fails to say
+// who is listening several times.
+func TestStartDoesNotTakeAFewFailuresToTellWhoListensAsProof(t *testing.T) {
+	opts := fakeOptions("silent")
+	opts.StartTimeout = 2 * time.Second
+	other := squatOn(t, "127.0.0.1:0", otherCrush())
+	pick, _ := picks(other.addr)
+	var asked atomic.Int32
+	ask := func(ctx context.Context, pid int, addr string) (bool, error) {
+		if asked.Add(1) < crushserver.MaxUnsure {
+			return false, errors.New("permission denied")
+		}
+		return crushserver.Listening(ctx, pid, addr)
+	}
+
+	_, err := crushserver.StartWithPickAndAsk(t.Context(), opts, pick, ask)
+
+	require.ErrorContains(t, err, "another process answers at "+other.addr)
+}
+
+// A chosen host name can stand for several addresses, of which the server
+// binds one. The URL names that one, so no client reaches a server on another.
+func TestAChosenHostNameBecomesTheAddressTheServerBinds(t *testing.T) {
+	for attempt := 1; ; attempt++ {
+		addr, err := crushserver.FreeAddr()
+		require.NoError(t, err)
+		_, port, err := net.SplitHostPort(addr)
+		require.NoError(t, err)
+		opts := fakeOptions("serve")
+		opts.Listen = "localhost:" + port
+		srv, err := crushserver.Start(t.Context(), opts)
+		if err != nil && attempt < 3 && strings.Contains(err.Error(), "in use by another process") {
+			continue
+		}
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = srv.Stop() })
+		bound, err := net.ResolveTCPAddr("tcp", opts.Listen)
+		require.NoError(t, err)
+
+		assert.Equal(t, "http://"+bound.String(), srv.URL())
+		assert.NotEmpty(t, fakeGet(t, srv.URL(), "/_fake/pid"), "the server is the child")
+		return
+	}
+}
+
 // Asking can outlast the start timeout, which ends it with an error.
 func TestStartTimesOutWhileAskingWhoListens(t *testing.T) {
 	opts := fakeOptions("silent")

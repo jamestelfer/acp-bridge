@@ -54,7 +54,7 @@ acp-bridge --managed --listen 127.0.0.1:8484
 
 _(env: `CRUSH_ACP_CRUSH_BIN`, type: string, default: `crush`)_
 
-Path or executable name of the `crush` binary used by `--shared` and `--managed`. With `--managed`, a wrapper script must `exec` the server, or run it as a child and pass `SIGTERM` on. Otherwise the server outlives the bridge.
+Path or executable name of the `crush` binary used by `--shared` and `--managed`. With `--managed`, a wrapper script must `exec` the server, or run it as a child and pass `SIGTERM` on. Otherwise the server outlives the bridge. On Windows, any wrapper can leave the server running.
 
 ```sh
 acp-bridge --shared --crush-bin /path/to/crush

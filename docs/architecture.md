@@ -29,7 +29,7 @@ Decisions behind this design are in [adr/](adr/README.md). The Crush API it reli
 ## Server selection
 
 - `--crush-url` connects to a server the user runs.
-- `--managed` starts `crush server --host http://<free port>` as a child, with `CRUSH_SERVER_IDLE_TIMEOUT` raised to a day unless already set, and stops it on exit. The child's output goes to the bridge's log, never to stdout. When another process takes the port first, the bridge tries another, up to three in all. The child counts as ready once the operating system reports that it, or a process it started, is listening on the port ([ADR 23](adr/0023-check-the-managed-server-owns-its-port.md)).
+- `--managed` starts `crush server --host http://<free port>` as a child, with `CRUSH_SERVER_IDLE_TIMEOUT` raised to a day unless already set, and stops it on exit. The child's output goes to the bridge's log, never to stdout. When another process takes the port first, the bridge tries another, up to three in all. The child counts as ready once the operating system reports that it, or a process it started, is listening on the port, or after about half a second of checks when the system does not say ([ADR 23](adr/0023-check-the-managed-server-owns-its-port.md)).
 - `--shared` runs `EnsureShared` at start-up and before every workspace open, so a reconnect replaces a server that has gone. When it starts a server, it re-executes `acp-bridge spawn-detached`, which starts `crush server` detached and exits at once so that once the intermediate exits the server is no longer a descendant of the bridge ([ADR 16](adr/0016-launch-shared-server-via-reexec-intermediate.md)).
 
 Every mode pings `/v1/health` at start-up and fails with a clear message when the server is unreachable.

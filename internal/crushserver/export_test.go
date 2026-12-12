@@ -44,6 +44,9 @@ func StartWithPickAndAsk(
 	return start(ctx, opts, hooks{pick: pick, tidy: removeServerCache, listening: ask})
 }
 
+// MaxUnsure exposes maxUnsure.
+const MaxUnsure = maxUnsure
+
 // FreeAddr exposes freeAddr.
 var FreeAddr = freeAddr
 
