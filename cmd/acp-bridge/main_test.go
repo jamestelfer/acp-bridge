@@ -149,15 +149,9 @@ func runSession(t *testing.T, editorCwd string, args ...string) (sessionID strin
 			line := sc.Text()
 			out.WriteString(line)
 			out.WriteByte('\n')
-			var msg struct {
-				ID     int `json:"id"`
-				Result struct {
-					SessionID string `json:"sessionId"`
-				} `json:"result"`
-			}
-			if json.Unmarshal([]byte(line), &msg) == nil && msg.ID == 2 {
+			if id, ok := newSessionReply(line); ok {
 				select {
-				case sessionResp <- msg.Result.SessionID:
+				case sessionResp <- id:
 				default:
 				}
 			}
@@ -183,6 +177,22 @@ func runSession(t *testing.T, editorCwd string, args ...string) (sessionID strin
 	}
 	<-outDone
 	return sessionID, code, out.String(), errBuf.String()
+}
+
+// newSessionReply reports whether line is the response to the session/new
+// request (id 2), and returns the session ID it carries, empty for an error.
+// Session updates follow that response and name the session too.
+func newSessionReply(line string) (sessionID string, ok bool) {
+	var msg struct {
+		ID     int `json:"id"`
+		Result struct {
+			SessionID string `json:"sessionId"`
+		} `json:"result"`
+	}
+	if json.Unmarshal([]byte(line), &msg) != nil || msg.ID != 2 {
+		return "", false
+	}
+	return msg.Result.SessionID, true
 }
 
 // The editor sees the injected build version in the initialize response.
@@ -750,12 +760,12 @@ func TestManagedServerOutlivesASignalUntilEmptySessionsAreDeleted(t *testing.T) 
 		done <- serve(ctx, log, serveOptions{managed: true, crushBin: os.Args[0]}, stdinR, stdoutW)
 		_ = stdoutW.Close()
 	}()
-	created := make(chan struct{})
+	created := make(chan string, 1)
 	go func() {
 		sc := bufio.NewScanner(stdoutR)
-		for sc.Scan() {
-			if strings.Contains(sc.Text(), `"sessionId"`) {
-				close(created)
+		for sc.Scan() { // to the end, so the bridge never blocks on a write
+			if id, ok := newSessionReply(sc.Text()); ok {
+				created <- id
 			}
 		}
 	}()
@@ -764,7 +774,8 @@ func TestManagedServerOutlivesASignalUntilEmptySessionsAreDeleted(t *testing.T) 
 		_, _ = io.WriteString(stdinW, `{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/editor/project","mcpServers":[]}}`+"\n")
 	}()
 	select {
-	case <-created:
+	case id := <-created:
+		require.Equal(t, "sess-1", id, "stderr: %s", stderr.String())
 	case <-time.After(10 * time.Second):
 		require.FailNow(t, "no session created", "stderr: %s", stderr.String())
 	}
