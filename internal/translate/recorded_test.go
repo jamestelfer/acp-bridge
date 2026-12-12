@@ -64,9 +64,6 @@ func TestEveryTraceReplays(t *testing.T) {
 				updates, err := feed(tr, data)
 				require.NoError(t, err)
 				for _, u := range updates {
-					if u.Kind == translate.CommandsChanged {
-						continue // the workspace's commands, not a session's
-					}
 					assert.NotEmpty(t, u.SessionID, "update kind %d has no session", u.Kind)
 				}
 			}

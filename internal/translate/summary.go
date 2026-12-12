@@ -65,10 +65,11 @@ func summaryParts(msg *crushevent.Message) (string, *crushevent.Finish) {
 	return summaryBody(text.String()), finish
 }
 
-// The tags around the footer Crush 1.0.0 appends to a summary once the model
-// has written it (compaction.Info.Render in Crush).
+// What surrounds the footer Crush 1.0.0 appends to a summary once the model
+// has written it: a blank line and a tag whose first attribute never changes
+// (compaction.Info.Render in Crush), then the closing tag.
 const (
-	footerStart = "<compaction_info"
+	footerStart = "\n\n<compaction_info replaced_messages=\""
 	footerEnd   = "</compaction_info>"
 )
 
@@ -76,8 +77,8 @@ const (
 // writes for the model, such as where the replaced messages' transcript is.
 // The session memory Crush records sits before the footer and stays. Crush
 // appends the footer last, so a summary keeps its text unless it ends in a
-// whole footer: one from Crush 0.105.0 has none, and one that quotes the tag
-// keeps the quote.
+// whole footer: one from Crush 0.105.0 has none, and one that mentions the tag
+// keeps the mention.
 func summaryBody(text string) string {
 	trimmed := strings.TrimRight(text, whitespace)
 	if !strings.HasSuffix(trimmed, footerEnd) {

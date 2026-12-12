@@ -67,6 +67,9 @@ func TestSummaryWithoutAFooterPassesUnchanged(t *testing.T) {
 		"unclosed tag":     `Done\n\n<compaction_info replaced_messages=\"4\">\nThis checkpoint`,
 		"text after it":    `Done <compaction_info x=\"1\">y</compaction_info> and more`,
 		"closing tag only": `Done </compaction_info>`,
+		"quoted inline":    `Crush writes <compaction_info x=\"1\">y</compaction_info>`,
+		"quoted apart":     `Done\n\n<compaction_info>\n…\n</compaction_info>`,
+		"tags far apart":   `Reads <compaction_info tags.\n\n## Next\n\nTest </compaction_info>`,
 	}
 	for name, body := range cases {
 		t.Run(name, func(t *testing.T) {
