@@ -1,6 +1,7 @@
 package bridge_test
 
 import (
+	"bytes"
 	"encoding/json/v2"
 	"fmt"
 	"slices"
@@ -193,13 +194,17 @@ func TestOutputWaitingForTheEditorIsReplacedByTheLatest(t *testing.T) {
 	t.Cleanup(release)
 	before := b.agent.Load().QueuedWrites("/work/proj")
 
-	b.deliver(t, progress(string(sid), "c1", "1"), progress(string(sid), "c1", "1\n2"), progress(string(sid), "c1", "1\n2\n3"))
+	latest := strings.Repeat("0123456789\n", 6_000) // near the 64 KiB Crush sends at most
+	b.deliver(t, progress(string(sid), "c1", "1"), progress(string(sid), "c1", "1\n2"), progress(string(sid), "c1", latest))
 
 	assert.Equal(t, 1, b.agent.Load().QueuedWrites("/work/proj")-before)
 	b.deliver(t, commandResult(string(sid), "c1"))
 	release()
 	b.shown(t, sid, "")
-	assert.Equal(t, []string{"1\n2\n3"}, liveOutputs(b.ed, "c1"))
+	shown := liveOutputs(b.ed, "c1")
+	require.Len(t, shown, 1)
+	assert.True(t, strings.HasSuffix(shown[0], "\n0123456789\n"), "the latest output is shown")
+	assert.Less(t, len(shown[0]), 9<<10, "only its end is sent")
 	assert.Equal(t, acp.ToolCallStatusCompleted, finalStatus(b.ed, "c1"), "the result comes last")
 }
 
@@ -299,7 +304,7 @@ func TestSubagentsOutputNeedsAShownCallAndAHeldPrompt(t *testing.T) {
 	b.shown(t, sid, "")
 	assert.Empty(t, liveOutputs(b.ed, ""))
 
-	promptAsync(t, b.conn, sid, "go")
+	done := promptAsync(t, b.conn, sid, "go")
 	require.Eventually(t, func() bool {
 		return slices.ContainsFunc(shownCalls(b.ed), func(c shownCall) bool {
 			return c.Title == "Send to roberto-echoer" && c.Status == acp.ToolCallStatusCompleted
@@ -310,6 +315,28 @@ func TestSubagentsOutputNeedsAShownCallAndAHeldPrompt(t *testing.T) {
 
 	assert.Equal(t, []string{"held"}, liveOutputs(b.ed, "c8"))
 	assert.Empty(t, liveOutputs(b.ed, "c9"), "the editor was never shown this call")
+
+	// The prompt's answer fails the call. Another prompt that holds the subagent
+	// does not reopen it.
+	backend.onCancelOf = map[string]trace{string(sid): {
+		assistantText(string(sid), "a-cancelled", "", "canceled"), runCompleteEvent(string(sid), "a-cancelled", ""),
+	}}
+	require.NoError(t, b.conn.Cancel(t.Context(), acp.CancelNotification{SessionId: sid}))
+	require.NoError(t, awaitPrompt(t, done).err)
+	require.Equal(t, acp.ToolCallStatusFailed, finalStatus(b.ed, child+":c8"))
+	promptAsync(t, b.conn, sid, "again")
+	require.Eventually(t, func() bool { return backend.promptCount() == 2 }, 5*time.Second, time.Millisecond)
+	for _, ev := range tr[send : reopened+1] {
+		b.deliver(t, bytes.ReplaceAll(bytes.ReplaceAll(ev, []byte("call_4762345327527267050"), []byte("call_again")),
+			[]byte(`"id":"`), []byte(`"id":"again-`)))
+	}
+	b.deliver(t, storedMessage(child, "a7", "assistant",
+		`{"type":"tool_call","data":{"id":"c7","name":"bash","input":"{}","finished":true}}`),
+		progress(child, "c7", "held again"), progress(child, "c8", "held again"))
+	b.shown(t, sid, "")
+
+	assert.Equal(t, []string{"held again"}, liveOutputs(b.ed, "c7"), "the subagent is held again")
+	assert.Equal(t, acp.ToolCallStatusFailed, finalStatus(b.ed, child+":c8"))
 }
 
 // A session resumed while a command runs in it, started by another client, has
