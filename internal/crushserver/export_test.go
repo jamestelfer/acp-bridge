@@ -27,5 +27,23 @@ func (s *Server) Exited() <-chan struct{} {
 // StartWithTidy is Start with the removal of a dead child's cache directory
 // replaced by tidy.
 func StartWithTidy(ctx context.Context, opts Options, tidy func(context.Context, *slog.Logger, string)) (*Server, error) {
-	return start(ctx, opts, tidy)
+	return start(ctx, opts, hooks{pick: freeAddr, tidy: tidy})
+}
+
+// StartWithPick is Start with pick choosing the port when opts names none.
+func StartWithPick(ctx context.Context, opts Options, pick func() (string, error)) (*Server, error) {
+	return start(ctx, opts, hooks{pick: pick, tidy: removeServerCache})
+}
+
+// FreeAddr exposes freeAddr.
+var FreeAddr = freeAddr
+
+// Listening exposes listening.
+var Listening = listening
+
+// PID is the current child's process ID.
+func (s *Server) PID() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.cur.pid
 }

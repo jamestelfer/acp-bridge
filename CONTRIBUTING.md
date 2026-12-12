@@ -72,7 +72,7 @@ Key codebase rules enforced by lint and review:
 
 `internal/fakecrush` implements the subset of the Crush HTTP API used by start-up and lifecycle tests, plus test-only endpoints (`/_fake/env`, `/_fake/pid`, `/_fake/exit`).
 
-Packages that spawn a `crush` process (`internal/crushserver` and `cmd/acp-bridge`) call `fakecrush.MaybeRunAsServer()` first in `TestMain`, then spawn `os.Args[0]` with `CRUSH_FAKE_SERVER` set to `serve`, `exit`, or `silent`. No external `crush` binary is needed for unit tests on any CI platform.
+Packages that spawn a `crush` process (`internal/crushserver` and `cmd/acp-bridge`) call `fakecrush.MaybeRunAsServer()` first in `TestMain`, then spawn `os.Args[0]` with `CRUSH_FAKE_SERVER` set to `serve`, `exit`, `silent`, or `wrapped` (a server run by a wrapper process). No external `crush` binary is needed for unit tests on any CI platform.
 
 ### Timing
 

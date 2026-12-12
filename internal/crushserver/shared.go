@@ -145,7 +145,8 @@ func EnsureShared(ctx context.Context, opts SharedOptions) error {
 	timeout := cmp.Or(opts.StartTimeout, defaultStartTimeout)
 	// The started server may exit when another bridge's server binds the
 	// address first, so only the address is watched.
-	if err := pollHealthy(ctx, client, timeout, nil); err != nil {
+	answers := func(ctx context.Context) bool { return ping(ctx, client) }
+	if err := pollHealthy(ctx, answers, timeout, nil); err != nil {
 		return fmt.Errorf("shared crush server not ready on %s after %s; see %s", socket, timeout, logFile)
 	}
 	return nil

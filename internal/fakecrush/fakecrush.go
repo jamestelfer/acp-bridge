@@ -8,11 +8,13 @@ package fakecrush
 
 import (
 	"cmp"
+	"context"
 	"encoding/json/v2"
 	"fmt"
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"regexp"
@@ -26,8 +28,9 @@ import (
 )
 
 // EnvMode selects how a re-executed test binary behaves as `crush server`:
-// "serve" (default when set), "exit" (fail immediately) or "silent" (run but
-// never listen).
+// "serve" (default when set), "exit" (fail immediately), "silent" (run but
+// never listen) or "wrapped" (run the "serve" server as a child, and exit with
+// it, as an npm-installed crush does).
 const EnvMode = "CRUSH_FAKE_SERVER"
 
 // EnvSlowStartIfExists names a file; while it exists, a fake server takes
@@ -450,6 +453,8 @@ func MaybeRunAsServer() {
 	case "silent":
 		time.Sleep(time.Minute)
 		os.Exit(0)
+	case "wrapped":
+		runWrapped()
 	}
 
 	if flag := os.Getenv(EnvSlowStartIfExists); flag != "" {
@@ -461,7 +466,8 @@ func MaybeRunAsServer() {
 	ln, err := listen(network, addr)
 	if err != nil {
 		// Like Crush, a server that finds its address taken gives up.
-		fmt.Fprintln(os.Stderr, "fake crush:", err)
+		// It sets the error out as Crush does.
+		fmt.Fprintf(os.Stderr, "          \n   ERROR  \n          \n  Server error: failed to listen on %s: %v.     \n\n", addr, err)
 		os.Exit(1)
 	}
 	logFile := openLog(network, addr)
@@ -501,6 +507,19 @@ func MaybeRunAsServer() {
 		fmt.Fprintln(os.Stderr, "fake crush:", err)
 		os.Exit(1)
 	}
+}
+
+// runWrapped runs this binary as a "serve" server in a child process, waits
+// for it and exits.
+func runWrapped() {
+	cmd := exec.CommandContext(context.Background(), os.Args[0], os.Args[1:]...) //nolint:gosec // this test binary
+	cmd.Env = append(os.Environ(), EnvMode+"=serve")
+	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
+	if err := cmd.Run(); err != nil {
+		fmt.Fprintln(os.Stderr, "fake crush: wrapped server:", err)
+		os.Exit(1)
+	}
+	os.Exit(0)
 }
 
 // safeName matches the characters Crush replaces to name a server's cache

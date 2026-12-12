@@ -44,7 +44,7 @@ acp-bridge --managed
 
 _(env: `CRUSH_ACP_LISTEN`, type: string, default: free loopback port)_
 
-Sets `host:port` for the `--managed` server so other Crush clients can attach to it. Preserves the server's cache directory on exit so `crush logs --host` can still read its logs. Rejected unless `--managed` is set.
+Sets `host:port` for the `--managed` server so other Crush clients can attach to it. Preserves the server's cache directory on exit so `crush logs --host` can still read its logs. Start-up fails when another process is using the address. Rejected unless `--managed` is set.
 
 ```sh
 acp-bridge --managed --listen 127.0.0.1:8484
@@ -54,7 +54,7 @@ acp-bridge --managed --listen 127.0.0.1:8484
 
 _(env: `CRUSH_ACP_CRUSH_BIN`, type: string, default: `crush`)_
 
-Path or executable name of the `crush` binary used by `--shared` and `--managed`.
+Path or executable name of the `crush` binary used by `--shared` and `--managed`. With `--managed`, a wrapper script works when the server runs as the script or as a process it starts.
 
 ```sh
 acp-bridge --shared --crush-bin /path/to/crush

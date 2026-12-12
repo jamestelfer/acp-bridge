@@ -905,15 +905,22 @@ func TestRunManagedAndListenFromEnvironment(t *testing.T) {
 	// CRUSH_ACP_URL in the environment is ignored when managed mode is active.
 	t.Setenv("CRUSH_ACP_URL", "http://127.0.0.1:1")
 
-	var lc net.ListenConfig
-	ln, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	addr := ln.Addr().String()
-	require.NoError(t, ln.Close())
-	t.Setenv("CRUSH_ACP_LISTEN", addr)
+	var addr, diagDir, sid, stderr string
+	var code int
+	for range 3 { // another process can take the address before the server binds it
+		var lc net.ListenConfig
+		ln, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
+		require.NoError(t, err)
+		addr = ln.Addr().String()
+		require.NoError(t, ln.Close())
+		t.Setenv("CRUSH_ACP_LISTEN", addr)
 
-	diagDir := t.TempDir()
-	sid, code, stderr := openSession(t, "--log-dir", diagDir, "--log-level", "info")
+		diagDir = t.TempDir()
+		sid, code, stderr = openSession(t, "--log-dir", diagDir, "--log-level", "info")
+		if !strings.Contains(stderr, "in use by another process") {
+			break
+		}
+	}
 
 	require.Equal(t, exitOK, code, "stderr: %s", stderr)
 	assert.Equal(t, "sess-1", sid)
