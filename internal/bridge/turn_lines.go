@@ -2,6 +2,7 @@ package bridge
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"sync"
 	"time"
@@ -28,12 +29,14 @@ import (
 // runs, is retired. A handler that does not take its turn within wait of its
 // coming up loses it, so a message the library drops without an answer cannot
 // hold the line up for ever; such a handler, if it runs after all, joins the end
-// of the line.
+// of the line, or is refused when refuseLate is set.
 //
 // Nothing that holds a turn waits for another turn, and a turn is never waited
 // for under a lock. mu is a leaf.
 type turnLines struct {
 	wait time.Duration // timing.ModeTurnWait; set before the first turn
+	// refuseLate has take fail with errTurnLapsed for a request that lost its turn.
+	refuseLate bool
 	// lapsed, when set, is told the line of each turn that nobody took.
 	lapsed func(line string)
 
@@ -41,6 +44,9 @@ type turnLines struct {
 	byLine map[string][]*lineTurn // unfinished turns in order; the first is under way
 	unused map[string]*lineTurn   // turns given on arrival whose handler has not taken them, by key
 }
+
+// errTurnLapsed: the request lost the turn it was given on arrival.
+var errTurnLapsed = errors.New("the request was not started in time")
 
 // lineTurn is one request's place in its line.
 type lineTurn struct {
@@ -69,6 +75,10 @@ func (m *turnLines) take(ctx context.Context, key, line string) (finish func(), 
 	m.mu.Lock()
 	t := m.unused[key]
 	if t == nil {
+		if key != "" && m.refuseLate {
+			m.mu.Unlock()
+			return nil, errTurnLapsed
+		}
 		t = m.joinLocked("", line)
 	}
 	delete(m.unused, key)

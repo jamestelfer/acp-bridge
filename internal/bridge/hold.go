@@ -181,6 +181,7 @@ func (a *Agent) confirmIdle(ctx context.Context, s *session, p *prompt, idle boo
 	busy, failed := a.restBusy(ctx, s, p)
 	if busy != "" {
 		*checks++
+		s.steerChecked(p)
 		a.log.DebugContext(ctx, "held work still busy in crush", "busy_session_id", busy)
 		return turnEnd{}, false
 	}

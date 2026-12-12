@@ -773,8 +773,9 @@ func TestSteerAfterTheStreamComesBack(t *testing.T) {
 func TestSteerStaysOutOfATurnThatBeganBeforeThePrompt(t *testing.T) {
 	t.Parallel()
 	for name, joins := range map[string]string{
-		"a report joins it":             report("u-5"),
-		"its user runs a shell command": userMessage("u-5", `{"type":"shell_command","data":{"command":"ls"}}`),
+		"a message with the prompt's text joins it": userText("u-5", "hi"),
+		"a report joins it":                         report("u-5"),
+		"its user runs a shell command":             userMessage("u-5", `{"type":"shell_command","data":{"command":"ls"}}`),
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -806,23 +807,50 @@ func TestSteerStaysOutOfTheTurnAfterARunThatStoppedOnAToolCall(t *testing.T) {
 	s.answers(10, promptRequired)
 }
 
-// A disconnect must not stop another client's turn, which a command run in the
-// Crush TUI could be taken for the start of.
-func TestShellCommandIsNotTheEchoOfAPromptWithoutText(t *testing.T) {
+// A disconnect must not stop another client's turn. A skill without arguments has
+// no text, so a message without text does not tell whose turn it starts.
+func TestNoOtherMessageIsTheEchoOfAPromptWithoutText(t *testing.T) {
 	t.Parallel()
-	backend := newFakeCrush(steerSession, nil)
-	backend.skills = []crush.Skill{contractSkill}
-	backend.skillContent = map[string]crush.SkillContent{contractSkill.ID: {Name: contractSkill.Name, Content: []byte(contractSkillMD)}}
-	s := startSteeringOn(t, backend)
-	name := s.skillCommand()
-	s.events(userText("u-0", "theirs"), reply("a-0", "tool_use", "for them"))
-	s.prompt("/" + name)
-	s.events(userMessage("u-5", `{"type":"shell_command","data":{"command":"ls"}}`))
+	for name, theirs := range map[string][]string{
+		"shell command":                   {userMessage("u-5", `{"type":"shell_command","data":{"command":"ls"}}`)},
+		"message with only an attachment": {userText("u-5", "")},
+		"skill queued ahead":              {reply("a-1", "end_turn", "done"), userText("u-5", ""), reply("a-5", "tool_use", "for them")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			backend := newFakeCrush(steerSession, nil)
+			backend.skills = []crush.Skill{contractSkill}
+			backend.skillContent = map[string]crush.SkillContent{contractSkill.ID: {Name: contractSkill.Name, Content: []byte(contractSkillMD)}}
+			s := startSteeringOn(t, backend)
+			name := s.skillCommand()
+			s.events(userText("u-0", "theirs"), reply("a-0", "tool_use", "for them"))
+			s.prompt("/" + name)
+			s.events(theirs...)
 
-	require.NoError(t, s.in.Close())
-	<-s.done
+			require.NoError(t, s.in.Close())
+			<-s.done
 
-	assert.Empty(t, backend.cancelled())
+			assert.Empty(t, backend.cancelled())
+		})
+	}
+}
+
+// A lost run that could not be cancelled may show itself after all, and takes
+// steers again.
+func TestSteerJoinsARunThatWasTakenForLost(t *testing.T) {
+	t.Parallel()
+	s := startSteering(t, withTiming(lostRunTiming))
+	s.crush.history = earlierTurn
+	s.crush.fail("cancel", errors.New("timed out"))
+	s.prompt("hi")
+	s.crush.drop()
+	s.logged("lost run not cancelled; checking again")
+
+	s.crush.setBusy(steerSession, true)
+	s.events(userText("u-1", "hi"), reply("a-1", "tool_use", "working"))
+	s.steer(10, "use tabs")
+
+	s.answers(10, injected)
 }
 
 // Crush compacts a long session by itself, then carries the run on from a user

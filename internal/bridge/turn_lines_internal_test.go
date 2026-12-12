@@ -73,6 +73,18 @@ func TestAnUnstampedRequestJoinsTheLineAtItsHandler(t *testing.T) {
 	assert.Empty(t, m.byLine)
 }
 
+// A steer that came after newer ones would overrule them.
+func TestALateRequestIsRefusedWhereItsPlaceMatters(t *testing.T) {
+	t.Parallel()
+	m := turnLines{wait: time.Minute, refuseLate: true}
+
+	_, err := m.take(t.Context(), "lapsed", "/a")
+
+	require.ErrorIs(t, err, errTurnLapsed)
+	assert.Empty(t, m.byLine)
+	takeNow(t, &m, "", "/a")() // one that was never given a turn still gets one
+}
+
 // A line the library drops gets a turn but no handler and no answer. The turn
 // lapses, and a handler that runs after all joins the end of the line.
 func TestATurnNobodyTakesLapses(t *testing.T) {

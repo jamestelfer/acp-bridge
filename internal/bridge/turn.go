@@ -78,6 +78,7 @@ type prompt struct {
 	// root is whose turn the session runs, and userMessages the user messages
 	// that were read for it, by ID.
 	root         rootTurn
+	queued       bool   // p began while another turn ran, so its own run waits behind that
 	compacting   bool   // Crush compacts the session on its own
 	sent         string // the prompt as Crush stores it; unlike text, kept
 	userMessages map[string]bool
@@ -161,7 +162,7 @@ func (s *session) beginPrompt(p *prompt, rootBusy bool) error {
 	s.gens++
 	p.gen = s.gens
 	if rootBusy || s.phase == phaseExternal {
-		p.root = rootOther
+		p.root, p.queued = rootOther, true
 	}
 	s.prompt, s.phase = p, phaseRunning
 	return nil
@@ -334,8 +335,8 @@ func (s *session) takeSentLocked(text, messageID string) bool {
 	if p.echo != "" {
 		return p.echo == messageID
 	}
-	if p.text != text {
-		return false
+	if p.text != text || text == "" && p.queued {
+		return false // any client's skill without arguments has no text
 	}
 	p.text, p.echo = "", messageID
 	return true

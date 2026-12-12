@@ -117,6 +117,7 @@ func Serve(ctx context.Context, open Opener, in io.Reader, out io.Writer, opts .
 		a.log.WarnContext(ctx, "mode change not started in time; later ones go ahead", "cwd", cwd, "waited", a.timing.ModeTurnWait)
 	}
 	a.steerTurns.wait = a.timing.ModeTurnWait
+	a.steerTurns.refuseLate = true // a late steer would follow newer ones
 	a.steerTurns.lapsed = func(id string) {
 		a.log.WarnContext(ctx, "steer not started in time; later ones go ahead", "session_id", id, "waited", a.timing.ModeTurnWait)
 	}

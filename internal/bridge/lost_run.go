@@ -134,6 +134,7 @@ func (a *Agent) confirmLost(ctx context.Context, s *session, p *prompt, sid stri
 	if err := backend.Cancel(cctx, sid); err != nil {
 		if ctx.Err() == nil {
 			a.log.WarnContext(ctx, "lost run not cancelled; checking again", "error", err)
+			s.reopenSteers(p) // the run may show itself after all
 		}
 		return false
 	}
