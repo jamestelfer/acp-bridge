@@ -1233,6 +1233,7 @@ var modelChecks = []struct {
 		require.NotEmpty(t, summary, "the completed update should carry the summary")
 		require.NotNil(t, summary[0].Text)
 		assert.Contains(t, summary[0].Text.Text, "ORCHID-58", "the summary should keep the code word")
+		assert.NotContains(t, summary[0].Text.Text, "compaction_info", "the summary should not carry Crush's footer for the model")
 
 		ed.resetText()
 		resp = prompt(t, ctx, b, sid, acp.TextBlock("What code word did I give you? Reply with it only. Do not use any tools."))

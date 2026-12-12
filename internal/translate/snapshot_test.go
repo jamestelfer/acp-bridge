@@ -45,6 +45,9 @@ type updateView struct {
 	Todos     []translate.Todo `json:"todos,omitzero"`
 	Title     string           `json:"title,omitzero"`
 	UpdatedAt time.Time        `json:"updated_at,omitzero"`
+
+	Compaction string `json:"compaction,omitzero"`
+	Summary    string `json:"summary,omitzero"`
 }
 
 // streamOf replays a recorded trace and returns every update as snapshot JSON.
