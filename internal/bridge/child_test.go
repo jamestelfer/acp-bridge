@@ -318,34 +318,44 @@ func TestUnfinishedSubagentToolCallsFailWhenThePromptAnswers(t *testing.T) {
 func TestSubagentTurnLeavesTheRootsAlone(t *testing.T) {
 	t.Parallel()
 	const root, child = "sess-1", "m1$$call_1"
-	backend := newFakeCrush(root, trace{
-		storedMessage(root, "u-1", "user", `{"type":"text","data":{"text":"hi"}}`),
-		assistantText(root, "a-1", "working", ""),
-	})
-	ed := &editor{}
-	var events eventCounter
-	conn := connect(t, backend, ed, events.option(), bridge.WithRunIDs(func() string { return "run-1" }))
-	sid := start(t, conn)
-	done := promptAsync(t, conn, sid, "hi")
-	require.Eventually(t, func() bool { return agentText(ed) == "working" }, 5*time.Second, 10*time.Millisecond)
-	before := ed.snapshot()
+	finish := assistantText(root, "a-1", "working", "end_turn")
+	complete := runCompleteEvent(root, "a-1", "")
+	for name, ending := range map[string]trace{
+		// Each order exposes one of the child's events taken for the root's.
+		"run_complete first": {complete, finish}, // the child's finish would answer it
+		"finish first":       {finish, complete}, // the child's run_complete would be waiting for it
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			backend := newFakeCrush(root, trace{
+				storedMessage(root, "u-1", "user", `{"type":"text","data":{"text":"hi"}}`),
+				assistantText(root, "a-1", "working", ""),
+			})
+			ed := &editor{}
+			var events eventCounter
+			conn := connect(t, backend, ed, events.option(), bridge.WithRunIDs(func() string { return "run-1" }))
+			sid := start(t, conn)
+			done := promptAsync(t, conn, sid, "hi")
+			require.Eventually(t, func() bool { return agentText(ed) == "working" }, 5*time.Second, 10*time.Millisecond)
+			before := ed.snapshot()
 
-	backend.push(trace{titleEvent(t, "created", child, root, "Subagent: notes", 1)})
-	backend.push(trace{
-		[]byte(`{"type":"question_batch_request","payload":{"type":"created","payload":{"id":"b-1","session_id":"` + child +
-			`","tool_call_id":"call_q","questions":[{"id":"q1","type":"yes_no","question":"Go on?"}]}}}`),
-		assistantText(child, "a-1", "child text", "max_tokens"),
-		runCompleteEvent(child, "", `,"run_id":"run-1","cancelled":true`),
-	})
-	backend.push(summaryEvents(child, `{"type":"finish","data":{"reason":"end_turn"}}`))
-	events.syncEditor(t, backend, ed, root)
+			backend.push(trace{titleEvent(t, "created", child, root, "Subagent: notes", 1)})
+			backend.push(trace{
+				[]byte(`{"type":"question_batch_request","payload":{"type":"created","payload":{"id":"b-1","session_id":"` + child +
+					`","tool_call_id":"call_q","questions":[{"id":"q1","type":"yes_no","question":"Go on?"}]}}}`),
+				assistantText(child, "a-1", "child text", "max_tokens"),
+				runCompleteEvent(child, "a-1", `,"run_id":"run-1","cancelled":true`),
+			})
+			backend.push(summaryEvents(child, `{"type":"finish","data":{"reason":"end_turn"}}`))
+			events.syncEditor(t, backend, ed, root)
 
-	assert.Equal(t, before, ed.snapshot(), "the editor is shown nothing of the subagent's turn")
-	assert.Empty(t, done, "the prompt still runs")
+			assert.Equal(t, before, ed.snapshot(), "the editor is shown nothing of the subagent's turn")
+			assert.Empty(t, done, "the prompt still runs")
 
-	// The run_complete waits for the finish of the root's a-1, not the child's.
-	backend.push(trace{runCompleteEvent(root, "a-1", ""), assistantText(root, "a-1", "working", "end_turn")})
-	r := awaitPrompt(t, done)
-	require.NoError(t, r.err)
-	assert.Equal(t, acp.StopReasonEndTurn, r.resp.StopReason)
+			backend.push(ending)
+			r := awaitPrompt(t, done)
+			require.NoError(t, r.err)
+			assert.Equal(t, acp.StopReasonEndTurn, r.resp.StopReason)
+		})
+	}
 }
