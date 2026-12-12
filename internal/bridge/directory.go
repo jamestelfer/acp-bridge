@@ -67,14 +67,17 @@ func (a *Agent) publish(ctx context.Context, cwd string, w *workspace, slot dirS
 }
 
 // show marks s as known to the editor and sends it each directory value it has
-// not seen. The caller holds w.trMu.
-func (a *Agent) show(ctx context.Context, w *workspace, id string, s *session) {
+// not seen. It reports whether the session's config options were among them.
+// The caller holds w.trMu.
+func (a *Agent) show(ctx context.Context, w *workspace, id string, s *session) (config bool) {
 	s.shown = true
 	for _, slot := range slices.Sorted(maps.Keys(w.dir.last)) {
 		if v := w.dir.last[slot]; s.seen[slot] < v.gen && !s.carries(slot, v) {
 			a.sendDir(ctx, s, id, slot, v)
+			config = config || v.config
 		}
 	}
+	return config
 }
 
 // carries reports whether an attach response of s carries v, or a later mode, so
@@ -140,7 +143,9 @@ func (a *Agent) tellMode(id string, mode modeRecord) {
 }
 
 // showSession makes the directory's values the session has not seen reach the
-// editor, once the editor has the response that attached the session.
+// editor, once the editor has the response that attached the session. Options a
+// mode publication refreshed meanwhile may be newer than the response's, so they
+// are sent too, when no such value carried them.
 func (a *Agent) showSession(ctx context.Context, id string) {
 	s := a.visibleSession(id)
 	if s == nil {
@@ -152,7 +157,10 @@ func (a *Agent) showSession(ctx context.Context, id string) {
 	}
 	w.trMu.Lock()
 	defer w.trMu.Unlock()
-	a.show(ctx, w, id, s)
+	if sent := a.show(ctx, w, id, s); s.configDue && !sent {
+		a.sendConfig(ctx, s, id)
+	}
+	s.configDue = false
 }
 
 // correctMode makes up for a session/load or session/resume response that
@@ -179,7 +187,9 @@ func (a *Agent) correctMode(ctx context.Context, id string, mode modeRecord, wri
 	s.overtaken = written // when it is still to be published, publish sends it
 	delete(s.seen, slotMode)
 	delete(s.seen, slotModeConfig)
-	a.show(ctx, w, id, s)
+	if a.show(ctx, w, id, s) {
+		s.configDue = false // sent after the response, so showSession need not
+	}
 }
 
 // modeCarriers names the session whose own response carries a mode change, as
@@ -202,7 +212,7 @@ func (a *Agent) publishMode(ctx context.Context, cwd string, carriers modeCarrie
 	if w == nil {
 		return
 	}
-	changed := a.refreshConfigs(ctx, cwd, w)
+	changed := a.refreshConfigs(ctx, cwd)
 	w.trMu.Lock()
 	defer w.trMu.Unlock()
 	a.publish(ctx, cwd, w, slotMode, modeValue(mode, seq), carriers.modes)
@@ -219,6 +229,8 @@ func (a *Agent) publishMode(ctx context.Context, cwd string, carriers modeCarrie
 			// It follows the response that carries the older options, or
 			// the editor would end on those.
 			a.tap.afterReply(ctx, func() { a.sendConfig(ctx, s, id) })
+		case !s.shown:
+			s.configDue = true // showSession sends them once the editor knows the session
 		default:
 			a.sendConfig(ctx, s, id)
 		}

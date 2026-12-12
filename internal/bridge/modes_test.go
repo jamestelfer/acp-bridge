@@ -2,6 +2,7 @@ package bridge_test
 
 import (
 	"fmt"
+	"sync"
 	"testing"
 	"time"
 
@@ -277,6 +278,90 @@ func TestDirectoryModeUpdateShowsASelectionAnotherClientChanged(t *testing.T) {
 	assert.Equal(t, acp.SessionConfigValueId("on"), thoughtSelectOption(t, opts).CurrentValue)
 }
 
+// setNextIDs names the sessions created from here on.
+func (f *fakeCrush) setNextIDs(ids ...string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.ids = ids
+}
+
+// nextConfig reads lines until the session's next config_option_update, and
+// returns its options by ID.
+func (r *rawBridge) nextConfig(session string) map[string]any {
+	r.t.Helper()
+	for {
+		l := parseRaw(r.t, r.next())
+		if l.Params.SessionID != session || l.Params.Update.Kind != "config_option_update" {
+			continue
+		}
+		opts := map[string]any{}
+		for _, o := range l.Params.Update.ConfigOptions {
+			opts[o.ID] = o.CurrentValue
+		}
+		return opts
+	}
+}
+
+// An editor can change the mode as soon as it has a session/new response, before
+// the bridge knows the response was written. The new session's update still shows
+// the selection another client has made since the session's options were read.
+func TestAModeChangeBeforeANewSessionIsShownRefreshesItsOptions(t *testing.T) {
+	t.Parallel()
+	backend := withReasoningModels(newFakeCrush("", nil))
+	published := make(chan struct{})
+	r := startRawSessions(t, backend, []string{"/work/proj"}, bridge.WithModePublishing(func(_ uint64, done bool) {
+		if done {
+			close(published)
+		}
+	}))
+	backend.setNextIDs("sess-2")
+	written, release := r.holdReply(100)
+	r.send(`{"jsonrpc":"2.0","id":100,"method":"session/new","params":{"cwd":"/work/proj","mcpServers":[]}}`)
+	receive(t, written, "session/new was never answered")
+
+	pinElsewhere(backend, "sess-2")
+	r.sendSetMode(101, "sess-1", "plan")
+	receive(t, published, "the mode change was never published")
+	release()
+
+	opts := r.nextConfig("sess-2")
+	assert.Equal(t, "anthropic/claude-sonnet-4-6", opts["model"])
+	assert.Equal(t, "on", opts["thought_level"])
+	assert.Equal(t, "plan", opts["mode"])
+}
+
+// A new session whose response already carries the mode being published is not
+// sent that mode again, but it is sent the options the publication refreshed.
+func TestANewSessionIsSentOptionsRefreshedForAModeItAlreadyHas(t *testing.T) {
+	t.Parallel()
+	backend := withReasoningModels(newFakeCrush("", nil))
+	publish, published := make(chan struct{}), make(chan struct{})
+	letPublish := sync.OnceFunc(func() { close(publish) })
+	r := startRawSessions(t, backend, []string{"/work/proj"}, bridge.WithModePublishing(func(_ uint64, done bool) {
+		if done {
+			close(published)
+			return
+		}
+		<-publish
+	}))
+	t.Cleanup(letPublish)
+	r.sendSetMode(100, "sess-1", "plan")
+	r.responseTo(100) // the change is made and not yet published
+	backend.setNextIDs("sess-2")
+	written, release := r.holdReply(101)
+	r.send(`{"jsonrpc":"2.0","id":101,"method":"session/new","params":{"cwd":"/work/proj","mcpServers":[]}}`)
+	receive(t, written, "session/new was never answered")
+
+	pinElsewhere(backend, "sess-2")
+	letPublish()
+	receive(t, published, "the mode change was never published")
+	release()
+
+	opts := r.nextConfig("sess-2")
+	assert.Equal(t, "anthropic/claude-sonnet-4-6", opts["model"])
+	assert.Equal(t, "plan", opts["mode"])
+}
+
 // pinElsewhere pins sid as another Crush client would, without the bridge.
 func pinElsewhere(backend *fakeCrush, sid acp.SessionId) {
 	backend.mu.Lock()
@@ -333,7 +418,9 @@ func TestSupersededModePublicationStillShowsARefreshedSelection(t *testing.T) {
 
 	require.NoError(t, setMode(t, conn, first, "plan"))
 	require.NoError(t, setMode(t, conn, first, "coder"))
-	<-secondDone // the newer publication has reached the editor
+	<-secondDone
+	require.Eventually(t, func() bool { return len(ed.configOptionUpdates()[second]) == 1 }, 2*time.Second, 10*time.Millisecond,
+		"the newer publication reaches the editor")
 	pinElsewhere(backend, second)
 	close(releaseFirst) // the older one refreshes, then is dropped
 
