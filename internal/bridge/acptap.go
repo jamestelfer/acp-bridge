@@ -384,6 +384,13 @@ func (t *acpTap) beforeReply(ctx context.Context, fn func()) {
 	}
 }
 
+// unanswered reports whether the response to the inbound request ctx belongs to is
+// still to be written. The functions registered with beforeReply have then yet to
+// run.
+func (t *acpTap) unanswered(ctx context.Context) bool {
+	return t.onCall(ctx, func(*acpCall) {})
+}
+
 // onCall changes the call of the inbound request ctx belongs to, with the tap's
 // lock held, and reports whether the tap knows it.
 func (t *acpTap) onCall(ctx context.Context, change func(*acpCall)) bool {

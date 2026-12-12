@@ -215,8 +215,8 @@ type Agent struct {
 	// advertised, when set, is called with each session once its commands
 	// have been advertised after its response.
 	advertised func(sessionID string)
-	// answering runs when a session/set_config_option response has its mode,
-	// before it is written; only tests set it.
+	// answering runs when a response that carries a session's mode and options
+	// has them, before it is written; only tests set it.
 	answering func()
 
 	mu         sync.Mutex
@@ -328,7 +328,7 @@ type session struct {
 	// the number of a later mode that was set before such a response was
 	// written, so the editor needs it again even when it asked for it.
 	// configDue is set when a refresh changed the session's options before the
-	// editor knew the session, so its response may carry older ones.
+	// editor knew the session, so it was not sent them then.
 	// The directory's trMu guards all five.
 	shown     bool
 	seen      map[dirSlot]uint64
@@ -347,10 +347,10 @@ type session struct {
 	window    atomic.Int64
 	lastUsage atomic.Pointer[usage]
 
-	// nonModeConfig holds the session's model and thought_level options as
+	// nonModeConfig holds the session's numbered model and thought_level options as
 	// last computed, so a directory mode change can emit config_option_update
 	// with each session's own selections without calling Crush under trMu.
-	nonModeConfig atomic.Pointer[[]acp.SessionConfigOption]
+	nonModeConfig atomic.Pointer[sessionOptions]
 	// selMu serializes the bridge's reads and changes of the session's model
 	// selection, from reading it to recording nonModeConfig, so a change never
 	// writes back a selection that another change has replaced. Changes of pin
@@ -426,19 +426,39 @@ func (s *session) announce(id acp.ToolCallId) bool {
 	return true
 }
 
+// sessionOptions are a session's model and thought_level options, with the number
+// of the change that made them. A later change has a higher number, so a response
+// that carries these is out of date when the session's number is higher.
+type sessionOptions struct {
+	list []acp.SessionConfigOption
+	seq  uint64
+}
+
 // setNonModeConfig records the session's non-mode config options (model and
-// thought_level) for subsequent directory-wide mode updates.
-// It reports whether they differ from the options held before.
-func (s *session) setNonModeConfig(opts []acp.SessionConfigOption) bool {
-	cp := slices.Clone(opts)
+// thought_level). It returns them with their number, which stays the same when
+// they do, and reports whether they changed. The caller holds s.selMu.
+func (s *session) setNonModeConfig(opts []acp.SessionConfigOption) (recorded sessionOptions, changed bool) {
 	s.configMu.Lock()
 	defer s.configMu.Unlock()
-	var old []acp.SessionConfigOption
+	var old sessionOptions
 	if p := s.nonModeConfig.Load(); p != nil {
 		old = *p
 	}
-	s.nonModeConfig.Store(&cp)
-	return !reflect.DeepEqual(old, cp)
+	changed = !reflect.DeepEqual(old.list, opts)
+	recorded = sessionOptions{list: opts, seq: old.seq}
+	if changed {
+		recorded.seq++
+	}
+	s.nonModeConfig.Store(&sessionOptions{list: slices.Clone(opts), seq: recorded.seq})
+	return recorded, changed
+}
+
+// optionsSeq is the number of the session's options as last recorded.
+func (s *session) optionsSeq() uint64 {
+	if p := s.nonModeConfig.Load(); p != nil {
+		return p.seq
+	}
+	return 0
 }
 
 func (s *session) setReasoning(r sessionReasoning) {
@@ -456,7 +476,7 @@ func (s *session) activeReasoning() sessionReasoning {
 func (s *session) configWithMode(mode acp.SessionModeId) []acp.SessionConfigOption {
 	var base []acp.SessionConfigOption
 	if p := s.nonModeConfig.Load(); p != nil {
-		base = *p
+		base = p.list
 	}
 	out := make([]acp.SessionConfigOption, 0, len(base)+1)
 	out = append(out, base...)
@@ -576,7 +596,7 @@ func (a *Agent) newSessionWithModels(ctx context.Context, req acp.NewSessionRequ
 	a.tap.addEndAttrs(ctx, slog.String("session_id", id))
 	cfg := a.sessionConfig(ctx, backend, id, mode.mode)
 	a.tellMode(id, mode)
-	a.advertiseCommands(ctx, id, req.Cwd, nil)
+	a.followUp(ctx, id, req.Cwd, answerSeqs{mode: mode.seq, options: cfg.seq})
 	return newSessionResponse{
 		SessionId:     acp.SessionId(id),
 		ConfigOptions: cfg.options,

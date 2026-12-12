@@ -75,8 +75,8 @@ func WithModePublishing(f func(seq uint64, done bool)) Option {
 	return func(a *Agent) { a.publishing = f }
 }
 
-// WithConfigAnswering calls f when a session/set_config_option response has its
-// mode, before the response is written, so a test can let another change go first.
+// WithConfigAnswering calls f when a response that carries a session's options has
+// them, before the response is written, so a test can let another change go first.
 func WithConfigAnswering(f func()) Option {
 	return func(a *Agent) { a.answering = f }
 }
