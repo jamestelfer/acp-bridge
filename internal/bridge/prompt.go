@@ -245,18 +245,25 @@ func (a *Agent) checkCapabilities(ctx context.Context, backend Backend, sid stri
 	if len(gated) == 0 {
 		return nil
 	}
-	var m crush.Model
-	known := false
 	models, err := backend.Models(ctx)
+	var running crush.ActiveModel
 	if err == nil {
-		models, m, known, err = sessionModel(ctx, backend, sid, models)
+		running, err = backend.SessionModel(ctx, sid)
 	}
 	if err != nil {
 		a.log.WarnContext(ctx, "model capabilities not read", "session_id", sid, "error", err)
 	}
-	current, listed := models.CurrentModel()
-	if !known {
-		m = current // the directory's default, which a session with no replies follows
+	// Crush names no model for a session it could not build one for. The
+	// directory's default then stands in for images, and confirms nothing.
+	known := running.Selected.Model != ""
+	if known {
+		models.Current = running.Selected
+	} else if _, unusable := unusableProvider(models); err == nil && unusable {
+		return nil // Crush refuses the whole prompt, and the bridge explains that
+	}
+	m, listed := models.CurrentModel()
+	if !listed {
+		m = running.Model
 	}
 	for _, g := range gated {
 		switch {

@@ -282,6 +282,12 @@ func TestPDFIsRefusedUnlessTheSessionsModelIsKnownToTakeIt(t *testing.T) {
 			change: func(f *fakeCrush) { f.sessionModelErr = errors.New("no session") },
 			want:   unconfirmed,
 		},
+		// The directory's default has vision, but is not known to be the
+		// session's model.
+		"session model not named": {
+			change: func(f *fakeCrush) { f.noSelection = true },
+			want:   unconfirmed,
+		},
 		"unlisted model without vision": {
 			change: func(f *fakeCrush) {
 				f.pins = map[string]crush.SelectedModel{f.sessionID: {Provider: "custom", Model: "unlisted"}}

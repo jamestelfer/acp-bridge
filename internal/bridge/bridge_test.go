@@ -274,6 +274,7 @@ type fakeCrush struct {
 	workspace       atomic.Int32                   // the generation the workspace was last opened in, its ID
 	setModelStall   chan struct{}                  // SetSessionModel waits on it, or for its context, when set
 	readBackErr     error                          // returned by SessionModel once a model has been set
+	noSelection     bool                           // Crush names no model for any session
 	unlisted        []crush.Model                  // models Crush runs sessions on but no longer lists
 	agents          []string
 	agentErr        error
@@ -508,6 +509,9 @@ func (f *fakeCrush) SessionModel(_ context.Context, id string) (crush.ActiveMode
 func (f *fakeCrush) sessionModelLocked(id string) (crush.ActiveModel, error) {
 	if f.sessionModelErr != nil {
 		return crush.ActiveModel{}, f.sessionModelErr
+	}
+	if f.noSelection {
+		return crush.ActiveModel{}, nil
 	}
 	if f.readBackErr != nil && len(f.setModels) > 0 {
 		return crush.ActiveModel{}, f.readBackErr

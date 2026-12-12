@@ -217,3 +217,17 @@ func TestCredentialsErrorReadsAsSentences(t *testing.T) {
 
 	snaps.MatchSnapshot(t, reqErr.Message)
 }
+
+func TestPDFPromptWithoutAProviderIsToldAboutTheCredentials(t *testing.T) {
+	t.Parallel()
+	backend := noProviderCrush(vertexModel)
+	backend.noSelection = true
+	conn := connect(t, backend, &editor{})
+	sid := start(t, conn)
+
+	_, err := promptBlocks(t, conn, sid, acp.TextBlock("hi"), pdfBlock("file:///work/proj/spec.pdf", "application/pdf"))
+
+	var reqErr *acp.RequestError
+	require.ErrorAs(t, err, &reqErr)
+	assert.Contains(t, reqErr.Message, "has no credentials", "Crush refuses the whole prompt, so the PDF is not what is wrong")
+}
