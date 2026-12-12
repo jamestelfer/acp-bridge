@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/jamestelfer/acp-bridge/internal/bridge"
 	"github.com/jamestelfer/acp-bridge/internal/crush"
 )
 
@@ -55,13 +56,13 @@ func (h *heldAgent) awaitApplied(t *testing.T) {
 
 // startRawSessions starts a raw bridge with sessions sess-1 to sess-n open in
 // cwds, in order, whose responses have been read. The next request ID is 100.
-func startRawSessions(t *testing.T, backend *fakeCrush, cwds ...string) *rawBridge {
+func startRawSessions(t *testing.T, backend *fakeCrush, cwds []string, opts ...bridge.Option) *rawBridge {
 	t.Helper()
 	backend.ids = nil
 	for i := range cwds {
 		backend.ids = append(backend.ids, fmt.Sprintf("sess-%d", i+1))
 	}
-	r := startRaw(t, backend)
+	r := startRaw(t, backend, opts...)
 	r.send(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}`)
 	r.responseTo(1)
 	for i, cwd := range cwds {
@@ -131,7 +132,7 @@ func TestModeChangesReachCrushInTheOrderTheyArrive(t *testing.T) {
 	t.Parallel()
 	backend := withModels(newFakeCrush("", nil))
 	held := backend.holdNextAgent()
-	r := startRawSessions(t, backend, "/work/proj", "/work/proj")
+	r := startRawSessions(t, backend, []string{"/work/proj", "/work/proj"})
 
 	const changes = 40
 	want := make([]string, 0, changes)
@@ -156,7 +157,7 @@ func TestModeChangesInDifferentDirectoriesDoNotWaitOnEachOther(t *testing.T) {
 	t.Parallel()
 	backend := newFakeCrush("", nil)
 	held := backend.holdNextAgent()
-	r := startRawSessions(t, backend, "/work/one", "/work/two")
+	r := startRawSessions(t, backend, []string{"/work/one", "/work/two"})
 
 	r.sendSetMode(100, "sess-1", "plan")
 	held.awaitApplied(t)
@@ -174,7 +175,7 @@ func TestAFailedModeChangeLetsTheNextOneThrough(t *testing.T) {
 	backend := newFakeCrush("", nil)
 	held := backend.holdNextAgent()
 	held.err = fmt.Errorf("set main agent: %w", crush.ErrBusy)
-	r := startRawSessions(t, backend, "/work/proj", "/work/proj")
+	r := startRawSessions(t, backend, []string{"/work/proj", "/work/proj"})
 
 	r.sendSetMode(100, "sess-1", "plan")
 	held.awaitApplied(t)
@@ -194,7 +195,7 @@ func TestAModeChangeCancelledWhileItWaitsNeverReachesCrush(t *testing.T) {
 	t.Parallel()
 	backend := newFakeCrush("", nil)
 	held := backend.holdNextAgent()
-	r := startRawSessions(t, backend, "/work/proj", "/work/proj")
+	r := startRawSessions(t, backend, []string{"/work/proj", "/work/proj"})
 
 	r.sendSetMode(100, "sess-1", "plan")
 	held.awaitApplied(t)
@@ -208,6 +209,42 @@ func TestAModeChangeCancelledWhileItWaitsNeverReachesCrush(t *testing.T) {
 	assert.Equal(t, []string{"plan", "plan"}, backend.agentsSet())
 }
 
+// A request the library answers before its handler runs, because it was
+// cancelled while an earlier session/cancel was still being handled, gives its
+// turn up as it is answered.
+func TestAModeChangeCancelledBeforeItsHandlerLetsTheNextOneThrough(t *testing.T) {
+	t.Parallel()
+	backend := newFakeCrush("", nil)
+	backend.cancelLatency = 100 * time.Millisecond
+	r := startRawSessions(t, backend, []string{"/work/proj"}, bridge.WithTiming(func(tm *bridge.Timing) {
+		tm.ModeTurnWait = time.Minute // the turn must not merely lapse
+	}))
+
+	r.send(`{"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"sess-1"}}`)
+	r.sendSetMode(100, "sess-1", "plan")
+	r.send(`{"jsonrpc":"2.0","method":"$/cancel_request","params":{"requestId":100}}`)
+	r.sendSetMode(101, "sess-1", "coder")
+
+	r.responseTo(101)
+	assert.Equal(t, []string{"coder"}, backend.agentsSet())
+}
+
+// A line the library drops without an answer, here for its numeric version,
+// does not stop the directory's later mode changes.
+func TestAModeChangeTheLibraryDropsDoesNotHoldUpTheDirectory(t *testing.T) {
+	t.Parallel()
+	backend := newFakeCrush("", nil)
+	r := startRawSessions(t, backend, []string{"/work/proj"}, bridge.WithTiming(func(tm *bridge.Timing) {
+		tm.ModeTurnWait = 20 * time.Millisecond
+	}))
+
+	r.send(`{"jsonrpc":2.0,"id":100,"method":"session/set_mode","params":{"sessionId":"sess-1","modeId":"plan"}}`)
+	r.sendSetMode(101, "sess-1", "coder")
+
+	r.responseTo(101)
+	assert.Equal(t, []string{"coder"}, backend.agentsSet())
+}
+
 // Crush applies a mode change it has received whether or not the caller waits
 // for the answer, so a request cancelled by then is seen through: the bridge
 // records the change, and answers with it.
@@ -215,7 +252,7 @@ func TestAModeChangeCancelledAtCrushIsStillRecorded(t *testing.T) {
 	t.Parallel()
 	backend := withModels(newFakeCrush("", nil))
 	held := backend.holdNextAgent()
-	r := startRawSessions(t, backend, "/work/proj", "/work/proj")
+	r := startRawSessions(t, backend, []string{"/work/proj", "/work/proj"})
 
 	r.sendSetModeOption(100, "sess-1", "plan")
 	held.awaitApplied(t)

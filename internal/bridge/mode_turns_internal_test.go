@@ -3,6 +3,8 @@ package bridge
 import (
 	"context"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -28,7 +30,7 @@ func takeNow(t *testing.T, m *modeTurns, key, cwd string) (finish func()) {
 
 func TestModeTurnsFollowArrivalNotTheHandlers(t *testing.T) {
 	t.Parallel()
-	var m modeTurns
+	m := modeTurns{wait: time.Minute}
 	m.arrived("k1", "/a")
 	m.arrived("k2", "/a")
 
@@ -46,7 +48,7 @@ func TestModeTurnsFollowArrivalNotTheHandlers(t *testing.T) {
 // up nothing.
 func TestARetiredModeTurnLetsTheNextOneThrough(t *testing.T) {
 	t.Parallel()
-	var m modeTurns
+	m := modeTurns{wait: time.Minute}
 	m.arrived("k1", "/a")
 	m.arrived("k2", "/a")
 	m.arrived("k3", "/a")
@@ -64,9 +66,32 @@ func TestARetiredModeTurnLetsTheNextOneThrough(t *testing.T) {
 
 func TestAnUnstampedModeChangeJoinsTheLineAtItsHandler(t *testing.T) {
 	t.Parallel()
-	var m modeTurns
+	m := modeTurns{wait: time.Minute}
 	m.arrived("", "/a")
 	assert.Empty(t, m.byDir)
 	takeNow(t, &m, "", "/a")()
 	assert.Empty(t, m.byDir)
+}
+
+// A line the library drops gets a turn but no handler and no answer. The turn
+// lapses, and a handler that runs after all joins the end of the line.
+func TestAModeTurnNobodyTakesLapses(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		m := modeTurns{wait: time.Second}
+		m.arrived("lost", "/a")
+		m.arrived("k2", "/a")
+
+		began := time.Now()
+		finish, err := m.take(t.Context(), "k2", "/a")
+		require.NoError(t, err)
+		assert.Equal(t, time.Second, time.Since(began))
+
+		time.Sleep(time.Minute) // a turn that was taken does not lapse
+		assert.Len(t, m.byDir["/a"], 1)
+		finish()
+		takeNow(t, &m, "lost", "/a")()
+		assert.Empty(t, m.byDir)
+		assert.Empty(t, m.unused)
+	})
 }

@@ -108,6 +108,7 @@ func Serve(ctx context.Context, open Opener, in io.Reader, out io.Writer, opts .
 	for _, opt := range opts {
 		opt(a)
 	}
+	a.modeTurns.wait = a.timing.ModeTurnWait
 	// The library starts reading in, and dispatching requests to a, before
 	// NewConnection returns. The gate holds its reads until the connection is
 	// wired, so no handler sees a half-built connection.
@@ -163,7 +164,8 @@ func Serve(ctx context.Context, open Opener, in io.Reader, out io.Writer, opts .
 // write their responses. The SDK closes Done as soon as stdin ends, while those
 // handlers still run; an editor that sends its requests and closes stdin, as a
 // pipe does, still reads stdout and expects an answer to each. The SDK has
-// cancelled the handlers' contexts, so they finish promptly.
+// cancelled the handlers' contexts, so they finish promptly, except that a mode
+// change already sent to Crush waits for its answer.
 func (a *Agent) awaitReplies(ctx context.Context) {
 	wait, cancel := context.WithTimeout(context.WithoutCancel(ctx), a.timing.ReplyWait)
 	defer cancel()

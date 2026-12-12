@@ -8,7 +8,6 @@ import (
 	"github.com/coder/acp-go-sdk"
 
 	"github.com/jamestelfer/acp-bridge/internal/crush"
-	"github.com/jamestelfer/acp-bridge/internal/diag"
 )
 
 // Crush's main agents. Crush starts every workspace on coder; plan analyses
@@ -78,13 +77,6 @@ func (a *Agent) SetSessionMode(ctx context.Context, req acp.SetSessionModeReques
 		return acp.SetSessionModeResponse{}, err
 	}
 	return acp.SetSessionModeResponse{}, nil
-}
-
-// spanKey is the key of the message whose handler runs in ctx, an adopted
-// context: what messageKey reads from its params.
-func spanKey(ctx context.Context) string {
-	sc, _ := diag.SpanFrom(ctx)
-	return sc.SpanID
 }
 
 // restoreMode sets the mode recorded for cwd on b, a workspace just opened. It

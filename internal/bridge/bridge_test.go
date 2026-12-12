@@ -435,6 +435,9 @@ func (f *fakeCrush) SetMainAgent(ctx context.Context, id string) error {
 }
 
 func (f *fakeCrush) Models(ctx context.Context) (crush.Models, error) {
+	if err := ctx.Err(); err != nil {
+		return crush.Models{}, err // as an HTTP call does
+	}
 	f.mu.Lock()
 	hook, stall := f.onModels, f.modelsStall
 	f.mu.Unlock()
