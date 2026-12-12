@@ -76,15 +76,17 @@ The result is `promptRequired` when:
 
 - no turn is running, or the turn has sent its last reply;
 - another Crush client's turn is running, or the prompt is queued behind one;
+- another Crush client has added a message to the turn;
 - a permission request or a question waits for an answer;
-- the prompt is being cancelled or compacts the session;
+- the prompt is being cancelled;
+- the session is being compacted, by `/compact` or by Crush itself;
 - the prompt waits for subagents and the session itself runs no turn;
 - the bridge lost its event stream and has not caught up;
 - the message invokes an advertised [slash command](#slash-commands).
 
 Further behaviour:
 
-- **Order:** A session's steers reach Crush in the order the editor sent them.
+- **Order:** A session's steers reach Crush in the order the editor sent them. Crush can still swap two sent within moments of each other.
 - **Content:** Images, PDFs, and other blocks follow the rules in [Prompt content blocks](#prompt-content-blocks).
 - **Display:** The bridge sends no `user_message_chunk` for a steer. The Crush TUI does not show it, and `session/load` does not replay it.
 - **Cancel:** A `session/cancel` drops a steer that the model has not read.

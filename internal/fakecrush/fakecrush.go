@@ -455,6 +455,11 @@ func (s *Server) promptRoute(hooks Hooks) http.HandlerFunc {
 				"parts": []any{map[string]any{"type": "text", "data": map[string]any{"text": body.Prompt, "hidden": body.Hidden}}},
 			})
 		}
+		if hold {
+			s.publish("message", "created", map[string]any{
+				"id": "msg-" + body.RunID, "session_id": body.SessionID, "role": "assistant", "parts": []any{},
+			})
+		}
 		if hold || running && body.RunID == "" {
 			return
 		}

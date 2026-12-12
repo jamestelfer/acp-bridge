@@ -56,9 +56,9 @@ var updateKinds = map[translate.Kind]updateKind{
 	translate.TurnEnded:    {live: (*Agent).endRootTurn, child: drop},
 	translate.RunCompleted: {live: completeRun, child: drop},
 
-	translate.CompactionStarted: {live: (*Agent).showCompaction, replay: (*Agent).showCompaction, child: drop},
-	translate.CompactionChunk:   {live: (*Agent).showCompaction, replay: (*Agent).showCompaction, child: drop},
-	translate.CompactionEnded:   {live: (*Agent).showCompaction, replay: (*Agent).showCompaction, child: drop},
+	translate.CompactionStarted: {live: (*Agent).followCompaction, replay: (*Agent).showCompaction, child: drop},
+	translate.CompactionChunk:   {live: (*Agent).followCompaction, replay: (*Agent).showCompaction, child: drop},
+	translate.CompactionEnded:   {live: (*Agent).followCompaction, replay: (*Agent).showCompaction, child: drop},
 
 	// A subagent's title and plan are not the root's, and Crush rolls a
 	// subagent's cost up into its parent's.

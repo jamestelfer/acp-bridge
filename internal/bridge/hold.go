@@ -31,7 +31,7 @@ import (
 // sees it, so the work its run starts is counted.
 func (a *Agent) beginHold(s *session, root, text, runID string) (*prompt, error) {
 	p := a.newPrompt(s, text, a.work.Begin(root), runID)
-	if err := s.beginPrompt(p); err != nil {
+	if err := s.beginPrompt(p, a.work.Busy(root)); err != nil {
 		a.work.End(p.work)
 		return nil, err
 	}
@@ -178,9 +178,13 @@ func (a *Agent) confirmIdle(ctx context.Context, s *session, p *prompt, idle boo
 	if !answered {
 		return turnEnd{}, false // steerSent wakes the prompt
 	}
-	if busy := a.restBusy(ctx, s, p); busy != "" {
+	busy, failed := a.restBusy(ctx, s, p)
+	if busy != "" {
 		*checks++
 		a.log.DebugContext(ctx, "held work still busy in crush", "busy_session_id", busy)
+		return turnEnd{}, false
+	}
+	if s.recheckSteer(p, failed) {
 		return turnEnd{}, false
 	}
 	if !s.closeSteersAt(p, steers) {
@@ -233,11 +237,12 @@ func (q *quietPeriod) stop() { q.t.Stop() }
 
 // restBusy returns the first of the held prompt's sessions that Crush reports
 // busy, or "". A failed check is logged and counts as idle: it backs up the
-// stream's account, which already shows the work finished.
-func (a *Agent) restBusy(ctx context.Context, s *session, p *prompt) string {
+// stream's account, which already shows the work finished. failed says that one
+// did, for a steer, which the stream may not show yet.
+func (a *Agent) restBusy(ctx context.Context, s *session, p *prompt) (busyID string, failed bool) {
 	backend := a.backend(s.cwd)
 	if backend == nil {
-		return ""
+		return "", true
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), a.timing.RestCheckWait)
 	defer cancel()
@@ -245,13 +250,14 @@ func (a *Agent) restBusy(ctx context.Context, s *session, p *prompt) string {
 		busy, err := backend.SessionBusy(ctx, id)
 		if err != nil {
 			a.log.WarnContext(ctx, "held session's state not read from crush", "busy_session_id", id, "error", err)
+			failed = true
 			continue
 		}
 		if busy {
-			return id
+			return id, false
 		}
 	}
-	return ""
+	return "", failed
 }
 
 // interrupted settles a prompt whose context the ACP SDK cancelled. The SDK
@@ -261,6 +267,9 @@ func (a *Agent) restBusy(ctx context.Context, s *session, p *prompt) string {
 // which. A handed-off prompt answers with its stop reason so far, not
 // cancelled (acp-go-sdk v0.20.0 agent.go L101–104; 08 Q11).
 func (a *Agent) interrupted(ctx context.Context, s *session, p *prompt, sid string) turnEnd {
+	// Cancel tells Crush only once it has answered the steers on their way, so the
+	// time Crush gets to confirm starts then.
+	a.closeSteers(ctx, s, p)
 	grace := time.NewTimer(a.timing.CancelGrace)
 	defer grace.Stop()
 	select {
@@ -280,11 +289,13 @@ func (a *Agent) interrupted(ctx context.Context, s *session, p *prompt, sid stri
 // cancelAfterDisconnect tells Crush to stop the work the prompt started when the
 // editor goes away mid-turn: the root's run, if the prompt's own run has started
 // (Crush echoed the prompt) and is still in flight, the root is busy or a steer
-// may have started a run, and each held child with a run in flight. A prompt queued behind another client's turn
-// has no run yet, and cancelling the session would stop that client's turn. Nobody is
-// left to see their output, and a run that kept going would spend tokens (and,
-// in --shared or --crush-url mode, would go on in a Crush another client uses).
-// It does not wait for Crush to confirm, and is bounded by CleanupWait.
+// may have started a run, and each held child with a run in flight. A prompt
+// queued behind another client's turn has no run yet, and cancelling the session
+// would stop that client's turn. Nobody is left to see their output, and a run
+// that kept going would spend tokens (and, in --shared or --crush-url mode, would
+// go on in a Crush another client uses).
+// It does not wait for Crush to confirm, and is bounded by CleanupWait. The
+// caller has closed p's steers, so none starts a run afterwards.
 func (a *Agent) cancelAfterDisconnect(ctx context.Context, s *session, p *prompt, sid string) {
 	backend := a.backend(s.cwd)
 	if backend == nil {
@@ -292,10 +303,9 @@ func (a *Agent) cancelAfterDisconnect(ctx context.Context, s *session, p *prompt
 	}
 	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), a.timing.CleanupWait)
 	defer cancel()
-	a.closeSteers(cctx, s, p) // none starts a run after the cancel
 	var targets []string
 	st := s.status()
-	steered := s.steersWaiting(p) && st.Root != rootOther
+	steered := s.maySteerRun(p) && st.Root != rootOther
 	if st.Own != "" && (!p.ownRunEnded() || a.work.Busy(sid) || steered) {
 		targets = append(targets, sid)
 	}

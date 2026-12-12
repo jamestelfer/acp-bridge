@@ -359,13 +359,9 @@ func TestSteerOfACommandNeedsAPrompt(t *testing.T) {
 	assert.Equal(t, []string{"/etc/hosts is wrong"}, s.crush.steered())
 }
 
-// A skill with no arguments sends an empty text with the skill attached.
-func TestSteerJoinsTheRunOfASkill(t *testing.T) {
-	t.Parallel()
-	backend := newFakeCrush(steerSession, nil)
-	backend.skills = []crush.Skill{contractSkill}
-	backend.skillContent = map[string]crush.SkillContent{contractSkill.ID: {Name: contractSkill.Name, Content: []byte(contractSkillMD)}}
-	s := startSteeringOn(t, backend)
+// skillCommand is the name the bridge advertises the session's one skill under.
+func (s *steering) skillCommand() string {
+	s.t.Helper()
 	var listed struct {
 		Params struct {
 			Update struct {
@@ -375,14 +371,25 @@ func TestSteerJoinsTheRunOfASkill(t *testing.T) {
 			} `json:"update"`
 		} `json:"params"`
 	}
-	require.NoError(t, json.Unmarshal([]byte(<-s.commands), &listed))
+	require.NoError(s.t, json.Unmarshal([]byte(<-s.commands), &listed))
 	name := ""
 	for _, c := range listed.Params.Update.Commands {
 		if c.Name != "compact" {
 			name = c.Name
 		}
 	}
-	require.NotEmpty(t, name)
+	require.NotEmpty(s.t, name)
+	return name
+}
+
+// A skill with no arguments sends an empty text with the skill attached.
+func TestSteerJoinsTheRunOfASkill(t *testing.T) {
+	t.Parallel()
+	backend := newFakeCrush(steerSession, nil)
+	backend.skills = []crush.Skill{contractSkill}
+	backend.skillContent = map[string]crush.SkillContent{contractSkill.ID: {Name: contractSkill.Name, Content: []byte(contractSkillMD)}}
+	s := startSteeringOn(t, backend)
+	name := s.skillCommand()
 	s.prompt("/" + name)
 	s.events(userText("u-1", ""), reply("a-1", "tool_use", "working"))
 
@@ -496,6 +503,77 @@ func TestFailedPromptWaitsForTheRunALateSteerStarts(t *testing.T) {
 	end, _ := s.response(3)
 	assert.Contains(t, end, `"code"`)
 	assert.Contains(t, end, "provider exploded")
+}
+
+// Crush does not keep messages and run_complete in order, so the steer's message
+// can arrive before the end of the run that failed.
+func TestFailedPromptWaitsForASteersRunThatShowsFirst(t *testing.T) {
+	t.Parallel()
+	s := startSteering(t).running()
+	s.steer(10, "use tabs")
+	s.answers(10, injected)
+	s.crush.setBusy(steerSession, true)
+
+	s.events(reply("a-2", "error", ""), steerText("u-2", "use tabs"), runDone(steerRun, "a-2", "provider exploded"))
+	s.unanswered("the steer's run is going")
+
+	s.crush.setBusy(steerSession, false)
+	s.events(reply("a-3", "end_turn", "tabs"), runDone("", "a-3", ""))
+	end, _ := s.response(3)
+	assert.Contains(t, end, "provider exploded")
+}
+
+// The stream does not show a run that a steer has only just started, so a busy
+// check that fails says nothing.
+func TestPromptAsksAgainWhenABusyCheckFailsWithASteerUnread(t *testing.T) {
+	t.Parallel()
+	s := startSteering(t).running()
+	s.steer(10, "use tabs")
+	s.answers(10, injected)
+	s.crush.fail("busy", errors.New("timed out"))
+
+	s.events(reply("a-2", "end_turn", "spaces"), runDone(steerRun, "a-2", ""))
+	s.logged("held session's state not read from crush")
+	s.crush.setBusy(steerSession, true)
+	s.crush.heal("busy")
+	s.unanswered("Crush is busy with the steer")
+
+	s.crush.setBusy(steerSession, false)
+	s.events(steerText("u-2", "use tabs"), reply("a-3", "end_turn", "tabs"), runDone("", "a-3", ""))
+	s.answers(3, `{"stopReason":"end_turn"}`)
+}
+
+// Crush is not asked for ever.
+func TestPromptAnswersWhenEveryBusyCheckFails(t *testing.T) {
+	t.Parallel()
+	s := startSteering(t).running()
+	s.steer(10, "use tabs")
+	s.answers(10, injected)
+	s.crush.fail("busy", errors.New("timed out"))
+
+	s.ends()
+}
+
+// The grace Crush has to confirm a cancel does not run while the cancel waits for
+// a steer, so the prompt is still there for the cancel to stop.
+func TestCancelOutlastsItsGraceWhileASteerIsOnItsWay(t *testing.T) {
+	t.Parallel()
+	s := startSteering(t).running()
+	s.crush.onCancel = trace{[]byte(reply("a-2", "canceled", "")),
+		[]byte(`{"type":"run_complete","payload":{"type":"updated","payload":{"session_id":"sess-1","run_id":"run-1","message_id":"a-2","cancelled":true}}}`)}
+	arrived, gate := make(chan struct{}), make(chan struct{})
+	s.crush.onSteer = func(string) { close(arrived); <-gate }
+	s.steer(10, "use tabs")
+	<-arrived
+
+	s.send(`{"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"sess-1"}}`)
+	s.logged("cancel requested")
+	s.unanswered("twice the cancel's grace, with Crush not told")
+	s.unanswered("twice the cancel's grace, with Crush not told")
+	close(gate)
+
+	s.answersInAnyOrder(map[int]string{10: injected, 3: `{"stopReason":"cancelled"}`})
+	assert.Empty(t, s.rec.Find("crush did not confirm the cancelled turn"))
 }
 
 // Crush keeps a steer that a failed run never read for the session's next run,
@@ -671,17 +749,99 @@ func TestHeldPromptTakesASteerIntoAReportTurnOnly(t *testing.T) {
 }
 
 // What the bridge missed while the event stream was down includes whose turn the
-// session runs.
+// session runs, and whether it runs one: a run that ended in the gap may have left
+// no finish, and a steer would then start a run of its own.
 func TestSteerAfterTheStreamComesBack(t *testing.T) {
 	t.Parallel()
-	s := startSteering(t).running()
-	s.crush.history = trace{[]byte(userText("u-1", "hi")), []byte(reply("a-1", "tool_use", "working")), []byte(reply("a-2", "tool_use", "more"))}
+	for busy, want := range map[bool]string{true: injected, false: promptRequired} {
+		t.Run(fmt.Sprintf("busy %t", busy), func(t *testing.T) {
+			t.Parallel()
+			s := startSteering(t).running()
+			s.crush.history = trace{[]byte(userText("u-1", "hi")), []byte(reply("a-1", "tool_use", "working")), []byte(reply("a-2", "tool_use", "more"))}
+			s.crush.setBusy(steerSession, busy)
 
-	s.crush.drop()
-	s.logged("crush event stream resumed")
+			s.crush.drop()
+			s.logged("crush event stream resumed")
+
+			s.steer(10, "use tabs")
+			s.answers(10, want)
+		})
+	}
+}
+
+// The prompt is queued behind another client's turn, which began before it.
+func TestSteerStaysOutOfATurnThatBeganBeforeThePrompt(t *testing.T) {
+	t.Parallel()
+	for name, joins := range map[string]string{
+		"a report joins it":             report("u-5"),
+		"its user runs a shell command": userMessage("u-5", `{"type":"shell_command","data":{"command":"ls"}}`),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := startSteering(t)
+			s.events(userText("u-0", "theirs"), reply("a-0", "tool_use", "for them"))
+			s.prompt("hi")
+			s.events(joins, reply("a-5", "tool_use", "still theirs"))
+
+			s.steer(10, "use tabs")
+
+			s.answers(10, promptRequired)
+		})
+	}
+}
+
+// A run that stops on a tool call sends no end of its turn, so what another
+// client sends next may have started a turn of its own.
+func TestSteerStaysOutOfTheTurnAfterARunThatStoppedOnAToolCall(t *testing.T) {
+	t.Parallel()
+	backend := newFakeCrush(steerSession, nil)
+	backend.setBusy(steerSession, true) // keeps the prompt held
+	s := startSteeringOn(t, backend).running()
+	s.events(runDone(steerRun, "a-1", ""))
+	s.logged("held work still busy in crush")
+	s.events(userText("u-9", "theirs"), reply("a-9", "tool_use", "for them"))
 
 	s.steer(10, "use tabs")
-	s.answers(10, injected)
+
+	s.answers(10, promptRequired)
+}
+
+// A disconnect must not stop another client's turn, which a command run in the
+// Crush TUI could be taken for the start of.
+func TestShellCommandIsNotTheEchoOfAPromptWithoutText(t *testing.T) {
+	t.Parallel()
+	backend := newFakeCrush(steerSession, nil)
+	backend.skills = []crush.Skill{contractSkill}
+	backend.skillContent = map[string]crush.SkillContent{contractSkill.ID: {Name: contractSkill.Name, Content: []byte(contractSkillMD)}}
+	s := startSteeringOn(t, backend)
+	name := s.skillCommand()
+	s.events(userText("u-0", "theirs"), reply("a-0", "tool_use", "for them"))
+	s.prompt("/" + name)
+	s.events(userMessage("u-5", `{"type":"shell_command","data":{"command":"ls"}}`))
+
+	require.NoError(t, s.in.Close())
+	<-s.done
+
+	assert.Empty(t, backend.cancelled())
+}
+
+// Crush compacts a long session by itself, then carries the run on from a user
+// message of its own.
+func TestSteerAroundAnAutomaticCompaction(t *testing.T) {
+	t.Parallel()
+	summary := func(parts string) string {
+		return fmt.Sprintf(`{"type":"message","payload":{"type":"updated","payload":{"id":"sum-1","session_id":%q,"role":"assistant","is_summary_message":true,"parts":[%s]}}}`, steerSession, parts)
+	}
+	s := startSteering(t).running()
+	s.events(summary(`{"type":"text","data":{"text":"so far"}}`))
+	s.steer(10, "use tabs")
+	s.answers(10, promptRequired)
+
+	s.events(summary(`{"type":"text","data":{"text":"so far"}},{"type":"finish","data":{"reason":"end_turn"}}`),
+		userText("u-2", "The previous session was interrupted because it got too long, the initial user request was: `hi`"),
+		reply("a-2", "tool_use", "carrying on"))
+	s.steer(11, "use tabs")
+	s.answers(11, injected)
 }
 
 // The same steer through the real client, to a server that keeps a run going.

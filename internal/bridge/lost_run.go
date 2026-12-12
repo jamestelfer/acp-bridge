@@ -129,7 +129,9 @@ func (a *Agent) confirmLost(ctx context.Context, s *session, p *prompt, sid stri
 		return false
 	}
 	a.closeSteers(ctx, s, p) // none starts a run after the cancel
-	if err := backend.Cancel(rctx, sid); err != nil {
+	cctx, cancel := context.WithTimeout(ctx, a.timing.RestCheckWait)
+	defer cancel()
+	if err := backend.Cancel(cctx, sid); err != nil {
 		if ctx.Err() == nil {
 			a.log.WarnContext(ctx, "lost run not cancelled; checking again", "error", err)
 		}

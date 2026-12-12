@@ -35,6 +35,13 @@ func (a *Agent) showCompaction(ctx context.Context, _ *session, sid acp.SessionI
 	}
 }
 
+// followCompaction shows a step of a compaction as it happens, and records
+// whether one is under way.
+func (a *Agent) followCompaction(ctx context.Context, s *session, sid acp.SessionId, u *translate.Update) {
+	s.noteCompaction(u.Kind != translate.CompactionEnded)
+	a.showCompaction(ctx, s, sid, u)
+}
+
 func (a *Agent) sendCompaction(ctx context.Context, sid acp.SessionId, u *translate.Update) {
 	id := acp.CompactionId(u.MessageID)
 	switch u.Kind {

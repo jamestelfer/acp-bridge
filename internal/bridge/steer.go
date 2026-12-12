@@ -162,7 +162,11 @@ const (
 	rootOwn                     // the run of the prompt itself
 	rootReport                  // a turn that a subagent's or a background job's report started
 	rootSteered                 // a turn that a steer started, as the one it was sent to had no step left
-	rootOther                   // a turn of another client, or one the bridge cannot place
+	// rootOther is a turn of another client, one that ran before the prompt began,
+	// or one the bridge cannot place. It includes a turn another client added a
+	// message to: a turn that stopped on a tool call sends no end, so the message
+	// may also have started the next one.
+	rootOther
 )
 
 func (r rootTurn) String() string {
@@ -194,11 +198,13 @@ type steerMessage struct {
 
 // promptSteers is a prompt's account of its steers. session.mu guards it.
 type promptSteers struct {
-	closed  bool            // the prompt takes no more steers
-	begun   uint64          // steers sent, or being sent, to Crush
-	posting int             // of those, the ones Crush has not answered
-	idle    chan struct{}   // closed when posting is back to zero; made by the first
-	waiting []*steerMessage // those Crush has not put in the conversation
+	closed  bool   // the prompt takes no more steers
+	begun   uint64 // steers sent, or being sent, to Crush
+	posting int    // of those, the ones Crush has not answered
+	// unchecked counts the busy checks in a row that failed with a steer waiting.
+	unchecked int
+	idle      chan struct{}   // closed when posting is back to zero; made by the first
+	waiting   []*steerMessage // those Crush has not put in the conversation
 	// end is how the last turn a steer started ended, when that was before the
 	// prompt's own run_complete: Crush sends that one after such a turn.
 	end *turnEnd
@@ -240,11 +246,30 @@ func (s *session) steerSent(p *prompt, m *steerMessage, taken bool) {
 	p.poke()
 }
 
-// steersWaiting reports whether p has a steer that Crush has not read.
-func (s *session) steersWaiting(p *prompt) bool {
+// maySteerRun reports whether a steer of p may have a run of its own, or may yet
+// start one: Crush has taken one that the stream has not shown, or the session
+// runs a turn that one started.
+func (s *session) maySteerRun(p *prompt) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return len(p.steers.waiting) > 0
+	return len(p.steers.waiting) > 0 || p.root == rootSteered
+}
+
+// maxUncheckedSteer is how many busy checks in a row may fail before a prompt
+// with a steer that the stream has not shown stops waiting for an answer.
+const maxUncheckedSteer = 5
+
+// recheckSteer reports whether a busy check of p's session that failed has to be
+// made again: the stream does not show the run a steer may have started.
+func (s *session) recheckSteer(p *prompt, failed bool) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !failed || len(p.steers.waiting) == 0 {
+		p.steers.unchecked = 0
+		return false
+	}
+	p.steers.unchecked++
+	return p.steers.unchecked < maxUncheckedSteer
 }
 
 // steersSent is how many steers p has had, for closeSteersAt, and whether Crush
@@ -303,7 +328,9 @@ func (a *Agent) awaitSteersSent(ctx context.Context, sent <-chan struct{}) {
 // waits for that as it does for other work. A steer that reached Crush before
 // stays in Crush's queue, in a session that is not busy, until the next prompt.
 func (a *Agent) awaitSteers(ctx context.Context, s *session, p *prompt, sid string, end turnEnd) turnEnd {
-	if !p.ownRunEnded() || !s.steersWaiting(p) {
+	// The stream may show the steer's run before it shows that the prompt's failed,
+	// so any steer is reason to ask Crush.
+	if begun, _ := s.steersSent(p); begun == 0 || !p.ownRunEnded() {
 		return end
 	}
 	if last := a.awaitWork(ctx, s, p, sid); last.err == nil && ctx.Err() != nil {
@@ -333,16 +360,9 @@ func (a *Agent) noteUserMessage(ctx context.Context, m *crushevent.Message) {
 // noteUserMessage is Agent.noteUserMessage for s. It returns the steer that m
 // is, or nil.
 func (s *session) noteUserMessage(m *crushevent.Message) *steerMessage {
-	var text strings.Builder
-	hidden, report := false, false
-	for i := range m.Parts {
-		switch part := &m.Parts[i]; {
-		case part.Text != nil:
-			text.WriteString(part.Text.Text)
-			hidden = hidden || part.Text.Hidden
-		case part.Report != nil:
-			report = true
-		}
+	text, prompted, hidden, report := readUserMessage(m)
+	if !prompted && !report {
+		return nil // a command the user ran in the Crush TUI, which starts no turn
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -354,24 +374,66 @@ func (s *session) noteUserMessage(m *crushevent.Message) *steerMessage {
 		p.userMessages = map[string]bool{}
 	}
 	p.userMessages[m.ID] = true
-	var steer *steerMessage
-	from := rootOther
-	switch {
-	case report:
-		from = rootReport
-	case hidden:
-		i := slices.IndexFunc(p.steers.waiting, func(w *steerMessage) bool { return w.text == text.String() })
+	if report {
+		p.root = p.root.or(rootReport)
+		return nil
+	}
+	if hidden {
+		i := slices.IndexFunc(p.steers.waiting, func(w *steerMessage) bool { return w.text == text })
 		if i >= 0 {
-			steer, from = p.steers.waiting[i], rootSteered
+			steer := p.steers.waiting[i]
 			p.steers.waiting = slices.Delete(p.steers.waiting, i, i+1)
+			p.root = p.root.or(rootSteered)
+			return steer
 		}
-	case s.takeSentLocked(text.String(), m.ID):
-		p.root = rootOwn // Crush never folds it into another turn
+	} else if s.takeSentLocked(text, m.ID) || p.echo != "" && text == continuation(p.sent) {
+		p.root = rootOwn // Crush never folds a prompt with a run ID into another turn
+		return nil
 	}
-	if p.root == rootNone {
-		p.root = from
+	p.root = rootOther
+	return nil
+}
+
+// readUserMessage returns the text of m, and whether it has any part that is
+// text, is hidden, or is a report.
+func readUserMessage(m *crushevent.Message) (text string, prompted, hidden, report bool) {
+	var b strings.Builder
+	for i := range m.Parts {
+		switch part := &m.Parts[i]; {
+		case part.Text != nil:
+			prompted = true
+			b.WriteString(part.Text.Text)
+			hidden = hidden || part.Text.Hidden
+		case part.Report != nil:
+			report = true
+		}
 	}
-	return steer
+	return b.String(), prompted, hidden, report
+}
+
+// or is the turn that runs once a message that would start turn started has
+// joined r, or has started a turn because none ran.
+func (r rootTurn) or(started rootTurn) rootTurn {
+	if r == rootNone {
+		return started
+	}
+	return r
+}
+
+// continuation is the user message with which Crush carries on a run that an
+// automatic compaction cut short (modelPrompt in Crush's internal/agent/agent.go).
+func continuation(prompt string) string {
+	return "The previous session was interrupted because it got too long, the initial user request was: `" + prompt + "`"
+}
+
+// noteCompaction records that Crush started or ended a compaction. A steer sent
+// during one would run before the turn it was meant for carries on.
+func (s *session) noteCompaction(running bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.prompt != nil {
+		s.prompt.compacting = running
+	}
 }
 
 // noteTurnEnd records that the turn the session ran ended.

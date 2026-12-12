@@ -78,6 +78,8 @@ type prompt struct {
 	// root is whose turn the session runs, and userMessages the user messages
 	// that were read for it, by ID.
 	root         rootTurn
+	compacting   bool   // Crush compacts the session on its own
+	sent         string // the prompt as Crush stores it; unlike text, kept
 	userMessages map[string]bool
 	steers       promptSteers
 
@@ -102,6 +104,7 @@ func (a *Agent) newPrompt(s *session, text string, work *subagent.Hold, runID st
 	return &prompt{
 		s:       s,
 		text:    text,
+		sent:    text,
 		run:     promptRun{id: runID, grace: a.timing.FinishGrace, finishes: map[string]turnEnd{}},
 		work:    work,
 		end:     turnEnd{reason: acp.StopReasonEndTurn},
@@ -147,7 +150,9 @@ func (p *prompt) ownRunEnded() bool {
 // beginPrompt makes p the session's prompt: the session is running it from here
 // until finishPrompt. A prompt that replaces another before that one returned
 // is the session's prompt from now on; the earlier one can no longer change it.
-func (s *session) beginPrompt(p *prompt) error {
+// rootBusy is whether the stream shows a run in the session already: p's own
+// run then waits behind it.
+func (s *session) beginPrompt(p *prompt, rootBusy bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.phase == phaseClosed {
@@ -155,6 +160,9 @@ func (s *session) beginPrompt(p *prompt) error {
 	}
 	s.gens++
 	p.gen = s.gens
+	if rootBusy || s.phase == phaseExternal {
+		p.root = rootOther
+	}
 	s.prompt, s.phase = p, phaseRunning
 	return nil
 }
@@ -424,9 +432,8 @@ type turnStatus struct {
 	// Own is the ID of the prompt's own user message, once Crush echoed it, and
 	// Pending its text while it has not.
 	Own, Pending string
-	// Local: the bridge runs the turn with a call of its own, such as a
-	// compaction.
-	Local bool
+	// Compacting: Crush compacts the session, on its own or for /compact.
+	Compacting bool
 	// Root is whose turn the session runs.
 	Root rootTurn
 	// SteersClosed: the prompt takes no more steers.
@@ -453,7 +460,7 @@ func (s *session) statusLocked() turnStatus {
 	st := turnStatus{Phase: s.phase, Stale: s.stale, prompt: s.prompt}
 	if p := s.prompt; p != nil {
 		st.Posted, st.Own, st.Pending = p.posted, p.echo, p.text
-		st.Local, st.Root, st.SteersClosed = p.local, p.root, p.steers.closed
+		st.Compacting, st.Root, st.SteersClosed = p.local || p.compacting, p.root, p.steers.closed
 	}
 	for _, k := range s.asks {
 		st.Asks = append(st.Asks, askRef{k.kind, k.id, k.origin})
@@ -474,17 +481,18 @@ func (a *Agent) status(id string, s *session) turnStatus {
 
 // steerable reports whether a steer can join the turn the session runs (ADR 24):
 // the prompt, a subagent's report or an earlier steer started it, and no question
-// or permission waits on the editor. Another client's turn never takes one, nor
-// does a run Crush has queued behind it.
+// or permission waits on the editor. The turn must show itself running: one that
+// ended while the event stream was down does not. Another client's turn never
+// takes one, nor does a run Crush has queued behind it.
 func (st turnStatus) steerable() bool {
-	if len(st.Asks) > 0 || st.Stale || st.Local || st.SteersClosed || !st.Root.takesSteers() {
+	if len(st.Asks) > 0 || st.Stale || st.Compacting || st.SteersClosed || !st.RootBusy || !st.Root.takesSteers() {
 		return false
 	}
 	switch st.Phase {
 	case phaseRunning:
 		return st.Posted // the own run is in flight from POST to its run_complete
 	case phaseHeld:
-		return st.RootBusy // a report turn, or a steered one, is running in the root
+		return true // a report turn, or a steered one
 	case phaseIdle, phaseExternal, phaseCancelling, phaseAnswering, phaseClosed:
 	}
 	return false

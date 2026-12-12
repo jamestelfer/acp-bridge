@@ -75,7 +75,8 @@ type timing struct {
 	// stands. session/new, session/load and session/resume wait for the read.
 	ModeReadWait time.Duration
 	// SteerWait bounds the call that sends a steered message to Crush, and how
-	// long a cancel, or the end of the prompt, waits for one on its way.
+	// long a cancel, or the end of the prompt, waits for one on its way. It is
+	// shorter than ReplyWait, so a disconnect still has time to cancel the run.
 	SteerWait time.Duration
 }
 
@@ -100,6 +101,6 @@ func defaultTiming() timing {
 		CatchUpWait:     5 * time.Second,
 		ModeTurnWait:    5 * time.Second,
 		ModeReadWait:    2 * time.Second,
-		SteerWait:       5 * time.Second,
+		SteerWait:       3 * time.Second,
 	}
 }

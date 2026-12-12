@@ -424,14 +424,14 @@ func TestStatusIsSteerableOnlyWhileARunIsInFlightAndNothingAsksTheEditor(t *test
 	}{
 		"idle":                             {turnStatus{Phase: phaseIdle}, false},
 		"running before Crush has it":      {turnStatus{Phase: phaseRunning, Root: rootOwn}, false},
-		"running with its run in flight":   {turnStatus{Phase: phaseRunning, Posted: true, Root: rootOwn}, true},
-		"running, queued behind another":   {turnStatus{Phase: phaseRunning, Posted: true, Root: rootOther}, false},
-		"running, between two turns":       {turnStatus{Phase: phaseRunning, Posted: true, Root: rootNone}, false},
-		"running a compaction":             {turnStatus{Phase: phaseRunning, Posted: true, Root: rootOwn, Local: true}, false},
-		"running, and takes no more":       {turnStatus{Phase: phaseRunning, Posted: true, Root: rootOwn, SteersClosed: true}, false},
-		"running, waiting on a question":   {turnStatus{Phase: phaseRunning, Posted: true, Root: rootOwn, Asks: []askRef{{askQuestions, "b", "s"}}}, false},
-		"running, waiting on permission":   {turnStatus{Phase: phaseRunning, Posted: true, Root: rootOwn, Asks: []askRef{{askPermission, "p", "s"}}}, false},
-		"running on a stale stream":        {turnStatus{Phase: phaseRunning, Posted: true, Root: rootOwn, Stale: true}, false},
+		"running with its run in flight":   {turnStatus{Phase: phaseRunning, Posted: true, RootBusy: true, Root: rootOwn}, true},
+		"running, queued behind another":   {turnStatus{Phase: phaseRunning, Posted: true, RootBusy: true, Root: rootOther}, false},
+		"running, between two turns":       {turnStatus{Phase: phaseRunning, Posted: true, RootBusy: true, Root: rootNone}, false},
+		"running a compaction":             {turnStatus{Phase: phaseRunning, Posted: true, RootBusy: true, Root: rootOwn, Compacting: true}, false},
+		"running, and takes no more":       {turnStatus{Phase: phaseRunning, Posted: true, RootBusy: true, Root: rootOwn, SteersClosed: true}, false},
+		"running, waiting on a question":   {turnStatus{Phase: phaseRunning, Posted: true, RootBusy: true, Root: rootOwn, Asks: []askRef{{askQuestions, "b", "s"}}}, false},
+		"running, waiting on permission":   {turnStatus{Phase: phaseRunning, Posted: true, RootBusy: true, Root: rootOwn, Asks: []askRef{{askPermission, "p", "s"}}}, false},
+		"running on a stale stream":        {turnStatus{Phase: phaseRunning, Posted: true, RootBusy: true, Root: rootOwn, Stale: true}, false},
 		"held, a report turn runs":         {turnStatus{Phase: phaseHeld, RootBusy: true, Root: rootReport}, true},
 		"held, a steer's turn runs":        {turnStatus{Phase: phaseHeld, RootBusy: true, Root: rootSteered}, true},
 		"held, another client's turn runs": {turnStatus{Phase: phaseHeld, RootBusy: true, Root: rootOther}, false},
@@ -440,6 +440,7 @@ func TestStatusIsSteerableOnlyWhileARunIsInFlightAndNothingAsksTheEditor(t *test
 		"answering":                        {turnStatus{Phase: phaseAnswering, Posted: true, RootBusy: true, Root: rootOwn}, false},
 		"another client's turn":            {turnStatus{Phase: phaseExternal, RootBusy: true}, false},
 		"closed":                           {turnStatus{Phase: phaseClosed}, false},
+		"running, but Crush runs nothing":  {turnStatus{Phase: phaseRunning, Posted: true, Root: rootOwn}, false},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -455,6 +456,7 @@ func TestStatusSnapshotsThePromptAndItsAsksTogether(t *testing.T) {
 	p := begin(t, a, s, "hello", "run-1")
 	s.promptPosted(p)
 	s.noteUserMessage(userMessageOf("u1", "hello", false))
+	a.work.SetBusy("root", true)
 	require.True(t, a.status("root", s).steerable())
 	s.addAsk(&ask{kind: askPermission, id: "p1", origin: "sess"})
 	s.addAsk(&ask{kind: askQuestions, id: "b1", origin: "sess"})
@@ -622,7 +624,7 @@ func TestCatchingUpClearsStale(t *testing.T) {
 func TestExternalAndStaleSessionsAreNeverSteerable(t *testing.T) {
 	t.Parallel()
 	assert.False(t, turnStatus{Phase: phaseExternal, Posted: true, RootBusy: true, Root: rootOwn}.steerable(), "another client's turn is never steered")
-	assert.False(t, turnStatus{Phase: phaseRunning, Posted: true, Stale: true, Root: rootOwn}.steerable(), "a session that missed events is not known to be running")
+	assert.False(t, turnStatus{Phase: phaseRunning, Posted: true, RootBusy: true, Stale: true, Root: rootOwn}.steerable(), "a session that missed events is not known to be running")
 }
 
 // The callback starts the crush.turn span when another client's turn begins and

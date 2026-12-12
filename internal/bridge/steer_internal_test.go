@@ -22,6 +22,7 @@ func steerablePrompt(t *testing.T, a *Agent, s *session) *prompt {
 	p := begin(t, a, s, "hello", "run-1")
 	s.promptPosted(p)
 	s.noteUserMessage(userMessageOf("u1", "hello", false))
+	a.work.SetBusy("root", true)
 	return p
 }
 
@@ -43,7 +44,7 @@ func TestASteerSentDuringTheBusyCheckKeepsThePromptHeld(t *testing.T) {
 			a, s := turnAgent(), &session{cwd: "/p"}
 			p := steerablePrompt(t, a, s)
 			send := func() {
-				_, m := s.beginSteer("use tabs", false)
+				_, m := s.beginSteer("use tabs", true)
 				require.NotNil(t, m)
 				if !sentBefore {
 					s.steerSent(p, m, true)
@@ -63,7 +64,7 @@ func TestASteerSentDuringTheBusyCheckKeepsThePromptHeld(t *testing.T) {
 			_, done := a.confirmIdle(t.Context(), s, p, true, &checks)
 
 			assert.False(t, done)
-			assert.True(t, s.status().steerable(), "it still takes steers")
+			assert.True(t, a.status("root", s).steerable(), "it still takes steers")
 		})
 	}
 }
@@ -88,7 +89,7 @@ func TestClosingSteersWaitsForAtMostSteerWait(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		a, s := turnAgent(), &session{}
 		p := steerablePrompt(t, a, s)
-		_, m := s.beginSteer("use tabs", false)
+		_, m := s.beginSteer("use tabs", true)
 		require.NotNil(t, m)
 
 		began := time.Now()
@@ -105,28 +106,32 @@ func TestASteerIsReadOnceAndOnlyItsOwnHiddenMessageCounts(t *testing.T) {
 	t.Parallel()
 	a, s := turnAgent(), &session{}
 	p := steerablePrompt(t, a, s)
-	_, first := s.beginSteer("again", false)
+	_, first := s.beginSteer("again", true)
 	s.steerSent(p, first, true)
-	_, second := s.beginSteer("again", false)
+	_, second := s.beginSteer("again", true)
 	s.steerSent(p, second, true)
+	_, third := s.beginSteer("again", true)
 
-	assert.Nil(t, s.noteUserMessage(userMessageOf("x1", "again", false)), "not hidden: another client's")
-	assert.Nil(t, s.noteUserMessage(userMessageOf("x2", "something else", true)), "Crush hides messages of its own")
 	assert.Same(t, first, s.noteUserMessage(userMessageOf("u2", "again", true)))
 	assert.Nil(t, s.noteUserMessage(userMessageOf("u2", "again", true)), "the same message, updated")
-	assert.True(t, s.steersWaiting(p))
+	assert.True(t, s.maySteerRun(p))
 	assert.Same(t, second, s.noteUserMessage(userMessageOf("u3", "again", true)))
-	assert.False(t, s.steersWaiting(p))
 	assert.Equal(t, rootOwn, s.status().Root, "they joined the prompt's own turn")
+
+	s.steerSent(p, third, true)
+	assert.Nil(t, s.noteUserMessage(userMessageOf("x1", "again", false)), "not hidden: another client's")
+	assert.Nil(t, s.noteUserMessage(userMessageOf("x2", "something else", true)), "another client's steer")
+	assert.True(t, s.maySteerRun(p))
+	assert.Equal(t, rootOther, s.status().Root, "it may be another client's turn by now")
 }
 
 func TestARefusedSteerIsNotWaitedFor(t *testing.T) {
 	t.Parallel()
 	a, s := turnAgent(), &session{}
 	p := steerablePrompt(t, a, s)
-	_, m := s.beginSteer("use tabs", false)
+	_, m := s.beginSteer("use tabs", true)
 
 	s.steerSent(p, m, false)
 
-	assert.False(t, s.steersWaiting(p))
+	assert.False(t, s.maySteerRun(p))
 }

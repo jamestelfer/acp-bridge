@@ -17,7 +17,8 @@ import (
 //     the mode, and the restore after a reconnect, take a turn as well, so neither
 //     records an answer older than a change.
 //   - Agent.steerTurns, a line for each session. A steer holds its turn until
-//     Crush has answered it, so Crush queues a session's steers in order.
+//     Crush has answered it, so a session's steers reach Crush in order. Crush
+//     answers before it queues one, so it can still queue two out of order.
 //
 // The library runs each request on a goroutine of its own, so the handlers'
 // order says nothing. The ACP tap reads every line in the order it arrives, so
