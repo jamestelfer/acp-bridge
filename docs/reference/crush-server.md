@@ -17,7 +17,7 @@ All paths are under `/v1`. Workspace paths are under `/v1/workspaces/{id}`, wher
 | `GET …/events` | `?client_id=` | Workspace SSE event stream. |
 | `POST …/current-session` | `?client_id=`, `session_id` | Reports which session this client views. Crush delivers permission requests only to a client viewing the session. |
 | `POST …/sessions` | `title` | Creates a session and returns `id`. |
-| `GET …/sessions` | — | Lists stored sessions. |
+| `GET …/sessions` | — | Lists stored top-level sessions. Every session with a `parent_session_id` is left out, including finished `agent_dispatch` children. `GET …/sessions/{sid}` and `GET …/sessions/{sid}/messages` still serve such a session by its ID. |
 | `GET …/sessions/{sid}` | — | Returns one stored session, including `parent_session_id`. Used for subagent sessions encountered before a `session` event names their parent. |
 | `DELETE …/sessions/{sid}` | — | Deletes a session and its messages. |
 | `GET …/sessions/{sid}/messages` | — | Returns a session's messages in order, matching the event stream's `message` payload shape. |
@@ -89,6 +89,17 @@ Carries `session_id`, `run_id`, `message_id`, `text`, `error`, and `cancelled`.
 - Crush's event fan-in can deliver `run_complete` slightly before the final `message` update carrying `finish`.
 - Stored messages from `GET …/sessions/{sid}/messages` never contain `run_complete`.
 
+### `agent_event`
+
+Agent notifications, named by `type`. The bridge does not process them.
+
+`agent_finished` carries `session_id` and `session_title`, and marks the end of a turn. A cancelled or failed turn publishes none (`sessionAgent.Run` in `internal/agent/agent.go`). Crush publishes it for:
+
+- Turns of a top-level session, including turns started by a report.
+- A subagent's turn started by a report from its own backgrounded `agentic_fetch` (`testdata/subagents/grandchild-fetch.sse`).
+
+A subagent's other turns, which run its dispatched task or an `agent_send` message, publish none. `coordinator.subAgentCall` in `internal/agent/coordinator.go` marks those calls `NonInteractive`.
+
 ### `skills_event` and `mcp_event`
 
 Workspace-wide events that carry no session. `skills_event` carries `states` (`name`, `path`, `state`, `error`) when the skill catalogue changes. `mcp_event` carries `type`, `name`, `state`, `tool_count`, and `prompt_count` when an MCP server's state changes. The bridge reads either as a sign that the directory's slash commands may have changed, and lists them again.
@@ -101,6 +112,8 @@ Workspace-wide events that carry no session. `skills_event` carries `states` (`n
 - Each dispatch generation and backgrounded fetch ends with a `user` message carrying a `sub_agent_report` part (`label`, `output`, `failed`). A `Stopped:` report starts no parent turn.
 - A backgrounded fetch sub-session publishes no `run_complete`; its run ends on its assistant `finish`.
 - On Crush after `v0.104.0`, a `sub_agent_report` with a `job` field reports a finished background shell rather than a subagent.
+- Background shell IDs (`001`, `002`, and so on, in hexadecimal) come from one counter for the whole server process, shared by every workspace and session. Each `bash` command takes an ID, even one that finishes in the foreground, so a session's first background shell need not be `001` (`internal/shell/background.go`).
+- `job_output` and `job_kill` reach only background shells started in the same workspace and root session tree. A root session and its subagents can read and stop each other's shells; an ID from any other session returns `background shell not found` (`internal/agent/tools/background_jobs.go`).
 
 ### `permission_request`
 
