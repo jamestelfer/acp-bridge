@@ -161,15 +161,20 @@ func (a *Agent) showSession(ctx context.Context, id string) {
 	a.show(ctx, w, id, s)
 }
 
+// modeCarriers names the session whose own response carries a mode change, as
+// its current mode and in its configOptions. Each is empty when no response
+// does.
+type modeCarriers struct{ modes, config string }
+
 // publishMode shows the directory's new main agent to its sessions, keeping
-// legacy modes and configOptions synchronized. When viaConfig is false
-// (session/set_mode), origin already knows the mode and receives only
-// config_option_update; when viaConfig is true (session/set_config_option),
-// origin's response carries configOptions and it receives only
-// current_mode_update. Every other session receives both. It runs apart from
-// the request that changed the mode, so that request never waits for the
-// directory's lock, which an editor write may hold.
-func (a *Agent) publishMode(ctx context.Context, cwd, origin string, mode acp.SessionModeId, seq uint64, viaConfig bool) {
+// legacy modes and configOptions synchronized. The session that asked through
+// session/set_mode already knows the mode and receives only
+// config_option_update; one that asked through session/set_config_option has
+// configOptions in its response and receives only current_mode_update; one that
+// is attaching has both and receives neither. Every other session receives both.
+// It runs apart from the request that changed or read the mode, so that request
+// never waits for the directory's lock, which an editor write may hold.
+func (a *Agent) publishMode(ctx context.Context, cwd string, carriers modeCarriers, mode acp.SessionModeId, seq uint64) {
 	defer a.publishing(seq, true)
 	a.publishing(seq, false)
 	w := a.dir(cwd)
@@ -179,12 +184,8 @@ func (a *Agent) publishMode(ctx context.Context, cwd, origin string, mode acp.Se
 	changed := a.refreshConfigs(ctx, cwd, w)
 	w.trMu.Lock()
 	defer w.trMu.Unlock()
-	modeOrigin, configOrigin := origin, ""
-	if viaConfig {
-		modeOrigin, configOrigin = "", origin
-	}
-	a.publish(ctx, cwd, w, slotMode, modeValue(mode, seq), modeOrigin)
-	sent := a.publish(ctx, cwd, w, slotModeConfig, modeConfigValue(mode, seq), configOrigin)
+	a.publish(ctx, cwd, w, slotMode, modeValue(mode, seq), carriers.modes)
+	sent := a.publish(ctx, cwd, w, slotModeConfig, modeConfigValue(mode, seq), carriers.config)
 	// A session whose options the refresh changed, and that this publication
 	// did not reach (the origin, whose response may predate the refresh, or
 	// every session when a newer publication superseded this one), is sent
@@ -193,7 +194,7 @@ func (a *Agent) publishMode(ctx context.Context, cwd, origin string, mode acp.Se
 		s := a.visibleSession(id)
 		switch {
 		case s == nil || sent[id]:
-		case viaConfig && id == origin:
+		case id == carriers.config:
 			// It follows the response that carries the older options, or
 			// the editor would end on those.
 			a.tap.afterReply(ctx, func() { a.sendConfig(ctx, s, id) })

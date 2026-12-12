@@ -11,8 +11,9 @@ import (
 // the editor sent them. Crush keeps one main agent per directory and does not
 // say which of two overlapping changes it applied last, so a change holds its
 // turn from before it is sent until its result is recorded: the mode recorded
-// last is then the mode applied last. The restore after a reconnect takes a
-// turn as well.
+// last is then the mode applied last. A read of the mode, and the restore after
+// a reconnect, take a turn as well, so neither records an answer older than a
+// change.
 //
 // The library runs each request on a goroutine of its own, so the handlers'
 // order says nothing. The ACP tap reads every line in the order it arrives, so

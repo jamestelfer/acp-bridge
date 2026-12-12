@@ -762,14 +762,22 @@ func (a *Agent) rereadConfigLocked(ctx context.Context, backend Backend, sid str
 }
 
 // workspaceID is the ID Crush gave the workspace b opened, or "" when b
-// cannot say. Crush gives a workspace it opens afresh a new ID, and answers a
-// reopen of one it still holds, with its pins, with the same ID. A reconnect
-// that reaches a workspace with an unknown or new ID restores the pins.
+// cannot say.
 func workspaceID(b Backend) string {
 	if w, ok := b.(interface{ ID() string }); ok {
 		return w.ID()
 	}
 	return ""
+}
+
+// sameWorkspace reports whether b opened the workspace with the ID prevID, which
+// the bridge had open before. Crush gives a workspace it opens afresh a new ID, and
+// answers a reopen of one it still holds, with its pins and its main agent, with
+// the same ID. A reconnect that reaches a workspace with an unknown or new ID
+// restores both.
+func sameWorkspace(b Backend, prevID string) bool {
+	id := workspaceID(b)
+	return id != "" && id == prevID
 }
 
 // pinsLost marks the pins of cwd's sessions due to be restored, after a

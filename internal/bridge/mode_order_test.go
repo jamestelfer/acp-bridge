@@ -288,19 +288,19 @@ func TestReconnectRestoresTheModeAChangeInFlightSets(t *testing.T) {
 	backend := newFakeCrush("sess-1", nil)
 	conn := connect(t, backend, &editor{})
 	sid := openSession(t, conn).SessionId
-	require.NoError(t, setMode(t, conn, sid, "plan"))
+	require.NoError(t, setMode(t, conn, sid, "coder"))
 
 	held := backend.holdNextAgent()
 	result := make(chan error, 1)
-	go func() { result <- setMode(t, conn, sid, "coder") }()
+	go func() { result <- setMode(t, conn, sid, "plan") }()
 	held.awaitApplied(t)
 	backend.restart()
 	require.Eventually(t, func() bool { return !backend.stale.Load() }, 5*time.Second, time.Millisecond,
 		"the bridge opens the workspace again")
-	stillOnly(t, backend, "plan", "coder")
+	stillOnly(t, backend, "coder", "plan")
 	close(held.release)
 	require.NoError(t, <-result)
 
 	require.Eventually(t, func() bool { return len(backend.agentsSet()) == 3 }, 5*time.Second, 5*time.Millisecond)
-	assert.Equal(t, []string{"plan", "coder", "coder"}, backend.agentsSet())
+	assert.Equal(t, []string{"coder", "plan", "plan"}, backend.agentsSet())
 }
