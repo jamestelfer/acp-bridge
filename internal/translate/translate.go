@@ -56,8 +56,8 @@ const (
 	// whose queue has drained, or a run started by a prompt that carried a
 	// run ID. RunID, MessageID, Cancelled and RunError describe it.
 	RunCompleted
-	// SessionInfoChanged reports a new title for a top-level session: Title
-	// holds it, and UpdatedAt when Crush recorded the session's last activity.
+	// SessionInfoChanged reports a session's new title: Title holds it, and
+	// UpdatedAt when Crush recorded the session's last activity.
 	SessionInfoChanged
 	// UsageUpdated is a session's new context occupancy, Used, in tokens,
 	// or its new cumulative Cost in USD. Unchanged values are not repeated.
@@ -134,8 +134,7 @@ var kinds = [kindCount]kindInfo{
 	RunCompleted:        {name: "run_completed", scope: SessionScope},
 	SessionInfoChanged: {name: "session_info_changed", scope: SessionScope, record: &recordKind{
 		same: func(told *Update, s *crushevent.Session) bool {
-			// A subagent's session is not an ACP session.
-			return s.ParentID != "" || s.Title == "" || told.Title == s.Title
+			return s.Title == "" || told.Title == s.Title
 		},
 		read: func(s *crushevent.Session) Update {
 			u := Update{Title: s.Title}

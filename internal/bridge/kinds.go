@@ -21,6 +21,8 @@ type updateKind struct {
 	// nor changes turn state. It is nil for a kind that a history does not
 	// show: the turn it belonged to is over.
 	replay showFunc
+	// child says what becomes of a subagent's update.
+	child childPolicy
 	// turnWork is set when the update shows that a turn is under way.
 	turnWork bool
 }
@@ -28,30 +30,33 @@ type updateKind struct {
 // updateKinds has an entry for every translate.Kind. translate's own table
 // says how each is read from Crush.
 var updateKinds = map[translate.Kind]updateKind{
-	translate.MessageChunk: {live: showMessage, replay: showMessage, turnWork: true},
-	translate.ThoughtChunk: {live: showThought, replay: showThought, turnWork: true},
-	translate.UserChunk:    {live: (*Agent).showUserChunk, replay: showUserText, turnWork: true},
+	// A subagent's report carries its result, so its text is not shown.
+	translate.MessageChunk: {live: showMessage, replay: showMessage, child: drop, turnWork: true},
+	translate.ThoughtChunk: {live: showThought, replay: showThought, child: drop, turnWork: true},
+	translate.UserChunk:    {live: (*Agent).showUserChunk, replay: showUserText, child: drop, turnWork: true},
 
-	translate.ToolCallStarted:  {live: (*Agent).startToolCall, replay: (*Agent).showToolStart, turnWork: true},
-	translate.ToolCallInput:    {live: (*Agent).toolCallInput, replay: (*Agent).replayToolInput, turnWork: true},
-	translate.ToolCallFinished: {live: (*Agent).finishToolCall, replay: (*Agent).replayToolResult, turnWork: true},
-	translate.SubagentReported: {live: (*Agent).showReport, replay: (*Agent).renderReport},
+	translate.ToolCallStarted:  {live: (*Agent).startToolCall, replay: (*Agent).showToolStart, child: relayWhenShown, turnWork: true},
+	translate.ToolCallInput:    {live: (*Agent).toolCallInput, replay: (*Agent).replayToolInput, child: relayWhenShown, turnWork: true},
+	translate.ToolCallFinished: {live: (*Agent).finishToolCall, replay: (*Agent).replayToolResult, child: finishShownCall, turnWork: true},
+	translate.SubagentReported: {live: (*Agent).showReport, replay: (*Agent).renderReport, child: relayWhenShown},
 
-	translate.PermissionRequested: {live: askForPermission, turnWork: true},
-	translate.PermissionResolved:  {live: (*Agent).permissionResolved},
-	translate.QuestionAsked:       {live: (*Agent).askQuestions, turnWork: true},
-	translate.QuestionResolved:    {live: withdrawBatch},
+	translate.PermissionRequested: {live: askForPermission, child: askInRoot, turnWork: true},
+	translate.PermissionResolved:  {live: (*Agent).permissionResolved, child: settleInRoot},
+	translate.QuestionAsked:       {live: (*Agent).askQuestions, child: drop, turnWork: true},
+	translate.QuestionResolved:    {live: withdrawBatch, child: drop},
 
-	translate.TurnEnded:    {live: (*Agent).endRootTurn},
-	translate.RunCompleted: {live: completeRun},
+	translate.TurnEnded:    {live: (*Agent).endRootTurn, child: drop},
+	translate.RunCompleted: {live: completeRun, child: drop},
 
-	translate.CompactionStarted: {live: (*Agent).showCompaction, replay: (*Agent).showCompaction},
-	translate.CompactionChunk:   {live: (*Agent).showCompaction, replay: (*Agent).showCompaction},
-	translate.CompactionEnded:   {live: (*Agent).showCompaction, replay: (*Agent).showCompaction},
+	translate.CompactionStarted: {live: (*Agent).showCompaction, replay: (*Agent).showCompaction, child: drop},
+	translate.CompactionChunk:   {live: (*Agent).showCompaction, replay: (*Agent).showCompaction, child: drop},
+	translate.CompactionEnded:   {live: (*Agent).showCompaction, replay: (*Agent).showCompaction, child: drop},
 
-	translate.SessionInfoChanged: {live: showTitle},
-	translate.UsageUpdated:       {live: showUsage},
-	translate.PlanUpdated:        {live: (*Agent).showPlan},
+	// A subagent's title and plan are not the root's, and Crush rolls a
+	// subagent's cost up into its parent's.
+	translate.SessionInfoChanged: {live: showTitle, child: drop},
+	translate.UsageUpdated:       {live: showUsage, child: drop},
+	translate.PlanUpdated:        {live: (*Agent).showPlan, child: drop},
 
 	translate.CommandsChanged: {}, // dispatch refreshes the directory's commands
 }

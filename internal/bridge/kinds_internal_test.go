@@ -18,6 +18,7 @@ func TestEveryUpdateKindHasABridgeEntry(t *testing.T) {
 			continue
 		}
 		assert.NotNil(t, entry.live, "kind %s is not shown", k)
+		assert.NotZero(t, entry.child, "kind %s does not say what becomes of a subagent's", k)
 	}
 	assert.Len(t, updateKinds, len(translate.Kinds()), "every entry is for a kind")
 }

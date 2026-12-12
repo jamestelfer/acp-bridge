@@ -76,71 +76,69 @@ func (a *Agent) learnParents(ctx context.Context, b Backend, id string) bool {
 // fetch under the subagent, two levels below the root.
 const maxParentWalk = 4
 
-// forwardChild relays an update from a child session through its root. A
-// child's permission request is asked in the root session, under the child's
-// namespaced tool call ID, and the answer goes back to Crush as for the root's
-// own requests. While the root holds a prompt for the child's work (ADR 15),
-// the child's tool calls, and the reports that land in it, are shown in the
-// root session too, titled with the child's label (issue #64). The child's
-// text and reasoning are not: its report carries its result. A tool call shown
-// this way is completed when the child's result arrives.
+// childPolicy is what becomes of a subagent's update of one kind. The editor
+// does not know the subagent's session, so what it sees is shown in the root.
+type childPolicy uint8
+
+const (
+	// drop shows nothing of it.
+	drop childPolicy = iota + 1
+	// relayWhenShown shows it while the root holds a prompt for the child's
+	// work (ADR 15), titled with the child's label (issue #64).
+	relayWhenShown
+	// finishShownCall finishes the tool call it names, when the root shows
+	// that as unfinished.
+	finishShownCall
+	// askInRoot asks it in the root, whether or not the child's work is shown:
+	// a child that waits for an answer waits for ever without one (issue #63).
+	askInRoot
+	// settleInRoot settles what askInRoot asked.
+	settleInRoot
+)
+
+// forwardChild relays an update from a child session through its root, as its
+// kind's childPolicy says. Tool calls appear under the child's namespaced
+// tool call ID, and the answer to a permission request goes back to Crush as
+// for the root's own.
 func (a *Agent) forwardChild(u *translate.Update) {
-	if u.Kind == translate.UsageUpdated {
-		return // Crush rolls a subagent's cost up into its parent's
+	kind := updateKinds[u.Kind]
+	if kind.child == drop {
+		return
 	}
 	root, s := a.rootOf(u.SessionID)
 	if s == nil {
 		return
 	}
-	shown := a.showsChild(s, u.SessionID)
+	sid := acp.SessionId(root)
+	turn, _ := a.spans.ctxFor(s, "", "")
 	c := *u
 	c.SessionID = root
+	id := reportID(u.MessageID) // the tool call that shows an update with none of its own
 	if u.ToolCallID != "" {
 		c.ToolCallID = childToolCallID(u.SessionID, u.ToolCallID)
+		id = acp.ToolCallId(c.ToolCallID)
 	}
-	turn, _ := a.spans.ctxFor(s, "", "")
-	if u.Kind == translate.PermissionResolved {
-		a.permissionResolved(turn, s, acp.SessionId(root), &c)
-		return
-	}
-	id := acp.ToolCallId(c.ToolCallID)
-	if u.Kind == translate.SubagentReported {
-		id = reportID(u.MessageID)
-	}
-	if id != "" && (shown || u.Kind == translate.PermissionRequested) {
+	switch kind.child {
+	case relayWhenShown:
+		if !a.showsChild(s, u.SessionID) {
+			return
+		}
 		s.setView(id, a.childView(u.SessionID))
-	}
-	if u.Kind == translate.PermissionRequested {
+		if u.ToolCallID != "" {
+			s.openChildCall(id)
+		}
+		kind.live(a, turn, s, sid, &c)
+	case finishShownCall:
+		if s.closeChildCall(id) {
+			kind.live(a, turn, s, sid, &c)
+		}
+	case askInRoot:
+		s.setView(id, a.childView(u.SessionID))
 		c.Description = s.viewOf(id).title(cmp.Or(u.Description, u.ToolName))
 		s.openChildCall(id)
 		a.requestPermission(s, &c, slog.String("child_session_id", u.SessionID))
-		return
-	}
-	a.relayChild(turn, s, acp.SessionId(root), id, &c, shown)
-}
-
-// relayChild shows c, a child's update made the root's, in the root session s
-// when it shows the child's work, and finishes a tool call it showed.
-func (a *Agent) relayChild(turn context.Context, s *session, sid acp.SessionId, id acp.ToolCallId, c *translate.Update, shown bool) {
-	switch c.Kind {
-	case translate.ToolCallStarted:
-		if shown {
-			s.openChildCall(id)
-			a.startToolCall(turn, s, sid, c)
-		}
-	case translate.ToolCallInput:
-		if shown {
-			s.openChildCall(id)
-			a.toolCallInput(turn, s, sid, c)
-		}
-	case translate.ToolCallFinished:
-		if s.closeChildCall(id) {
-			a.finishToolCall(turn, s, sid, c)
-		}
-	case translate.SubagentReported:
-		if shown {
-			a.showReport(turn, s, sid, c)
-		}
+	case settleInRoot:
+		kind.live(a, turn, s, sid, &c)
 	}
 }
 
