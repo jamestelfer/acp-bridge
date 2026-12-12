@@ -174,7 +174,7 @@ Every check also asserts ACP protocol invariants (no turn content or permissions
 
 ### `TestLostRun`
 
-`TestLostRun` checks how a prompt ends when its run ends while the event stream is down, and that a prompt Crush still has queued is not ended. It starts its own Crush servers with a scripted local model, so it needs no credentials and uses no tokens. It takes about 2 minutes.
+`TestLostRun` checks how a prompt ends when its run ends while the event stream is down, and that a prompt Crush still has queued is not ended. It starts its own Crush servers with a scripted local model, so it needs no credentials and uses no tokens. It takes about 2.5 minutes.
 
 ### `TestHold`
 

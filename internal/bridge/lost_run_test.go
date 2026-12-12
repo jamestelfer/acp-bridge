@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -103,8 +104,9 @@ func (g *gap) stillWaits(t *testing.T, why string) {
 // answers has Crush run the prompt to its end on the live stream.
 func (g *gap) answers(t *testing.T) {
 	t.Helper()
-	g.setBusy(gapSession, false)
 	g.push(trace{gapPrompt, assistantText(gapSession, "a-1", "answer", "end_turn"), runCompleteEvent(gapSession, "a-1", "")})
+	require.Eventually(t, func() bool { return agentText(g.ed) == "answer" }, 5*time.Second, time.Millisecond)
+	g.setBusy(gapSession, false) // the run has ended, or the bridge would hold the prompt
 	r := awaitPrompt(t, g.done)
 	require.NoError(t, r.err)
 	assert.Equal(t, acp.StopReasonEndTurn, r.resp.StopReason)
@@ -171,10 +173,9 @@ func TestPromptCrushStillHoldsIsNotEndedAfterAStreamGap(t *testing.T) {
 func TestSessionIdleBetweenTurnsDoesNotEndAQueuedPrompt(t *testing.T) {
 	t.Parallel()
 	g := promptThroughAGap(t, nil, earlierTurn, func(f *fakeCrush) {
-		reads := 0
+		var reads atomic.Int32
 		f.answerBusy(func() bool {
-			reads++
-			return reads%lostRunChecks == 0 // idle for one check fewer than it takes
+			return reads.Add(1)%lostRunChecks == 0 // idle for one check fewer than it takes
 		})
 	})
 	g.stillWaits(t, "the session was never idle for long enough")
@@ -246,6 +247,23 @@ func TestRunThatStartsDuringTheLastCheckIsNotCancelled(t *testing.T) {
 	})
 	g.stillWaits(t, "the run started")
 	g.answers(t)
+}
+
+// A busy answer at the last check starts the count again like any other: the
+// run that showed may have ended by the next check, with the prompt next in line.
+func TestBusyLastCheckStartsTheLostRunCountAgain(t *testing.T) {
+	t.Parallel()
+	var after atomic.Int32
+	g := promptThroughAGap(t, nil, earlierTurn, func(f *fakeCrush) {
+		f.answerBusy(func() bool {
+			if f.messageReads.Load() != 2 { // the resubscribe's read, then the last check's
+				return false
+			}
+			return after.Add(1) == 1 // busy once
+		})
+	})
+	assertRunLost(t, awaitPrompt(t, g.done))
+	assert.GreaterOrEqual(t, after.Load(), int32(1+lostRunChecks), "every check is made again")
 }
 
 // When the resubscribe could not read a run that had ended normally, the last

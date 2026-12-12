@@ -30,7 +30,7 @@ import (
 // TestLostRun checks, against a real Crush, how a prompt ends whose run ends
 // while the event stream is down (#127), and that one Crush still holds is not
 // ended. The model is a local script, so it needs no credentials and no tokens,
-// and it always starts its own Crush servers. Each case takes about 100 seconds,
+// and it always starts its own Crush servers. Each case takes about 130 seconds,
 // most of it timing.LostRunQuiet; they run in parallel.
 func TestLostRun(t *testing.T) {
 	// Another client's turn runs first and the editor's prompt queues behind it.
@@ -72,7 +72,7 @@ func TestLostRun(t *testing.T) {
 			l.model.end(http.StatusOK)
 			l.awaitIdle(t)
 		})
-		r := <-done
+		r := awaitLostRun(t, done)
 		require.NoError(t, r.err)
 		assert.Equal(t, acp.StopReasonEndTurn, r.resp.StopReason)
 		assert.Contains(t, l.bridge.ed.text(), "reply to QUEUED")
@@ -178,16 +178,23 @@ func (l *lostRun) awaitIdle(t *testing.T) {
 func (l *lostRun) assertLost(t *testing.T, done <-chan lostRunResult) {
 	t.Helper()
 	began := time.Now()
+	r := awaitLostRun(t, done)
+	reqErr, ok := errors.AsType[*acp.RequestError](r.err)
+	require.True(t, ok, "got %+v, %v", r.resp, r.err)
+	t.Logf("after %s the editor sees: %s", time.Since(began).Round(time.Second), reqErr.Message)
+	assert.Contains(t, reqErr.Message, "crush is no longer running this prompt")
+	assert.NotContains(t, l.model.asked(), "QUEUED")
+}
+
+func awaitLostRun(t *testing.T, done <-chan lostRunResult) lostRunResult {
+	t.Helper()
 	select {
 	case r := <-done:
-		reqErr, ok := errors.AsType[*acp.RequestError](r.err)
-		require.True(t, ok, "got %+v, %v", r.resp, r.err)
-		t.Logf("after %s the editor sees: %s", time.Since(began).Round(time.Second), reqErr.Message)
-		assert.Contains(t, reqErr.Message, "crush is no longer running this prompt")
-	case <-time.After(3 * time.Minute):
+		return r
+	case <-time.After(5 * time.Minute):
 		require.FailNow(t, "the prompt hung")
+		return lostRunResult{}
 	}
-	assert.NotContains(t, l.model.asked(), "QUEUED")
 }
 
 // gapProxy fronts a Crush server and can hold the event stream closed.

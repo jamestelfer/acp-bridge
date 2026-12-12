@@ -139,11 +139,16 @@ When a stream ends while the bridge runs and the server still serves the workspa
 A run that ended in the gap and left no stored `finish` cannot be caught up: a queued prompt that another client's cancel dropped, or a run that failed before it answered. `internal/bridge/lost_run.go` covers it ([#127](https://github.com/jamestelfer/acp-bridge/issues/127)):
 
 - After a resubscribe, each prompt still waiting for its own run reads `is_busy` from `GET …/agent/sessions/{id}` every 5 seconds (`LostRunCheck`).
-- Crush reports a session busy from when it accepts a prompt until the run ends, and queues a prompt only behind a busy run. A live prompt, queued or slow, therefore keeps the session busy for as long as it takes.
-- The exception is the hooks that end a turn or precede a compaction. Crush reports the session idle while they run, for 31 seconds at most by default, with the next prompt still queued. The bridge therefore acts only after 90 seconds without a busy answer (`LostRunQuiet`). An event of the session, a second gap, or a check Crush does not answer starts the 90 seconds again.
-- The bridge then reads the stored messages once more, which ends the prompt normally when they hold its `finish`, and checks `is_busy` again. It cancels the session, so that a prompt left in Crush's queue cannot run later, and fails the prompt with an error. Crush does not say how the run ended, so the error says it may have been cancelled or have failed.
+- Crush reports a session busy from when it accepts a prompt until the run ends, and queues a prompt only behind a busy run. A prompt that is running, or queued behind a run, therefore keeps the session busy for as long as it takes.
+- The exception is the hooks that end a turn or precede a compaction. Crush reports the session idle while they run, with the next prompt still queued. With Crush's default timeouts that lasts 62 seconds at most, or 92 seconds when the turn also replies to an MCP channel. The bridge therefore acts only after 2 minutes of idle answers (`LostRunQuiet`). An event of the session, a busy answer, a second gap, or a check Crush does not answer starts the 2 minutes again.
+- The bridge then reads the stored messages once more, which ends the prompt normally when they hold its `finish`, and checks `is_busy` again. It cancels the session, so that a prompt left in Crush's queue does not run later, and fails the prompt with an error. Crush does not say how the run ended, so the error says it may have been cancelled or have failed.
 
-A hook with its own timeout of 90 seconds or more can outlast the wait. The prompt queued behind it then fails, and the cancel drops it and any other prompt in the session's queue.
+This leaves four limits:
+
+- Hooks configured to run for more than 2 minutes between two turns outlast the wait. The prompt queued behind them then fails, and the cancel drops every prompt in the session's queue.
+- A failed run strands the prompts queued behind it in an idle session. A report from that run's subagent would start them, but the bridge fails the prompt first when the report takes longer than 2 minutes.
+- Crush keeps a queue for each main agent and cancels only the current one's. A prompt stranded before a mode change can still run after the mode changes back.
+- A session deleted during the gap has no busy state to read, so its prompt waits until the editor cancels it.
 
 ## Locking and ownership
 

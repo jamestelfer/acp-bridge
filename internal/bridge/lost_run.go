@@ -16,6 +16,8 @@ import (
 // session idle while it runs the hooks between two turns, with the next prompt
 // still queued. So only a session idle for LostRunQuiet has lost the run.
 // prompts/list, which shows the queue, is not a call the bridge depends on.
+// A run that failed does not start the next queued prompt, which stays in the
+// queue of an idle session. That prompt is taken for lost too, and cancelled.
 
 // errRunLost ends a prompt whose run ended while the event stream was down and
 // left no finish. Crush does not say how such a run ended.
@@ -52,9 +54,13 @@ func (a *Agent) awaitRun(ctx context.Context, s *session, p *prompt, sid string)
 				continue
 			}
 			idle++
-			if time.Duration(idle)*a.timing.LostRunCheck >= a.timing.LostRunQuiet && a.confirmLost(ctx, s, p, sid) {
+			if time.Duration(idle)*a.timing.LostRunCheck < a.timing.LostRunQuiet {
+				continue
+			}
+			if a.confirmLost(ctx, s, p, sid) {
 				return turnEnd{err: errRunLost}
 			}
+			idle = 0 // a run that showed may end at once, with the prompt next in line
 		}
 	}
 }
@@ -87,9 +93,11 @@ func (a *Agent) looksIdle(ctx context.Context, s *session, p *prompt, sid string
 // confirmLost makes sure that the prompt's run has ended before the prompt
 // fails. It reads the stored messages again, in case the catch-up could not, and
 // reports false when they end the run. It then cancels the session, so that a
-// prompt Crush still has queued cannot run once the editor was told it failed;
-// in an idle session with nothing queued the cancel does nothing. It reports
-// false, to be asked again, when it could not make sure.
+// prompt Crush still has queued does not run once the editor was told it
+// failed; in an idle session with nothing queued the cancel does nothing. Crush
+// keeps a queue for each main agent and cancels only the current one's, so a
+// prompt queued before a change of mode escapes it. confirmLost reports false
+// when it could not make sure, and the checks start again.
 func (a *Agent) confirmLost(ctx context.Context, s *session, p *prompt, sid string) bool {
 	backend, w := a.backend(s.cwd), a.dir(s.cwd)
 	st := s.status()
