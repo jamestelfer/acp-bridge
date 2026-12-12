@@ -320,7 +320,7 @@ type fakeCrush struct {
 	promptErr    error        // returned by Prompt when set, as Crush refusing the prompt
 	messageReads atomic.Int32 // Messages calls
 	onPing       func()       // called by Ping before it answers, when set
-	beforePrompt func()       // called by Prompt before Crush stores the prompt, when set
+	beforePrompt func()       // called by Prompt before Crush stores or refuses the prompt, when set
 }
 
 // Ping fails once the server has gone.
@@ -678,11 +678,11 @@ func (f *fakeCrush) Prompt(_ context.Context, sessionID string, p crush.Prompt) 
 	if f.down.Load() {
 		return errors.New("dial unix crush.sock: connect: connection refused")
 	}
-	if f.promptErr != nil {
-		return f.promptErr
-	}
 	if f.beforePrompt != nil {
 		f.beforePrompt()
+	}
+	if f.promptErr != nil {
+		return f.promptErr
 	}
 	// Hold mu while sending so drop cannot close the stream mid-turn.
 	f.mu.Lock()

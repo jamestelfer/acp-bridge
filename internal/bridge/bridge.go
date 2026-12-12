@@ -681,6 +681,7 @@ func (a *Agent) runPrompt(ctx context.Context, s *session, id acp.SessionId, p c
 	a.tap.addEndAttrs(ctx, slog.String("run_id", p.RunID))
 	a.log.InfoContext(ctx, "prompt started")
 	if err := post(ctx, a.backend(s.cwd), sid, p, h); err != nil {
+		a.finishShowing(ctx, s, id, h)
 		return acp.PromptResponse{}, err
 	}
 	s.promptPosted(h)
@@ -701,8 +702,7 @@ func (a *Agent) runPrompt(ctx context.Context, s *session, id acp.SessionId, p c
 	case <-ctx.Done():
 		end = a.interrupted(ctx, s, h, sid)
 	}
-	a.closeChildCalls(s, id)
-	a.flush(ctx, s.cwd) // the turn's last updates reach the editor before the response
+	a.finishShowing(ctx, s, id, h)
 	return a.answer(ctx, s, end)
 }
 

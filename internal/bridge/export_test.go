@@ -96,15 +96,29 @@ func WithAgent(f func(*Agent)) Option {
 // HoldWrites stalls the editor writes queued in cwd's directory, from the next
 // one on, until release is called.
 func (a *Agent) HoldWrites(cwd string) (release func()) {
-	w := a.dir(cwd)
-	gate, held := make(chan struct{}), make(chan struct{})
-	w.out.later(func() {
-		close(held)
+	release, held := a.HoldWritesBehind(cwd)
+	<-held
+	return release
+}
+
+// HoldWritesBehind is HoldWrites for the writes queued after the call: those
+// already queued go out first. held is closed once they have.
+func (a *Agent) HoldWritesBehind(cwd string) (release func(), held <-chan struct{}) {
+	gate, reached := make(chan struct{}), make(chan struct{})
+	a.dir(cwd).out.later(func() {
+		close(reached)
 		<-gate
 	})
-	<-held
-	var once sync.Once
-	return func() { once.Do(func() { close(gate) }) }
+	return sync.OnceFunc(func() { close(gate) }), reached
+}
+
+// QueuedWrites is how many editor writes, and waits for them, cwd's directory
+// has queued behind the one under way.
+func (a *Agent) QueuedWrites(cwd string) int {
+	q := &a.dir(cwd).out
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return len(q.queue)
 }
 
 // SessionShown reports whether the editor is known to have the session.
