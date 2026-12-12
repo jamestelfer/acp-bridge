@@ -255,6 +255,7 @@ type fakeCrush struct {
 	sessionReads    []string          // Session calls, in order
 	busy            map[string]bool   // sessions SessionBusy reports busy
 	busyReads       []string          // SessionBusy calls, in order
+	onMessagesRead  func()            // called by each Messages that answers, with no lock held
 	onBusyRead      func() bool       // answers SessionBusy in busy's place when set, with no lock held
 	answered        []answered        // question batches answered, in order
 	cancelledQ      []string          // question batches cancelled, in order
@@ -383,6 +384,12 @@ func (f *fakeCrush) Messages(_ context.Context, sessionID string) ([]jsontext.Va
 	f.messageReads.Add(1)
 	if err := cmp.Or(f.failure("messages:"+sessionID), f.failure("messages")); err != nil {
 		return nil, err
+	}
+	f.mu.Lock()
+	read := f.onMessagesRead
+	f.mu.Unlock()
+	if read != nil {
+		read()
 	}
 	var order []string
 	last := map[string]jsontext.Value{}

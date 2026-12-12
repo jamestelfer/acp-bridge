@@ -6,6 +6,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -285,6 +286,26 @@ func TestLastCheckEndsThePromptOnAFinishTheResubscribeCouldNotRead(t *testing.T)
 	assert.Equal(t, acp.StopReasonEndTurn, r.resp.StopReason)
 	assert.Equal(t, "answer", agentText(g.ed))
 	assert.Empty(t, g.cancelled())
+}
+
+// Crush failing to say whether the session is busy, just after the last check
+// ended the run, does not leave the prompt waiting for a run in flight.
+func TestUnreadableStateAfterTheLastCheckDoesNotHoldThePrompt(t *testing.T) {
+	t.Parallel()
+	stored := trace{gapPrompt, assistantText(gapSession, "a-1", "answer", "end_turn")}
+	started := bytes.Replace(assistantText(gapSession, "a-1", "", ""), []byte(`"type":"updated"`), []byte(`"type":"created"`), 1)
+	g := promptThroughAGap(t, trace{gapPrompt, started}, stored, func(f *fakeCrush) { f.fail("messages", errors.New("timeout")) })
+	g.logs.await(t, "lost run not confirmed: its stored messages could not be read")
+	g.mu.Lock()
+	g.onMessagesRead = sync.OnceFunc(func() { g.fail("busy", errors.New("timeout")) })
+	g.mu.Unlock()
+	g.heal("messages")
+	g.logs.await(t, "held session's state not read from crush")
+	g.heal("busy")
+
+	r := awaitPrompt(t, g.done)
+	require.NoError(t, r.err)
+	assert.Equal(t, acp.StopReasonEndTurn, r.resp.StopReason)
 }
 
 // A second gap starts the checks again, and they still end the prompt.

@@ -91,14 +91,14 @@ func (a *Agent) looksIdle(ctx context.Context, s *session, p *prompt, sid string
 	}
 }
 
-// confirmLost makes sure that the prompt's run has ended, and how is lost, before
-// the prompt fails. It reads the stored messages again, and reports false when
-// they end the run, as they can now that the session is idle. It then cancels the session, so that a
-// prompt Crush still has queued does not run once the editor was told it
-// failed; in an idle session with nothing queued the cancel does nothing. Crush
-// keeps a queue for each main agent and cancels only the current one's, so a
-// prompt queued before a change of mode escapes it. confirmLost reports false
-// when it could not make sure, and the checks start again.
+// confirmLost makes sure, before the prompt fails, that its run has ended and
+// that Crush did not store how. It reads the stored messages again, and reports
+// false when they end the run. It then cancels the session, so that a prompt
+// Crush still has queued does not run once the editor was told it failed; in an
+// idle session with nothing queued the cancel does nothing. Crush keeps a queue
+// for each main agent and cancels only the current one's, so a prompt queued
+// before a change of mode escapes it. confirmLost reports false when it could
+// not make sure, and the checks start again.
 func (a *Agent) confirmLost(ctx context.Context, s *session, p *prompt, sid string) bool {
 	backend, w := a.backend(s.cwd), a.dir(s.cwd)
 	st := s.status()
@@ -119,7 +119,13 @@ func (a *Agent) confirmLost(ctx context.Context, s *session, p *prompt, sid stri
 		return false
 	}
 	if p.ownRunEnded() || s.settleStoredTurn(turn) {
-		a.rebuildHold(rctx, backend, w, p) // the resubscribe may not have
+		// The resubscribe may not have rebuilt what the prompt waits for. No
+		// check follows this one, so an unreadable state must not leave the
+		// session's lost run in flight; awaitWork asks Crush again.
+		hctx, cancel := context.WithTimeout(ctx, a.timing.RestCheckWait)
+		defer cancel()
+		a.work.SetBusy(sid, false)
+		a.rebuildHold(hctx, backend, w, p)
 		return false
 	}
 	if err := backend.Cancel(rctx, sid); err != nil {
