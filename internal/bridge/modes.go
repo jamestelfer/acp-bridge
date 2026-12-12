@@ -57,19 +57,22 @@ func modeConfigOption(current acp.SessionModeId) acp.SessionConfigOption {
 type modeRecord struct {
 	mode acp.SessionModeId
 	own  bool // this bridge set it; false when it was only read from Crush
+	// seq orders the directory's modes: a later change has a higher number. It
+	// is zero until the mode first differs from coder or the bridge sets it.
+	seq uint64
 }
 
 // modeLocked returns Crush's active agent for cwd as the bridge last set or read
 // it, or coder before it has done either; a.mu must be held.
-func (a *Agent) modeLocked(cwd string) acp.SessionModeId {
+func (a *Agent) modeLocked(cwd string) modeRecord {
 	if r, ok := a.modes[cwd]; ok {
-		return r.mode
+		return r
 	}
-	return modeCoder
+	return modeRecord{mode: modeCoder}
 }
 
 // currentMode returns Crush's active agent for cwd, as last recorded.
-func (a *Agent) currentMode(cwd string) acp.SessionModeId {
+func (a *Agent) currentMode(cwd string) modeRecord {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.modeLocked(cwd)
@@ -116,7 +119,7 @@ func (a *Agent) readMode(ctx context.Context, b Backend, cwd string) (acp.Sessio
 // It takes a turn, so its answer never replaces a later change, and so must not
 // be called with one held. Waiting for the turn counts towards ModeReadWait: a
 // slow change ahead is shown to the sessions once it is made.
-func (a *Agent) syncMode(ctx context.Context, b Backend, cwd, attaching string) acp.SessionModeId {
+func (a *Agent) syncMode(ctx context.Context, b Backend, cwd, attaching string) modeRecord {
 	wait, cancel := context.WithTimeout(ctx, a.timing.ModeReadWait)
 	defer cancel()
 	finish, err := a.modeTurns.take(wait, "", cwd)
@@ -129,29 +132,28 @@ func (a *Agent) syncMode(ctx context.Context, b Backend, cwd, attaching string) 
 	if !ok {
 		return a.currentMode(cwd)
 	}
-	a.adoptMode(ctx, cwd, mode, attaching)
-	return mode
+	return a.adoptMode(ctx, cwd, mode, attaching)
 }
 
 // adoptMode records mode, just read from Crush, for cwd, and tells the
 // directory's sessions when it is not the one they were shown. attaching is as
-// for syncMode. The caller holds the turn the mode was read in.
-func (a *Agent) adoptMode(ctx context.Context, cwd string, mode acp.SessionModeId, attaching string) {
+// for syncMode. It returns the record. The caller holds the turn the mode was
+// read in.
+func (a *Agent) adoptMode(ctx context.Context, cwd string, mode acp.SessionModeId, attaching string) modeRecord {
 	a.mu.Lock()
-	shown := a.modeLocked(cwd)
-	if shown == mode {
-		if _, ok := a.modes[cwd]; !ok {
-			a.modes[cwd] = modeRecord{mode: mode}
-		}
+	was := a.modeLocked(cwd)
+	if was.mode == mode {
+		a.modes[cwd] = was
 		a.mu.Unlock()
-		return
+		return was
 	}
-	a.modes[cwd] = modeRecord{mode: mode}
 	a.modeSeq++
-	seq := a.modeSeq
+	now := modeRecord{mode: mode, seq: a.modeSeq}
+	a.modes[cwd] = now
 	a.mu.Unlock()
-	a.log.InfoContext(ctx, "mode changed outside the bridge", "mode", string(mode), "was", string(shown), "cwd", cwd)
-	go a.publishMode(context.WithoutCancel(ctx), cwd, modeCarriers{modes: attaching, config: attaching}, mode, seq)
+	a.log.InfoContext(ctx, "mode changed outside the bridge", "mode", string(mode), "was", string(was.mode), "cwd", cwd)
+	go a.publishMode(context.WithoutCancel(ctx), cwd, modeCarriers{modes: attaching, config: attaching}, mode, now.seq)
+	return now
 }
 
 // restoreMode makes the mode of b, a workspace just opened in cwd, and the mode
@@ -235,9 +237,9 @@ func (a *Agent) applyMode(ctx context.Context, sid acp.SessionId, mode acp.Sessi
 	}
 
 	a.mu.Lock()
-	a.modes[s.cwd] = modeRecord{mode: mode, own: true}
 	a.modeSeq++
 	seq := a.modeSeq
+	a.modes[s.cwd] = modeRecord{mode: mode, own: true, seq: seq}
 	a.mu.Unlock()
 	a.log.InfoContext(ctx, "mode changed", "session_id", string(sid), "mode", string(mode), "cwd", s.cwd)
 

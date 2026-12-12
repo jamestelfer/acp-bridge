@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -411,4 +413,71 @@ func TestReconnectKeepsAModeChangedElsewhereWhenTheServerKeptTheWorkspace(t *tes
 	require.Eventually(t, func() bool { return len(ed.modeUpdates()[sid]) == 1 }, 5*time.Second, 5*time.Millisecond)
 	assert.Equal(t, []acp.SessionModeId{"plan"}, ed.modeUpdates()[sid])
 	assert.Equal(t, []string{"coder"}, backend.agentsSet(), "the bridge sets nothing again")
+}
+
+// When a later mode reaches an open session while it is being loaded, the load's
+// response still carries the older one, so the later mode is sent again after it.
+func TestAModePublishedDuringALoadIsSentAgainAfterTheResponse(t *testing.T) {
+	t.Parallel()
+	backend := withModels(newFakeCrush("", nil))
+	r := startRawSessions(t, backend, []string{"/work/proj", "/work/proj"})
+	// The first Models call from here is the load's, after it has read the mode.
+	entered, release := make(chan struct{}), make(chan struct{})
+	var held atomic.Bool
+	backend.mu.Lock()
+	backend.onModels = func() {
+		if held.CompareAndSwap(false, true) {
+			close(entered)
+			<-release
+		}
+	}
+	backend.mu.Unlock()
+	r.send(`{"jsonrpc":"2.0","id":100,"method":"session/load","params":{"sessionId":"sess-1","cwd":"/work/proj","mcpServers":[]}}`)
+	<-entered
+	r.sendSetMode(101, "sess-2", "plan")
+
+	isPlan := func(line string) bool {
+		return strings.Contains(line, `"current_mode_update"`) && strings.Contains(line, `"sess-1"`) && strings.Contains(line, `"plan"`)
+	}
+	for !isPlan(r.next()) { // the update overtakes the response
+	}
+	close(release)
+	for {
+		line := r.next()
+		if l := parseRaw(t, line); l.ID != nil && *l.ID == 100 {
+			require.Contains(t, line, `"currentModeId":"coder"`)
+			break
+		}
+	}
+	for !isPlan(r.next()) { // next fails the test when nothing more arrives
+	}
+}
+
+// The directory's cached mode can be older than the one a new session's response
+// carries, while the newer one waits to be published. The older one must not
+// follow the response.
+func TestANewSessionIsNotSentAModeOlderThanItsResponse(t *testing.T) {
+	t.Parallel()
+	advertised := make(chan string, 4)
+	release := make(chan struct{})
+	backend, ed, conn := modeServer(t,
+		bridge.WithCommandsAdvertised(func(id string) { advertised <- id }),
+		bridge.WithModePublishing(func(seq uint64, done bool) {
+			if seq == 2 && !done {
+				<-release
+			}
+		}))
+	first := newModes(t, conn).SessionId
+	require.Equal(t, string(first), <-advertised)
+	require.NoError(t, setMode(t, conn, first, "coder"))
+	require.Eventually(t, func() bool { return len(ed.configOptionUpdates()[first]) == 1 }, 2*time.Second, 5*time.Millisecond)
+	backend.setElsewhere("plan")
+
+	second := newModes(t, conn)
+
+	assert.Equal(t, acp.SessionModeId("plan"), second.Modes.CurrentModeId)
+	require.Equal(t, string(second.SessionId), <-advertised)
+	assert.Empty(t, ed.modeUpdates()[second.SessionId])
+	assert.Empty(t, ed.configOptionUpdates()[second.SessionId])
+	close(release)
 }

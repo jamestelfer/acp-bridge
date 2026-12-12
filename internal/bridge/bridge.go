@@ -320,9 +320,12 @@ type session struct {
 	childOpen map[acp.ToolCallId]bool
 	// shown is set once the editor knows the session, and seen holds the
 	// generation of each directory value the session was last sent or told.
-	// The directory's trMu guards both.
-	shown bool
-	seen  map[dirSlot]uint64
+	// carried is the number of the newest mode a session/new, session/load or
+	// session/resume response for the session carries.
+	// The directory's trMu guards all three.
+	shown   bool
+	seen    map[dirSlot]uint64
+	carried uint64
 
 	// announced holds the ACP tool call IDs this bridge has sent a tool_call
 	// notification for in this session, keyed by the ID as sent to the editor.
@@ -543,7 +546,7 @@ func (a *Agent) newSessionWithModels(ctx context.Context, req acp.NewSessionRequ
 		return newSessionResponse{}, err
 	}
 	a.knowTitle(req.Cwd, id, newSessionTitle)
-	modes, err := a.attach(ctx, backend, id, req.Cwd)
+	mode, err := a.attach(ctx, backend, id, req.Cwd)
 	if err != nil {
 		// The editor never learns the ID, so nothing can use the session.
 		dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), a.timing.CleanupWait)
@@ -563,30 +566,30 @@ func (a *Agent) newSessionWithModels(ctx context.Context, req acp.NewSessionRequ
 	}
 	a.log.InfoContext(ctx, "session created", "session_id", id, "cwd", req.Cwd)
 	a.tap.addEndAttrs(ctx, slog.String("session_id", id))
-	cfg := a.sessionConfig(ctx, backend, id, modes.CurrentModeId)
-	a.tellMode(id, modes.CurrentModeId)
-	a.advertiseCommands(ctx, id, req.Cwd)
+	cfg := a.sessionConfig(ctx, backend, id, mode.mode)
+	a.tellMode(id, mode)
+	a.advertiseCommands(ctx, id, req.Cwd, mode)
 	return newSessionResponse{
 		SessionId:     acp.SessionId(id),
 		ConfigOptions: cfg.options,
-		Modes:         modes,
+		Modes:         modeState(mode.mode),
 		Models:        cfg.models,
 	}, nil
 }
 
 // attach reports the session to Crush as the one this client views, and
-// starts tracking it. It returns the directory's mode state, read from Crush,
+// starts tracking it. It returns the directory's mode, read from Crush,
 // for the response.
-func (a *Agent) attach(ctx context.Context, backend Backend, id, cwd string) (*acp.SessionModeState, error) {
+func (a *Agent) attach(ctx context.Context, backend Backend, id, cwd string) (modeRecord, error) {
 	if err := backend.SetCurrentSession(ctx, id); err != nil {
-		return nil, err
+		return modeRecord{}, err
 	}
 	a.mu.Lock()
 	if _, ok := a.sessions[id]; !ok {
 		a.sessions[id] = &session{cwd: cwd}
 	}
 	a.mu.Unlock()
-	return modeState(a.syncMode(ctx, backend, cwd, id)), nil
+	return a.syncMode(ctx, backend, cwd, id), nil
 }
 
 // Prompt runs one turn and returns when Crush reports it finished.

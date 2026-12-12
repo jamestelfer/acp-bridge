@@ -454,7 +454,7 @@ func (a *Agent) recordNonModeConfig(ctx context.Context, backend Backend, sid st
 func (a *Agent) recordSelection(s *session, sel crush.SelectedModel, nonMode []acp.SessionConfigOption) []acp.SessionConfigOption {
 	s.setNonModeConfig(nonMode)
 	s.setReasoning(sessionReasoning{effort: sel.ReasoningEffort, think: sel.Think})
-	return append(nonMode, modeConfigOption(a.currentMode(s.cwd)))
+	return append(nonMode, modeConfigOption(a.currentMode(s.cwd).mode))
 }
 
 // SetSessionConfigOption updates a session's model, thought_level, or workspace
@@ -521,7 +521,7 @@ func (a *Agent) setSessionModel(ctx context.Context, req setSessionModelRequest)
 	}
 	a.sendBuilt(ctx, req.SessionID, &s.configMu, func() acp.SessionUpdate {
 		return acp.SessionUpdate{ConfigOptionUpdate: &acp.SessionConfigOptionUpdate{
-			ConfigOptions: s.configWithMode(a.currentMode(s.cwd)),
+			ConfigOptions: s.configWithMode(a.currentMode(s.cwd).mode),
 			SessionUpdate: "config_option_update",
 		}}
 	})
@@ -692,7 +692,7 @@ func (a *Agent) setModeOption(ctx context.Context, sid acp.SessionId, req acp.Se
 	// The mode is read after Crush's models: another change may have replaced
 	// this one meanwhile, and the response must not undo it.
 	return acp.SetSessionConfigOptionResponse{
-		ConfigOptions: append(nonMode, modeConfigOption(a.currentMode(s.cwd))),
+		ConfigOptions: append(nonMode, modeConfigOption(a.currentMode(s.cwd).mode)),
 	}, nil
 }
 

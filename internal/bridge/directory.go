@@ -21,11 +21,8 @@ const (
 
 // dirValue is a slot's latest value.
 type dirValue struct {
-	gen uint64 // the directory's count of values published when this one was
-	seq uint64 // the order the value was set in, so a late publish cannot undo a later one
-	// told is the value in comparable form, so a session whose attach
-	// response carried it is not sent it again.
-	told   any
+	gen    uint64 // the directory's count of values published when this one was
+	seq    uint64 // the order the value was set in, so a late publish cannot undo a later one
 	render func(*session) acp.SessionUpdate
 	// config is set when render reads the session's config options, so the
 	// write holds the session's configMu.
@@ -59,7 +56,7 @@ func (a *Agent) publish(ctx context.Context, cwd string, w *workspace, slot dirS
 	for _, id := range slices.Sorted(maps.Keys(sessions)) {
 		s := sessions[id]
 		switch {
-		case id == origin:
+		case id == origin || s.carries(slot, v):
 			s.markSeen(slot, v.gen)
 		case s.shown:
 			a.sendDir(ctx, s, id, slot, v)
@@ -74,18 +71,16 @@ func (a *Agent) publish(ctx context.Context, cwd string, w *workspace, slot dirS
 func (a *Agent) show(ctx context.Context, w *workspace, id string, s *session) {
 	s.shown = true
 	for _, slot := range slices.Sorted(maps.Keys(w.dir.last)) {
-		if v := w.dir.last[slot]; s.seen[slot] < v.gen {
+		if v := w.dir.last[slot]; s.seen[slot] < v.gen && !s.carries(slot, v) {
 			a.sendDir(ctx, s, id, slot, v)
 		}
 	}
 }
 
-// told records that s's attach response carried value for slot, so the cached
-// value is not sent again if it is the same. The caller holds w.trMu.
-func (s *session) told(w *workspace, slot dirSlot, value any) {
-	if v, ok := w.dir.last[slot]; ok && v.told == value {
-		s.markSeen(slot, v.gen)
-	}
+// carries reports whether an attach response of s carries v, or a later mode, so
+// v must not follow it. The caller holds w.trMu.
+func (s *session) carries(slot dirSlot, v dirValue) bool {
+	return (slot == slotMode || slot == slotModeConfig) && v.seq <= s.carried
 }
 
 func (s *session) markSeen(slot dirSlot, gen uint64) {
@@ -111,7 +106,7 @@ func (a *Agent) sendDir(ctx context.Context, s *session, id string, slot dirSlot
 
 // modeValue is the directory value for Crush's main agent as a legacy mode update.
 func modeValue(mode acp.SessionModeId, seq uint64) dirValue {
-	return dirValue{seq: seq, told: mode, render: func(*session) acp.SessionUpdate {
+	return dirValue{seq: seq, render: func(*session) acp.SessionUpdate {
 		return acp.SessionUpdate{CurrentModeUpdate: &acp.SessionCurrentModeUpdate{
 			CurrentModeId: mode, SessionUpdate: "current_mode_update",
 		}}
@@ -121,7 +116,7 @@ func modeValue(mode acp.SessionModeId, seq uint64) dirValue {
 // modeConfigValue is the directory value for Crush's main agent as a full
 // config_option_update built from each session's own model and thought_level.
 func modeConfigValue(mode acp.SessionModeId, seq uint64) dirValue {
-	return dirValue{seq: seq, told: mode, config: true, render: func(s *session) acp.SessionUpdate {
+	return dirValue{seq: seq, config: true, render: func(s *session) acp.SessionUpdate {
 		return acp.SessionUpdate{ConfigOptionUpdate: &acp.SessionConfigOptionUpdate{
 			ConfigOptions: s.configWithMode(mode), SessionUpdate: "config_option_update",
 		}}
@@ -130,7 +125,7 @@ func modeConfigValue(mode acp.SessionModeId, seq uint64) dirValue {
 
 // tellMode records, under the directory's lock, that the session's attach
 // response carries mode in both modes and configOptions.
-func (a *Agent) tellMode(id string, mode acp.SessionModeId) {
+func (a *Agent) tellMode(id string, mode modeRecord) {
 	s := a.visibleSession(id)
 	if s == nil {
 		return
@@ -141,13 +136,16 @@ func (a *Agent) tellMode(id string, mode acp.SessionModeId) {
 	}
 	w.trMu.Lock()
 	defer w.trMu.Unlock()
-	s.told(w, slotMode, mode)
-	s.told(w, slotModeConfig, mode)
+	s.carried = max(s.carried, mode.seq)
 }
 
 // showSession makes the directory's values the session has not seen reach the
-// editor, once the editor knows the session.
-func (a *Agent) showSession(ctx context.Context, id string) {
+// editor, once the editor has the response that attached the session. mode is the
+// one that response carries. When the session was shown before the response, an
+// update with a later mode may have reached the editor first, and the response
+// put the older mode back, so the later one is sent again. A new session is not
+// shown until now, so nothing can have overtaken its response.
+func (a *Agent) showSession(ctx context.Context, id string, mode modeRecord) {
 	s := a.visibleSession(id)
 	if s == nil {
 		return
@@ -158,6 +156,13 @@ func (a *Agent) showSession(ctx context.Context, id string) {
 	}
 	w.trMu.Lock()
 	defer w.trMu.Unlock()
+	if s.shown {
+		for _, slot := range []dirSlot{slotMode, slotModeConfig} {
+			if v, ok := w.dir.last[slot]; ok && v.seq > mode.seq {
+				delete(s.seen, slot)
+			}
+		}
+	}
 	a.show(ctx, w, id, s)
 }
 
@@ -213,7 +218,7 @@ func (a *Agent) sendConfig(ctx context.Context, s *session, id string) {
 	}
 	a.sendBuilt(ctx, acp.SessionId(id), &s.configMu, func() acp.SessionUpdate {
 		return acp.SessionUpdate{ConfigOptionUpdate: &acp.SessionConfigOptionUpdate{
-			ConfigOptions: s.configWithMode(a.currentMode(s.cwd)), SessionUpdate: "config_option_update",
+			ConfigOptions: s.configWithMode(a.currentMode(s.cwd).mode), SessionUpdate: "config_option_update",
 		}}
 	})
 }
@@ -221,12 +226,11 @@ func (a *Agent) sendConfig(ctx context.Context, s *session, id string) {
 // showDirectory is what an attach that carries its own state does, with the
 // directory's lock held: it records that the response carries mode and sends
 // the editor the other values it has not seen, before the response.
-func (a *Agent) showDirectory(ctx context.Context, w *workspace, id string, mode acp.SessionModeId) {
+func (a *Agent) showDirectory(ctx context.Context, w *workspace, id string, mode modeRecord) {
 	s := a.visibleSession(id)
 	if s == nil || a.dir(s.cwd) != w {
 		return // the session belongs to another directory's lock
 	}
-	s.told(w, slotMode, mode)
-	s.told(w, slotModeConfig, mode)
+	s.carried = max(s.carried, mode.seq)
 	a.show(ctx, w, id, s)
 }

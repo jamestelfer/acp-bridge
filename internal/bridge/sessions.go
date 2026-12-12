@@ -36,12 +36,12 @@ func (a *Agent) loadSessionWithModels(ctx context.Context, req acp.LoadSessionRe
 		return loadSessionResponse{}, err
 	}
 
-	a.replay(ctx, req.Cwd, reopened.stored, reopened.modes.CurrentModeId, messages)
+	a.replay(ctx, req.Cwd, reopened.stored, reopened.mode, messages)
 	a.flush(ctx, req.Cwd) // the history reaches the editor before the response
-	a.advertiseCommands(ctx, sid, req.Cwd)
+	a.advertiseCommands(ctx, sid, req.Cwd, reopened.mode)
 	a.log.InfoContext(ctx, "session loaded", "session_id", sid, "cwd", req.Cwd, "messages", len(messages))
 	return loadSessionResponse{
-		ConfigOptions: reopened.config, Modes: reopened.modes,
+		ConfigOptions: reopened.config, Modes: modeState(reopened.mode.mode),
 		Models: reopened.models,
 	}, nil
 }
@@ -51,7 +51,7 @@ func (a *Agent) loadSessionWithModels(ctx context.Context, req acp.LoadSessionRe
 // turn still in progress sends a later snapshot of a replayed message, or the
 // session's unchanged todo list, the editor receives only what is new. The
 // live stream waits while the replay runs.
-func (a *Agent) replay(ctx context.Context, cwd string, stored crush.Session, mode acp.SessionModeId, messages []jsontext.Value) {
+func (a *Agent) replay(ctx context.Context, cwd string, stored crush.Session, mode modeRecord, messages []jsontext.Value) {
 	sid := stored.ID
 	w := a.dir(cwd)
 	w.trMu.Lock()
@@ -184,13 +184,13 @@ func (a *Agent) resumeSessionWithModels(ctx context.Context, req acp.ResumeSessi
 	w := a.dir(req.Cwd)
 	w.trMu.Lock()
 	a.attachRecord(w, &reopened.stored)
-	a.showDirectory(ctx, w, string(req.SessionId), reopened.modes.CurrentModeId)
+	a.showDirectory(ctx, w, string(req.SessionId), reopened.mode)
 	w.trMu.Unlock()
 	a.flush(ctx, req.Cwd)
-	a.advertiseCommands(ctx, string(req.SessionId), req.Cwd)
+	a.advertiseCommands(ctx, string(req.SessionId), req.Cwd, reopened.mode)
 	a.log.InfoContext(ctx, "session resumed", "session_id", string(req.SessionId), "cwd", req.Cwd)
 	return resumeSessionResponse{
-		ConfigOptions: reopened.config, Modes: reopened.modes,
+		ConfigOptions: reopened.config, Modes: modeState(reopened.mode.mode),
 		Models: reopened.models,
 	}, nil
 }
@@ -200,7 +200,7 @@ func (a *Agent) resumeSessionWithModels(ctx context.Context, req acp.ResumeSessi
 type reopened struct {
 	config []acp.SessionConfigOption
 	models *sessionModelState
-	modes  *acp.SessionModeState
+	mode   modeRecord
 	stored crush.Session
 }
 
@@ -217,13 +217,13 @@ func (a *Agent) reopen(ctx context.Context, cwd, sid string, before func(Backend
 			return reopened{}, err
 		}
 	}
-	modes, err := a.attach(ctx, backend, sid, cwd)
+	mode, err := a.attach(ctx, backend, sid, cwd)
 	if err != nil {
 		return reopened{}, err
 	}
 	a.showTitleSinceAttach(cwd, sid, stored.Title)
-	cfg := a.sessionConfig(ctx, backend, sid, modes.CurrentModeId)
-	return reopened{config: cfg.options, models: cfg.models, modes: modes, stored: stored}, nil
+	cfg := a.sessionConfig(ctx, backend, sid, mode.mode)
+	return reopened{config: cfg.options, models: cfg.models, mode: mode, stored: stored}, nil
 }
 
 // ListSessions lists the conversations Crush holds for a directory, newest
