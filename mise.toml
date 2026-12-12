@@ -5,7 +5,7 @@ go            = "1.27.5"
 golangci-lint = "2.15.0"
 goreleaser    = "2.20.4"
 just          = "1.59.0"
-node          = "26.14.0"
+node          = "26.15.0"
 
 [tool_alias]
 binstaller = "github:binary-install/binstaller"
