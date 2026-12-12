@@ -11,7 +11,7 @@ import (
 )
 
 // takeNow takes a turn that must be up already.
-func takeNow(t *testing.T, m *modeTurns, key, cwd string) (finish func()) {
+func takeNow(t *testing.T, m *turnLines, key, line string) (finish func()) {
 	t.Helper()
 	m.mu.Lock()
 	turn := m.unused[key]
@@ -23,14 +23,14 @@ func takeNow(t *testing.T, m *modeTurns, key, cwd string) (finish func()) {
 			require.FailNow(t, "the turn is not up")
 		}
 	}
-	finish, err := m.take(t.Context(), key, cwd)
+	finish, err := m.take(t.Context(), key, line)
 	require.NoError(t, err)
 	return finish
 }
 
-func TestModeTurnsFollowArrivalNotTheHandlers(t *testing.T) {
+func TestTurnLinesFollowArrivalNotTheHandlers(t *testing.T) {
 	t.Parallel()
-	m := modeTurns{wait: time.Minute}
+	m := turnLines{wait: time.Minute}
 	m.arrived("k1", "/a")
 	m.arrived("k2", "/a")
 
@@ -40,15 +40,15 @@ func TestModeTurnsFollowArrivalNotTheHandlers(t *testing.T) {
 	require.ErrorIs(t, err, context.Canceled)
 
 	takeNow(t, &m, "k1", "/a")()
-	assert.Empty(t, m.byDir)
+	assert.Empty(t, m.byLine)
 	assert.Empty(t, m.unused)
 }
 
 // A request answered before its handler ran, as after $/cancel_request, holds
 // up nothing.
-func TestARetiredModeTurnLetsTheNextOneThrough(t *testing.T) {
+func TestARetiredTurnLetsTheNextOneThrough(t *testing.T) {
 	t.Parallel()
-	m := modeTurns{wait: time.Minute}
+	m := turnLines{wait: time.Minute}
 	m.arrived("k1", "/a")
 	m.arrived("k2", "/a")
 	m.arrived("k3", "/a")
@@ -57,29 +57,29 @@ func TestARetiredModeTurnLetsTheNextOneThrough(t *testing.T) {
 	m.retire("k1")
 	finish := takeNow(t, &m, "k3", "/a")
 	m.retire("k3") // taken: its handler finishes it
-	assert.Len(t, m.byDir["/a"], 1)
+	assert.Len(t, m.byLine["/a"], 1)
 	finish()
 	finish() // harmless
-	assert.Empty(t, m.byDir)
+	assert.Empty(t, m.byLine)
 	assert.Empty(t, m.unused)
 }
 
-func TestAnUnstampedModeChangeJoinsTheLineAtItsHandler(t *testing.T) {
+func TestAnUnstampedRequestJoinsTheLineAtItsHandler(t *testing.T) {
 	t.Parallel()
-	m := modeTurns{wait: time.Minute}
+	m := turnLines{wait: time.Minute}
 	m.arrived("", "/a")
-	assert.Empty(t, m.byDir)
+	assert.Empty(t, m.byLine)
 	takeNow(t, &m, "", "/a")()
-	assert.Empty(t, m.byDir)
+	assert.Empty(t, m.byLine)
 }
 
 // A line the library drops gets a turn but no handler and no answer. The turn
 // lapses, and a handler that runs after all joins the end of the line.
-func TestAModeTurnNobodyTakesLapses(t *testing.T) {
+func TestATurnNobodyTakesLapses(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		var lapsed []string
-		m := modeTurns{wait: time.Second, lapsed: func(cwd string) { lapsed = append(lapsed, cwd) }}
+		m := turnLines{wait: time.Second, lapsed: func(line string) { lapsed = append(lapsed, line) }}
 		m.arrived("lost", "/a")
 		m.arrived("k2", "/a")
 
@@ -90,11 +90,11 @@ func TestAModeTurnNobodyTakesLapses(t *testing.T) {
 
 		time.Sleep(time.Minute) // a turn that was taken does not lapse
 		synctest.Wait()         // the timers' callbacks have returned
-		assert.Len(t, m.byDir["/a"], 1)
+		assert.Len(t, m.byLine["/a"], 1)
 		assert.Equal(t, []string{"/a"}, lapsed)
 		finish()
 		takeNow(t, &m, "lost", "/a")()
-		assert.Empty(t, m.byDir)
+		assert.Empty(t, m.byLine)
 		assert.Empty(t, m.unused)
 	})
 }

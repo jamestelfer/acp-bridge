@@ -66,14 +66,17 @@ type timing struct {
 	// so a Crush that accepts the connection and then stalls cannot hold it for
 	// ever; a prompt already waiting for the reconnect is released when it ends.
 	CatchUpWait time.Duration
-	// ModeTurnWait bounds how long a mode change whose turn has come holds up
-	// the directory's later ones while its handler has not started. A handler
+	// ModeTurnWait bounds how long a mode change, or a steer, whose turn has come
+	// holds up the later ones of its directory or session while its handler has not started. A handler
 	// starts at once unless the one for an earlier session/cancel still runs.
 	ModeTurnWait time.Duration
 	// ModeReadWait bounds a read of Crush's main agent, from waiting behind the
 	// directory's mode changes to Crush's answer. Past it, the mode last recorded
 	// stands. session/new, session/load and session/resume wait for the read.
 	ModeReadWait time.Duration
+	// SteerWait bounds the call that sends a steered message to Crush, and how
+	// long a cancel, or the end of the prompt, waits for one on its way.
+	SteerWait time.Duration
 }
 
 func defaultTiming() timing {
@@ -97,5 +100,6 @@ func defaultTiming() timing {
 		CatchUpWait:     5 * time.Second,
 		ModeTurnWait:    5 * time.Second,
 		ModeReadWait:    2 * time.Second,
+		SteerWait:       5 * time.Second,
 	}
 }

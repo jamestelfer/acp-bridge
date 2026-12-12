@@ -644,6 +644,24 @@ func prompt(t *testing.T, ctx context.Context, b *smokeBridge, sid acp.SessionId
 	return resp
 }
 
+// steer sends text into sid's running turn and returns the outcome.
+func steer(t *testing.T, ctx context.Context, b *smokeBridge, sid acp.SessionId, text string) string {
+	t.Helper()
+	raw, err := b.conn.CallExtension(ctx, "_session/steering", map[string]any{
+		"sessionId": sid,
+		"prompt":    []acp.ContentBlock{acp.TextBlock(text)},
+		"_meta":     map[string]any{"steering": map[string]any{"idleBehavior": "promptRequired"}},
+	})
+	if !assert.NoError(t, err) {
+		return ""
+	}
+	var out struct {
+		Outcome string `json:"outcome"`
+	}
+	assert.NoError(t, json.Unmarshal(raw, &out))
+	return out.Outcome
+}
+
 // modelChecks are the checks every model in SMOKE_MODELS runs. Each targets
 // behaviour that differs between models: following exact instructions, tool
 // call shapes, multi-step tool use, vision, and how a turn ends.
@@ -928,6 +946,53 @@ var modelChecks = []struct {
 		resp := prompt(t, ctx, b, sid, acp.TextBlock("Reply with exactly: AFTER_CANCEL"))
 		assert.Equal(t, acp.StopReasonEndTurn, resp.StopReason)
 		assert.Contains(t, ed.resetText(), "AFTER_CANCEL", "the session should work after a cancel")
+	}},
+	{"steer_running_turn", func(t *testing.T, ctx context.Context, r *modelRun) {
+		ed := newSmokeEditor(acp.ClientCapabilities{})
+		b, sid, _ := r.start(t, ctx, ed)
+		var meta struct {
+			Steering struct {
+				Supported bool `json:"supported"`
+			} `json:"steering"`
+		}
+		require.NoError(t, json.Unmarshal(b.init.Meta["steering"], &meta.Steering))
+		assert.True(t, meta.Steering.Supported)
+		const correction = "Change of plan: do not run any more commands. Reply with exactly this and stop: STEERED_BRAVO"
+		assert.Equal(t, "promptRequired", steer(t, ctx, b, sid, correction), "nothing is running")
+
+		approved := make(chan struct{}, 16)
+		ed.setOnPermission(func(req acp.RequestPermissionRequest) acp.RequestPermissionResponse {
+			approved <- struct{}{}
+			return choose(acp.PermissionOptionKindAllowOnce)(req)
+		})
+		type result struct {
+			resp acp.PromptResponse
+			err  error
+		}
+		done := make(chan result, 1)
+		go func() {
+			resp, err := b.turn(ctx, sid, acp.TextBlock(
+				"Use your bash tool to run these five commands, one tool call at a time, in this order, waiting for each to finish: "+
+					"`sleep 6; echo ONE`, `sleep 6; echo TWO`, `sleep 6; echo THREE`, `sleep 6; echo FOUR`, `sleep 6; echo FIVE`. "+
+					"Do not run them in the background. Then reply with exactly: FINISHED_ALPHA"))
+			done <- result{resp, err}
+		}()
+		select {
+		case <-approved:
+		case res := <-done:
+			require.NoError(t, res.err)
+			t.Skip("the model ran no command to steer it away from")
+		}
+		// Until Crush has the approval, the turn still waits on the editor.
+		assert.Eventually(t, func() bool { return steer(t, ctx, b, sid, correction) == "injected" }, 5*time.Second, 100*time.Millisecond)
+
+		res := <-done
+		require.NoError(t, res.err)
+		assert.Equal(t, acp.StopReasonEndTurn, res.resp.StopReason)
+		text := ed.resetText()
+		assert.Contains(t, text, "STEERED_BRAVO", "the model follows the correction")
+		assert.NotContains(t, text, "FINISHED_ALPHA")
+		assert.Less(t, len(ed.permissions()), 5, "the turn changed course before its last command")
 	}},
 	{"long_reply_streams_in_order", func(t *testing.T, ctx context.Context, r *modelRun) {
 		ed := newSmokeEditor(acp.ClientCapabilities{})

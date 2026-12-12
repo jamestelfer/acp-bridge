@@ -47,6 +47,7 @@ func shortTiming(tm *bridge.Timing) {
 	tm.ReconnectMax = 100 * time.Millisecond
 	tm.LearnTreeWait = time.Second
 	tm.FinishGrace = 100 * time.Millisecond
+	tm.SteerWait = time.Second
 }
 
 // eventCounter counts the Crush events the bridge has processed, which gives a
@@ -238,6 +239,9 @@ type fakeCrush struct {
 	events                     chan []byte
 
 	mu              sync.Mutex
+	steers          []string // Steer calls' texts, in order, refused ones too
+	steerFiles      [][]crush.Attachment
+	steerErr        error // returned by Steer when set
 	prompts         []string
 	attachments     [][]crush.Attachment // each prompt's attachments, in order
 	cancels         []string
@@ -320,10 +324,11 @@ type fakeCrush struct {
 	// "cancel", or "messages:<session>" for one session's messages.
 	failures map[string]error
 
-	promptErr    error        // returned by Prompt when set, as Crush refusing the prompt
-	messageReads atomic.Int32 // Messages calls
-	onPing       func()       // called by Ping before it answers, when set
-	beforePrompt func()       // called by Prompt before Crush stores or refuses the prompt, when set
+	promptErr    error             // returned by Prompt when set, as Crush refusing the prompt
+	messageReads atomic.Int32      // Messages calls
+	onPing       func()            // called by Ping before it answers, when set
+	onSteer      func(text string) // called by Steer before it answers, with no lock held
+	beforePrompt func()            // called by Prompt before Crush stores or refuses the prompt, when set
 }
 
 // Ping fails once the server has gone.
@@ -712,6 +717,25 @@ func (f *fakeCrush) Prompt(_ context.Context, sessionID string, p crush.Prompt) 
 		f.events <- data
 	}
 	return nil
+}
+
+// Steer records the message. What Crush then does with it, a test sends as events.
+func (f *fakeCrush) Steer(ctx context.Context, _ string, p crush.Prompt) error {
+	f.mu.Lock()
+	f.steers = append(f.steers, p.Text)
+	f.steerFiles = append(f.steerFiles, p.Attachments)
+	hook, err := f.onSteer, f.steerErr
+	f.mu.Unlock()
+	if hook != nil {
+		hook(p.Text)
+	}
+	return cmp.Or(err, ctx.Err())
+}
+
+func (f *fakeCrush) steered() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.steers)
 }
 
 // withoutSettledNotices is tr without the notifications that say a permission

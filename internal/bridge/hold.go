@@ -42,6 +42,7 @@ func (a *Agent) beginHold(s *session, root, text, runID string) (*prompt, error)
 // editor to have it, so the response that follows comes after every update sent
 // as the prompt's.
 func (a *Agent) finishShowing(ctx context.Context, s *session, sid acp.SessionId, p *prompt) {
+	a.closeSteers(ctx, s, p)
 	// The calls are failed outside the lock: in a session already dropped, send
 	// writes to the editor rather than queueing.
 	a.failChildCalls(s, sid, a.stopShowing(s, p))
@@ -173,10 +174,17 @@ func (a *Agent) confirmIdle(ctx context.Context, s *session, p *prompt, idle boo
 	if !idle {
 		return turnEnd{}, false
 	}
+	steers, answered := s.steersSent(p)
+	if !answered {
+		return turnEnd{}, false // steerSent wakes the prompt
+	}
 	if busy := a.restBusy(ctx, s, p); busy != "" {
 		*checks++
 		a.log.DebugContext(ctx, "held work still busy in crush", "busy_session_id", busy)
 		return turnEnd{}, false
+	}
+	if !s.closeSteersAt(p, steers) {
+		return turnEnd{}, false // a steer sent since may have started a run
 	}
 	a.log.InfoContext(ctx, "held prompt settled", "rest_checks_busy", *checks, "held_children", len(a.work.Held(p.work)))
 	return p.soFar(), true
@@ -271,8 +279,8 @@ func (a *Agent) interrupted(ctx context.Context, s *session, p *prompt, sid stri
 
 // cancelAfterDisconnect tells Crush to stop the work the prompt started when the
 // editor goes away mid-turn: the root's run, if the prompt's own run has started
-// (Crush echoed the prompt) and is still in flight or the root is busy, and each
-// held child with a run in flight. A prompt queued behind another client's turn
+// (Crush echoed the prompt) and is still in flight, the root is busy or a steer
+// may have started a run, and each held child with a run in flight. A prompt queued behind another client's turn
 // has no run yet, and cancelling the session would stop that client's turn. Nobody is
 // left to see their output, and a run that kept going would spend tokens (and,
 // in --shared or --crush-url mode, would go on in a Crush another client uses).
@@ -284,8 +292,11 @@ func (a *Agent) cancelAfterDisconnect(ctx context.Context, s *session, p *prompt
 	}
 	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), a.timing.CleanupWait)
 	defer cancel()
+	a.closeSteers(cctx, s, p) // none starts a run after the cancel
 	var targets []string
-	if s.status().Own != "" && (!p.ownRunEnded() || a.work.Busy(sid)) {
+	st := s.status()
+	steered := s.steersWaiting(p) && st.Root != rootOther
+	if st.Own != "" && (!p.ownRunEnded() || a.work.Busy(sid) || steered) {
 		targets = append(targets, sid)
 	}
 	targets = append(targets, a.work.BusyChildren(p.work)...)

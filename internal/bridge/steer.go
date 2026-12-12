@@ -1,0 +1,389 @@
+package bridge
+
+import (
+	"context"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
+	"errors"
+	"fmt"
+	"log/slog"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/coder/acp-go-sdk"
+
+	"github.com/jamestelfer/acp-bridge/internal/crush"
+	"github.com/jamestelfer/acp-bridge/internal/crushevent"
+)
+
+// A steer is a message the editor adds to the turn that is running, without
+// cancelling it (ADR 24). The bridge sends it to Crush with no run ID, and Crush
+// folds it into the turn at the turn's next step. Crush says only that it took
+// the message, so the bridge accounts for where it went:
+//
+//   - a steer is sent only while a turn the editor's prompt owns is running
+//     (turnStatus.steerable), checked under the lock that records it;
+//   - the prompt is not answered while a steer is on its way to Crush. Once Crush
+//     has taken it, Crush reports the session busy until the message has been
+//     read, or has had a run of its own because the turn had no step left. The
+//     prompt waits for that run (confirmIdle, awaitSteers);
+//   - before the prompt ends for any other reason it takes no more steers, and
+//     those on their way are waited for (closeSteers), so none starts a run after
+//     a cancel.
+
+const agentMethodSessionSteering = "_session/steering"
+
+// steeringMeta advertises steering in the initialize response.
+func steeringMeta() acp.Meta {
+	return acp.Meta{"steering": []byte(`{"supported":true}`)}
+}
+
+// The outcomes of a steer.
+const (
+	// steerInjected: Crush has the message, and reads it in the running turn or
+	// straight after it.
+	steerInjected = "injected"
+	// steerPromptRequired: nothing was sent, and the message stays with the editor.
+	steerPromptRequired = "promptRequired"
+)
+
+// steerResponse is the result of _session/steering.
+type steerResponse struct {
+	Outcome string `json:"outcome"`
+	Reason  string `json:"reason,omitempty"`
+}
+
+var promptRequired = steerResponse{Outcome: steerPromptRequired, Reason: "noRunningTurn"}
+
+// steer handles _session/steering. The steers of a session go to Crush one at a
+// time, in the order the editor sent them.
+func (a *Agent) steer(ctx context.Context, req acp.PromptRequest) (steerResponse, error) {
+	ctx = a.adopt(ctx, req.Meta)
+	finish, err := a.steerTurns.take(ctx, spanKey(ctx), string(req.SessionId))
+	if err != nil {
+		return steerResponse{}, err
+	}
+	defer finish()
+	resp, err := a.steerInTurn(ctx, req)
+	if err != nil {
+		return steerResponse{}, err
+	}
+	a.tap.addEndAttrs(ctx, slog.String("steer_outcome", resp.Outcome))
+	return resp, nil
+}
+
+// steerInTurn sends the message of req into the session's running turn, when it
+// has one that can take it. The caller holds the session's turn in steerTurns.
+func (a *Agent) steerInTurn(ctx context.Context, req acp.PromptRequest) (steerResponse, error) {
+	if err := checkIdleBehavior(req.Meta); err != nil {
+		return steerResponse{}, acp.NewInvalidParams(map[string]string{"error": err.Error()})
+	}
+	p, err := crushPrompt(req.Prompt)
+	if err != nil {
+		return steerResponse{}, a.refuseContent(ctx, req.SessionId, err)
+	}
+	s, err := a.lookup(req.SessionId)
+	if err != nil {
+		return steerResponse{}, err
+	}
+	sid := string(req.SessionId)
+	if st := a.status(sid, s); !st.steerable() {
+		return a.notSteered(ctx, "no running turn can take it", "phase", st.Phase.String(), "asks", len(st.Asks), "root_turn", st.Root.String())
+	}
+	if _, _, ok := a.matchCommand(ctx, s.cwd, p.Text); ok {
+		// The model would read the command's name as text.
+		return a.notSteered(ctx, "it is a command, which needs a prompt")
+	}
+	backend := a.backend(s.cwd)
+	if err := a.checkCapabilities(ctx, backend, sid, p); err != nil {
+		return steerResponse{}, a.refuseContent(ctx, req.SessionId, err)
+	}
+	if err := ctx.Err(); err != nil {
+		return steerResponse{}, err
+	}
+	turn, m := s.beginSteer(p.Text, a.work.Busy(sid))
+	if turn == nil {
+		return a.notSteered(ctx, "the turn ended first")
+	}
+	// The editor cannot take the message back once it is on its way, so the call
+	// outlives the request.
+	pctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), a.timing.SteerWait)
+	defer cancel()
+	cause := backend.Steer(pctx, sid, p)
+	unknown := cause != nil && crush.Unanswered(cause)
+	s.steerSent(turn, m, cause == nil || unknown)
+	switch {
+	case unknown:
+		a.log.ErrorContext(ctx, "crush did not answer a steered message", "error", cause)
+		return steerResponse{}, internalError("crush did not confirm the message, which may still reach the running turn: " + cause.Error())
+	case cause != nil:
+		err := a.explainRefusal(ctx, backend, cause)
+		a.log.ErrorContext(ctx, "steered message rejected by crush", "error", err, "cause", cause)
+		return steerResponse{}, err
+	}
+	a.log.InfoContext(ctx, "message steered into the running turn")
+	return steerResponse{Outcome: steerInjected}, nil
+}
+
+// notSteered answers a steer that the editor has to send as a prompt.
+func (a *Agent) notSteered(ctx context.Context, why string, attrs ...any) (steerResponse, error) {
+	a.log.InfoContext(ctx, "message not steered", append([]any{"why", why}, attrs...)...)
+	return promptRequired, nil
+}
+
+// checkIdleBehavior fails when a steer asks for anything but promptRequired when
+// no turn is running. Without the setting, that is still what it gets.
+func checkIdleBehavior(meta acp.Meta) error {
+	raw, ok := meta["steering"]
+	if !ok {
+		return nil
+	}
+	var steering struct {
+		IdleBehavior jsontext.Value `json:"idleBehavior"`
+	}
+	if err := json.Unmarshal(raw, &steering); err != nil { // null is accepted, as _meta itself may be null
+		return errors.New("_meta.steering must be an object")
+	}
+	var behavior string
+	if len(steering.IdleBehavior) > 0 &&
+		(json.Unmarshal(steering.IdleBehavior, &behavior) != nil || behavior != steerPromptRequired) {
+		return fmt.Errorf("_meta.steering.idleBehavior must be %q", steerPromptRequired)
+	}
+	return nil
+}
+
+// rootTurn is whose turn the session itself runs, as the stream shows it. A
+// prompt records it from when it begins.
+type rootTurn uint8
+
+const (
+	rootNone    rootTurn = iota // none that has shown itself: the last one ended, or none began
+	rootOwn                     // the run of the prompt itself
+	rootReport                  // a turn that a subagent's or a background job's report started
+	rootSteered                 // a turn that a steer started, as the one it was sent to had no step left
+	rootOther                   // a turn of another client, or one the bridge cannot place
+)
+
+func (r rootTurn) String() string {
+	switch r {
+	case rootNone:
+		return "none"
+	case rootOwn:
+		return "own"
+	case rootReport:
+		return "report"
+	case rootSteered:
+		return "steered"
+	case rootOther:
+		return "other"
+	}
+	return "unknown"
+}
+
+// takesSteers reports whether a steer may join the turn.
+func (r rootTurn) takesSteers() bool {
+	return r == rootOwn || r == rootReport || r == rootSteered
+}
+
+// steerMessage is a steer that Crush has, or may have, and has not read yet.
+type steerMessage struct {
+	text string
+	sent time.Time
+}
+
+// promptSteers is a prompt's account of its steers. session.mu guards it.
+type promptSteers struct {
+	closed  bool            // the prompt takes no more steers
+	begun   uint64          // steers sent, or being sent, to Crush
+	posting int             // of those, the ones Crush has not answered
+	idle    chan struct{}   // closed when posting is back to zero; made by the first
+	waiting []*steerMessage // those Crush has not put in the conversation
+	// end is how the last turn a steer started ended, when that was before the
+	// prompt's own run_complete: Crush sends that one after such a turn.
+	end *turnEnd
+}
+
+// beginSteer records that a steer of text is on its way to Crush, and returns it
+// with the prompt whose turn it joins. The prompt is nil when no turn can take a
+// steer. rootBusy is whether the stream shows a run in the session.
+func (s *session) beginSteer(text string, rootBusy bool) (*prompt, *steerMessage) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st := s.statusLocked()
+	st.RootBusy = rootBusy
+	if !st.steerable() {
+		return nil, nil
+	}
+	p, m := s.prompt, &steerMessage{text: text, sent: time.Now()}
+	if p.steers.posting == 0 {
+		p.steers.idle = make(chan struct{})
+	}
+	p.steers.posting++
+	p.steers.begun++
+	p.steers.waiting = append(p.steers.waiting, m)
+	return p, m
+}
+
+// steerSent records that the call that sent m to Crush returned. taken is false
+// when Crush refused the message.
+func (s *session) steerSent(p *prompt, m *steerMessage, taken bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !taken {
+		p.steers.waiting = slices.DeleteFunc(p.steers.waiting, func(w *steerMessage) bool { return w == m })
+	}
+	p.steers.posting--
+	if p.steers.posting == 0 {
+		close(p.steers.idle)
+	}
+	p.poke()
+}
+
+// steersWaiting reports whether p has a steer that Crush has not read.
+func (s *session) steersWaiting(p *prompt) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(p.steers.waiting) > 0
+}
+
+// steersSent is how many steers p has had, for closeSteersAt, and whether Crush
+// has answered them all.
+func (s *session) steersSent(p *prompt) (begun uint64, answered bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return p.steers.begun, p.steers.posting == 0
+}
+
+// closeSteersAt has p take no more steers, unless one was sent since begun of
+// them were. It reports whether it did. When Crush had answered every steer by
+// then, and has reported the session idle since, it has run them all.
+func (s *session) closeSteersAt(p *prompt, begun uint64) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if p.steers.begun != begun {
+		return false
+	}
+	p.steers.closed = true
+	return true
+}
+
+// stopSteers has p take no more steers, and returns a channel that is closed
+// once Crush has answered those on their way.
+func (s *session) stopSteers(p *prompt) <-chan struct{} {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p.steers.closed = true
+	if p.steers.posting == 0 {
+		none := make(chan struct{})
+		close(none)
+		return none
+	}
+	return p.steers.idle
+}
+
+// closeSteers has p take no more steers and waits, boundedly, for Crush to
+// answer those on their way.
+func (a *Agent) closeSteers(ctx context.Context, s *session, p *prompt) {
+	a.awaitSteersSent(ctx, s.stopSteers(p))
+}
+
+func (a *Agent) awaitSteersSent(ctx context.Context, sent <-chan struct{}) {
+	wait := time.NewTimer(a.timing.SteerWait)
+	defer wait.Stop()
+	select {
+	case <-sent:
+	case <-wait.C:
+		a.log.WarnContext(ctx, "a steered message is still on its way to crush", "waited", a.timing.SteerWait)
+	}
+}
+
+// awaitSteers returns how a prompt whose own run failed with end ends. A steer
+// that reached Crush after the run failed has a run of its own, so the prompt
+// waits for that as it does for other work. A steer that reached Crush before
+// stays in Crush's queue, in a session that is not busy, until the next prompt.
+func (a *Agent) awaitSteers(ctx context.Context, s *session, p *prompt, sid string, end turnEnd) turnEnd {
+	if !p.ownRunEnded() || !s.steersWaiting(p) {
+		return end
+	}
+	if last := a.awaitWork(ctx, s, p, sid); last.err == nil && ctx.Err() != nil {
+		return last // cancelled
+	}
+	return end
+}
+
+// noteUserMessage records what a user message says of the turn that the session
+// runs. Crush stores the message that starts a turn before the turn's first
+// reply, and one it folds into a turn between two steps. The caller holds the
+// directory's trMu.
+func (a *Agent) noteUserMessage(ctx context.Context, m *crushevent.Message) {
+	if m.Role != "user" || m.IsSummary {
+		return
+	}
+	s := a.reportableSession(m.SessionID)
+	if s == nil {
+		return
+	}
+	if steer := s.noteUserMessage(m); steer != nil {
+		a.log.InfoContext(ctx, "steered message read by the model", "session_id", m.SessionID, "message_id", m.ID,
+			"waited", time.Since(steer.sent))
+	}
+}
+
+// noteUserMessage is Agent.noteUserMessage for s. It returns the steer that m
+// is, or nil.
+func (s *session) noteUserMessage(m *crushevent.Message) *steerMessage {
+	var text strings.Builder
+	hidden, report := false, false
+	for i := range m.Parts {
+		switch part := &m.Parts[i]; {
+		case part.Text != nil:
+			text.WriteString(part.Text.Text)
+			hidden = hidden || part.Text.Hidden
+		case part.Report != nil:
+			report = true
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p := s.prompt
+	if p == nil || p.userMessages[m.ID] {
+		return nil
+	}
+	if p.userMessages == nil {
+		p.userMessages = map[string]bool{}
+	}
+	p.userMessages[m.ID] = true
+	var steer *steerMessage
+	from := rootOther
+	switch {
+	case report:
+		from = rootReport
+	case hidden:
+		i := slices.IndexFunc(p.steers.waiting, func(w *steerMessage) bool { return w.text == text.String() })
+		if i >= 0 {
+			steer, from = p.steers.waiting[i], rootSteered
+			p.steers.waiting = slices.Delete(p.steers.waiting, i, i+1)
+		}
+	case s.takeSentLocked(text.String(), m.ID):
+		p.root = rootOwn // Crush never folds it into another turn
+	}
+	if p.root == rootNone {
+		p.root = from
+	}
+	return steer
+}
+
+// noteTurnEnd records that the turn the session ran ended.
+func (s *session) noteTurnEnd(end turnEnd) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p := s.prompt
+	if p == nil {
+		return
+	}
+	if p.root == rootSteered && !p.ownEnded {
+		p.steers.end = &end
+	}
+	p.root = rootNone
+}

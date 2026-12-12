@@ -108,6 +108,9 @@ func (s *session) settleLocked(p *prompt, fin *turnEnd) {
 		last = p.run.complete.MessageID
 	}
 	p.ownEnded, p.end, p.ownLast = true, end, last
+	if p.steers.end != nil && end.err == nil {
+		p.end = *p.steers.end // a steer's turn came after the run's
+	}
 	p.poke()
 	s.holdLocked(p, end)
 	sendEnd(p, end)

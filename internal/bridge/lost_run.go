@@ -37,7 +37,7 @@ func (a *Agent) awaitRun(ctx context.Context, s *session, p *prompt, sid string)
 		select {
 		case end := <-p.ended:
 			if end.err != nil {
-				return end
+				return a.awaitSteers(ctx, s, p, sid, end)
 			}
 			return a.awaitWork(ctx, s, p, sid)
 		case <-p.handOff:
@@ -128,6 +128,7 @@ func (a *Agent) confirmLost(ctx context.Context, s *session, p *prompt, sid stri
 		a.rebuildHold(hctx, backend, w, p)
 		return false
 	}
+	a.closeSteers(ctx, s, p) // none starts a run after the cancel
 	if err := backend.Cancel(rctx, sid); err != nil {
 		if ctx.Err() == nil {
 			a.log.WarnContext(ctx, "lost run not cancelled; checking again", "error", err)

@@ -71,8 +71,15 @@ type prompt struct {
 	// run is the Crush run the prompt started (see run.go).
 	run promptRun
 	// local: the bridge runs the turn with a call of its own, whose return ends
-	// it, rather than a Crush run. Set before the prompt waits, by its goroutine.
+	// it, rather than a Crush run. Set before the prompt waits, by its goroutine,
+	// which reads it without the lock.
 	local bool
+
+	// root is whose turn the session runs, and userMessages the user messages
+	// that were read for it, by ID.
+	root         rootTurn
+	userMessages map[string]bool
+	steers       promptSteers
 
 	// work is what the prompt holds for (hold.go).
 	work      *subagent.Hold
@@ -157,6 +164,13 @@ func (s *session) promptPosted(p *prompt) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	p.posted = true
+}
+
+// runsLocally records that the bridge runs p's turn with a call of its own.
+func (s *session) runsLocally(p *prompt) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p.local = true
 }
 
 // finishPrompt ends p's hold on the session, once its Prompt call is about to
@@ -296,13 +310,23 @@ func (p *prompt) cancelledChildren() []string {
 	return slices.Clone(p.cancelled)
 }
 
-// takeSent reports whether text, from user message messageID, is the echo of
-// the editor's own prompt, and consumes the record if so.
+// takeSent reports whether user message messageID, with text text, is the echo
+// of the editor's own prompt. The first message that matches is.
 func (s *session) takeSent(text, messageID string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.takeSentLocked(text, messageID)
+}
+
+func (s *session) takeSentLocked(text, messageID string) bool {
 	p := s.prompt
-	if p == nil || p.text == "" || p.text != text {
+	if p == nil || p.local {
+		return false // a compaction is not echoed
+	}
+	if p.echo != "" {
+		return p.echo == messageID
+	}
+	if p.text != text {
 		return false
 	}
 	p.text, p.echo = "", messageID
@@ -400,6 +424,13 @@ type turnStatus struct {
 	// Own is the ID of the prompt's own user message, once Crush echoed it, and
 	// Pending its text while it has not.
 	Own, Pending string
+	// Local: the bridge runs the turn with a call of its own, such as a
+	// compaction.
+	Local bool
+	// Root is whose turn the session runs.
+	Root rootTurn
+	// SteersClosed: the prompt takes no more steers.
+	SteersClosed bool
 
 	prompt *prompt
 }
@@ -415,9 +446,14 @@ type askRef struct {
 func (s *session) status() turnStatus {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.statusLocked()
+}
+
+func (s *session) statusLocked() turnStatus {
 	st := turnStatus{Phase: s.phase, Stale: s.stale, prompt: s.prompt}
 	if p := s.prompt; p != nil {
 		st.Posted, st.Own, st.Pending = p.posted, p.echo, p.text
+		st.Local, st.Root, st.SteersClosed = p.local, p.root, p.steers.closed
 	}
 	for _, k := range s.asks {
 		st.Asks = append(st.Asks, askRef{k.kind, k.id, k.origin})
@@ -436,17 +472,19 @@ func (a *Agent) status(id string, s *session) turnStatus {
 	return st
 }
 
-// steerable reports #133's "a turn is running and not waiting on the user":
-// something to steer, and no question or permission waiting on the editor.
+// steerable reports whether a steer can join the turn the session runs (ADR 24):
+// the prompt, a subagent's report or an earlier steer started it, and no question
+// or permission waits on the editor. Another client's turn never takes one, nor
+// does a run Crush has queued behind it.
 func (st turnStatus) steerable() bool {
-	if len(st.Asks) > 0 || st.Stale {
-		return false // #133 rule 3: the editor is asked, so the prompt is required
+	if len(st.Asks) > 0 || st.Stale || st.Local || st.SteersClosed || !st.Root.takesSteers() {
+		return false
 	}
 	switch st.Phase {
 	case phaseRunning:
 		return st.Posted // the own run is in flight from POST to its run_complete
 	case phaseHeld:
-		return st.RootBusy // a report turn is running in the root
+		return st.RootBusy // a report turn, or a steered one, is running in the root
 	case phaseIdle, phaseExternal, phaseCancelling, phaseAnswering, phaseClosed:
 	}
 	return false
