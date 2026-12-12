@@ -156,11 +156,15 @@ func sameCommand(x, y command) bool {
 }
 
 // advertiseCommands sends the directory's commands to the session once the
-// editor has the response that names it, reading them again from Crush. mode is
-// the one that response carries.
-func (a *Agent) advertiseCommands(ctx context.Context, id, cwd string, mode modeRecord) {
+// editor has the response that names it, reading them again from Crush.
+// reopened, when set, is the mode a session/load or session/resume response
+// carries.
+func (a *Agent) advertiseCommands(ctx context.Context, id, cwd string, reopened *modeRecord) {
 	a.tap.afterReply(ctx, func() {
-		a.showSession(ctx, id, mode)
+		if reopened != nil {
+			a.correctMode(ctx, id, *reopened)
+		}
+		a.showSession(ctx, id)
 		a.refreshCommands(ctx, cwd)
 		if a.advertised != nil {
 			a.flush(ctx, cwd)

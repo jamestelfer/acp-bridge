@@ -38,7 +38,7 @@ func (a *Agent) loadSessionWithModels(ctx context.Context, req acp.LoadSessionRe
 
 	a.replay(ctx, req.Cwd, reopened.stored, reopened.mode, messages)
 	a.flush(ctx, req.Cwd) // the history reaches the editor before the response
-	a.advertiseCommands(ctx, sid, req.Cwd, reopened.mode)
+	a.advertiseCommands(ctx, sid, req.Cwd, &reopened.mode)
 	a.log.InfoContext(ctx, "session loaded", "session_id", sid, "cwd", req.Cwd, "messages", len(messages))
 	return loadSessionResponse{
 		ConfigOptions: reopened.config, Modes: modeState(reopened.mode.mode),
@@ -187,7 +187,7 @@ func (a *Agent) resumeSessionWithModels(ctx context.Context, req acp.ResumeSessi
 	a.showDirectory(ctx, w, string(req.SessionId), reopened.mode)
 	w.trMu.Unlock()
 	a.flush(ctx, req.Cwd)
-	a.advertiseCommands(ctx, string(req.SessionId), req.Cwd, reopened.mode)
+	a.advertiseCommands(ctx, string(req.SessionId), req.Cwd, &reopened.mode)
 	a.log.InfoContext(ctx, "session resumed", "session_id", string(req.SessionId), "cwd", req.Cwd)
 	return resumeSessionResponse{
 		ConfigOptions: reopened.config, Modes: modeState(reopened.mode.mode),

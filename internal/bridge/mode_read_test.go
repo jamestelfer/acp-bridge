@@ -46,6 +46,15 @@ func (f *fakeCrush) awaitRead(t *testing.T, n int) {
 		"the bridge never read the mode")
 }
 
+// opening is a workspace as one open returned it. Like the real client's, its ID
+// stays as it was then, so a retried reconnect compares the right IDs.
+type opening struct {
+	*fakeCrush
+	id string
+}
+
+func (o opening) ID() string { return o.id }
+
 // modeServer is a bridge on one directory. A prompt in sess-1, its first session,
 // ends at once.
 func modeServer(t *testing.T, opts ...bridge.Option) (*fakeCrush, *editor, *acp.ClientSideConnection) {
@@ -55,7 +64,11 @@ func modeServer(t *testing.T, opts ...bridge.Option) (*fakeCrush, *editor, *acp.
 	}))
 	backend.ids = []string{"sess-1", "sess-2", "sess-3"}
 	ed := &editor{}
-	return backend, ed, connect(t, backend, ed, opts...)
+	conn := connectWith(t, func(context.Context, string) (bridge.Backend, error) {
+		return opening{backend, backend.open().ID()}, nil
+	}, ed, opts...)
+	initialize(t, conn)
+	return backend, ed, conn
 }
 
 func newModes(t *testing.T, conn *acp.ClientSideConnection) acp.NewSessionResponse {
@@ -319,22 +332,37 @@ func TestReconnectRestoresAPlanReadFromCrush(t *testing.T) {
 	assert.Equal(t, []acp.SessionModeId{"plan"}, ed.modeUpdates()[sid], "the restart shows the editor nothing")
 }
 
-// A fresh server busy with another client's turn refuses the plan the bridge
-// only read. The reconnect goes on in Crush's mode rather than wait for the turn.
+// A fresh server refuses the plan the bridge only read while another client's
+// turn runs, or when it has no provider. The reconnect goes on in Crush's mode.
 func TestReconnectIsNotHeldUpByAPlanItOnlyRead(t *testing.T) {
 	t.Parallel()
-	backend, ed, conn := modeServer(t)
-	backend.setElsewhere("plan")
-	sid := newModes(t, conn).SessionId
-	backend.mu.Lock()
-	backend.agentErr = fmt.Errorf("set main agent: %w", crush.ErrBusy)
-	backend.mu.Unlock()
+	for name, tc := range map[string]struct {
+		refusal error
+		agent   string // what Crush names when asked
+		updates []acp.SessionModeId
+	}{
+		"another client's turn runs": {crush.ErrBusy, "coder", []acp.SessionModeId{"coder"}},
+		"no agent is ready":          {errors.New("agent coordinator not initialized"), "", nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			backend, ed, conn := modeServer(t)
+			backend.setElsewhere("plan")
+			sid := newModes(t, conn).SessionId
+			backend.answerReads(func(context.Context) (string, error) { return tc.agent, nil })
+			backend.mu.Lock()
+			backend.agentErr = fmt.Errorf("set main agent: %w", tc.refusal)
+			backend.mu.Unlock()
+			subscribes := backend.subscribes.Load()
 
-	backend.restart()
+			backend.restart()
 
-	require.Eventually(t, func() bool { return len(ed.modeUpdates()[sid]) == 1 }, 5*time.Second, 5*time.Millisecond)
-	assert.Equal(t, []acp.SessionModeId{"coder"}, ed.modeUpdates()[sid], "the editor is told")
-	assert.Equal(t, acp.StopReasonEndTurn, prompt(t, conn, sid, "hello").StopReason)
+			require.Eventually(t, func() bool { return backend.subscribes.Load() > subscribes }, 5*time.Second, 5*time.Millisecond)
+			assert.Eventually(t, func() bool { return len(ed.modeUpdates()[sid]) == len(tc.updates) }, 2*time.Second, 5*time.Millisecond)
+			assert.Equal(t, tc.updates, ed.modeUpdates()[sid])
+			assert.Equal(t, acp.StopReasonEndTurn, prompt(t, conn, sid, "hello").StopReason)
+		})
+	}
 }
 
 // The client that set a mode may reconnect first and restore it. A bridge that
@@ -390,13 +418,13 @@ func TestReconnectRestoresItsOwnCoder(t *testing.T) {
 func TestReconnectSendsNoModeTheServerAlreadyHas(t *testing.T) {
 	t.Parallel()
 	backend, _, conn := modeServer(t)
-	newModes(t, conn)
+	require.NoError(t, setMode(t, conn, newModes(t, conn).SessionId, "coder"))
 	subscribes := backend.subscribes.Load()
 
-	backend.restart()
+	backend.restart() // a restarted server starts on coder
 
 	require.Eventually(t, func() bool { return backend.subscribes.Load() > subscribes }, 5*time.Second, 5*time.Millisecond)
-	assert.Empty(t, backend.agentsSet())
+	assert.Equal(t, []string{"coder"}, backend.agentsSet(), "only the editor's own change")
 }
 
 // A reconnect to a server that kept the workspace finds the mode there as it
@@ -450,6 +478,48 @@ func TestAModePublishedDuringALoadIsSentAgainAfterTheResponse(t *testing.T) {
 		}
 	}
 	for !isPlan(r.next()) { // next fails the test when nothing more arrives
+	}
+}
+
+// A session that changes its own mode while it is being loaded is sent the mode
+// too when the change is published only after the load's response.
+func TestAModeSetDuringALoadIsSentToItsOwnSessionAfterTheResponse(t *testing.T) {
+	t.Parallel()
+	backend := withModels(newFakeCrush("", nil))
+	publish, advertised := make(chan struct{}), make(chan string, 4)
+	r := startRawSessions(t, backend, []string{"/work/proj"},
+		bridge.WithCommandsAdvertised(func(id string) { advertised <- id }),
+		bridge.WithModePublishing(func(_ uint64, done bool) {
+			if !done {
+				<-publish
+			}
+		}))
+	<-advertised // of session/new
+	entered, release := make(chan struct{}), make(chan struct{})
+	var held atomic.Bool
+	backend.mu.Lock()
+	backend.onModels = func() {
+		if held.CompareAndSwap(false, true) {
+			close(entered)
+			<-release
+		}
+	}
+	backend.mu.Unlock()
+	r.send(`{"jsonrpc":"2.0","id":100,"method":"session/load","params":{"sessionId":"sess-1","cwd":"/work/proj","mcpServers":[]}}`)
+	<-entered
+	r.sendSetMode(101, "sess-1", "plan")
+	r.responseTo(101)
+	close(release)
+	for line := r.next(); ; line = r.next() {
+		if l := parseRaw(t, line); l.ID != nil && *l.ID == 100 {
+			require.Contains(t, line, `"currentModeId":"coder"`)
+			break
+		}
+	}
+	<-advertised // the load's follow-up has run, with the change still unpublished
+	close(publish)
+
+	for line := r.next(); !strings.Contains(line, `"current_mode_update"`); line = r.next() {
 	}
 }
 

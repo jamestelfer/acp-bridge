@@ -164,7 +164,8 @@ func (a *Agent) adoptMode(ctx context.Context, cwd string, mode acp.SessionModeI
 // files. Otherwise Crush's mode is recorded, as it is for a workspace Crush kept.
 // A coder the bridge only read is never forced on Crush: the client that set the
 // mode there may already have restored a newer plan. Nor does a plan it only read
-// hold up the reconnect while another client's turn runs: Crush's mode stands.
+// hold up the reconnect when Crush refuses it, as it does while another client's
+// turn runs or when it has no provider: Crush's mode stands.
 //
 // It takes a turn, so it restores what a change still under way has recorded, and
 // no later change is overtaken by it.
@@ -191,8 +192,11 @@ func (a *Agent) restoreMode(ctx context.Context, b Backend, cwd string, kept boo
 		return nil
 	}
 	if err := b.SetMainAgent(ctx, string(recorded.mode)); err != nil {
-		if read && !recorded.own && errors.Is(err, crush.ErrBusy) {
-			a.adoptMode(ctx, cwd, mode, "")
+		if !recorded.own && ctx.Err() == nil {
+			a.log.WarnContext(ctx, "mode read from crush not restored", "cwd", cwd, "mode", string(recorded.mode), "error", err)
+			if read {
+				a.adoptMode(ctx, cwd, mode, "")
+			}
 			return nil
 		}
 		return fmt.Errorf("restore mode %s in %s: %w", recorded.mode, cwd, err)

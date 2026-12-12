@@ -33,7 +33,7 @@ Crush's answer is the mode. The bridge's record, one per directory, holds the la
 **After a reconnect.** When Crush kept the workspace, its mode is current: the bridge records it and sets nothing. When Crush opened the workspace afresh, it has lost the mode. No session reads the mode before the bridge has restored it:
 
 - The bridge sets the recorded mode again when it set that mode itself.
-- It also sets a `plan` that it only read. The editor last showed `plan`, and `plan` changes no files. When Crush refuses with 409 because another client's turn is running, the bridge records Crush's mode instead.
+- It also sets a `plan` that it only read. The editor last showed `plan`, and `plan` changes no files. When Crush refuses it, the bridge records Crush's mode instead and the reconnect goes on. Crush refuses while another client's turn runs (409) and when it has no provider.
 - It does not set a `coder` that it only read. The client that chose the mode there may have reconnected first and restored a newer `plan`. The bridge records the mode it finds.
 - It sets nothing when Crush is already in the recorded mode.
 

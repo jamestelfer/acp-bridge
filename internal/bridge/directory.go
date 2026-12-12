@@ -56,7 +56,7 @@ func (a *Agent) publish(ctx context.Context, cwd string, w *workspace, slot dirS
 	for _, id := range slices.Sorted(maps.Keys(sessions)) {
 		s := sessions[id]
 		switch {
-		case id == origin || s.carries(slot, v):
+		case id == origin && v.seq > s.overtaken || s.carries(slot, v):
 			s.markSeen(slot, v.gen)
 		case s.shown:
 			a.sendDir(ctx, s, id, slot, v)
@@ -140,12 +140,8 @@ func (a *Agent) tellMode(id string, mode modeRecord) {
 }
 
 // showSession makes the directory's values the session has not seen reach the
-// editor, once the editor has the response that attached the session. mode is the
-// one that response carries. When the session was shown before the response, an
-// update with a later mode may have reached the editor first, and the response
-// put the older mode back, so the later one is sent again. A new session is not
-// shown until now, so nothing can have overtaken its response.
-func (a *Agent) showSession(ctx context.Context, id string, mode modeRecord) {
+// editor, once the editor has the response that attached the session.
+func (a *Agent) showSession(ctx context.Context, id string) {
 	s := a.visibleSession(id)
 	if s == nil {
 		return
@@ -156,13 +152,33 @@ func (a *Agent) showSession(ctx context.Context, id string, mode modeRecord) {
 	}
 	w.trMu.Lock()
 	defer w.trMu.Unlock()
-	if s.shown {
-		for _, slot := range []dirSlot{slotMode, slotModeConfig} {
-			if v, ok := w.dir.last[slot]; ok && v.seq > mode.seq {
-				delete(s.seen, slot)
-			}
-		}
+	a.show(ctx, w, id, s)
+}
+
+// correctMode makes up for a session/load or session/resume response that
+// carries mode, once it is written. An update with a later mode may have reached
+// the editor first, and the response put the older mode back, so the later one is
+// sent again. Nothing overtakes a session/new response, which tells the editor
+// the session's ID.
+func (a *Agent) correctMode(ctx context.Context, id string, mode modeRecord) {
+	s := a.visibleSession(id)
+	if s == nil {
+		return
 	}
+	w := a.dir(s.cwd)
+	if w == nil {
+		return
+	}
+	w.trMu.Lock()
+	defer w.trMu.Unlock()
+	now := a.currentMode(s.cwd).seq
+	if now <= mode.seq {
+		return
+	}
+	s.carried = mode.seq // what the editor has now, whatever another attach is to send
+	s.overtaken = now    // when it is still to be published, publish sends it
+	delete(s.seen, slotMode)
+	delete(s.seen, slotModeConfig)
 	a.show(ctx, w, id, s)
 }
 

@@ -320,12 +320,15 @@ type session struct {
 	childOpen map[acp.ToolCallId]bool
 	// shown is set once the editor knows the session, and seen holds the
 	// generation of each directory value the session was last sent or told.
-	// carried is the number of the newest mode a session/new, session/load or
-	// session/resume response for the session carries.
-	// The directory's trMu guards all three.
-	shown   bool
-	seen    map[dirSlot]uint64
-	carried uint64
+	// carried is the number of the mode in the session/new, session/load or
+	// session/resume response the editor has, or is about to have. overtaken is
+	// the number of a later mode that was set before such a response was
+	// written, so the editor needs it again even when it asked for it.
+	// The directory's trMu guards all four.
+	shown     bool
+	seen      map[dirSlot]uint64
+	carried   uint64
+	overtaken uint64
 
 	// announced holds the ACP tool call IDs this bridge has sent a tool_call
 	// notification for in this session, keyed by the ID as sent to the editor.
@@ -568,7 +571,7 @@ func (a *Agent) newSessionWithModels(ctx context.Context, req acp.NewSessionRequ
 	a.tap.addEndAttrs(ctx, slog.String("session_id", id))
 	cfg := a.sessionConfig(ctx, backend, id, mode.mode)
 	a.tellMode(id, mode)
-	a.advertiseCommands(ctx, id, req.Cwd, mode)
+	a.advertiseCommands(ctx, id, req.Cwd, nil)
 	return newSessionResponse{
 		SessionId:     acp.SessionId(id),
 		ConfigOptions: cfg.options,
