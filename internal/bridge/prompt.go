@@ -197,7 +197,8 @@ func gatedIn(p crush.Prompt) []contentGate {
 }
 
 // checkCompactContent fails when p, a /compact command, carries gated content:
-// a compaction sends Crush no attachments.
+// a compaction sends Crush no attachments. Attached text is let through, and
+// ignored: an editor may add context to a prompt on its own.
 func checkCompactContent(p crush.Prompt) error {
 	if gated := gatedIn(p); len(gated) > 0 {
 		return fmt.Errorf("%w: /compact does not take %s; send them with a prompt of their own", errContent, gated[0].plural)

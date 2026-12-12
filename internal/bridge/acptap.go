@@ -222,7 +222,8 @@ func (t *acpTap) deliver(ctx context.Context, m rpcMessage, p rpcParams, line []
 		stamped, key = line, ""
 	}
 	t.arrived(m.Method, p, key)
-	if m.isRequest() && len(stamped) > maxLine {
+	// The SDK needs room for the newline even when the input ends without one.
+	if m.isRequest() && len(trimLine(stamped))+1 > maxLine {
 		t.refuseTooLong(ctx, m, len(line))
 		return nil
 	}
@@ -238,15 +239,15 @@ const maxLine = 10 << 20
 // from the reader, which a slow editor would otherwise hold up.
 func (t *acpTap) refuseTooLong(ctx context.Context, m rpcMessage, size int) {
 	log := diag.LoggerFrom(ctx)
-	reason := fmt.Sprintf("the request is %.1f MiB and the bridge reads at most %d MiB, "+
-		"which holds about 7 MiB of attached files once encoded; attach smaller files, or name their paths in the prompt",
+	reason := fmt.Sprintf("the request is %.1f MiB and must be under %d MiB, "+
+		"which holds about 7 MiB of attached files once encoded; attach smaller files",
 		float64(size)/(1<<20), maxLine>>20)
 	log.LogAttrs(ctx, slog.LevelWarn, "request refused", slog.String("error", reason))
 	line, err := json.Marshal(struct {
 		JSONRPC string            `json:"jsonrpc"`
 		ID      jsontext.Value    `json:"id"`
 		Error   *acp.RequestError `json:"error"`
-	}{"2.0", m.ID, acp.NewInvalidParams(map[string]string{"error": reason})})
+	}{"2.0", m.ID, acp.NewInvalidParams(map[string]string{"error": reason})}, decodeOptions)
 	if err != nil {
 		log.LogAttrs(ctx, slog.LevelError, "refusal not encoded", slog.Any("error", err))
 		return

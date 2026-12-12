@@ -127,7 +127,7 @@ The bridge advertises session config options in this order:
 | `audio` | No | Refused with invalid-params. |
 | Image-only, PDF-only, or empty prompt | No | Refused with invalid-params. Crush requires prompt text or at least one `text/*` attachment. |
 
-A `session/prompt` message may be at most 10 MiB, including its base64-encoded attachments. That holds about 7 MiB of attached files. The bridge refuses a larger request of any method with invalid-params and keeps the connection open.
+A `session/prompt` message must be just under 10 MiB, including its base64-encoded attachments: the trace context the bridge adds to it counts towards the ACP library's 10 MiB limit. That holds about 7 MiB of attached files. The bridge refuses a larger request of any method with invalid-params and keeps the connection open.
 
 ### PDF documents
 
