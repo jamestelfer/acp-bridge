@@ -265,10 +265,10 @@ func (s *session) takeOpenChildCalls() []acp.ToolCallId {
 	return out
 }
 
-// failChildCalls fails, when a prompt answers, the subagent tool calls it
-// showed and did not see finish (takeOpenChildCalls), so none is left pending in the editor. When
-// the hold settled, the subagents had stopped, so such a call will never
-// finish; after a hand-off, the limit or a cancel the subagent may still
+// failChildCalls fails, when a prompt answers, the subagent tool calls it showed
+// and did not see finish (takeOpenChildCalls), so none is left pending in the
+// editor. When the hold settled, the subagents had stopped, so such a call will
+// never finish; after a hand-off, the limit or a cancel the subagent may still
 // finish it, out of turn, and the editor is told the prompt stopped following
 // it.
 func (a *Agent) failChildCalls(s *session, sid acp.SessionId, ids []acp.ToolCallId) {

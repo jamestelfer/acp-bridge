@@ -59,7 +59,7 @@ func (a *Agent) stopShowing(s *session, p *prompt) []acp.ToolCallId {
 		defer w.trMu.Unlock()
 	}
 	if posted := s.answering(p); !posted {
-		return nil // Crush refused it, so it started no subagent: the open calls are other work's
+		return nil // not known to have reached Crush, so the open calls are taken for other work's
 	}
 	return s.takeOpenChildCalls()
 }
