@@ -174,3 +174,34 @@ func TestRefusedPromptIsAnsweredAfterTheUpdatesItShowed(t *testing.T) {
 	require.Error(t, r.err)
 	assert.NotEmpty(t, b.shown(t, sid, "report:r-1"))
 }
+
+// A prompt that Crush refuses started no work, so the tool calls open in the
+// session are not its own: one of an earlier prompt's subagent, asked about out
+// of turn, carries on and finishes with its result.
+func TestRefusedPromptLeavesAnEarlierSubagentsToolCallOpen(t *testing.T) {
+	t.Parallel()
+	tr := loadTrace(t, "subagents/dispatch-write.sse")
+	root := tr.sessionID(t)
+	backend := newFakeCrush(root, nil)
+	backend.promptErr = &crush.BusyError{Message: "workspace is closing."}
+	b := startAnswering(t, backend)
+	asked, answer := make(chan struct{}), make(chan struct{})
+	b.ed.onPermission = func(ctx context.Context, r acp.RequestPermissionRequest) acp.RequestPermissionResponse {
+		close(asked)
+		<-answer
+		return allow(ctx, r)
+	}
+	sid := start(t, b.conn)
+	b.deliver(t, tr[eventIndex(t, tr, `"type":"session"`, `"created"`, dispatchChild)],
+		tr[eventIndex(t, tr, `"type":"permission_request"`, dispatchChild)])
+	receive(t, asked, "the subagent's permission request never reached the editor")
+
+	r := awaitPrompt(t, promptAsync(t, b.conn, sid, "go"))
+
+	require.Error(t, r.err)
+	assert.Equal(t, acp.ToolCallStatusPending, finalStatus(b.ed, dispatchWrite), "the editor is still being asked about it")
+	close(answer)
+	backend.awaitGrants(t, 1)
+	b.deliver(t, tr[eventIndex(t, tr, `"tool_result"`, "File successfully written")])
+	assert.Equal(t, acp.ToolCallStatusCompleted, awaitStatus(t, b.ed, dispatchWrite))
+}

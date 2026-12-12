@@ -162,14 +162,16 @@ func (s *session) finishPrompt(p *prompt) {
 	}
 }
 
-// answering records that p's end is decided. It does nothing when a later
-// prompt has replaced p, or the session is closed.
-func (s *session) answering(p *prompt) {
+// answering records that p's end is decided, and reports whether Crush accepted
+// p. It leaves the session alone when a later prompt has replaced p, or the
+// session is closed.
+func (s *session) answering(p *prompt) (posted bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.prompt == p && s.phase.promptPhase() {
 		s.phase = phaseAnswering
 	}
+	return p.posted
 }
 
 // closeDone tells a prompt that waits for p to return that it has.
