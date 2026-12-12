@@ -95,11 +95,11 @@ Agent notifications, named by `type`. The bridge does not process them.
 
 `agent_finished` carries `session_id` and `session_title`. Crush publishes it as a turn ends (`sessionAgent.Run` in `internal/agent/agent.go`):
 
-- A turn of a top-level session publishes one, including a turn started by a report.
+- A turn of a top-level session publishes one, including a turn started by a `sub_agent_report` (see [Subagent sessions and reports](#subagent-sessions-and-reports)).
 - A subagent's turns that run its dispatched task or an `agent_send` message publish none. `coordinator.subAgentCall` in `internal/agent/coordinator.go` marks those calls `NonInteractive`.
 - A subagent's turn started by a report, such as one from its own backgrounded `agentic_fetch`, publishes one with the subagent's `session_id` (`testdata/subagents/grandchild-fetch.sse`).
 - A turn that is cancelled or whose run returns an error publishes none.
-- A turn that Crush compacts part-way publishes an extra one before it continues, unless it is one of the `NonInteractive` turns.
+- A turn that Crush compacts part-way publishes an extra one before it continues. The subagent turns marked `NonInteractive` still publish none.
 
 ### `skills_event` and `mcp_event`
 
@@ -113,7 +113,7 @@ Workspace-wide events that carry no session. `skills_event` carries `states` (`n
 - Each dispatch generation and backgrounded fetch ends with a `user` message carrying a `sub_agent_report` part (`label`, `output`, `failed`). A `Stopped:` report starts no parent turn.
 - A backgrounded fetch sub-session publishes no `run_complete`; its run ends on its assistant `finish`.
 - On Crush after `v0.104.0`, a `sub_agent_report` with a `job` field reports a finished background shell rather than a subagent.
-- Background shell IDs (`001`, `002`, and so on, in hexadecimal) come from one counter for the whole server process, shared by every workspace and session. Each `bash` command that starts takes an ID, even one that finishes in the foreground, so a session's first background shell need not be `001` (`internal/shell/background.go`).
+- Background shell IDs (`001`, `002`, and so on, in hexadecimal) come from one counter for the whole server process, shared by every workspace and session. Each `bash` command that starts takes an ID, even one that finishes in the foreground. A session's first background shell therefore need not be `001` (`internal/shell/background.go`).
 - `job_output` and `job_kill` reach only background shells started in the same workspace and root session tree. A root session and its subagents can read and stop each other's shells; an ID from any other session returns `background shell not found` (`internal/agent/tools/background_jobs.go` and `job_output.go`).
 
 ### `permission_request`
