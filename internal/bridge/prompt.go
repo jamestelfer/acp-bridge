@@ -1,11 +1,13 @@
 package bridge
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"path"
 	"path/filepath"
@@ -20,8 +22,8 @@ import (
 
 // promptCapabilities is the content the bridge forwards beyond text and
 // resource links, which every agent accepts. Crush's POST /agent takes
-// attachments: it inlines text/* content into the prompt and passes image/*
-// content to a model with vision. Audio is not forwarded.
+// attachments: it inlines text/* content into the prompt and passes images and
+// PDFs to a model with vision. Audio is not forwarded.
 var promptCapabilities = acp.PromptCapabilities{Image: true, EmbeddedContext: true}
 
 // errContent marks prompt content the bridge cannot send to Crush.
@@ -67,9 +69,8 @@ func crushPrompt(blocks []acp.ContentBlock) (crush.Prompt, error) {
 	}
 	p.Text = text.String()
 	// Crush refuses a prompt with neither text nor a text attachment.
-	hasText := slices.ContainsFunc(p.Attachments, func(a crush.Attachment) bool { return isText(a.MimeType) })
-	if strings.TrimSpace(p.Text) == "" && !hasText {
-		return crush.Prompt{}, fmt.Errorf("%w: a prompt needs text; Crush refuses an empty prompt or one with only image attachments", errContent)
+	if strings.TrimSpace(p.Text) == "" && !hasContent(p, isText) {
+		return crush.Prompt{}, fmt.Errorf("%w: a prompt needs text; Crush refuses an empty prompt or one with only image or PDF attachments", errContent)
 	}
 	return p, nil
 }
@@ -103,26 +104,106 @@ func resourceAttachment(r acp.EmbeddedResourceResource) (crush.Attachment, error
 		return a, nil
 	case r.BlobResourceContents != nil:
 		res := r.BlobResourceContents
-		mime := ""
-		if res.MimeType != nil {
-			mime = *res.MimeType
-		}
-		if !isText(mime) && !isImage(mime) {
-			return crush.Attachment{}, fmt.Errorf("%w: binary resource %s of type %q", errContent, res.Uri, mime)
-		}
 		data, err := base64.StdEncoding.DecodeString(res.Blob)
 		if err != nil {
 			return crush.Attachment{}, fmt.Errorf("%w: resource %s is not base64: %w", errContent, res.Uri, err)
 		}
+		mime := ""
+		if res.MimeType != nil {
+			mime = *res.MimeType
+		}
+		mime = blobType(mime, data)
 		a := crush.Attachment{MimeType: mime, Content: data}
 		a.FilePath, a.FileName = uriFile(res.Uri)
+		switch {
+		case isText(mime), isImage(mime):
+		case isPDF(mime):
+			// Crush stores the prompt before a provider reads it, and sends it
+			// again with every later turn. A file no provider accepts would
+			// fail them all.
+			if !hasPDFHeader(data) {
+				return crush.Attachment{}, fmt.Errorf("%w: resource %s is declared as a PDF but its content is not a PDF", errContent, res.Uri)
+			}
+			if a.FileName == "." || a.FileName == "/" { // the URI names no file
+				a.FileName = "document.pdf"
+			}
+		default:
+			return crush.Attachment{}, fmt.Errorf("%w: binary resource %s of type %q", errContent, res.Uri, mime)
+		}
 		return a, nil
 	}
 	return crush.Attachment{}, fmt.Errorf("%w: empty resource", errContent)
 }
 
+const pdfType = "application/pdf"
+
 func isText(mime string) bool  { return strings.HasPrefix(mime, "text/") }
 func isImage(mime string) bool { return strings.HasPrefix(mime, "image/") }
+func isPDF(mime string) bool   { return mime == pdfType }
+
+// blobType is the type to send a binary resource to Crush as: the declared one,
+// except that a PDF is always pdfType. Crush's providers match that string
+// exactly, and drop a file whose type has parameters or another case. Content
+// with no type, or the generic one, is a PDF when it starts as one; a .pdf name
+// alone does not make it one.
+func blobType(declared string, data []byte) string {
+	essence, _, _ := strings.Cut(declared, ";")
+	switch strings.ToLower(strings.TrimSpace(essence)) {
+	case pdfType:
+		return pdfType
+	case "", "application/octet-stream":
+		if http.DetectContentType(data) == pdfType {
+			return pdfType
+		}
+	}
+	return declared
+}
+
+// hasPDFHeader reports whether data has a PDF header within its first 1024
+// bytes, where PDF readers look for one.
+func hasPDFHeader(data []byte) bool {
+	return bytes.Contains(data[:min(len(data), 1024)], []byte("%PDF-"))
+}
+
+// contentGate is a kind of content Crush sends only to a model that accepts it,
+// and otherwise drops without telling the model.
+type contentGate struct {
+	plural  string // what the user is told the model does not accept
+	needs   string // what a model that accepts it has
+	is      func(mime string) bool
+	accepts func(crush.Model) bool
+}
+
+var contentGates = []contentGate{
+	{"images", "vision", isImage, func(m crush.Model) bool { return m.Vision }},
+	// Crush has no capability for PDFs and goes by vision.
+	{"PDFs", "vision", isPDF, func(m crush.Model) bool { return m.Vision }},
+}
+
+// hasContent reports whether p carries an attachment of a type is accepts.
+func hasContent(p crush.Prompt, is func(mime string) bool) bool {
+	return slices.ContainsFunc(p.Attachments, func(a crush.Attachment) bool { return is(a.MimeType) })
+}
+
+// gatedIn returns the gates of the content p carries.
+func gatedIn(p crush.Prompt) []contentGate {
+	var gated []contentGate
+	for _, g := range contentGates {
+		if hasContent(p, g.is) {
+			gated = append(gated, g)
+		}
+	}
+	return gated
+}
+
+// checkCompactContent fails when p, a /compact command, carries gated content:
+// a compaction sends Crush no attachments.
+func checkCompactContent(p crush.Prompt) error {
+	if gated := gatedIn(p); len(gated) > 0 {
+		return fmt.Errorf("%w: /compact does not take %s; send them with a prompt of their own", errContent, gated[0].plural)
+	}
+	return nil
+}
 
 // uriFile names the file at uri: its local path for a file URI, else the URI
 // itself, and the last element of its path. Crush only shows the path to the
@@ -151,16 +232,16 @@ func localPath(uri string) (string, bool) {
 	return filepath.FromSlash(p), true
 }
 
-// checkVision fails when p carries an image and the session's model is known
-// not to accept one: Crush would drop the image without telling the model.
-// When the model cannot be identified among those Crush lists, Crush decides.
-func (a *Agent) checkVision(ctx context.Context, backend Backend, sid string, p crush.Prompt) error {
-	if !slices.ContainsFunc(p.Attachments, func(att crush.Attachment) bool { return isImage(att.MimeType) }) {
+// checkCapabilities fails when p carries gated content and the session's model
+// is known not to accept it. When the model cannot be identified among those
+// Crush lists, Crush decides.
+func (a *Agent) checkCapabilities(ctx context.Context, backend Backend, sid string, p crush.Prompt) error {
+	if len(gatedIn(p)) == 0 {
 		return nil
 	}
 	models, err := backend.Models(ctx)
 	if err != nil {
-		a.log.WarnContext(ctx, "model capabilities unknown; sending the image", "error", err)
+		a.log.WarnContext(ctx, "model capabilities unknown; sending the attachments", "error", err)
 		return nil
 	}
 	models, _, _, _ = a.withSessionModel(ctx, backend, sid, models)
@@ -168,8 +249,11 @@ func (a *Agent) checkVision(ctx context.Context, backend Backend, sid string, p 
 	if !ok {
 		return nil
 	}
-	if !m.Vision {
-		return fmt.Errorf("%w: the current model, %s, does not accept images", errContent, cmp.Or(m.Name, m.ID))
+	for _, g := range gatedIn(p) {
+		if !g.accepts(m) {
+			return fmt.Errorf("%w: the current model, %s, does not accept %s; switch to a model with %s, or send the prompt without them",
+				errContent, cmp.Or(m.Name, m.ID), g.plural, g.needs)
+		}
 	}
 	return nil
 }

@@ -451,3 +451,16 @@ func compactionStatuses(ed *editor) []acp.CompactionStatus {
 	}
 	return out
 }
+
+func TestCompactRefusesAnAttachmentItWouldDrop(t *testing.T) {
+	t.Parallel()
+	backend := newFakeCrush("sess-1", nil)
+	backend.models = visionModels
+	compacting(backend, summaryEvents("sess-1", endFinish))
+	conn := connect(t, backend, &editor{})
+	sid := start(t, conn)
+
+	_, err := promptBlocks(t, conn, sid, acp.TextBlock("/compact"), pdfBlock("file:///work/proj/spec.pdf", "application/pdf"))
+
+	requireInvalidParams(t, err, "/compact does not take PDFs")
+}

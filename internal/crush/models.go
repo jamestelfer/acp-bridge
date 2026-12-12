@@ -74,7 +74,7 @@ type Model struct {
 	ProviderName     string
 	ID               string
 	Name             string
-	Vision           bool      // the model accepts images
+	Vision           bool      // the model accepts images, and Crush sends it PDFs
 	Window           int64     // context window in tokens; 0 when Crush does not know it
 	DefaultMaxTokens int64     // default max tokens; 0 when Crush does not report it
 	Reasoning        Reasoning // reasoning capabilities

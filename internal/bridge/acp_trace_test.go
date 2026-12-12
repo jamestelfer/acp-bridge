@@ -837,3 +837,75 @@ func TestTapSeesWhatTheSDKSeesForOddButAcceptedLines(t *testing.T) {
 		assert.Len(t, wireOn(r.rec, start.String("span_id"), "in"), 1, "the line is recorded, not dropped as malformed")
 	})
 }
+
+// promptLine is a session/prompt request of exactly size bytes with its newline.
+func promptLine(sid string, id, size int) string {
+	head := fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"session/prompt","params":{"sessionId":%q,"prompt":[{"type":"text","text":"`, id, sid)
+	tail := `"}]}}`
+	return head + strings.Repeat("a", size-len(head)-len(tail)-1) + tail
+}
+
+// A line longer than the ACP library reads would end the connection, and with
+// it every session. The bridge answers the request itself instead.
+func TestRequestTooLongForTheLibraryIsRefusedAndTheConnectionLives(t *testing.T) {
+	t.Parallel()
+	const limit = 10 << 20
+	backend := newFakeCrush("sess-1", nil)
+	r := startRaw(t, backend)
+	r.send(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}`)
+	r.next()
+	r.send(`{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/work/proj","mcpServers":[]}}`)
+	r.next()
+
+	// The stamp the tap adds counts towards the limit, so this one is under it
+	// only as the editor sent it.
+	r.send(promptLine("sess-1", 3, limit))
+	var resp struct {
+		ID    int `json:"id"`
+		Error struct {
+			Code int               `json:"code"`
+			Data map[string]string `json:"data"`
+		} `json:"error"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(r.next()), &resp))
+
+	assert.Equal(t, 3, resp.ID)
+	assert.Equal(t, acp.NewInvalidParams(nil).Code, resp.Error.Code)
+	assert.Contains(t, resp.Error.Data["error"], "10.0 MiB")
+	assert.Contains(t, resp.Error.Data["error"], "smaller")
+	assert.Empty(t, backend.prompts, "Crush never received the prompt")
+	_, end := spanOf(t, r.rec, "acp.in", "session/prompt")
+	assert.Equal(t, "error", end.String("status"), "the request's span ends with the refusal")
+
+	r.send(`{"jsonrpc":"2.0","id":4,"method":"session/list","params":{}}`)
+	assert.Contains(t, r.next(), `"id":4`, "the connection still serves requests")
+}
+
+// The longest line the bridge passes on is one the library does read.
+func TestLongestRequestTheLibraryReadsIsServed(t *testing.T) {
+	t.Parallel()
+	const limit = 10 << 20
+	short := promptLine("sess-1", 3, 200) + "\n"
+	stamped, err := io.ReadAll(bridge.NewACPTap(t.Context()).Reader(strings.NewReader(short)))
+	require.NoError(t, err)
+	stamp := len(stamped) - len(short)
+	require.Positive(t, stamp)
+
+	tr := loadTrace(t, "long-text-cancel.sse")
+	sid := tr.sessionID(t)
+	backend := newFakeCrush(sid, tr.firstTurn(t, "end_turn"))
+	r := startRaw(t, backend)
+	r.send(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}`)
+	r.next()
+	r.send(`{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/work/proj","mcpServers":[]}}`)
+	r.next()
+
+	r.send(promptLine(sid, 3, limit-stamp))
+	line := r.next()
+	for !strings.Contains(line, `"id":3,`) {
+		line = r.next()
+	}
+
+	assert.Contains(t, line, `"stopReason":"end_turn"`)
+	assert.Len(t, backend.prompts, 1)
+}
