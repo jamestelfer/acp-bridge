@@ -328,6 +328,7 @@ func TestReconnectRestoresAPlanReadFromCrush(t *testing.T) {
 	require.Equal(t, acp.SessionModeId("plan"), newModes(t, conn).Modes.CurrentModeId)
 
 	require.Eventually(t, func() bool { return len(ed.modeUpdates()[sid]) == 1 }, 2*time.Second, 5*time.Millisecond)
+	require.Equal(t, []acp.SessionModeId{"plan"}, ed.modeUpdates()[sid])
 
 	backend.restart() // a restarted server starts on coder
 
