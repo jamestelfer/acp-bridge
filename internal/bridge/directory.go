@@ -142,11 +142,40 @@ func (a *Agent) tellMode(id string, mode modeRecord) {
 	s.carried = max(s.carried, mode.seq)
 }
 
+// carried numbers the mode and the options a response to the editor carries, or
+// those recorded at some moment. A higher number is a later change.
+type carried struct {
+	mode    uint64 // modeRecord.seq
+	options uint64 // sessionOptions.seq
+}
+
+// afterAnswer runs then once a response that carries the session's options and the
+// mode of cwd has been written. written is what was recorded just before that write.
+// An update with anything later than the response carries may have reached the
+// editor first, and the response then puts the older value back, so then sends
+// the later one again. A change made after the write needs no such care: its
+// update follows the response.
+func (a *Agent) afterAnswer(ctx context.Context, s *session, cwd string, then func(written carried)) {
+	var written carried
+	a.tap.beforeReply(ctx, func() {
+		written = carried{mode: a.currentMode(cwd).seq, options: s.optionsSeq()}
+	})
+	a.tap.afterReply(ctx, func() { then(written) })
+	if a.answering != nil {
+		a.answering()
+	}
+}
+
 // showSession makes the directory's values the session has not seen reach the
-// editor, once the editor has the response that attached the session. Options a
-// mode publication refreshed meanwhile may be newer than the response's, so they
-// are sent too, when no such value carried them.
-func (a *Agent) showSession(ctx context.Context, id string) {
+// editor, once the editor has the response that attached the session. answer is
+// what that response carries and written is as for afterAnswer. reopened is false
+// for session/new: no mode overtakes its response, because a mode is published
+// only to a session the editor knows.
+//
+// The session's options are sent too when the response carried older ones, or a
+// refresh changed them before the editor knew the session, and no directory value
+// carried them.
+func (a *Agent) showSession(ctx context.Context, id string, answer, written carried, reopened bool) {
 	s := a.visibleSession(id)
 	if s == nil {
 		return
@@ -157,39 +186,16 @@ func (a *Agent) showSession(ctx context.Context, id string) {
 	}
 	w.trMu.Lock()
 	defer w.trMu.Unlock()
-	if sent := a.show(ctx, w, id, s); s.configDue && !sent {
+	if reopened && written.mode > answer.mode {
+		s.carried = answer.mode    // what the editor has now, whatever another attach is to send
+		s.overtaken = written.mode // when it is still to be published, publish sends it
+		delete(s.seen, slotMode)
+		delete(s.seen, slotModeConfig)
+	}
+	if sent := a.show(ctx, w, id, s); !sent && (s.configDue || written.options > answer.options) {
 		a.sendConfig(ctx, s, id)
 	}
 	s.configDue = false
-}
-
-// correctMode makes up for a session/load or session/resume response that
-// carries mode, once it is written. An update with a later mode may have reached
-// the editor first, and the response put the older mode back, so the later one is
-// sent again. written is the number of the mode recorded when the response was
-// written: a change after that follows the response anyway. Nothing overtakes a session/new response, which tells the editor
-// the session's ID.
-func (a *Agent) correctMode(ctx context.Context, id string, mode modeRecord, written uint64) {
-	if written <= mode.seq {
-		return
-	}
-	s := a.visibleSession(id)
-	if s == nil {
-		return
-	}
-	w := a.dir(s.cwd)
-	if w == nil {
-		return
-	}
-	w.trMu.Lock()
-	defer w.trMu.Unlock()
-	s.carried = mode.seq  // what the editor has now, whatever another attach is to send
-	s.overtaken = written // when it is still to be published, publish sends it
-	delete(s.seen, slotMode)
-	delete(s.seen, slotModeConfig)
-	if a.show(ctx, w, id, s) {
-		s.configDue = false // sent after the response, so showSession need not
-	}
 }
 
 // modeCarriers names the session whose own response carries a mode change, as
@@ -225,12 +231,11 @@ func (a *Agent) publishMode(ctx context.Context, cwd string, carriers modeCarrie
 		s := a.visibleSession(id)
 		switch {
 		case s == nil || sent[id]:
-		case id == carriers.config:
-			// It follows the response that carries the older options, or
-			// the editor would end on those.
-			a.tap.afterReply(ctx, func() { a.sendConfig(ctx, s, id) })
 		case !s.shown:
 			s.configDue = true // showSession sends them once the editor knows the session
+		case id == carriers.config && a.tap.unanswered(ctx):
+			// afterAnswer finds them when the response is written, and they
+			// are sent after it if it carries older ones
 		default:
 			a.sendConfig(ctx, s, id)
 		}

@@ -155,18 +155,17 @@ func sameCommand(x, y command) bool {
 		slices.Equal(x.prompt.Arguments, y.prompt.Arguments)
 }
 
-// advertiseCommands sends the directory's commands to the session once the
-// editor has the response that names it, reading them again from Crush.
-// reopened, when set, is the mode a session/load or session/resume response
-// carries.
-func (a *Agent) advertiseCommands(ctx context.Context, id, cwd string, reopened *modeRecord) {
-	var written uint64
-	a.tap.beforeReply(ctx, func() { written = a.currentMode(cwd).seq })
-	a.tap.afterReply(ctx, func() {
-		if reopened != nil {
-			a.correctMode(ctx, id, *reopened, written)
-		}
-		a.showSession(ctx, id)
+// followUp brings the session up to date once the editor has the session/new,
+// session/load or session/resume response that carries answer: it sends what the
+// response does not carry, then the directory's commands, read again from Crush.
+// reopened is false for session/new.
+func (a *Agent) followUp(ctx context.Context, id, cwd string, answer carried, reopened bool) {
+	s := a.session(id)
+	if s == nil {
+		return
+	}
+	a.afterAnswer(ctx, s, cwd, func(written carried) {
+		a.showSession(ctx, id, answer, written, reopened)
 		a.refreshCommands(ctx, cwd)
 		if a.advertised != nil {
 			a.flush(ctx, cwd)

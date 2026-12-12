@@ -472,13 +472,9 @@ func TestReconnectReadsAModeNeverReadBefore(t *testing.T) {
 func TestAModePublishedBeforeAConfigResponseIsSentAgainAfterIt(t *testing.T) {
 	t.Parallel()
 	backend := withModels(newFakeCrush("", nil))
-	entered, release := make(chan struct{}), make(chan struct{})
-	letGo := sync.OnceFunc(func() { close(release) })
-	t.Cleanup(letGo)
-	r := startRawSessions(t, backend, []string{"/work/proj", "/work/proj"}, bridge.WithConfigAnswering(func() {
-		close(entered)
-		<-release
-	}))
+	var answer answerHold
+	r := startRawSessions(t, backend, []string{"/work/proj", "/work/proj"}, answer.option())
+	entered, letGo := answer.hold(t)
 	r.sendSetModeOption(100, "sess-1", "coder")
 	receive(t, entered, "the response was never built")
 	r.sendSetMode(101, "sess-2", "plan")

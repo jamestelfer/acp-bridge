@@ -352,6 +352,7 @@ func (a *Agent) readBack(ctx context.Context, backend Backend, sid string, model
 // when a session is opened, loaded, or resumed.
 type sessionConfigResult struct {
 	options []acp.SessionConfigOption
+	seq     uint64 // the number of the model and thought_level options among them
 	models  *sessionModelState
 }
 
@@ -399,7 +400,7 @@ func (a *Agent) sessionConfig(ctx context.Context, backend Backend, sid string, 
 	nonMode, models, listed := a.recordNonModeConfig(ctx, backend, sid)
 	if !listed {
 		a.log.InfoContext(ctx, "session config initialized", "session_id", sid, "mode", string(mode))
-		return sessionConfigResult{options: []acp.SessionConfigOption{modeConfigOption(mode)}}
+		return sessionConfigResult{options: []acp.SessionConfigOption{modeConfigOption(mode)}, seq: nonMode.seq}
 	}
 	modelID := ""
 	if models.Current.Model != "" {
@@ -408,10 +409,11 @@ func (a *Agent) sessionConfig(ctx context.Context, backend Backend, sid string, 
 	a.log.InfoContext(ctx, "session config initialized",
 		"session_id", sid,
 		"model", modelID,
-		"thought_level", thoughtLevelValue(nonMode),
+		"thought_level", thoughtLevelValue(nonMode.list),
 		"mode", string(mode))
 	return sessionConfigResult{
-		options: append(nonMode, modeConfigOption(mode)),
+		options: append(nonMode.list, modeConfigOption(mode)),
+		seq:     nonMode.seq,
 		models:  sessionModelsState(models),
 	}
 }
@@ -420,7 +422,7 @@ func (a *Agent) sessionConfig(ctx context.Context, backend Backend, sid string, 
 // records them, the session's context window, and its active reasoning, and
 // returns them with the models they were built from. listed is false when Crush
 // could not list the models, which leaves the session with no options.
-func (a *Agent) recordNonModeConfig(ctx context.Context, backend Backend, sid string) (nonMode []acp.SessionConfigOption, models crush.Models, listed bool) {
+func (a *Agent) recordNonModeConfig(ctx context.Context, backend Backend, sid string) (nonMode sessionOptions, models crush.Models, listed bool) {
 	s := a.session(sid)
 	if s != nil {
 		s.selMu.Lock()
@@ -430,50 +432,51 @@ func (a *Agent) recordNonModeConfig(ctx context.Context, backend Backend, sid st
 	if err != nil {
 		a.log.WarnContext(ctx, "crush models not listed", "session_id", sid, "error", err)
 		if s != nil {
-			s.setNonModeConfig(nil)
+			nonMode, _ = s.setNonModeConfig(nil)
 			s.setReasoning(sessionReasoning{})
 		}
-		return nil, crush.Models{}, false
+		return nonMode, crush.Models{}, false
 	}
 	models, current, hasCurrent, fromCrush := a.withSessionModel(ctx, backend, sid, models)
 	a.noteWindow(ctx, sid, current.Window)
 	a.warnUnusableModel(ctx, sid, models)
-	nonMode = nonModeOptions(models, current, hasCurrent, a.clientCaps())
+	nonMode.list = nonModeOptions(models, current, hasCurrent, a.clientCaps())
 	if s != nil {
 		if fromCrush {
 			observePin(s, models.Current)
 		}
-		s.setNonModeConfig(nonMode)
+		nonMode, _ = s.setNonModeConfig(nonMode.list)
 		s.setReasoning(sessionReasoning{effort: models.Current.ReasoningEffort, think: models.Current.Think})
 	}
 	return nonMode, models, true
 }
 
 // recordSelection records the session's options and active reasoning after a
-// model or thought_level change, and returns them with the directory's mode.
-func (a *Agent) recordSelection(ctx context.Context, sid string, s *session, sel crush.SelectedModel, nonMode []acp.SessionConfigOption) []acp.SessionConfigOption {
-	s.setNonModeConfig(nonMode)
+// model or thought_level change, and returns the options with their number.
+func (s *session) recordSelection(sel crush.SelectedModel, nonMode []acp.SessionConfigOption) sessionOptions {
+	recorded, _ := s.setNonModeConfig(nonMode)
 	s.setReasoning(sessionReasoning{effort: sel.ReasoningEffort, think: sel.Think})
-	return append(nonMode, a.answeredMode(ctx, sid, s))
+	return recorded
 }
 
-// answeredMode returns the directory's mode for the configOptions of a response
-// to the session. An update with a later mode may reach the editor before the
-// response, which puts the older mode back, so the session is then sent its
-// options again after it.
-func (a *Agent) answeredMode(ctx context.Context, sid string, s *session) acp.SessionConfigOption {
-	carried := a.currentMode(s.cwd)
-	var written uint64
-	a.tap.beforeReply(ctx, func() { written = a.currentMode(s.cwd).seq })
-	a.tap.afterReply(ctx, func() {
-		if written > carried.seq {
-			a.sendConfig(ctx, s, sid)
+// answerOptions is the session/set_config_option response that carries nonMode
+// and the directory's mode. An update with later options or a later mode may
+// reach the editor before the response, which puts the older ones back, so the
+// session is then sent its options again after it.
+func (a *Agent) answerOptions(ctx context.Context, sid acp.SessionId, nonMode sessionOptions) (acp.SetSessionConfigOptionResponse, error) {
+	s, err := a.lookup(sid)
+	if err != nil {
+		return acp.SetSessionConfigOptionResponse{}, err
+	}
+	mode := a.currentMode(s.cwd)
+	a.afterAnswer(ctx, s, s.cwd, func(written carried) {
+		if written.mode > mode.seq || written.options > nonMode.seq {
+			a.sendConfig(ctx, s, string(sid))
 		}
 	})
-	if a.answering != nil {
-		a.answering()
-	}
-	return modeConfigOption(carried.mode)
+	return acp.SetSessionConfigOptionResponse{
+		ConfigOptions: append(nonMode.list, modeConfigOption(mode.mode)),
+	}, nil
 }
 
 // SetSessionConfigOption updates a session's model, thought_level, or workspace
@@ -516,11 +519,11 @@ func (a *Agent) setModelOption(ctx context.Context, sid acp.SessionId, req acp.S
 			"error": "model option expects a string value",
 		})
 	}
-	opts, err := a.pinSessionModel(ctx, sid, req.ValueId.Value)
+	nonMode, err := a.pinSessionModel(ctx, sid, req.ValueId.Value)
 	if err != nil {
 		return acp.SetSessionConfigOptionResponse{}, err
 	}
-	return acp.SetSessionConfigOptionResponse{ConfigOptions: opts}, nil
+	return a.answerOptions(ctx, sid, nonMode)
 }
 
 // setSessionModel handles the unstable session/set_model request (ADR 20). It
@@ -549,11 +552,11 @@ func (a *Agent) setSessionModel(ctx context.Context, req setSessionModelRequest)
 
 // pinSessionModel pins sid to modelID ("provider/model"), preserving reasoning
 // settings when re-selecting the active model and resetting to defaults when
-// switching to a different model.
-func (a *Agent) pinSessionModel(ctx context.Context, sid acp.SessionId, modelID acp.SessionConfigValueId) ([]acp.SessionConfigOption, error) {
+// switching to a different model. It returns the options it recorded.
+func (a *Agent) pinSessionModel(ctx context.Context, sid acp.SessionId, modelID acp.SessionConfigValueId) (sessionOptions, error) {
 	s, err := a.lookup(sid)
 	if err != nil {
-		return nil, err
+		return sessionOptions{}, err
 	}
 	be := a.backend(s.cwd)
 	s.selMu.Lock()
@@ -561,12 +564,12 @@ func (a *Agent) pinSessionModel(ctx context.Context, sid acp.SessionId, modelID 
 
 	models, err := be.Models(ctx)
 	if err != nil {
-		return nil, err
+		return sessionOptions{}, err
 	}
 	ref, ok := parseModelValue(modelID)
 	target, offered := models.Model(ref)
 	if !ok || !offered {
-		return nil, acp.NewInvalidParams(map[string]string{
+		return sessionOptions{}, acp.NewInvalidParams(map[string]string{
 			"error": fmt.Sprintf("crush does not offer model %q", modelID),
 		})
 	}
@@ -574,7 +577,7 @@ func (a *Agent) pinSessionModel(ctx context.Context, sid acp.SessionId, modelID 
 	models, _, _, err = sessionModel(ctx, be, string(sid), models)
 	if err != nil {
 		a.log.ErrorContext(ctx, "model change failed", "session_id", string(sid), "model", string(modelID), "error", err)
-		return nil, err
+		return sessionOptions{}, err
 	}
 	var next crush.SelectedModel
 	if models.Current.Ref() == ref {
@@ -592,7 +595,7 @@ func (a *Agent) pinSessionModel(ctx context.Context, sid acp.SessionId, modelID 
 
 	if err := be.SetSessionModel(ctx, string(sid), next); err != nil {
 		a.log.ErrorContext(ctx, "model change failed", "session_id", string(sid), "model", string(modelID), "error", err)
-		return nil, err
+		return sessionOptions{}, err
 	}
 	s.pin.Store(&next)
 
@@ -606,13 +609,23 @@ func (a *Agent) pinSessionModel(ctx context.Context, sid acp.SessionId, modelID 
 		"reasoning_effort", summary.reasoningEffort,
 		"think", summary.think,
 		"thought_level_available", summary.thoughtLevelAvailable)
-	return a.recordSelection(ctx, string(sid), s, models.Current, nonMode), nil
+	return s.recordSelection(models.Current, nonMode), nil
 }
 
 func (a *Agent) setThoughtLevelOption(ctx context.Context, sid acp.SessionId, req acp.SetSessionConfigOptionRequest) (acp.SetSessionConfigOptionResponse, error) {
-	s, err := a.lookup(sid)
+	nonMode, err := a.pinThoughtLevel(ctx, sid, req)
 	if err != nil {
 		return acp.SetSessionConfigOptionResponse{}, err
+	}
+	return a.answerOptions(ctx, sid, nonMode)
+}
+
+// pinThoughtLevel pins sid to its current model with the thought_level req asks
+// for, and returns the options it recorded.
+func (a *Agent) pinThoughtLevel(ctx context.Context, sid acp.SessionId, req acp.SetSessionConfigOptionRequest) (sessionOptions, error) {
+	s, err := a.lookup(sid)
+	if err != nil {
+		return sessionOptions{}, err
 	}
 	be := a.backend(s.cwd)
 	s.selMu.Lock()
@@ -620,15 +633,15 @@ func (a *Agent) setThoughtLevelOption(ctx context.Context, sid acp.SessionId, re
 
 	models, err := be.Models(ctx)
 	if err != nil {
-		return acp.SetSessionConfigOptionResponse{}, err
+		return sessionOptions{}, err
 	}
 	models, current, hasCurrent, err := sessionModel(ctx, be, string(sid), models)
 	if err != nil {
 		a.log.ErrorContext(ctx, "thought level change failed", "session_id", string(sid), "error", err)
-		return acp.SetSessionConfigOptionResponse{}, err
+		return sessionOptions{}, err
 	}
 	if !hasCurrent || !current.Reasoning.CanReason() {
-		return acp.SetSessionConfigOptionResponse{}, acp.NewInvalidParams(map[string]string{
+		return sessionOptions{}, acp.NewInvalidParams(map[string]string{
 			"error": "current model does not support reasoning",
 		})
 	}
@@ -640,7 +653,7 @@ func (a *Agent) setThoughtLevelOption(ctx context.Context, sid acp.SessionId, re
 	switch {
 	case len(current.Reasoning.EffortLevels) > 0:
 		if req.ValueId == nil {
-			return acp.SetSessionConfigOptionResponse{}, acp.NewInvalidParams(map[string]string{
+			return sessionOptions{}, acp.NewInvalidParams(map[string]string{
 				"error": "thought_level expects an effort level value",
 			})
 		}
@@ -649,7 +662,7 @@ func (a *Agent) setThoughtLevelOption(ctx context.Context, sid acp.SessionId, re
 			return l.Value == val
 		})
 		if !valid {
-			return acp.SetSessionConfigOptionResponse{}, acp.NewInvalidParams(map[string]string{
+			return sessionOptions{}, acp.NewInvalidParams(map[string]string{
 				"error": fmt.Sprintf("model %q does not support thought level %q", current.ID, val),
 			})
 		}
@@ -665,29 +678,27 @@ func (a *Agent) setThoughtLevelOption(ctx context.Context, sid acp.SessionId, re
 			case "off":
 				next.Think = false
 			default:
-				return acp.SetSessionConfigOptionResponse{}, acp.NewInvalidParams(map[string]string{
+				return sessionOptions{}, acp.NewInvalidParams(map[string]string{
 					"error": fmt.Sprintf("invalid thought level %q; expected \"on\" or \"off\"", req.ValueId.Value),
 				})
 			}
 		}
 	default:
-		return acp.SetSessionConfigOptionResponse{}, acp.NewInvalidParams(map[string]string{
+		return sessionOptions{}, acp.NewInvalidParams(map[string]string{
 			"error": "current model thinking cannot be changed",
 		})
 	}
 
 	if err := be.SetSessionModel(ctx, string(sid), next); err != nil {
 		a.log.ErrorContext(ctx, "thought level change failed", "session_id", string(sid), "model", string(modelValue(next.Ref())), "error", err)
-		return acp.SetSessionConfigOptionResponse{}, err
+		return sessionOptions{}, err
 	}
 	s.pin.Store(&next)
 	a.log.InfoContext(ctx, "thought level changed", "session_id", string(sid), "model", string(modelValue(next.Ref())),
 		"reasoning_effort", next.ReasoningEffort, "think", next.Think)
 
 	models, current, hasCurrent = a.readBack(ctx, be, string(sid), models, next, current)
-	return acp.SetSessionConfigOptionResponse{
-		ConfigOptions: a.recordSelection(ctx, string(sid), s, models.Current, nonModeOptions(models, current, hasCurrent, a.clientCaps())),
-	}, nil
+	return s.recordSelection(models.Current, nonModeOptions(models, current, hasCurrent, a.clientCaps())), nil
 }
 
 func (a *Agent) setModeOption(ctx context.Context, sid acp.SessionId, req acp.SetSessionConfigOptionRequest) (acp.SetSessionConfigOptionResponse, error) {
@@ -710,9 +721,7 @@ func (a *Agent) setModeOption(ctx context.Context, sid acp.SessionId, req acp.Se
 	nonMode, _, _ := a.recordNonModeConfig(ctx, a.backend(s.cwd), string(sid))
 	// The mode is read after Crush's models: another change may have replaced
 	// this one meanwhile, and the response must not undo it.
-	return acp.SetSessionConfigOptionResponse{
-		ConfigOptions: append(nonMode, a.answeredMode(ctx, string(sid), s)),
-	}, nil
+	return a.answerOptions(ctx, sid, nonMode)
 }
 
 // refreshConfigs re-reads the model and thought_level options of each session
@@ -771,7 +780,8 @@ func (a *Agent) rereadConfigLocked(ctx context.Context, backend Backend, sid str
 	observePin(s, models.Current)
 	a.noteWindow(ctx, sid, current.Window)
 	s.setReasoning(sessionReasoning{effort: models.Current.ReasoningEffort, think: models.Current.Think})
-	return s.setNonModeConfig(nonModeOptions(models, current, hasCurrent, a.clientCaps())), true
+	_, changed = s.setNonModeConfig(nonModeOptions(models, current, hasCurrent, a.clientCaps()))
+	return changed, true
 }
 
 // workspaceID is the ID Crush gave the workspace b opened, or "" when b
