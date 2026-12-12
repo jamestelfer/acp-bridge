@@ -194,7 +194,7 @@ Pinning publishes no event (`coordinator.SetSessionModel` in `internal/agent/sha
 
 The server holds one main agent (`coder` or `plan`) per workspace in memory. A workspace opened afresh starts on `plan` when the `default_mode` option is `plan` and a client asks for an interactive agent, as the bridge does, and on `coder` otherwise. `POST …/agent/main` ignores the request's context (`Backend.SetMainAgent` in `internal/backend/agent.go`), so a client that gives up on a request the server has read still changes the agent. It answers `409` while any session on the main agent has a turn accepted or running, from before `POST …/agent` answers until the turn ends.
 
-Switching the main agent publishes no event ([#12](https://github.com/jamestelfer/acp-bridge/issues/12)). A client learns of another client's switch by reading `main_agent` from `GET …/agent`, which Crush's TUI polls. The bridge reads it when it opens a session and when Crush accepts a prompt ([ADR 22](../adr/0022-read-mode-from-crush.md)). `crush run` switches a workspace on `plan` to `coder` for its run, then back (`useCoderAgent` in `internal/cmd/run.go`).
+Switching the main agent publishes no event ([#12](https://github.com/jamestelfer/acp-bridge/issues/12)). A client learns of another client's switch by reading `main_agent` from `GET …/agent`, which Crush's TUI polls. The bridge reads it when it opens a session and when Crush accepts a prompt ([ADR 22](../adr/0022-read-mode-from-crush.md)). `crush run` switches a workspace on `plan` to `coder` for its run, then back, unless another turn is running then (`useCoderAgent` in `internal/cmd/run.go`).
 
 ## Environment and agent initialisation
 

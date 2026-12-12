@@ -3,6 +3,7 @@ package bridge_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -124,6 +125,22 @@ func TestOpeningASessionTellsTheOthersOfAModeChangedElsewhere(t *testing.T) {
 	assert.Equal(t, []acp.SessionModeId{"plan"}, ed.modeUpdates()[first.SessionId])
 	assert.Equal(t, acp.SessionConfigValueId("plan"), modeOption(t, ed.configOptionUpdates()[first.SessionId][0]).CurrentValue)
 	assert.Empty(t, ed.modeUpdates()[second.SessionId])
+}
+
+// Loading a session the editor already has open carries the mode in the response
+// and sends that session no update.
+func TestLoadingAnOpenSessionCarriesAModeChangedElsewhere(t *testing.T) {
+	t.Parallel()
+	backend, ed, conn := modeServer(t)
+	first, second := newModes(t, conn).SessionId, newModes(t, conn).SessionId
+	backend.setElsewhere("plan")
+
+	resp, err := conn.LoadSession(t.Context(), acp.LoadSessionRequest{SessionId: first, Cwd: "/work/proj", McpServers: []acp.McpServer{}})
+
+	require.NoError(t, err)
+	assert.Equal(t, acp.SessionModeId("plan"), resp.Modes.CurrentModeId)
+	require.Eventually(t, func() bool { return len(ed.modeUpdates()[second]) == 1 }, 2*time.Second, 5*time.Millisecond)
+	assert.Never(t, func() bool { return len(ed.modeUpdates()[first]) > 0 }, 50*time.Millisecond, 5*time.Millisecond)
 }
 
 // A prompt finds that another client changed the mode. Every session of the
@@ -282,9 +299,9 @@ func TestAModeReadDoesNotReplaceALaterChange(t *testing.T) {
 	}, 2*time.Second, 5*time.Millisecond)
 }
 
-// After a server restart the bridge restores the last mode it knew of, even one
-// another client set, and no read before that loses it.
-func TestReconnectRestoresAModeReadFromCrush(t *testing.T) {
+// After a server restart the bridge restores a plan it only read, which the
+// editor was shown.
+func TestReconnectRestoresAPlanReadFromCrush(t *testing.T) {
 	t.Parallel()
 	backend, ed, conn := modeServer(t)
 	sid := newModes(t, conn).SessionId
@@ -298,6 +315,72 @@ func TestReconnectRestoresAModeReadFromCrush(t *testing.T) {
 	assert.Equal(t, []string{"coder", "plan"}, backend.agentsSet())
 	require.Equal(t, acp.SessionModeId("plan"), newModes(t, conn).Modes.CurrentModeId)
 	assert.Equal(t, []acp.SessionModeId{"plan"}, ed.modeUpdates()[sid], "the restart shows the editor nothing")
+}
+
+// A fresh server busy with another client's turn refuses the plan the bridge
+// only read. The reconnect goes on in Crush's mode rather than wait for the turn.
+func TestReconnectIsNotHeldUpByAPlanItOnlyRead(t *testing.T) {
+	t.Parallel()
+	backend, ed, conn := modeServer(t)
+	backend.setElsewhere("plan")
+	sid := newModes(t, conn).SessionId
+	backend.mu.Lock()
+	backend.agentErr = fmt.Errorf("set main agent: %w", crush.ErrBusy)
+	backend.mu.Unlock()
+
+	backend.restart()
+
+	require.Eventually(t, func() bool { return len(ed.modeUpdates()[sid]) == 1 }, 5*time.Second, 5*time.Millisecond)
+	assert.Equal(t, []acp.SessionModeId{"coder"}, ed.modeUpdates()[sid], "the editor is told")
+	assert.Equal(t, acp.StopReasonEndTurn, prompt(t, conn, sid, "hello").StopReason)
+}
+
+// The client that set a mode may reconnect first and restore it. A bridge that
+// only ever read the mode shows what the fresh server has, and does not undo it.
+func TestReconnectDoesNotForceACoderItOnlyRead(t *testing.T) {
+	t.Parallel()
+	backend := withModels(newFakeCrush("sess-1", nil))
+	ed := &editor{}
+	restarted := false
+	conn := connectWith(t, func(context.Context, string) (bridge.Backend, error) {
+		backend.open()
+		if restarted {
+			backend.setElsewhere("plan") // another client was here first
+		}
+		restarted = true
+		return backend, nil
+	}, ed)
+	initialize(t, conn)
+	sid := newModes(t, conn).SessionId
+
+	backend.restart()
+
+	require.Eventually(t, func() bool { return len(ed.modeUpdates()[sid]) == 1 }, 5*time.Second, 5*time.Millisecond)
+	assert.Equal(t, []acp.SessionModeId{"plan"}, ed.modeUpdates()[sid])
+	assert.Empty(t, backend.agentsSet())
+}
+
+// A mode the bridge set is its own to restore, even after a read confirmed it.
+func TestReconnectRestoresItsOwnCoder(t *testing.T) {
+	t.Parallel()
+	backend := withModels(newFakeCrush("sess-1", nil))
+	restarted := false
+	conn := connectWith(t, func(context.Context, string) (bridge.Backend, error) {
+		backend.open()
+		if restarted {
+			backend.setElsewhere("plan") // the server's default_mode
+		}
+		restarted = true
+		return backend, nil
+	}, &editor{})
+	initialize(t, conn)
+	require.NoError(t, setMode(t, conn, newModes(t, conn).SessionId, "coder"))
+	newModes(t, conn)
+
+	backend.restart()
+
+	require.Eventually(t, func() bool { return len(backend.agentsSet()) == 2 }, 5*time.Second, 5*time.Millisecond)
+	assert.Equal(t, []string{"coder", "coder"}, backend.agentsSet())
 }
 
 // A fresh server already in the recorded mode is not sent it: the change could

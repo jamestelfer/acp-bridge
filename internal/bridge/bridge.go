@@ -95,7 +95,7 @@ func Serve(ctx context.Context, open Opener, in io.Reader, out io.Writer, opts .
 		open:       open,
 		workspaces: map[string]*workspace{},
 		reconnects: map[string]chan struct{}{},
-		modes:      map[string]acp.SessionModeId{},
+		modes:      map[string]modeRecord{},
 		sessions:   map[string]*session{},
 		tree:       tree,
 		work:       subagent.NewTracker(tree),
@@ -217,10 +217,10 @@ type Agent struct {
 	advertised func(sessionID string)
 
 	mu         sync.Mutex
-	workspaces map[string]*workspace        // by directory
-	reconnects map[string]chan struct{}     // closed when a directory reconnects
-	modes      map[string]acp.SessionModeId // Crush's active agent as last set or read, by directory
-	modeSeq    uint64                       // changes of modes so far, guarded by mu
+	workspaces map[string]*workspace    // by directory
+	reconnects map[string]chan struct{} // closed when a directory reconnects
+	modes      map[string]modeRecord    // Crush's active agent as last set or read, by directory
+	modeSeq    uint64                   // changes of modes so far, guarded by mu
 	sessions   map[string]*session
 	tree       *subagent.Tree    // which session each subagent's session descends from
 	work       *subagent.Tracker // the subagent work held prompts wait for
@@ -673,8 +673,9 @@ func (a *Agent) runPrompt(ctx context.Context, s *session, id acp.SessionId, p c
 	}
 	s.promptPosted(h)
 	// Crush refuses a mode change from when it accepts the prompt until the
-	// turn ends, so what is read now is the mode the turn runs in. It is read
-	// apart from the prompt, which neither waits for it nor fails with it.
+	// run ends, so what is read now is the mode the run is in. It is read apart
+	// from the prompt, which neither waits for it nor fails with it. A compaction
+	// is posted on a goroutine of its own, so there the read can come first.
 	go a.syncMode(context.WithoutCancel(ctx), a.backend(s.cwd), s.cwd, "")
 
 	var end turnEnd

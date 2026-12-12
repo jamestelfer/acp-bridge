@@ -53,11 +53,17 @@ func modeConfigOption(current acp.SessionModeId) acp.SessionConfigOption {
 	return opt
 }
 
+// modeRecord is what the bridge knows of a directory's mode.
+type modeRecord struct {
+	mode acp.SessionModeId
+	own  bool // this bridge set it; false when it was only read from Crush
+}
+
 // modeLocked returns Crush's active agent for cwd as the bridge last set or read
 // it, or coder before it has done either; a.mu must be held.
 func (a *Agent) modeLocked(cwd string) acp.SessionModeId {
-	if m, ok := a.modes[cwd]; ok {
-		return m
+	if r, ok := a.modes[cwd]; ok {
+		return r.mode
 	}
 	return modeCoder
 }
@@ -133,11 +139,14 @@ func (a *Agent) syncMode(ctx context.Context, b Backend, cwd, attaching string) 
 func (a *Agent) adoptMode(ctx context.Context, cwd string, mode acp.SessionModeId, attaching string) {
 	a.mu.Lock()
 	shown := a.modeLocked(cwd)
-	a.modes[cwd] = mode
 	if shown == mode {
+		if _, ok := a.modes[cwd]; !ok {
+			a.modes[cwd] = modeRecord{mode: mode}
+		}
 		a.mu.Unlock()
 		return
 	}
+	a.modes[cwd] = modeRecord{mode: mode}
 	a.modeSeq++
 	seq := a.modeSeq
 	a.mu.Unlock()
@@ -146,11 +155,17 @@ func (a *Agent) adoptMode(ctx context.Context, cwd string, mode acp.SessionModeI
 }
 
 // restoreMode makes the mode of b, a workspace just opened in cwd, and the mode
-// recorded for cwd agree. kept says that Crush still had the workspace: its mode
-// is then current, whoever set it, and is recorded. Otherwise Crush opened it
-// afresh and has forgotten the mode, so the recorded one is set again, unless
-// Crush is in it already. It takes a turn, so it restores what a change still
-// under way has recorded, and no later change is overtaken by it.
+// recorded for cwd agree. kept says that Crush still had the workspace.
+//
+// A workspace opened afresh has forgotten the mode, so a mode this bridge set is
+// set again, and so is a plan it read: the user last saw plan, which changes no
+// files. Otherwise Crush's mode is recorded, as it is for a workspace Crush kept.
+// A coder the bridge only read is never forced on Crush: the client that set the
+// mode there may already have restored a newer plan. Nor does a plan it only read
+// hold up the reconnect while another client's turn runs: Crush's mode stands.
+//
+// It takes a turn, so it restores what a change still under way has recorded, and
+// no later change is overtaken by it.
 func (a *Agent) restoreMode(ctx context.Context, b Backend, cwd string, kept bool) error {
 	finish, err := a.modeTurns.take(ctx, "", cwd)
 	if err != nil {
@@ -164,17 +179,21 @@ func (a *Agent) restoreMode(ctx context.Context, b Backend, cwd string, kept boo
 		return nil
 	}
 	mode, read := a.readMode(ctx, b, cwd)
-	if kept {
+	if kept || (!recorded.own && recorded.mode != modePlan) {
 		if read {
 			a.adoptMode(ctx, cwd, mode, "")
 		}
 		return nil
 	}
-	if read && mode == recorded {
+	if read && mode == recorded.mode {
 		return nil
 	}
-	if err := b.SetMainAgent(ctx, string(recorded)); err != nil {
-		return fmt.Errorf("restore mode %s in %s: %w", recorded, cwd, err)
+	if err := b.SetMainAgent(ctx, string(recorded.mode)); err != nil {
+		if read && !recorded.own && errors.Is(err, crush.ErrBusy) {
+			a.adoptMode(ctx, cwd, mode, "")
+			return nil
+		}
+		return fmt.Errorf("restore mode %s in %s: %w", recorded.mode, cwd, err)
 	}
 	return nil
 }
@@ -216,7 +235,7 @@ func (a *Agent) applyMode(ctx context.Context, sid acp.SessionId, mode acp.Sessi
 	}
 
 	a.mu.Lock()
-	a.modes[s.cwd] = mode
+	a.modes[s.cwd] = modeRecord{mode: mode, own: true}
 	a.modeSeq++
 	seq := a.modeSeq
 	a.mu.Unlock()
