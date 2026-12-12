@@ -158,14 +158,13 @@ func sameCommand(x, y command) bool {
 // followUp brings the session up to date once the editor has the session/new,
 // session/load or session/resume response that carries answer: it sends what the
 // response does not carry, then the directory's commands, read again from Crush.
-// reopened is false for session/new.
-func (a *Agent) followUp(ctx context.Context, id, cwd string, answer carried, reopened bool) {
+func (a *Agent) followUp(ctx context.Context, id, cwd string, answer answerSeqs) {
 	s := a.session(id)
 	if s == nil {
 		return
 	}
-	a.afterAnswer(ctx, s, cwd, func(written carried) {
-		a.showSession(ctx, id, answer, written, reopened)
+	a.afterAnswer(ctx, s, cwd, func(written answerSeqs) {
+		a.showSession(ctx, id, answer, written)
 		a.refreshCommands(ctx, cwd)
 		if a.advertised != nil {
 			a.flush(ctx, cwd)

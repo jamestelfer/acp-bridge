@@ -596,7 +596,7 @@ func (a *Agent) newSessionWithModels(ctx context.Context, req acp.NewSessionRequ
 	a.tap.addEndAttrs(ctx, slog.String("session_id", id))
 	cfg := a.sessionConfig(ctx, backend, id, mode.mode)
 	a.tellMode(id, mode)
-	a.followUp(ctx, id, req.Cwd, carried{mode: mode.seq, options: cfg.seq}, false)
+	a.followUp(ctx, id, req.Cwd, answerSeqs{mode: mode.seq, options: cfg.seq})
 	return newSessionResponse{
 		SessionId:     acp.SessionId(id),
 		ConfigOptions: cfg.options,
