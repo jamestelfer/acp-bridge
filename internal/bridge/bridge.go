@@ -108,6 +108,10 @@ func Serve(ctx context.Context, open Opener, in io.Reader, out io.Writer, opts .
 	for _, opt := range opts {
 		opt(a)
 	}
+	a.modeTurns.wait = a.timing.ModeTurnWait
+	a.modeTurns.lapsed = func(cwd string) {
+		a.log.WarnContext(ctx, "mode change not started in time; later ones go ahead", "cwd", cwd, "waited", a.timing.ModeTurnWait)
+	}
 	// The library starts reading in, and dispatching requests to a, before
 	// NewConnection returns. The gate holds its reads until the connection is
 	// wired, so no handler sees a half-built connection.
@@ -121,8 +125,8 @@ func Serve(ctx context.Context, open Opener, in io.Reader, out io.Writer, opts .
 		return nil, ""
 	}}
 	a.tap = newACPTap(ctx, a.turnLinks)
-	a.tap.arrived = a.promptCancels.arrived // the tap reads lines in the order they arrive
-	a.tap.answered = a.promptCancels.retire
+	a.tap.arrived = a.messageArrived // the tap reads lines in the order they arrive
+	a.tap.answered = a.messageAnswered
 	gate := make(chan struct{})
 	conn := acp.NewConnection(a.handleACP, a.tap.writer(out), gatedReader{r: a.tap.reader(in), open: gate})
 	conn.SetLogger(a.log) // the SDK's records go to the diagnostic file
@@ -163,7 +167,8 @@ func Serve(ctx context.Context, open Opener, in io.Reader, out io.Writer, opts .
 // write their responses. The SDK closes Done as soon as stdin ends, while those
 // handlers still run; an editor that sends its requests and closes stdin, as a
 // pipe does, still reads stdout and expects an answer to each. The SDK has
-// cancelled the handlers' contexts, so they finish promptly.
+// cancelled the handlers' contexts, so they finish promptly, except that a mode
+// change already sent to Crush waits for its answer.
 func (a *Agent) awaitReplies(ctx context.Context) {
 	wait, cancel := context.WithTimeout(context.WithoutCancel(ctx), a.timing.ReplyWait)
 	defer cancel()
@@ -233,6 +238,9 @@ type Agent struct {
 	// promptCancels tracks the active session/prompt cancel function per
 	// session so session/cancel interrupts it.
 	promptCancels promptCancels
+	// modeTurns has the mode changes of a directory reach Crush one at a
+	// time, in the order the editor sent them.
+	modeTurns modeTurns
 }
 
 // errClosing refuses work that arrives while the bridge shuts down.
@@ -861,13 +869,8 @@ func (a *Agent) connect(ctx context.Context, cwd string, subscribeRoot bool) (Ba
 	if err != nil {
 		return nil, nil, diag.SpanContext{}, fmt.Errorf("open %s: %w", cwd, err)
 	}
-	a.mu.Lock()
-	mode, ok := a.modes[cwd]
-	a.mu.Unlock()
-	if ok {
-		if err := b.SetMainAgent(ctx, string(mode)); err != nil {
-			return nil, nil, diag.SpanContext{}, fmt.Errorf("restore mode %s in %s: %w", mode, cwd, err)
-		}
+	if err := a.restoreMode(ctx, b, cwd); err != nil {
+		return nil, nil, diag.SpanContext{}, err
 	}
 	var (
 		events <-chan []byte

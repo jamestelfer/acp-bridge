@@ -86,6 +86,32 @@ func messageKey(params acp.ExtRequest) string {
 	return ""
 }
 
+// spanKey is the key of the message whose handler runs in ctx, an adopted
+// context: what messageKey reads from its params.
+func spanKey(ctx context.Context) string {
+	sc, _ := diag.SpanFrom(ctx)
+	return sc.SpanID
+}
+
+// messageArrived records, in the order the editor sent them, the messages
+// whose order matters. key is the tap's span ID for the message.
+func (a *Agent) messageArrived(method string, p rpcParams, key string) {
+	a.promptCancels.arrived(method, p.SessionID, key)
+	if method == acp.AgentMethodSessionSetMode ||
+		method == acp.AgentMethodSessionSetConfigOption && p.configID() == string(modeConfigID) {
+		if s := a.visibleSession(p.SessionID); s != nil {
+			a.modeTurns.arrived(key, s.cwd)
+		}
+	}
+}
+
+// messageAnswered forgets a request whose response is being written, whether or
+// not its handler ran.
+func (a *Agent) messageAnswered(key string) {
+	a.promptCancels.retire(key)
+	a.modeTurns.retire(key)
+}
+
 func toReqErr(err error) *acp.RequestError {
 	if err == nil {
 		return nil
@@ -154,8 +180,12 @@ func (a *Agent) handleACP(ctx context.Context, method string, params acp.ExtRequ
 		}
 		return nil, nil
 	case acp.AgentMethodSessionSetMode:
+		// An invalid request never takes its turn. It is given up here, not only
+		// as the response is written, which a slow editor can hold up.
+		defer a.modeTurns.retire(messageKey(params))
 		return dispatchRequest(ctx, params, a.SetSessionMode)
 	case acp.AgentMethodSessionSetConfigOption:
+		defer a.modeTurns.retire(messageKey(params)) // as above, for the mode option
 		return dispatchRequest(ctx, params, a.SetSessionConfigOption)
 	case agentMethodSessionSetModel:
 		return dispatchRequest(ctx, params, a.setSessionModel)

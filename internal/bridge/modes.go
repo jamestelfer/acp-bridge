@@ -79,9 +79,32 @@ func (a *Agent) SetSessionMode(ctx context.Context, req acp.SetSessionModeReques
 	return acp.SetSessionModeResponse{}, nil
 }
 
+// restoreMode sets the mode recorded for cwd on b, a workspace just opened. It
+// takes a turn, so it sets what a change still under way has recorded, and no
+// later change is overtaken by it.
+func (a *Agent) restoreMode(ctx context.Context, b Backend, cwd string) error {
+	finish, err := a.modeTurns.take(ctx, "", cwd)
+	if err != nil {
+		return err
+	}
+	defer finish()
+	a.mu.Lock()
+	mode, ok := a.modes[cwd]
+	a.mu.Unlock()
+	if !ok {
+		return nil
+	}
+	if err := b.SetMainAgent(ctx, string(mode)); err != nil {
+		return fmt.Errorf("restore mode %s in %s: %w", mode, cwd, err)
+	}
+	return nil
+}
+
 // applyMode validates and switches Crush's main agent for the directory of sid,
 // then notifies sessions in that directory so legacy modes and configOptions
-// stay synchronized.
+// stay synchronized. The changes of one directory run one at a time, in the
+// order they arrived (modeTurns), so the mode recorded is the one Crush applied
+// last. A change that fails leaves the recorded mode as it was.
 func (a *Agent) applyMode(ctx context.Context, sid acp.SessionId, mode acp.SessionModeId, viaConfig bool) error {
 	if mode != modeCoder && mode != modePlan {
 		return acp.NewInvalidParams(map[string]string{
@@ -93,6 +116,16 @@ func (a *Agent) applyMode(ctx context.Context, sid acp.SessionId, mode acp.Sessi
 		return err
 	}
 
+	finish, err := a.modeTurns.take(ctx, spanKey(ctx), s.cwd)
+	if err != nil {
+		return err // Crush was not asked
+	}
+	defer finish()
+	// From here the change is seen through even if the editor cancels it:
+	// Crush applies a change it has received whether or not the caller waits,
+	// and giving up would leave the mode unknown and let the next change
+	// overtake this one. The Crush client bounds the call.
+	ctx = context.WithoutCancel(ctx)
 	if err := a.backend(s.cwd).SetMainAgent(ctx, string(mode)); err != nil {
 		a.log.WarnContext(ctx, "mode change failed", "session_id", string(sid), "mode", string(mode), "error", err)
 		if errors.Is(err, crush.ErrBusy) {
@@ -108,6 +141,6 @@ func (a *Agent) applyMode(ctx context.Context, sid acp.SessionId, mode acp.Sessi
 	a.mu.Unlock()
 	a.log.InfoContext(ctx, "mode changed", "session_id", string(sid), "mode", string(mode), "cwd", s.cwd)
 
-	go a.publishMode(context.WithoutCancel(ctx), s.cwd, string(sid), mode, seq, viaConfig)
+	go a.publishMode(ctx, s.cwd, string(sid), mode, seq, viaConfig)
 	return nil
 }

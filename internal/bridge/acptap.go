@@ -29,7 +29,7 @@ type acpTap struct {
 
 	// arrived is told of each inbound request or notification, in the order
 	// the lines arrive, with the span ID that identifies it to its handler.
-	arrived func(method, sessionID, spanID string)
+	arrived func(method string, p rpcParams, spanID string)
 	// answered is told the span ID of each inbound request whose response is
 	// being written.
 	answered func(spanID string)
@@ -62,7 +62,7 @@ type acpCall struct {
 func newACPTap(ctx context.Context, linkFor func(method, sessionID string) []diag.SpanContext) *acpTap {
 	return &acpTap{
 		ctx: ctx, linkFor: linkFor,
-		arrived: func(string, string, string) {}, answered: func(string) {},
+		arrived: func(string, rpcParams, string) {}, answered: func(string) {},
 		in: map[string]*acpCall{}, out: map[string]*acpCall{}, bySpan: map[string]*acpCall{},
 		replied: make(chan struct{}),
 	}
@@ -101,9 +101,17 @@ type rpcParams struct {
 	SessionID string         `json:"sessionId"`
 	ConfigID  jsontext.Value `json:"configId"`
 	RequestID jsontext.Value `json:"requestId"`
-	Meta      struct {
+	Meta      jsontext.Value `json:"_meta"`
+}
+
+// traceparent is params' _meta.traceparent when it is a string; another type
+// does not stop the tap reading the other params.
+func (p rpcParams) traceparent() string {
+	var meta struct {
 		Traceparent string `json:"traceparent"`
-	} `json:"_meta"`
+	}
+	_ = json.Unmarshal(p.Meta, &meta, decodeOptions)
+	return meta.Traceparent
 }
 
 // configID is params' configId when it is a string; another type does not
@@ -175,7 +183,7 @@ func (t *acpTap) inbound(line []byte) []byte {
 		attrs = append(attrs, slog.String("config_id", id))
 	}
 	opts := []diag.StartOption{diag.Attrs(attrs...)}
-	if remote, ok := diag.ParseTraceparent(p.Meta.Traceparent); ok {
+	if remote, ok := diag.ParseTraceparent(p.traceparent()); ok {
 		opts = append(opts, diag.WithRemoteParent(remote))
 	}
 	if links := t.linkFor(m.Method, p.SessionID); len(links) > 0 {
@@ -195,10 +203,10 @@ func (t *acpTap) inbound(line []byte) []byte {
 	stamped, ok := stampTraceparent(line, span.Context().Traceparent())
 	if !ok {
 		// Its handler cannot read the span ID back, so it is not known by it.
-		t.arrived(m.Method, p.SessionID, "")
+		t.arrived(m.Method, p, "")
 		return line
 	}
-	t.arrived(m.Method, p.SessionID, span.Context().SpanID)
+	t.arrived(m.Method, p, span.Context().SpanID)
 	return stamped
 }
 

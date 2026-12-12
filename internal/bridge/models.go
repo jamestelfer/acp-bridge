@@ -681,6 +681,9 @@ func (a *Agent) setModeOption(ctx context.Context, sid acp.SessionId, req acp.Se
 	if err := a.applyMode(ctx, sid, mode, true); err != nil {
 		return acp.SetSessionConfigOptionResponse{}, err
 	}
+	// The mode has changed, so the response carries it and the session's other
+	// options, even if the editor cancelled the request meanwhile.
+	ctx = context.WithoutCancel(ctx)
 	s, err := a.lookup(sid)
 	if err != nil {
 		return acp.SetSessionConfigOptionResponse{}, err
