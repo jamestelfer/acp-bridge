@@ -52,7 +52,7 @@ func TestResultsNameTheShellAndItsCommand(t *testing.T) {
 		},
 		"command not seen": {
 			"bash", "", "", `{"background":true,"shell_id":"002","description":"Run the dev server"}`,
-			"Moved to background job 002: Run the dev server",
+			"Background job 002: Run the dev server",
 		},
 		"ended before it became a job": {
 			"bash", `{"command":"false","run_in_background":true}`, "", `{"background":true,"output":""}`, "",

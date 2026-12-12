@@ -197,6 +197,7 @@ The titles of background shell calls name the shell by its Crush ID, with the co
 
 - Titles show the command on one line, cut to 80 characters. The `bash` call's `rawInput` holds the whole command.
 - A title keeps its first form when the call fails, or when the command ends before Crush makes it a background job.
+- A `bash` call whose input the bridge did not see, as when the session is resumed during the call, is titled `Background job 001`, with Crush's description when there is one.
 - `started` does not mean the job still runs. When Crush reports that a job has ended, the report appears as a tool call titled `Background job 001 finished: <label>`, inside a prompt or a load only.
 
 ## Trace context

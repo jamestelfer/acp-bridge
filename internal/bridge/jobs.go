@@ -83,6 +83,11 @@ func jobResultTitle(name string, input, params, metadata jsontext.Value) string 
 		call = parseJobArgs(params)
 	}
 	job.Command = call.Command
+	if call.Command == "" {
+		// The input was not seen, as when the editor resumed the session during
+		// the call, and the result does not say how the job started.
+		return withCommand("Background job "+job.ShellID, job)
+	}
 	if call.RunInBackground {
 		return withCommand("Background job "+job.ShellID+" started", job)
 	}
