@@ -45,7 +45,7 @@ type replyHold struct {
 	w io.Writer
 
 	mu      sync.Mutex
-	id      string // the response to hold, as its line starts; empty for none
+	id      string // the id member of the response to hold, as written; empty for none
 	written chan struct{}
 	release chan struct{}
 }

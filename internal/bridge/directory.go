@@ -187,7 +187,9 @@ func (a *Agent) correctMode(ctx context.Context, id string, mode modeRecord, wri
 	s.overtaken = written // when it is still to be published, publish sends it
 	delete(s.seen, slotMode)
 	delete(s.seen, slotModeConfig)
-	a.show(ctx, w, id, s)
+	if a.show(ctx, w, id, s) {
+		s.configDue = false // sent after the response, so showSession need not
+	}
 }
 
 // modeCarriers names the session whose own response carries a mode change, as
