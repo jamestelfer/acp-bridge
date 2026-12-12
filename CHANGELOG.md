@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.8.0](https://github.com/jamestelfer/acp-bridge/compare/v0.7.0...v0.8.0) (2026-12-12)
+
+
+### Features
+
+* read the current mode from Crush so the editor shows changes made elsewhere ([#256](https://github.com/jamestelfer/acp-bridge/issues/256)) ([cab4bf6](https://github.com/jamestelfer/acp-bridge/commit/cab4bf6d41ed50ff7828871d8b6c3e2370ce19cd))
+
+
+### Bug Fixes
+
+* **deps:** update dependency goreleaser to v2.20.5 ([#243](https://github.com/jamestelfer/acp-bridge/issues/243)) ([9a52e71](https://github.com/jamestelfer/acp-bridge/commit/9a52e7156997735fd34b5c2c35d17070a579785c))
+* **deps:** update module github.com/tidwall/gjson to v1.21.3 ([#249](https://github.com/jamestelfer/acp-bridge/issues/249)) ([8c35cfb](https://github.com/jamestelfer/acp-bridge/commit/8c35cfbf68eff944eb7bc456df964aa38812f4e9))
+* **deps:** update node.js to v26.15.0 ([#252](https://github.com/jamestelfer/acp-bridge/issues/252)) ([fc7897e](https://github.com/jamestelfer/acp-bridge/commit/fc7897e9c9c2c8e3b4c011a44b4bcd572efc635c))
+* hide Crush 1.0.0's compaction footer from editors ([#250](https://github.com/jamestelfer/acp-bridge/issues/250)) ([acd245d](https://github.com/jamestelfer/acp-bridge/commit/acd245dcd2138eb3b0149aad988465427aaf622a))
+* let a --shared Crush server exit once its clients leave ([#241](https://github.com/jamestelfer/acp-bridge/issues/241)) ([45d2559](https://github.com/jamestelfer/acp-bridge/commit/45d255991b1479e4d93ab874e55fafca5e27b659))
+* re-apply session model pins after a Crush server restart ([#242](https://github.com/jamestelfer/acp-bridge/issues/242)) ([8beaef8](https://github.com/jamestelfer/acp-bridge/commit/8beaef877656031a03d1aad837795f609188ae6e))
+* serialise mode changes per directory so the bridge records the mode Crush applied last ([#255](https://github.com/jamestelfer/acp-bridge/issues/255)) ([3f4321e](https://github.com/jamestelfer/acp-bridge/commit/3f4321e741cdca7372b6ef711c32ccb561f9c8fa))
+* show a new session's current model when the mode changes straight after it opens ([#259](https://github.com/jamestelfer/acp-bridge/issues/259)) ([cf6fc43](https://github.com/jamestelfer/acp-bridge/commit/cf6fc43e7abdaedafdba95982ff72776c947dada))
+* stop showing subagent reports after their prompt has been answered ([#260](https://github.com/jamestelfer/acp-bridge/issues/260)) ([87e0d0d](https://github.com/jamestelfer/acp-bridge/commit/87e0d0df5aae78be65df1f0c20ebabe0a31b1217))
+
 ## [0.7.0](https://github.com/jamestelfer/acp-bridge/compare/v0.6.0...v0.7.0) (2026-12-10)
 
 
