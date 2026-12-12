@@ -172,6 +172,10 @@ Every check also asserts ACP protocol invariants (no turn content or permissions
 - `SMOKE_MODELS`: comma- or whitespace-separated `provider/model` IDs. When unset, tests Crush's default model. The first two models act as each other's switch target. Run a single model by replacing `/` with `:` in `-run`, for example `just live -run 'TestSmoke/models/bedrock:us.anthropic.claude-haiku-5-5'`.
 - `SMOKE_CRUSH_CONFIG_DIR`: directory whose `crush.json` and `crushrc` are copied into each test project (`testdata/smoke/local/` is gitignored; start from `testdata/smoke/crush.example.json` and `testdata/smoke/crushrc.example`). Both `.envrc.private` and `testdata/smoke/local/` are listed in `.worktreeinclude`.
 
+### `TestLostRun`
+
+`TestLostRun` checks how a prompt ends when its run ends while the event stream is down, and that a prompt Crush still has queued is not ended. It starts its own Crush servers with a scripted local model, so it needs no credentials and uses no tokens. It takes about 2.5 minutes.
+
 ### `TestHold`
 
 `TestHold` keeps an ACP session open so you can attach a Crush TUI to it manually. Set `LIVE_HOLD` to a directory: the test writes `session-id` and `editor.log` there, sends `prompt.txt` whenever that file appears, and exits when a file named `stop` appears.

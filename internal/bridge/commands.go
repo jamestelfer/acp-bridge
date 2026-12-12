@@ -233,6 +233,7 @@ func (a *Agent) runCommand(ctx context.Context, s *session, id acp.SessionId, p 
 // its cancel endpoint, which deletes the summary and ends the call.
 func (a *Agent) postCompact(s *session) postFunc {
 	return func(ctx context.Context, backend Backend, sid string, _ crush.Prompt, p *prompt) error {
+		p.local = true
 		ended := a.compactionsEnded(s.cwd, sid)
 		go func() {
 			err := backend.Summarize(context.WithoutCancel(ctx), sid)

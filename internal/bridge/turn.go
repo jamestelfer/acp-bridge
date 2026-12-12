@@ -70,6 +70,9 @@ type prompt struct {
 
 	// run is the Crush run the prompt started (see run.go).
 	run promptRun
+	// local: the bridge runs the turn with a call of its own, whose return ends
+	// it, rather than a Crush run. Set before the prompt waits, by its goroutine.
+	local bool
 
 	// work is what the prompt holds for (hold.go).
 	work      *subagent.Hold
@@ -80,6 +83,7 @@ type prompt struct {
 
 	ended   chan turnEnd  // receives the own run's end, or a lost stream; capacity 1
 	changed chan struct{} // receives when the held work may have changed; capacity 1
+	resumed chan struct{} // receives when the event stream is back after a drop; capacity 1
 	handOff chan struct{} // closed when a later prompt in the session takes over
 	cancel  chan struct{} // closed on session/cancel
 	done    chan struct{} // closed when the Prompt call has returned
@@ -96,6 +100,7 @@ func (a *Agent) newPrompt(s *session, text string, work *subagent.Hold, runID st
 		end:     turnEnd{reason: acp.StopReasonEndTurn},
 		ended:   make(chan turnEnd, 1),
 		changed: make(chan struct{}, 1),
+		resumed: make(chan struct{}, 1),
 		handOff: make(chan struct{}),
 		cancel:  make(chan struct{}),
 		done:    make(chan struct{}),
@@ -106,6 +111,15 @@ func (a *Agent) newPrompt(s *session, text string, work *subagent.Hold, runID st
 func (p *prompt) poke() {
 	select {
 	case p.changed <- struct{}{}:
+	default:
+	}
+}
+
+// streamResumed tells the prompt that the event stream dropped and is back, so
+// its run may have ended unseen.
+func (p *prompt) streamResumed() {
+	select {
+	case p.resumed <- struct{}{}:
 	default:
 	}
 }

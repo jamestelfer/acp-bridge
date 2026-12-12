@@ -161,6 +161,27 @@ func storedMessages(messages []*crushevent.Message) []msgRef {
 	return out
 }
 
+// settleStoredTurn ends the prompt's run with a finish in turn, as catchUpTurn
+// does, in a session that runs nothing. Crush stores tool results and a
+// compaction's summary after the message that finished a run, so here they do
+// not hide its finish. While the session is busy they do: Crush can still carry
+// the run on after a compaction.
+func (s *session) settleStoredTurn(turn []*crushevent.Message) bool {
+	replies := make([]*crushevent.Message, 0, len(turn))
+	for _, m := range turn {
+		if m.Role != "tool" && !m.IsSummary {
+			replies = append(replies, m)
+		}
+	}
+	stored := storedMessages(replies)
+	for i := range stored {
+		if s.endsRun(stored, i) {
+			return s.settleStored(stored[i].id)
+		}
+	}
+	return false
+}
+
 // endsRun reports whether message i of turn, the stored messages from the
 // prompt's own user message on, ends the prompt's run: an assistant message
 // whose finish ended a turn and that is followed by nothing or by the user
