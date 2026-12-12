@@ -1,77 +1,93 @@
 package translate
 
-import (
-	"time"
-
-	"github.com/jamestelfer/acp-bridge/internal/crushevent"
-)
+import "github.com/jamestelfer/acp-bridge/internal/crushevent"
 
 // session reads a session event. Crush resends the whole session on every
-// change to it, so its title, usage and todo list are each reported only when
-// they changed.
+// change to it, so each kind its record gives is reported only when it changed.
 func (t *Translator) session(change string, s *crushevent.Session) []Update {
 	if change == "deleted" {
 		if st := t.sessions[s.ID]; st != nil {
-			st.usage, st.plan, st.title = usage{}, nil, ""
+			clear(st.told[:])
 		}
 		return nil
 	}
-	updates := t.title(change, s)
-	updates = append(updates, t.Usage(s.ID, s.PromptTokens, s.CompletionTokens, s.Cost)...)
-	return append(updates, t.FeedPlan(s.ID, todosOf(s.Todos))...)
-}
-
-// todosOf converts the todo list of a parsed session.
-func todosOf(in []crushevent.Todo) []Todo {
-	if len(in) == 0 {
-		return nil
-	}
-	out := make([]Todo, len(in))
-	for i, td := range in {
-		out[i] = Todo{Content: td.Content, Status: TodoStatus(td.Status), ActiveForm: td.ActiveForm}
+	st := t.state(s.ID)
+	var out []Update
+	for k := range kinds {
+		u := st.changed(Kind(k), s)
+		if u == nil || (change == "created" && kinds[k].record.knownOnCreate) {
+			continue
+		}
+		out = append(out, *u)
 	}
 	return out
 }
 
+// FeedSession consumes a stored session's record, as the server's session list
+// returns it once parsed, and returns an update for each kind whose value the
+// editor does not have. It catches up on lost session events.
+func (t *Translator) FeedSession(s *crushevent.Session) []Update {
+	return t.session(storedChange, s)
+}
+
+// AttachSession consumes the record of a stored session an editor attaches to,
+// and returns an update for each kind that has a value, whatever was reported
+// before. It leaves out the kinds the editor has from the session list.
+func (t *Translator) AttachSession(s *crushevent.Session) []Update {
+	st := t.state(s.ID)
+	var out []Update
+	for k := range kinds {
+		if r := kinds[k].record; r == nil || r.listed {
+			continue
+		}
+		st.told[k] = nil
+		if u := st.changed(Kind(k), s); u != nil {
+			out = append(out, *u)
+		}
+	}
+	return out
+}
+
+// untold stands for what the editor has of a kind it was told nothing of. It is
+// never written.
+var untold Update
+
+// changed returns the update for kind k of the session's record when it
+// differs from what the editor has, and records that the editor has it. It
+// returns nil when nothing changed, and for a kind no record gives.
+func (st *sessionState) changed(k Kind, s *crushevent.Session) *Update {
+	r := kinds[k].record
+	if r == nil {
+		return nil
+	}
+	told := st.told[k]
+	if told == nil {
+		told = &untold
+	}
+	if r.same(told, s) {
+		return nil
+	}
+	u := r.read(s)
+	u.Kind, u.SessionID = k, s.ID
+	st.told[k] = &u
+	return &u
+}
+
+// contextTokens is how many tokens the session's context window holds. Crush's
+// prompt_tokens and completion_tokens are the latest step's, so it is their
+// sum, as Crush counts it to auto-summarise.
+func contextTokens(s *crushevent.Session) int64 { return s.PromptTokens + s.CompletionTokens }
+
 // KnowTitle records title as the one the editor already has for the session,
 // so a session event that repeats it reports nothing.
 func (t *Translator) KnowTitle(sessionID, title string) {
-	t.state(sessionID).title = title
+	t.state(sessionID).told[SessionInfoChanged] = &Update{Kind: SessionInfoChanged, SessionID: sessionID, Title: title}
 }
 
 // Title returns the session's title as the translator last saw or was told it.
 func (t *Translator) Title(sessionID string) string {
-	if st := t.sessions[sessionID]; st != nil {
-		return st.title
+	if st := t.sessions[sessionID]; st != nil && st.told[SessionInfoChanged] != nil {
+		return st.told[SessionInfoChanged].Title
 	}
 	return ""
-}
-
-// title reads a session event's title. A created session's title is the one
-// its creator chose, such as the bridge's placeholder, and a subagent's
-// session is not an ACP session.
-func (t *Translator) title(change string, s *crushevent.Session) []Update {
-	switch {
-	case s.ParentID != "" || s.Title == "":
-		return nil
-	case change == "created":
-		t.KnowTitle(s.ID, s.Title)
-		return nil
-	}
-	var updatedAt time.Time
-	if s.UpdatedAt != 0 {
-		updatedAt = time.Unix(s.UpdatedAt, 0)
-	}
-	return t.FeedTitle(s.ID, s.Title, updatedAt)
-}
-
-// FeedTitle returns a SessionInfoChanged update for a top-level session's
-// title, unless the editor already has it. A zero updatedAt is no time.
-func (t *Translator) FeedTitle(sessionID, title string, updatedAt time.Time) []Update {
-	st := t.state(sessionID)
-	if title == "" || st.title == title {
-		return nil
-	}
-	st.title = title
-	return []Update{{Kind: SessionInfoChanged, SessionID: sessionID, Title: title, UpdatedAt: updatedAt.UTC()}}
 }

@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/jamestelfer/acp-bridge/internal/crushevent"
 	"github.com/jamestelfer/acp-bridge/internal/translate"
 )
 
@@ -38,7 +39,7 @@ func TestSessionEventsReportChangedUsageOnly(t *testing.T) {
 
 func TestUsageIsRememberedForLaterEvents(t *testing.T) {
 	tr := translate.New()
-	require.Len(t, tr.Usage("s1", 400, 100, 0.01), 1)
+	require.Len(t, tr.FeedSession(&crushevent.Session{ID: "s1", PromptTokens: 400, CompletionTokens: 100, Cost: 0.01}), 1)
 
 	updates, err := feed(tr, sessionEvent("updated", "s1", 400, 100, 0.01, ""))
 	require.NoError(t, err)

@@ -1,6 +1,6 @@
 package translate
 
-import "slices"
+import "github.com/jamestelfer/acp-bridge/internal/crushevent"
 
 // TodoStatus is the state of one entry of a session's todo list.
 type TodoStatus string
@@ -21,19 +21,18 @@ type Todo struct {
 	ActiveForm string     `json:"active_form,omitzero"`
 }
 
-// FeedPlan consumes a session's todo list, as the server's session endpoints
-// return it, and returns a PlanUpdated update when the list differs from the
-// last one seen for the session. A session never seen with todos has an empty
-// list, so an empty list is reported only when it clears a non-empty one.
-func (t *Translator) FeedPlan(sessionID string, todos []Todo) []Update {
-	st := t.state(sessionID)
-	if slices.Equal(st.plan, todos) {
+// todosOf converts a session record's todo list.
+func todosOf(in []crushevent.Todo) []Todo {
+	if len(in) == 0 {
 		return nil
 	}
-	if len(todos) == 0 {
-		st.plan = nil
-	} else {
-		st.plan = slices.Clone(todos)
+	out := make([]Todo, len(in))
+	for i, td := range in {
+		out[i] = todoOf(td)
 	}
-	return []Update{{Kind: PlanUpdated, SessionID: sessionID, Todos: slices.Clone(todos)}}
+	return out
+}
+
+func todoOf(td crushevent.Todo) Todo {
+	return Todo{Content: td.Content, Status: TodoStatus(td.Status), ActiveForm: td.ActiveForm}
 }

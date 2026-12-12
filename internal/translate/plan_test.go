@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/jamestelfer/acp-bridge/internal/crushevent"
 	"github.com/jamestelfer/acp-bridge/internal/translate"
 )
 
@@ -142,29 +143,34 @@ func TestDeletedSessionForgetsItsTodoList(t *testing.T) {
 
 func TestFedTodoListSeedsTheLiveStream(t *testing.T) {
 	tr := translate.New()
-	stored := []translate.Todo{{Content: "Write a.txt", Status: translate.TodoInProgress, ActiveForm: "Writing a.txt"},
-		{Content: "Write b.txt", Status: translate.TodoPending, ActiveForm: "Writing b.txt"}}
+	stored := &crushevent.Session{ID: "s1", Todos: []crushevent.Todo{
+		{Content: "Write a.txt", Status: "in_progress", ActiveForm: "Writing a.txt"},
+		{Content: "Write b.txt", Status: "pending", ActiveForm: "Writing b.txt"},
+	}}
 
-	fed := tr.FeedPlan("s1", stored)
-	again := tr.FeedPlan("s1", stored)
+	fed := tr.FeedSession(stored)
+	again := tr.FeedSession(stored)
 	live := plansIn(t, tr, todosEvent(t, "updated", "s1", "", twoTodos))
 
 	require.Len(t, fed, 1)
 	assert.Equal(t, translate.PlanUpdated, fed[0].Kind)
-	assert.Equal(t, stored, fed[0].Todos)
+	assert.Equal(t, []translate.Todo{
+		{Content: "Write a.txt", Status: translate.TodoInProgress, ActiveForm: "Writing a.txt"},
+		{Content: "Write b.txt", Status: translate.TodoPending, ActiveForm: "Writing b.txt"},
+	}, fed[0].Todos)
 	assert.Empty(t, again)
 	assert.Empty(t, live, "the stream's copy of the stored list is not news")
 }
 
 func TestReportedTodoListIsACopy(t *testing.T) {
 	tr := translate.New()
-	todos := []translate.Todo{{Content: "Write a.txt", Status: translate.TodoPending}}
+	stored := &crushevent.Session{ID: "s1", Todos: []crushevent.Todo{{Content: "Write a.txt", Status: "pending"}}}
 
-	fed := tr.FeedPlan("s1", todos)
-	todos[0].Status = translate.TodoCompleted
+	fed := tr.FeedSession(stored)
+	stored.Todos[0].Status = "completed"
 
 	assert.Equal(t, translate.TodoPending, fed[0].Todos[0].Status)
-	assert.Len(t, tr.FeedPlan("s1", todos), 1, "the caller's change is a change of list")
+	assert.Len(t, tr.FeedSession(stored), 1, "the caller's change is a change of list")
 }
 
 func TestOneSessionEventReportsUsageAndPlan(t *testing.T) {

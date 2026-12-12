@@ -1147,9 +1147,7 @@ func (a *Agent) catchUpTurn(ctx context.Context, w *workspace, s *session, id st
 			a.log.WarnContext(ctx, "stored message not translated", "session_id", id, "error", err)
 			continue
 		}
-		for j := range updates {
-			a.forward(&updates[j])
-		}
+		a.forwardAll(updates)
 		if !ended && s.endsRun(stored, i) {
 			ended = s.settleStored(stored[i].id)
 		}
@@ -1178,9 +1176,7 @@ func (a *Agent) rebuildHold(ctx context.Context, b Backend, w *workspace, h *pro
 			if err != nil {
 				continue
 			}
-			for j := range updates {
-				a.forward(&updates[j])
-			}
+			a.forwardAll(updates)
 		}
 		w.trMu.Unlock()
 	}
@@ -1400,6 +1396,13 @@ func (a *Agent) reportSessions(ctx context.Context, b Backend, cwd string) (unre
 		}
 	}
 	return unreported
+}
+
+// forwardAll forwards updates in order. The caller holds the directory's trMu.
+func (a *Agent) forwardAll(updates []translate.Update) {
+	for i := range updates {
+		a.forward(&updates[i])
+	}
 }
 
 func (a *Agent) forward(u *translate.Update) {

@@ -45,33 +45,32 @@ func planStatus(s translate.TodoStatus) acp.PlanEntryStatus {
 	}
 }
 
-// todosOf is a stored session's todo list in the translator's form.
-func todosOf(s *crush.Session) []translate.Todo {
-	if len(s.Todos) == 0 {
-		return nil
+// recordOf is a stored session in the form a session event carries it, so one
+// translation serves both.
+func recordOf(s *crush.Session) *crushevent.Session {
+	rec := &crushevent.Session{
+		ID: s.ID, ParentID: s.ParentID, Title: s.Title,
+		PromptTokens: s.PromptTokens, CompletionTokens: s.CompletionTokens, Cost: s.Cost,
 	}
-	out := make([]translate.Todo, len(s.Todos))
-	for i, td := range s.Todos {
-		out[i] = translate.Todo{Content: td.Content, Status: translate.TodoStatus(td.Status), ActiveForm: td.ActiveForm}
+	if !s.UpdatedAt.IsZero() {
+		rec.UpdatedAt = s.UpdatedAt.Unix()
 	}
-	return out
+	for _, td := range s.Todos {
+		rec.Todos = append(rec.Todos, crushevent.Todo(td))
+	}
+	return rec
 }
 
-// restorePlan sends a stored session's plan to an editor that attaches to it,
-// and records it in the live translator so the stream does not send it again.
-// The caller holds w.trMu.
-func (a *Agent) restorePlan(w *workspace, stored crush.Session) {
-	todos := todosOf(&stored)
-	_ = w.tr.FeedPlan(stored.ID, todos)
-	updates := translate.New().FeedPlan(stored.ID, todos)
-	for i := range updates {
-		a.forward(&updates[i])
-	}
+// attachRecord sends what Crush stores on a session, such as its usage and
+// plan, to an editor that attaches to it. The directory's translator records
+// it, so the stream does not send it again. The caller holds w.trMu.
+func (a *Agent) attachRecord(w *workspace, stored *crush.Session) {
+	a.forwardAll(w.tr.AttachSession(recordOf(stored)))
 }
 
-// catchUpSessions sends the title, usage and plan of each session this bridge
-// views in cwd when they changed while events were lost. Crush stores all three
-// on the session, so the REST listing has what the lost session events carried.
+// catchUpSessions sends what changed on the record of each session this bridge
+// views in cwd, its title, usage and plan, while events were lost. The REST
+// listing has what the lost session events carried.
 // It reports whether it could read the listing.
 func (a *Agent) catchUpSessions(ctx context.Context, b Backend, cwd string, w *workspace) (caughtUp bool) {
 	viewed := a.sessionsIn(cwd)
@@ -90,12 +89,7 @@ func (a *Agent) catchUpSessions(ctx context.Context, b Backend, cwd string, w *w
 		if _, ok := viewed[stored.ID]; !ok {
 			continue
 		}
-		updates := w.tr.FeedTitle(stored.ID, stored.Title, stored.UpdatedAt)
-		updates = append(updates, w.tr.Usage(stored.ID, stored.PromptTokens, stored.CompletionTokens, stored.Cost)...)
-		updates = append(updates, w.tr.FeedPlan(stored.ID, todosOf(stored))...)
-		for i := range updates {
-			a.forward(&updates[i])
-		}
+		a.forwardAll(w.tr.FeedSession(recordOf(stored)))
 	}
 	return true
 }
@@ -131,9 +125,7 @@ func (a *Agent) catchUpCompactions(ctx context.Context, b Backend, cwd string, w
 			} else {
 				updates = w.tr.CancelCompaction(id, msgID)
 			}
-			for i := range updates {
-				a.forward(&updates[i])
-			}
+			a.forwardAll(updates)
 		}
 		w.trMu.Unlock()
 	}

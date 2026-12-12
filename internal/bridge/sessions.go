@@ -75,8 +75,7 @@ func (a *Agent) replay(ctx context.Context, cwd string, stored crush.Session, mo
 			a.renderHistory(ctx, s, &updates[i])
 		}
 	}
-	a.restoreUsage(ctx, w, stored)
-	a.restorePlan(w, stored)
+	a.attachRecord(w, &stored)
 	a.showDirectory(ctx, w, sid, mode)
 }
 
@@ -193,8 +192,7 @@ func (a *Agent) resumeSessionWithModels(ctx context.Context, req acp.ResumeSessi
 	}
 	w := a.dir(req.Cwd)
 	w.trMu.Lock()
-	a.restoreUsage(ctx, w, reopened.stored)
-	a.restorePlan(w, reopened.stored)
+	a.attachRecord(w, &reopened.stored)
 	a.showDirectory(ctx, w, string(req.SessionId), reopened.modes.CurrentModeId)
 	w.trMu.Unlock()
 	a.flush(ctx, req.Cwd)
