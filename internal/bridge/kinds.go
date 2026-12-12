@@ -19,8 +19,9 @@ type updateKind struct {
 	// lost stream or attaches to a stored session.
 	live showFunc
 	// replay shows an update of a loaded session's history. It neither reads
-	// nor changes turn state. It is nil for a kind that a history does not
-	// show: the turn it belonged to is over.
+	// nor changes turn state. It is nil for a kind that asks or ends something
+	// in a turn now over, and for one read from the session's record, which
+	// attachRecord sends.
 	replay showFunc
 	// child says what becomes of a subagent's update.
 	child childPolicy
