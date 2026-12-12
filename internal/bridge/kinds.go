@@ -12,7 +12,8 @@ import (
 // the span the update belongs to; a tool call has a span of its own.
 type showFunc func(a *Agent, ctx context.Context, s *session, sid acp.SessionId, u *translate.Update)
 
-// updateKind is what the bridge does with one kind of update.
+// updateKind is what the bridge does with one kind of update. An update that
+// concerns the workspace has workspace alone; the rest is for one session's.
 type updateKind struct {
 	// live handles an update of the event stream, or one that catches up on a
 	// lost stream or attaches to a stored session.
@@ -25,6 +26,10 @@ type updateKind struct {
 	child childPolicy
 	// turnWork is set when the update shows that a turn is under way.
 	turnWork bool
+	// workspace handles an update that names no session, for the directory of
+	// w. ctx is the span of its event. The caller holds w.trMu, so it starts
+	// any Crush call in a goroutine.
+	workspace func(a *Agent, ctx context.Context, w *workspace, u *translate.Update)
 }
 
 // updateKinds has an entry for every translate.Kind. translate's own table
@@ -58,7 +63,7 @@ var updateKinds = map[translate.Kind]updateKind{
 	translate.UsageUpdated:       {live: showUsage, child: drop},
 	translate.PlanUpdated:        {live: (*Agent).showPlan, child: drop},
 
-	translate.CommandsChanged: {}, // dispatch refreshes the directory's commands
+	translate.CommandsChanged: {workspace: reloadCommands},
 }
 
 func showMessage(a *Agent, ctx context.Context, _ *session, sid acp.SessionId, u *translate.Update) {
@@ -91,4 +96,8 @@ func withdrawBatch(_ *Agent, _ context.Context, s *session, _ acp.SessionId, u *
 
 func completeRun(_ *Agent, _ context.Context, s *session, _ acp.SessionId, u *translate.Update) {
 	s.runCompleted(u)
+}
+
+func reloadCommands(a *Agent, ctx context.Context, w *workspace, _ *translate.Update) {
+	go a.refreshCommands(ctx, w.cwd) //nolint:contextcheck // detached on the event's span
 }

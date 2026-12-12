@@ -1035,11 +1035,12 @@ func (a *Agent) dispatch(w *workspace, ev *crushevent.Event, keys crushevent.Key
 		roots = a.work.Observe(ev)
 	}
 	for i := range updates {
-		if updates[i].Kind == translate.CommandsChanged {
-			go a.refreshCommands(ctx, w.cwd) //nolint:contextcheck // detached on the event's span
+		u := &updates[i]
+		if u.Kind.Scope() == translate.WorkspaceScope {
+			updateKinds[u.Kind].workspace(a, ctx, w, u)
 			continue
 		}
-		a.forward(&updates[i])
+		a.forward(u)
 	}
 	a.pokeHolds(roots)
 }

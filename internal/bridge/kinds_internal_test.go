@@ -13,12 +13,15 @@ import (
 func TestEveryUpdateKindHasABridgeEntry(t *testing.T) {
 	t.Parallel()
 	for _, k := range translate.Kinds() {
-		entry, ok := updateKinds[k]
-		if !assert.True(t, ok, "kind %s has no entry", k) || k.Scope() == translate.WorkspaceScope {
-			continue
+		entry := updateKinds[k]
+		switch k.Scope() {
+		case translate.WorkspaceScope:
+			assert.NotNil(t, entry.workspace, "kind %s is not handled", k)
+			assert.Nil(t, entry.live, "kind %s names no session to show it in", k)
+		default:
+			assert.NotNil(t, entry.live, "kind %s is not shown", k)
+			assert.NotZero(t, entry.child, "kind %s does not say what becomes of a subagent's", k)
+			assert.Nil(t, entry.workspace, "kind %s names a session", k)
 		}
-		assert.NotNil(t, entry.live, "kind %s is not shown", k)
-		assert.NotZero(t, entry.child, "kind %s does not say what becomes of a subagent's", k)
 	}
-	assert.Len(t, updateKinds, len(translate.Kinds()), "every entry is for a kind")
 }
