@@ -101,9 +101,17 @@ type rpcParams struct {
 	SessionID string         `json:"sessionId"`
 	ConfigID  jsontext.Value `json:"configId"`
 	RequestID jsontext.Value `json:"requestId"`
-	Meta      struct {
+	Meta      jsontext.Value `json:"_meta"`
+}
+
+// traceparent is params' _meta.traceparent when it is a string; another type
+// does not stop the tap reading the other params.
+func (p rpcParams) traceparent() string {
+	var meta struct {
 		Traceparent string `json:"traceparent"`
-	} `json:"_meta"`
+	}
+	_ = json.Unmarshal(p.Meta, &meta, decodeOptions)
+	return meta.Traceparent
 }
 
 // configID is params' configId when it is a string; another type does not
@@ -175,7 +183,7 @@ func (t *acpTap) inbound(line []byte) []byte {
 		attrs = append(attrs, slog.String("config_id", id))
 	}
 	opts := []diag.StartOption{diag.Attrs(attrs...)}
-	if remote, ok := diag.ParseTraceparent(p.Meta.Traceparent); ok {
+	if remote, ok := diag.ParseTraceparent(p.traceparent()); ok {
 		opts = append(opts, diag.WithRemoteParent(remote))
 	}
 	if links := t.linkFor(m.Method, p.SessionID); len(links) > 0 {

@@ -160,6 +160,15 @@ func TestTapReadsTheSessionWhateverTheConfigIDIs(t *testing.T) {
 	assert.Equal(t, "s1", p.SessionID)
 }
 
+func TestTapReadsTheSessionWhateverTheTraceMetadataIs(t *testing.T) {
+	t.Parallel()
+	for _, meta := range []string{`{"traceparent":7}`, `7`, `null`} {
+		p := paramsOf([]byte(`{"jsonrpc":"2.0","method":"session/set_mode","params":{"_meta":` + meta + `,"sessionId":"s1"}}`))
+		assert.Equal(t, "s1", p.SessionID, meta)
+		assert.Empty(t, p.traceparent(), meta)
+	}
+}
+
 func TestTapRecordsNoKeyForAMessageItCannotStamp(t *testing.T) {
 	t.Parallel()
 	tap := newACPTap(t.Context(), func(string, string) []diag.SpanContext { return nil })
