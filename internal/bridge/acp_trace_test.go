@@ -2,11 +2,14 @@ package bridge_test
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json/v2"
+	"fmt"
 	"io"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -30,8 +33,52 @@ type rawBridge struct {
 	commands chan string
 	rec      *diagtest.Capture
 	done     chan struct{}
+	replies  *replyHold
 
 	events eventCounter
+}
+
+// replyHold is the bridge's stdout. It can keep the write of one response from
+// returning once the editor has the line, so the editor acts on the response
+// before the bridge knows it was written.
+type replyHold struct {
+	w io.Writer
+
+	mu      sync.Mutex
+	id      string // the response to hold, as its line starts; empty for none
+	written chan struct{}
+	release chan struct{}
+}
+
+func (h *replyHold) Write(p []byte) (int, error) {
+	n, err := h.w.Write(p)
+	h.mu.Lock()
+	id, written, release := h.id, h.written, h.release
+	held := id != "" && bytes.Contains(p, []byte(id)) && !bytes.Contains(p, []byte(`"method"`))
+	if held {
+		h.id = ""
+	}
+	h.mu.Unlock()
+	if held {
+		close(written)
+		<-release
+	}
+	return n, err
+}
+
+// holdReply holds the write of the response to request id after the editor has
+// it. written is closed then, and nothing more reaches the editor until release
+// is called.
+func (r *rawBridge) holdReply(id int) (written <-chan struct{}, release func()) {
+	h := r.replies
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.id = fmt.Sprintf(`"id":%d,`, id)
+	h.written, h.release = make(chan struct{}), make(chan struct{})
+	gate := h.release
+	release = sync.OnceFunc(func() { close(gate) })
+	r.t.Cleanup(release) // before the bridge's own clean-up, which waits for the write
+	return h.written, release
 }
 
 // eventsProcessed waits until the bridge has handled n Crush events in all,
@@ -56,10 +103,11 @@ func startRawWith(t *testing.T, open bridge.Opener, opts ...bridge.Option) *rawB
 	outR, outW := io.Pipe()
 	r := &rawBridge{
 		t: t, in: inW, lines: make(chan string, 1024), commands: make(chan string, 1024), rec: rec, done: make(chan struct{}),
+		replies: &replyHold{w: outW},
 	}
 	go func() {
 		defer close(r.done)
-		_ = bridge.Serve(ctx, open, inR, outW, append([]bridge.Option{bridge.WithLogger(diag.LoggerFrom(base)), bridge.WithTiming(shortTiming), r.events.option()}, opts...)...)
+		_ = bridge.Serve(ctx, open, inR, r.replies, append([]bridge.Option{bridge.WithLogger(diag.LoggerFrom(base)), bridge.WithTiming(shortTiming), r.events.option()}, opts...)...)
 		_ = outW.Close()
 	}()
 	go func() {

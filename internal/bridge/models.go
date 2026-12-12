@@ -716,26 +716,20 @@ func (a *Agent) setModeOption(ctx context.Context, sid acp.SessionId, req acp.Se
 }
 
 // refreshConfigs re-reads the model and thought_level options of each session
-// of cwd the editor knows, so a directory's config_option_update shows a
-// selection another Crush client has changed since the bridge last read it. It
-// returns the sessions whose options changed.
+// of cwd, so a directory's config_option_update shows a selection another Crush
+// client has changed since the bridge last read it. It returns the sessions
+// whose options changed.
 //
 // The models are read once, and every read shares one RefreshWait deadline;
 // past it, or when Crush cannot answer, a session keeps the options it has. A
 // session with a change of its own in progress is skipped: that change records
-// fresh options and answers with them. Only sessions the editor knows are
-// refreshed: a session still being opened reads its options itself. No Crush
-// call runs under w.trMu, so the sessions are chosen under it and read after.
-func (a *Agent) refreshConfigs(ctx context.Context, cwd string, w *workspace) map[string]bool {
-	w.trMu.Lock()
-	known := map[string]*session{}
-	for id, s := range a.sessionsIn(cwd) {
-		if s.shown {
-			known[id] = s
-		}
-	}
-	w.trMu.Unlock()
-	if len(known) == 0 {
+// fresh options and answers with them. So is one being opened that has yet to
+// read its options. One that has read them is refreshed although the editor may
+// not know it yet, because its response may already hold the older options.
+func (a *Agent) refreshConfigs(ctx context.Context, cwd string) map[string]bool {
+	sessions := a.sessionsIn(cwd)
+	maps.DeleteFunc(sessions, func(_ string, s *session) bool { return s.nonModeConfig.Load() == nil })
+	if len(sessions) == 0 {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, a.timing.RefreshWait)
@@ -747,8 +741,8 @@ func (a *Agent) refreshConfigs(ctx context.Context, cwd string, w *workspace) ma
 		return nil
 	}
 	changed := map[string]bool{}
-	for _, id := range slices.Sorted(maps.Keys(known)) {
-		if a.refreshConfig(ctx, backend, id, known[id], models) {
+	for _, id := range slices.Sorted(maps.Keys(sessions)) {
+		if a.refreshConfig(ctx, backend, id, sessions[id], models) {
 			changed[id] = true
 		}
 	}

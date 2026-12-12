@@ -327,11 +327,14 @@ type session struct {
 	// session/resume response the editor has, or is about to have. overtaken is
 	// the number of a later mode that was set before such a response was
 	// written, so the editor needs it again even when it asked for it.
-	// The directory's trMu guards all four.
+	// configDue is set when a refresh changed the session's options before the
+	// editor knew the session, so its response may carry older ones.
+	// The directory's trMu guards all five.
 	shown     bool
 	seen      map[dirSlot]uint64
 	carried   uint64
 	overtaken uint64
+	configDue bool
 
 	// announced holds the ACP tool call IDs this bridge has sent a tool_call
 	// notification for in this session, keyed by the ID as sent to the editor.
