@@ -22,9 +22,11 @@ stops, writing nothing, if Crush reports no version.
 A PROMPT of "/compact", optionally followed by instructions, compacts the
 session through POST .../agent/sessions/{sid}/summarize instead, and a PROMPT
 of "/undo-compact" undoes the latest compaction through DELETE on the same
-path. Both wait for Crush's answer rather than for a finish. A PROMPT of
-"/wait SECS" pauses for SECS seconds, such as for Crush to record session
-memory in the background before a compaction.
+path. Both first wait for the session to be idle, because Crush refuses them
+while it is busy, then wait for Crush's answer rather than for a finish. A
+PROMPT of "/wait SECS" pauses for SECS seconds, such as for Crush to record
+session memory in the background before a compaction. The script stops before
+opening the workspace if "/undo-compact" or "/wait" is malformed.
 
 Questions from Crush's question tool are answered too: yes to a yes_no
 question, the first choice of a single_choice or multi_choice question, and
@@ -398,6 +400,37 @@ def settle(tree, quiet, failure):
         time.sleep(0.5)
 
 
+def step(prompt):
+    """A PROMPT as (kind, argument): what main does with it, or exit."""
+    word, _, rest = prompt.partition(" ")
+    rest = rest.strip()
+    if word == "/compact":
+        return "compact", rest
+    if word == "/undo-compact":
+        if rest:
+            raise SystemExit(f"/undo-compact takes no argument: {prompt!r}")
+        return "undo_compact", ""
+    if word == "/wait":
+        try:
+            secs = float(rest)
+        except ValueError:
+            secs = -1
+        if not 0 <= secs <= TIMEOUT:
+            raise SystemExit(f"/wait takes a number of seconds up to {TIMEOUT}: {prompt!r}")
+        return "wait", secs
+    return "prompt", prompt
+
+
+def wait_idle(base, ws, sid):
+    """Wait until the session is idle. Crush releases a session shortly after
+    its turn's finish, and refuses to compact or undo until then."""
+    deadline = time.monotonic() + TIMEOUT
+    while call(base, "GET", f"/workspaces/{ws}/agent/sessions/{quote(sid)}").get("is_busy"):
+        if time.monotonic() > deadline:
+            raise SystemExit("timed out waiting for the session to be idle")
+        time.sleep(0.1)
+
+
 def stamp_version(opened):
     """The Crush version a workspace-open response reports, or exit."""
     version = str(opened.get("version") or "").strip()
@@ -410,7 +443,7 @@ def main(argv):
     if len(argv) < 5:
         raise SystemExit(__doc__)
     base, cwd, out_path, action = argv[:4]
-    prompts = argv[4:]
+    steps = [step(p) for p in argv[4:]]
     for a in (action, os.environ.get("RECORD_CHILD_ACTION", action)):
         if a not in ("allow", "allow_session", "deny", "none"):
             raise SystemExit(f"unknown action {a!r}")
@@ -449,24 +482,25 @@ def main(argv):
         # Permission requests reach only the client viewing the session.
         call(base, "POST", f"/workspaces/{ws}/current-session?client_id={client}",
              {"session_id": sid})
-        for p in prompts:
+        for kind, p in steps:
             turn_done.clear()
             # listen() records a failure before it sets turn_done, so a
             # failure that the clear above wiped is still caught here.
             if failure:
                 raise SystemExit(failure[0])
-            if p == "/compact" or p.startswith("/compact "):
-                instructions = p[len("/compact"):].strip()
-                times.row("-", "compact", "", sid, instructions[:50])
+            if kind == "compact":
+                wait_idle(base, ws, sid)
+                times.row("-", "compact", "", sid, p[:50])
                 call(base, "POST", f"/workspaces/{ws}/agent/sessions/{quote(sid)}/summarize",
-                     {"instructions": instructions} if instructions else None)
+                     {"instructions": p} if p else None)
                 print("compacted", file=sys.stderr)
                 continue
-            if p.startswith("/wait "):
-                times.row("-", "wait", "", sid, p[len("/wait "):])
-                time.sleep(float(p[len("/wait "):]))
+            if kind == "wait":
+                times.row("-", "wait", "", sid, p)
+                time.sleep(p)
                 continue
-            if p == "/undo-compact":
+            if kind == "undo_compact":
+                wait_idle(base, ws, sid)
                 times.row("-", "undo_compact", "", sid, "")
                 call(base, "DELETE", f"/workspaces/{ws}/agent/sessions/{quote(sid)}/summarize")
                 print("compaction undone", file=sys.stderr)
