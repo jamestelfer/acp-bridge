@@ -138,11 +138,16 @@ func (r *rawBridge) send(line string) {
 
 func (r *rawBridge) next() string {
 	r.t.Helper()
+	return r.nextWithin(5 * time.Second)
+}
+
+func (r *rawBridge) nextWithin(d time.Duration) string {
+	r.t.Helper()
 	select {
 	case line, ok := <-r.lines:
 		require.True(r.t, ok, "stdout closed")
 		return line
-	case <-time.After(5 * time.Second):
+	case <-time.After(d):
 		require.FailNow(r.t, "no line on stdout")
 		return ""
 	}
@@ -836,4 +841,100 @@ func TestTapSeesWhatTheSDKSeesForOddButAcceptedLines(t *testing.T) {
 		assert.Equal(t, "ok", end.String("status"))
 		assert.Len(t, wireOn(r.rec, start.String("span_id"), "in"), 1, "the line is recorded, not dropped as malformed")
 	})
+}
+
+// promptLine is a session/prompt request of exactly size bytes with its newline.
+func promptLine(sid string, id, size int) string {
+	head := fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"session/prompt","params":{"sessionId":%q,"prompt":[{"type":"text","text":"`, id, sid)
+	tail := `"}]}}`
+	return head + strings.Repeat("a", size-len(head)-len(tail)-1) + tail
+}
+
+// longLineWait is how long a test waits for the answer to a 10 MiB line, which
+// the race detector makes slow to parse.
+// Tests that send one are not parallel: they would starve the tests beside them
+// that measure time.
+const longLineWait = time.Minute
+
+// stampSize is how many bytes the tap adds to a request.
+func stampSize(t *testing.T) int {
+	t.Helper()
+	line := promptLine("sess-1", 3, 200) + "\n"
+	stamped, err := io.ReadAll(bridge.NewACPTap(t.Context()).Reader(strings.NewReader(line)))
+	require.NoError(t, err)
+	require.Greater(t, len(stamped), len(line))
+	return len(stamped) - len(line)
+}
+
+// A line longer than the ACP library reads would end the connection, and with
+// it every session. The bridge answers the request itself instead.
+func TestRequestTooLongForTheLibraryIsRefusedAndTheConnectionLives(t *testing.T) { //nolint:paralleltest // starves tests that measure time, see longLineWait
+	backend := newFakeCrush("sess-1", nil)
+	r := startRaw(t, backend)
+	r.send(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}`)
+	r.next()
+	r.send(`{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/work/proj","mcpServers":[]}}`)
+	r.next()
+
+	// One byte over once the tap has stamped it.
+	r.send(promptLine("sess-1", 3, 10<<20-stampSize(t)+1))
+	var resp struct {
+		ID    int `json:"id"`
+		Error struct {
+			Code int               `json:"code"`
+			Data map[string]string `json:"data"`
+		} `json:"error"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(r.nextWithin(longLineWait)), &resp))
+
+	assert.Equal(t, 3, resp.ID)
+	assert.Equal(t, acp.NewInvalidParams(nil).Code, resp.Error.Code)
+	assert.Contains(t, resp.Error.Data["error"], "10.0 MiB")
+	assert.Contains(t, resp.Error.Data["error"], "smaller")
+	assert.Empty(t, backend.prompts, "Crush never received the prompt")
+	_, end := spanOf(t, r.rec, "acp.in", "session/prompt")
+	assert.Equal(t, "error", end.String("status"), "the request's span ends with the refusal")
+
+	r.send(`{"jsonrpc":"2.0","id":4,"method":"session/list","params":{}}`)
+	assert.Contains(t, r.next(), `"id":4`, "the connection still serves requests")
+}
+
+// The longest line the bridge passes on is one the library does read.
+func TestLongestRequestTheLibraryReadsIsServed(t *testing.T) { //nolint:paralleltest // starves tests that measure time, see longLineWait
+	tr := loadTrace(t, "long-text-cancel.sse")
+	sid := tr.sessionID(t)
+	backend := newFakeCrush(sid, tr.firstTurn(t, "end_turn"))
+	r := startRaw(t, backend)
+	r.send(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}`)
+	r.next()
+	r.send(`{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/work/proj","mcpServers":[]}}`)
+	r.next()
+
+	r.send(promptLine(sid, 3, 10<<20-stampSize(t)))
+	line := r.nextWithin(longLineWait)
+	for !strings.Contains(line, `"id":3,`) {
+		line = r.nextWithin(longLineWait)
+	}
+
+	assert.Contains(t, line, `"stopReason":"end_turn"`)
+	assert.Len(t, backend.prompts, 1)
+}
+
+// An editor that is not reading must not stop the bridge reading, and the
+// library's limit covers a newline the last line may lack.
+func TestRefusingALongRequestDoesNotHoldUpTheNextLine(t *testing.T) { //nolint:paralleltest // starves tests that measure time, see longLineWait
+	tap := bridge.NewACPTap(t.Context())
+	_, unread := io.Pipe()
+	t.Cleanup(func() { _ = unread.Close() })
+	tap.Writer(unread)
+	last := promptLine("sess-1", 2, 10<<20-stampSize(t)+1)
+
+	crlf := promptLine("sess-1", 3, 10<<20-stampSize(t)) + "\r\n" // the CR is one byte too many
+
+	got, err := io.ReadAll(tap.Reader(strings.NewReader(
+		promptLine("sess-1", 1, 11<<20) + "\n" + crlf + `{"jsonrpc":"2.0","method":"next","params":{}}` + "\n" + last)))
+
+	require.NoError(t, err)
+	assert.Less(t, len(got), 1024, "no long request reaches the library")
+	assert.Contains(t, string(got), `"next"`)
 }

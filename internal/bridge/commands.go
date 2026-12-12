@@ -206,6 +206,9 @@ func (a *Agent) runCommand(ctx context.Context, s *session, id acp.SessionId, p 
 	a.log.InfoContext(ctx, "slash command", "command", cmd.name)
 	switch cmd.kind {
 	case cmdCompact:
+		if err := checkCompactContent(p); err != nil {
+			return acp.PromptResponse{}, a.refuseContent(ctx, id, err)
+		}
 		p.Text = "" // Crush stores no user message for a compaction
 		return a.runPrompt(ctx, s, id, p, a.postCompact(s))
 	case cmdSkill:
@@ -302,6 +305,10 @@ func (a *Agent) runMCPPrompt(ctx context.Context, s *session, id acp.SessionId, 
 		return acp.PromptResponse{StopReason: acp.StopReasonEndTurn}, nil
 	}
 	p.Text = text
+	// The user may have switched the session's model while the form was open.
+	if err := a.checkCapabilities(ctx, a.backend(s.cwd), string(id), p); err != nil {
+		return acp.PromptResponse{}, a.refuseContent(ctx, id, err)
+	}
 	return a.runPrompt(ctx, s, id, p, a.postPrompt)
 }
 

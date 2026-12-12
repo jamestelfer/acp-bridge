@@ -436,8 +436,9 @@ func NewRunID() string {
 }
 
 // Attachment is a file sent with a prompt, as Crush's proto.Attachment
-// encodes it. Crush inlines text/* content into the prompt and passes
-// image/* and audio/* content to a model that accepts it.
+// encodes it. Crush inlines text/* content into the prompt, passes audio/*
+// content to a model with audio and any other content, such as images and PDFs,
+// to a model with vision, and drops the rest without saying so.
 type Attachment struct {
 	FilePath string `json:"file_path"`
 	FileName string `json:"file_name"`

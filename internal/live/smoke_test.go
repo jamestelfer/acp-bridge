@@ -780,6 +780,23 @@ var modelChecks = []struct {
 		assert.Contains(t, reply, "SMOKE_ATTACH_7391")
 		assert.Contains(t, strings.ToLower(reply), "red", "the model should see the image")
 	}},
+	{"pdf_attachment", func(t *testing.T, ctx context.Context, r *modelRun) {
+		ed := newSmokeEditor(acp.ClientCapabilities{})
+		b, sid, cwd := r.start(t, ctx, ed)
+		// The file is not on disk, so only the attachment can supply the phrase.
+		doc := pdfResource("file://"+filepath.ToSlash(filepath.Join(cwd, "spec.pdf")), onePagePDF("The launch phrase is violet kestrel 5820."))
+		resp, err := b.turn(ctx, sid, acp.TextBlock("Quote the launch phrase in the attached PDF. Do not use any tools."), doc)
+		if reqErr, ok := errors.AsType[*acp.RequestError](err); ok && strings.Contains(string(reqErr.Data), "does not accept PDFs") {
+			assert.Equal(t, acp.NewInvalidParams(nil).Code, reqErr.Code, "a PDF for a model without vision is refused as invalid params")
+			resp = prompt(t, ctx, b, sid, acp.TextBlock("Reply with exactly PDF_REFUSED and nothing else."))
+			assert.Equal(t, acp.StopReasonEndTurn, resp.StopReason, "the refusal leaves the session usable")
+			assert.Contains(t, ed.resetText(), "PDF_REFUSED")
+			return
+		}
+		require.NoError(t, err)
+		assert.Equal(t, acp.StopReasonEndTurn, resp.StopReason)
+		assert.Contains(t, strings.ToLower(ed.resetText()), "violet kestrel 5820", "the model should read the PDF")
+	}},
 	{"questions_chat_fallback", func(t *testing.T, ctx context.Context, r *modelRun) {
 		ed := newSmokeEditor(acp.ClientCapabilities{})
 		b, sid, _ := r.start(t, ctx, ed)
@@ -2381,6 +2398,40 @@ func tinyRedPNG(t *testing.T) string {
 	var buf bytes.Buffer
 	require.NoError(t, png.Encode(&buf, img))
 	return base64.StdEncoding.EncodeToString(buf.Bytes())
+}
+
+func pdfResource(uri string, data []byte) acp.ContentBlock {
+	mime := "application/pdf"
+	return acp.ResourceBlock(acp.EmbeddedResourceResource{BlobResourceContents: &acp.BlobResourceContents{
+		Uri: uri, MimeType: &mime, Blob: base64.StdEncoding.EncodeToString(data),
+	}})
+}
+
+// onePagePDF returns a PDF of one page that shows text, which must need no
+// escaping in a PDF string.
+func onePagePDF(text string) []byte {
+	stream := "BT /F1 18 Tf 72 720 Td (" + text + ") Tj ET"
+	objects := []string{
+		"<< /Type /Catalog /Pages 2 0 R >>",
+		"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+		"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+		fmt.Sprintf("<< /Length %d >>\nstream\n%s\nendstream", len(stream), stream),
+		"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+	}
+	var buf bytes.Buffer
+	buf.WriteString("%PDF-1.4\n")
+	offsets := make([]int, len(objects))
+	for i, obj := range objects {
+		offsets[i] = buf.Len()
+		fmt.Fprintf(&buf, "%d 0 obj\n%s\nendobj\n", i+1, obj)
+	}
+	xref := buf.Len()
+	fmt.Fprintf(&buf, "xref\n0 %d\n0000000000 65535 f \n", len(objects)+1)
+	for _, off := range offsets {
+		fmt.Fprintf(&buf, "%010d 00000 n \n", off)
+	}
+	fmt.Fprintf(&buf, "trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n", len(objects)+1, xref)
+	return buf.Bytes()
 }
 
 // isolatedNoCredsEnv returns a minimal environment with isolated Crush config,

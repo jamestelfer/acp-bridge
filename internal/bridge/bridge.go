@@ -650,7 +650,7 @@ func (a *Agent) preparePrompt(ctx context.Context, req acp.PromptRequest) (crush
 		return crush.Prompt{}, nil, err
 	}
 	a.restoreBeforePrompt(ctx, s, string(req.SessionId))
-	if err := a.checkVision(ctx, a.backend(s.cwd), string(req.SessionId), p); err != nil {
+	if err := a.checkCapabilities(ctx, a.backend(s.cwd), string(req.SessionId), p); err != nil {
 		return crush.Prompt{}, nil, a.refuseContent(ctx, req.SessionId, err)
 	}
 	return p, s, nil

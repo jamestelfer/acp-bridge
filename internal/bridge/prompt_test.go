@@ -3,6 +3,7 @@ package bridge_test
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -177,6 +178,171 @@ func TestEmbeddedBlobResourceIsSentByType(t *testing.T) {
 	}, backend.attachments[0])
 }
 
+// pdfData starts as every PDF does.
+const pdfData = "%PDF-1.7\n%\xe2\xe3\xcf\xd3\n"
+
+func pdfBlock(uri, mime string) acp.ContentBlock {
+	return acp.ResourceBlock(acp.EmbeddedResourceResource{
+		BlobResourceContents: &acp.BlobResourceContents{Uri: uri, MimeType: &mime, Blob: b64(pdfData)},
+	})
+}
+
+func TestPDFResourceReachesCrushAsAPDFAttachment(t *testing.T) {
+	t.Parallel()
+	// Crush's provider layer matches "application/pdf" exactly and drops a file
+	// of any other spelling without telling the model.
+	for name, mime := range map[string]string{
+		"exact":         "application/pdf",
+		"other case":    "Application/PDF",
+		"parameterised": "application/pdf; version=1.7",
+		"missing":       "",
+		"generic":       "application/octet-stream",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			backend := attachmentBackend(t)
+			conn := connect(t, backend, &editor{})
+			sid := start(t, conn)
+
+			_, err := promptBlocks(t, conn, sid, acp.TextBlock(tcpPrompt), pdfBlock("file:///work/proj/spec.pdf", mime))
+			require.NoError(t, err)
+
+			assert.Equal(t, [][]crush.Attachment{{{
+				FilePath: filepath.FromSlash("/work/proj/spec.pdf"),
+				FileName: "spec.pdf",
+				MimeType: "application/pdf",
+				Content:  []byte(pdfData),
+			}}}, backend.attachments)
+		})
+	}
+}
+
+func TestPDFWithLeadingBytesBeforeItsHeaderIsAccepted(t *testing.T) {
+	t.Parallel()
+	backend := attachmentBackend(t)
+	conn := connect(t, backend, &editor{})
+	sid := start(t, conn)
+
+	mime := "application/pdf"
+	_, err := promptBlocks(t, conn, sid, acp.TextBlock(tcpPrompt), acp.ResourceBlock(acp.EmbeddedResourceResource{
+		BlobResourceContents: &acp.BlobResourceContents{Uri: "file:///a.pdf", MimeType: &mime, Blob: b64("\xef\xbb\xbf\n" + pdfData)},
+	}))
+
+	require.NoError(t, err, "PDF readers accept a header within the first 1024 bytes")
+	assert.Len(t, backend.attachments, 1)
+}
+
+func TestPDFWithoutAFileNameIsNamedForItsType(t *testing.T) {
+	t.Parallel()
+	for uri, path := range map[string]string{"": "", "zed:///": "zed:///", "file:///": filepath.FromSlash("/")} {
+		t.Run(uri, func(t *testing.T) {
+			t.Parallel()
+			backend := attachmentBackend(t)
+			conn := connect(t, backend, &editor{})
+			sid := start(t, conn)
+
+			_, err := promptBlocks(t, conn, sid, acp.TextBlock(tcpPrompt), pdfBlock(uri, "application/pdf"))
+			require.NoError(t, err)
+
+			require.Len(t, backend.attachments, 1)
+			assert.Equal(t, []crush.Attachment{{
+				FilePath: path, FileName: "document.pdf", MimeType: "application/pdf", Content: []byte(pdfData),
+			}}, backend.attachments[0])
+		})
+	}
+}
+
+func TestPDFIsRefusedWhenTheModelHasNoVision(t *testing.T) {
+	t.Parallel()
+	backend := attachmentBackend(t)
+	backend.models.Current = crush.SelectedModel{Provider: "vertexai", Model: "text-only"}
+	conn := connect(t, backend, &editor{})
+	sid := start(t, conn)
+
+	_, err := promptBlocks(t, conn, sid, acp.TextBlock("hi"), pdfBlock("file:///work/proj/spec.pdf", "application/pdf"))
+
+	requireInvalidParams(t, err, "the current model, Text Only, does not accept PDFs; switch to a model with vision, or send the prompt without them")
+	assert.Empty(t, backend.prompts, "Crush would drop the PDF without telling the model")
+}
+
+// Crush would drop a PDF for a model without vision, so one is sent only when
+// Crush says that the session's own model has it.
+func TestPDFIsRefusedUnlessTheSessionsModelIsKnownToTakeIt(t *testing.T) {
+	t.Parallel()
+	const unconfirmed = "Crush did not report whether the current model accepts PDFs"
+	cases := map[string]struct {
+		change func(*fakeCrush)
+		want   string
+	}{
+		"models not read": {
+			change: func(f *fakeCrush) { f.modelsErr = errors.New("no config") },
+			want:   unconfirmed,
+		},
+		"session model not read": {
+			change: func(f *fakeCrush) { f.sessionModelErr = errors.New("no session") },
+			want:   unconfirmed,
+		},
+		// The directory's default has vision, but is not known to be the
+		// session's model.
+		"session model not named": {
+			change: func(f *fakeCrush) { f.noSelection = true },
+			want:   unconfirmed,
+		},
+		"unlisted model without vision": {
+			change: func(f *fakeCrush) {
+				f.pins = map[string]crush.SelectedModel{f.sessionID: {Provider: "custom", Model: "unlisted"}}
+			},
+			want: "the current model, unlisted, does not accept PDFs",
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			backend := attachmentBackend(t)
+			tc.change(backend)
+			conn := connect(t, backend, &editor{})
+			sid := start(t, conn)
+
+			_, err := promptBlocks(t, conn, sid, acp.TextBlock("hi"), pdfBlock("file:///work/proj/spec.pdf", "application/pdf"))
+
+			requireInvalidParams(t, err, tc.want)
+			assert.Empty(t, backend.prompts)
+		})
+	}
+}
+
+func TestPDFIsSentToAnUnlistedModelCrushSaysHasVision(t *testing.T) {
+	t.Parallel()
+	backend := attachmentBackend(t)
+	backend.unlisted = []crush.Model{{Provider: "custom", ID: "unlisted", Vision: true}}
+	backend.pins = map[string]crush.SelectedModel{backend.sessionID: {Provider: "custom", Model: "unlisted"}}
+	conn := connect(t, backend, &editor{})
+	sid := start(t, conn)
+
+	_, err := promptBlocks(t, conn, sid, acp.TextBlock(tcpPrompt), pdfBlock("file:///work/proj/spec.pdf", "application/pdf"))
+
+	require.NoError(t, err)
+	assert.Len(t, backend.attachments, 1)
+}
+
+func TestLoadReplaysTheTextOfAPromptThatCarriedAPDF(t *testing.T) {
+	t.Parallel()
+	backend := newFakeCrush("sess-1", nil)
+	backend.history = trace{[]byte(
+		`{"type":"message","payload":{"type":"created","payload":{"id":"u1","role":"user","session_id":"sess-1","parts":[` +
+			`{"type":"text","data":{"text":"summarise this"}},` +
+			`{"type":"binary","data":{"Path":"/work/proj/spec.pdf","MIMEType":"application/pdf","Data":"` + b64(pdfData) + `"}}]}}}`)}
+	backend.stored = []crush.Session{{ID: "sess-1", MessageCount: 1}}
+	ed := &editor{}
+	conn := connect(t, backend, ed)
+	initialize(t, conn)
+
+	_, err := load(t, conn, "sess-1")
+	require.NoError(t, err)
+
+	assert.JSONEq(t, asJSON(t, []acp.SessionUpdate{acp.UpdateUserMessageText("summarise this")}), asJSON(t, conversation(ed.snapshot())))
+}
+
 func TestResourceLinkIsMentionedInThePromptText(t *testing.T) {
 	t.Parallel()
 	backend := attachmentBackend(t)
@@ -197,7 +363,12 @@ func TestResourceLinkIsMentionedInThePromptText(t *testing.T) {
 
 func TestUnsupportedPromptContentIsRefused(t *testing.T) {
 	t.Parallel()
-	pdf := "application/pdf"
+	pdf, zip, generic := "application/pdf", "application/zip", "application/octet-stream"
+	blob := func(uri string, mime *string, data string) acp.ContentBlock {
+		return acp.ResourceBlock(acp.EmbeddedResourceResource{
+			BlobResourceContents: &acp.BlobResourceContents{Uri: uri, MimeType: mime, Blob: b64(data)},
+		})
+	}
 	cases := map[string]struct {
 		blocks []acp.ContentBlock
 		want   string
@@ -207,10 +378,32 @@ func TestUnsupportedPromptContentIsRefused(t *testing.T) {
 			want:   "audio",
 		},
 		"binary resource of another type": {
-			blocks: []acp.ContentBlock{acp.TextBlock("hi"), acp.ResourceBlock(acp.EmbeddedResourceResource{
-				BlobResourceContents: &acp.BlobResourceContents{Uri: "file:///work/spec.pdf", MimeType: &pdf, Blob: b64("%PDF")},
-			})},
-			want: "application/pdf",
+			blocks: []acp.ContentBlock{acp.TextBlock("hi"), blob("file:///work/src.zip", &zip, "PK")},
+			want:   "application/zip",
+		},
+		"PDF content declared as another type": {
+			blocks: []acp.ContentBlock{acp.TextBlock("hi"), blob("file:///work/spec.pdf", &zip, pdfData)},
+			want:   "application/zip",
+		},
+		"generic binary only named as a PDF": {
+			blocks: []acp.ContentBlock{acp.TextBlock("hi"), blob("file:///work/spec.pdf", &generic, "PK")},
+			want:   "application/octet-stream",
+		},
+		"untyped binary only named as a PDF": {
+			blocks: []acp.ContentBlock{acp.TextBlock("hi"), blob("file:///work/spec.pdf", nil, "PK")},
+			want:   "spec.pdf",
+		},
+		"PDF whose content is not one": {
+			blocks: []acp.ContentBlock{acp.TextBlock("hi"), blob("file:///work/spec.pdf", &pdf, "<html>")},
+			want:   "not a PDF",
+		},
+		"empty PDF": {
+			blocks: []acp.ContentBlock{acp.TextBlock("hi"), blob("file:///work/spec.pdf", &pdf, "")},
+			want:   "not a PDF",
+		},
+		"PDF without text": {
+			blocks: []acp.ContentBlock{blob("file:///work/spec.pdf", &pdf, pdfData)},
+			want:   "needs text",
 		},
 		"image that is not base64": {
 			blocks: []acp.ContentBlock{acp.TextBlock("hi"), acp.ImageBlock("not base64!", "image/png")},

@@ -12,6 +12,8 @@ import (
 	"log/slog"
 	"sync"
 
+	"github.com/coder/acp-go-sdk"
+
 	"github.com/jamestelfer/acp-bridge/internal/diag"
 )
 
@@ -41,6 +43,9 @@ type acpTap struct {
 	// writing counts the responses to inbound requests that have left in but
 	// are still being written to the editor.
 	writing int
+	// replies is the bridge's output to the editor, for the requests the tap
+	// answers itself. It is set before the first line is read.
+	replies io.Writer
 	// replied is closed, and replaced, each time a response to an inbound
 	// request has been written.
 	replied chan struct{}
@@ -152,7 +157,7 @@ func (t *acpTap) wire(ctx context.Context, dir diag.Direction, payload []byte, u
 }
 
 // inbound handles one line from the editor and returns the line the SDK should
-// read.
+// read, or nothing when the tap answered it.
 func (t *acpTap) inbound(line []byte) []byte {
 	body := trimLine(line)
 	var m rpcMessage
@@ -202,14 +207,59 @@ func (t *acpTap) inbound(line []byte) []byte {
 	}
 	t.mu.Unlock()
 
-	stamped, ok := stampTraceparent(line, span.Context().Traceparent())
+	return t.deliver(ctx, m, p, line)
+}
+
+// deliver stamps a request or notification with the span ctx carries, reports
+// its arrival and returns the line the SDK should read, or nothing when the tap
+// answered it.
+func (t *acpTap) deliver(ctx context.Context, m rpcMessage, p rpcParams, line []byte) []byte {
+	span, _ := diag.SpanFrom(ctx)
+	key := span.SpanID
+	stamped, ok := stampTraceparent(line, span.Traceparent())
 	if !ok {
 		// Its handler cannot read the span ID back, so it is not known by it.
-		t.arrived(m.Method, p, "")
-		return line
+		stamped, key = line, ""
 	}
-	t.arrived(m.Method, p, span.Context().SpanID)
+	t.arrived(m.Method, p, key)
+	size := len(stamped)
+	if !bytes.HasSuffix(stamped, []byte("\n")) {
+		size++ // the SDK needs room for the newline even when the input ends without one
+	}
+	if m.isRequest() && size > maxLine {
+		t.refuseTooLong(ctx, m, len(line))
+		return nil
+	}
 	return stamped
+}
+
+// maxLine is the longest line acp-go-sdk reads, newline included. A longer one
+// ends the connection, and every session on it, without an answer.
+const maxLine = 10 << 20
+
+// refuseTooLong answers a request of size bytes that the SDK cannot read. The
+// answer goes out through the writer tap, as the SDK's do. It is written apart
+// from the reader, which a slow editor would otherwise hold up.
+func (t *acpTap) refuseTooLong(ctx context.Context, m rpcMessage, size int) {
+	log := diag.LoggerFrom(ctx)
+	reason := fmt.Sprintf("the request is %.1f MiB and must be under %d MiB, "+
+		"which holds about 7 MiB of attached files once encoded; attach smaller files",
+		float64(size)/(1<<20), maxLine>>20)
+	log.LogAttrs(ctx, slog.LevelWarn, "request refused", slog.String("error", reason))
+	line, err := json.Marshal(struct {
+		JSONRPC string            `json:"jsonrpc"`
+		ID      jsontext.Value    `json:"id"`
+		Error   *acp.RequestError `json:"error"`
+	}{"2.0", m.ID, acp.NewInvalidParams(map[string]string{"error": reason})}, decodeOptions)
+	if err != nil {
+		log.LogAttrs(ctx, slog.LevelError, "refusal not encoded", slog.Any("error", err))
+		return
+	}
+	go func() {
+		if _, err := t.replies.Write(append(line, '\n')); err != nil {
+			log.LogAttrs(ctx, slog.LevelWarn, "refusal not sent", slog.Any("error", err))
+		}
+	}()
 }
 
 func (t *acpTap) inboundResponse(m rpcMessage, body []byte) {
@@ -476,7 +526,10 @@ func (r *tapReader) Read(p []byte) (int, error) {
 }
 
 // writer wraps the editor's output so each line passes through outbound.
-func (t *acpTap) writer(w io.Writer) io.Writer { return &tapWriter{t: t, w: w} }
+func (t *acpTap) writer(w io.Writer) io.Writer {
+	t.replies = &tapWriter{t: t, w: w}
+	return t.replies
+}
 
 type tapWriter struct {
 	t   *acpTap
