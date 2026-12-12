@@ -46,7 +46,7 @@ Windows `--shared` support is cross-compiled and tested against `fakecrush`, not
 
 ## Managed mode
 
-Managed mode starts `crush server` as a child process on a free loopback port and stops it when the editor disconnects. The bridge raises `CRUSH_SERVER_IDLE_TIMEOUT` to `86400` seconds (24 hours) unless already set, and cleans up the server's temporary cache directory on exit.
+Managed mode starts `crush server` as a child process on a free loopback port and stops it when the editor disconnects. The bridge raises `CRUSH_SERVER_IDLE_TIMEOUT` to `86400` seconds (24 hours) unless already set, and cleans up the server's temporary cache directory on exit. When another process takes the port before the server does, the bridge tries another, up to three in all.
 
 1. Configure your editor to launch `acp-bridge` with `--managed`:
 
@@ -60,9 +60,9 @@ Managed mode starts `crush server` as a child process on a free loopback port an
    acp-bridge --managed --listen 127.0.0.1:8484
    ```
 
-   Setting `--listen` preserves the server's cache directory on exit.
+   Setting `--listen` preserves the server's cache directory on exit. The bridge never swaps a fixed address for another. When another process is using it, the bridge exits with `127.0.0.1:8484 is in use by another process`, even when that process is also a Crush server. Stop that process or choose another address.
 
-If the managed `crush server` dies, the bridge starts another at the same address the next time it needs one: when it reconnects a directory whose event stream was lost, or when you open a new directory. Several directories that need it at once share one restart. The turn that was running when the server died fails, because its stream was lost; send the prompt again. The bridge logs the death as a warning with the last lines of the server's output, so a server that keeps dying shows its reason in the diagnostic file. Sessions are stored by Crush and survive; model pins and the chosen mode are held in memory, and the bridge restores the mode.
+If the managed `crush server` dies, the bridge starts another at the same address the next time it needs one: when it reconnects a directory whose event stream was lost, or when you open a new directory. Several directories that need it at once share one restart. The turn that was running when the server died fails, because its stream was lost; send the prompt again. The bridge logs the death as a warning with the last lines of the server's output, so a server that keeps dying shows its reason in the diagnostic file. When another process has taken the address, the restart fails with `<host:port> is in use by another process`, and the bridge tries again the next time it needs the server. Sessions are stored by Crush and survive; model pins and the chosen mode are held in memory, and the bridge restores the mode.
 
 Crush locks each project's `.crush/` data directory to one server. A second `--managed` bridge opening the same directory fails with `data directory already in use by another crush process`. Switch to `--shared` to run multiple agents in one directory.
 

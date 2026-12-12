@@ -7,6 +7,13 @@
 // Crush keeps each server's log in a cache directory named after its
 // address. A server on a port Start picked never runs at that address again,
 // so Start removes the directory once the server exits.
+//
+// Crush neither reports the port it bound nor takes a listener from its
+// parent, so a port is picked by binding and releasing it, and another process
+// can take it before the child binds it. Start then tries another port. A
+// health check does not say whose server answered, so the child counts as
+// ready once the system says that it, or a process it started, is listening on
+// the port. See maxUnsure for a system that does not say.
 package crushserver
 
 import (
@@ -53,8 +60,16 @@ type Options struct {
 
 const (
 	defaultStartTimeout = 30 * time.Second
-	stopGrace           = 5 * time.Second
-	idleTimeoutVar      = "CRUSH_SERVER_IDLE_TIMEOUT"
+	// maxPorts is how many ports Start tries before it gives up.
+	maxPorts = 3
+	// maxUnsure is how many times in a row a health check must succeed, with
+	// the child running and the system not saying who is listening, for the
+	// child to be taken to be. One such failure proves nothing: on Linux it is
+	// also what a child that is exiting looks like. It comes to about half a
+	// second, and a child that cannot bind usually exits sooner.
+	maxUnsure      = 10
+	stopGrace      = 5 * time.Second
+	idleTimeoutVar = "CRUSH_SERVER_IDLE_TIMEOUT"
 	// idleTimeoutSeconds keeps the server up for a day. Zero would shut it
 	// down immediately, not disable the limit.
 	idleTimeoutSeconds = "86400"
@@ -64,15 +79,16 @@ const (
 // Server is a child `crush server`, and the means to replace it with another at
 // the same address when it dies.
 type Server struct {
-	url string
-	log *slog.Logger
+	addr string // host:port
+	url  string
+	log  *slog.Logger
 
 	binary  string
 	args    []string
 	env     []string
 	timeout time.Duration
 	tidyDir string // the server's cache directory, removed once a child exits
-	tidy    func(ctx context.Context, log *slog.Logger, dir string)
+	hooks   hooks
 	runCtx  context.Context // ends every child, whichever is current: Start's context, or Stop
 
 	mu      sync.Mutex // held while a child is replaced, so replacements are one at a time
@@ -83,6 +99,7 @@ type Server struct {
 
 // child is one `crush server` process.
 type child struct {
+	pid    int
 	cancel context.CancelFunc // asks the process to exit
 	exited chan struct{}      // closed once the process has exited
 	done   chan struct{}      // closed once it has exited and its cache directory is gone
@@ -97,11 +114,25 @@ func (s *Server) URL() string { return s.url }
 
 // Start launches the server and returns once it answers health checks. The
 // server stops when ctx ends or Stop is called.
+//
+// When another process takes the port Start picked, it tries again on another,
+// up to maxPorts in all and within the one StartTimeout. No other failure is
+// retried, and an address the caller chose is never swapped for another.
 func Start(ctx context.Context, opts Options) (*Server, error) {
-	return start(ctx, opts, removeServerCache)
+	return start(ctx, opts, hooks{pick: freeAddr, tidy: removeServerCache, listening: listening})
 }
 
-func start(ctx context.Context, opts Options, tidy func(context.Context, *slog.Logger, string)) (*Server, error) {
+// hooks are the parts of Start that tests replace.
+type hooks struct {
+	// pick returns a free loopback address for a server without a chosen one.
+	pick func() (string, error)
+	// tidy removes an exited server's cache directory.
+	tidy func(ctx context.Context, log *slog.Logger, dir string)
+	// listening reports whether a process, or one it started, listens on addr.
+	listening func(ctx context.Context, pid int, addr string) (bool, error)
+}
+
+func start(ctx context.Context, opts Options, h hooks) (*Server, error) {
 	log := opts.Logger
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
@@ -112,44 +143,69 @@ func start(ctx context.Context, opts Options, tidy func(context.Context, *slog.L
 		timeout = defaultStartTimeout
 	}
 
-	env := childEnv(opts.Env)
-	addr := opts.Listen
-	var tidyDir string // the server's cache directory, removed once it exits
-	if addr == "" {
-		var err error
-		if addr, err = freeAddr(); err != nil {
-			return nil, fmt.Errorf("pick a port for crush server: %w", err)
-		}
-		if cache := cacheDir(runtime.GOOS, envLookup(runtime.GOOS, env)); cache != "" {
-			tidyDir = serverCacheDir(cache, addr)
-		}
-	}
-	args := []string{"server", "--host", "http://" + addr}
-	if opts.DataDir != "" {
-		args = append(args, "-D", opts.DataDir)
-	}
-
 	// Cancelling runCtx, directly or through ctx, sends SIGTERM to the current
 	// child, which is killed if it has not exited after stopGrace.
 	runCtx, stop := context.WithCancel(ctx)
 	s := &Server{
-		url: "http://" + addr, log: log, binary: binary, args: args, env: env, timeout: timeout,
-		tidyDir: tidyDir, tidy: tidy, runCtx: runCtx, stop: stop,
+		log: log, binary: binary, env: childEnv(opts.Env), timeout: timeout,
+		hooks: h, runCtx: runCtx, stop: stop,
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := s.launch(ctx); err != nil {
+	if err := s.launchAnywhere(ctx, opts); err != nil {
 		stop()
 		return nil, err
 	}
 	return s, nil
 }
 
+// launchAnywhere launches the first child, at the address opts names or else
+// at a picked one, which it replaces when another process takes it first. The
+// caller holds mu.
+func (s *Server) launchAnywhere(ctx context.Context, opts Options) error {
+	deadline := time.Now().Add(s.timeout)
+	if opts.Listen != "" {
+		s.setAddr(opts.Listen, opts.DataDir)
+		return s.launch(ctx, deadline)
+	}
+	cache := cacheDir(runtime.GOOS, envLookup(runtime.GOOS, s.env))
+	for attempt := 1; ; attempt++ {
+		addr, err := s.hooks.pick()
+		if err != nil {
+			return fmt.Errorf("pick a port for crush server: %w", err)
+		}
+		s.setAddr(addr, opts.DataDir)
+		if cache != "" {
+			s.tidyDir = serverCacheDir(cache, addr)
+		}
+		err = s.launch(ctx, deadline)
+		if !errors.Is(err, errListen) || ctx.Err() != nil || !time.Now().Before(deadline) {
+			return err
+		}
+		if attempt == maxPorts {
+			return fmt.Errorf("crush server got no port after %d attempts: %w", attempt, err)
+		}
+		s.log.WarnContext(ctx, "crush server port taken; trying another", "addr", addr, "attempt", attempt, "error", err)
+	}
+}
+
+// setAddr makes addr the address of the children launched from now on.
+func (s *Server) setAddr(addr, dataDir string) {
+	s.addr, s.url = addr, "http://"+boundAddr(addr)
+	s.args = []string{"server", "--host", "http://" + addr}
+	if dataDir != "" {
+		s.args = append(s.args, "-D", dataDir)
+	}
+}
+
 // Ensure starts a new child at the server's address when the current one has
-// exited and its cache directory is gone, and returns once the server answers health checks. When a child is
-// running it does nothing. Calls are one at a time, so several callers that
-// find the child gone start one replacement between them. The replacement
-// lives as long as Start's context, not ctx, which only bounds the wait for it.
+// exited and its cache directory is gone, and returns once the server answers
+// health checks. When a child is running it does nothing. Clients hold the
+// server's URL, so the address does not change: while another process has it,
+// Ensure fails, and a later call tries again. Calls are one at a time, so
+// several callers that find the child gone start one replacement between them.
+// The replacement lives as long as Start's context, not ctx, which only bounds
+// the wait for it.
 func (s *Server) Ensure(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -167,11 +223,30 @@ func (s *Server) Ensure(ctx context.Context) error {
 		return ctx.Err()
 	}
 	s.log.InfoContext(ctx, "crush server restarting", "url", s.url)
-	return s.launch(ctx)
+	return s.launch(ctx, time.Now().Add(s.timeout))
 }
 
-// launch starts a child and makes it the current one. The caller holds mu.
-func (s *Server) launch(ctx context.Context) error {
+// boundAddr returns the address a server told to listen on addr binds. A host
+// name can stand for several, such as 127.0.0.1 and ::1 for localhost. The
+// server binds one, by the rule ResolveTCPAddr follows, but a client given the
+// name may reach another server on a different one. An IP address is returned
+// as it is, and so is a name that does not resolve, which the server reports.
+func boundAddr(addr string) string {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil || host == "" || net.ParseIP(host) != nil {
+		return addr
+	}
+	bound, err := net.ResolveTCPAddr("tcp", addr)
+	if err != nil {
+		return addr
+	}
+	return bound.String()
+}
+
+// launch starts a child, makes it the current one and waits until deadline for
+// it to be ready. It leaves no child running when it fails, and fails with
+// errListen when the child could not bind its address. The caller holds mu.
+func (s *Server) launch(ctx context.Context, deadline time.Time) error {
 	runCtx, cancel := context.WithCancel(s.runCtx)
 	cmd := exec.CommandContext(runCtx, s.binary, s.args...) //nolint:gosec // the crush binary is chosen by the operator
 	cmd.Env = s.env
@@ -196,6 +271,7 @@ func (s *Server) launch(ctx context.Context) error {
 		return fmt.Errorf("start %s: %w", s.binary, err)
 	}
 	s.log.InfoContext(ctx, "crush server started", "binary", s.binary, "url", s.url, "pid", cmd.Process.Pid)
+	c.pid = cmd.Process.Pid
 	s.cur = c
 	go func() {
 		err := cmd.Wait()
@@ -208,23 +284,93 @@ func (s *Server) launch(ctx context.Context) error {
 		} else {
 			s.log.InfoContext(detached, "crush server exited", "error", err)
 		}
-		if s.tidyDir != "" {
-			s.tidy(detached, s.log, s.tidyDir)
+		if s.tidyDir != "" && !s.otherCrushHasAddr(detached) {
+			s.hooks.tidy(detached, s.log, s.tidyDir)
 		}
 		close(c.done)
 	}()
 
-	switch err := pollHealthy(ctx, crush.New(s.url), s.timeout, c.done); {
+	client := crush.New(s.url)
+	other := false // whether another process answered in the child's place
+	unsure := 0    // how many times in a row the system has not said who answered
+	ready := func(ctx context.Context) bool {
+		if !ping(ctx, client) {
+			unsure = 0
+			return false
+		}
+		mine, err := s.hooks.listening(ctx, c.pid, s.addr)
+		if err != nil {
+			s.log.DebugContext(ctx, "could not tell which process is listening", "addr", s.addr, "pid", c.pid, "error", err)
+			unsure++
+			return unsure >= maxUnsure && ctx.Err() == nil && c.running()
+		}
+		other, unsure = !mine, 0
+		return mine && c.running()
+	}
+	switch err := pollHealthy(ctx, ready, time.Until(deadline), c.done); {
 	case errors.Is(err, errExited):
 		cancel()
 		<-c.done
-		return fmt.Errorf("crush server exited before it was ready: %s", c.outputTail())
+		return s.exitError(ctx, c)
 	case err != nil:
 		cancel()
 		<-c.done
+		if other {
+			return fmt.Errorf("crush server not ready after %s, and another process answers at %s: %s", s.timeout, s.addr, c.outputTail())
+		}
 		return fmt.Errorf("crush server not ready after %s: %s", s.timeout, c.outputTail())
 	}
 	return nil
+}
+
+// running reports whether the process has yet to exit.
+func (c *child) running() bool {
+	select {
+	case <-c.exited:
+		return false
+	default:
+		return true
+	}
+}
+
+// errListen is in the chain of the error for a child that exited because it
+// could not bind its address.
+var errListen = errors.New("could not listen")
+
+// bindFailures are what a server prints when its address is in use: the system's
+// words on Linux and macOS, and on Windows. inUse finds the same out from the
+// system, but not when the other process has gone again.
+var bindFailures = []string{"address already in use", "Only one usage of each socket address"}
+
+// exitError explains why c exited before it was ready.
+func (s *Server) exitError(ctx context.Context, c *child) error {
+	out := c.outputTail()
+	if inUse(ctx, s.addr) || slices.ContainsFunc(bindFailures, func(f string) bool { return strings.Contains(out, f) }) {
+		return fmt.Errorf("crush server %w: %s is in use by another process: %s", errListen, s.addr, out)
+	}
+	if strings.Contains(out, "failed to listen on "+s.addr) { // Crush's own words (Crush 0.105.0, internal/server/server.go)
+		return fmt.Errorf("crush server %w on %s: %s", errListen, s.addr, out)
+	}
+	return fmt.Errorf("crush server exited before it was ready: %s", out)
+}
+
+// inUse reports whether a process has addr, by trying to bind it.
+func inUse(ctx context.Context, addr string) bool {
+	const wsaeaddrinuse = syscall.Errno(10048) // Windows; syscall.EADDRINUSE there is Go's own invention
+	l, err := (&net.ListenConfig{}).Listen(ctx, "tcp", addr)
+	if err != nil {
+		return errors.Is(err, syscall.EADDRINUSE) || runtime.GOOS == "windows" && errors.Is(err, wsaeaddrinuse)
+	}
+	_ = l.Close()
+	return false
+}
+
+// otherCrushHasAddr reports whether a Crush server answers at the address of a
+// child that has exited. The cache directory named after the address is then
+// that server's.
+func (s *Server) otherCrushHasAddr(ctx context.Context) bool {
+	ctx = context.WithoutCancel(ctx) // the server's context may have ended, which is why the child exited
+	return inUse(ctx, s.addr) && ping(ctx, crush.New(s.url))
 }
 
 // Stop asks the current child to exit and waits for it, killing it after a
@@ -249,12 +395,12 @@ var errExited = errors.New("crush server exited")
 // pollInterval is how often pollHealthy asks a starting server for its health.
 const pollInterval = 50 * time.Millisecond
 
-// pollHealthy asks c for its health until it answers, timeout passes, ctx
-// ends, or exited is closed (errExited). A nil exited is never closed.
-func pollHealthy(ctx context.Context, c *crush.Client, timeout time.Duration, exited <-chan struct{}) error {
+// pollHealthy calls ready until it returns true, timeout passes, ctx ends, or
+// exited is closed (errExited). A nil exited is never closed.
+func pollHealthy(ctx context.Context, ready func(context.Context) bool, timeout time.Duration, exited <-chan struct{}) error {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	for !ping(ctx, c) {
+	for !ready(ctx) {
 		select {
 		case <-exited:
 			return errExited
@@ -280,6 +426,9 @@ func (c *child) consume(ctx context.Context, log *slog.Logger, r io.Reader) {
 	for sc.Scan() {
 		line := sc.Text()
 		log.DebugContext(ctx, "crush server output", "line", line)
+		if line = strings.TrimSpace(line); line == "" {
+			continue // Crush sets its errors out with blank lines and padding
+		}
 		c.tailMu.Lock()
 		c.tail = append(c.tail, line)
 		if len(c.tail) > outputTailLines {
@@ -310,7 +459,8 @@ func childEnv(extra []string) []string {
 	return append(env, idleTimeoutVar+"="+idleTimeoutSeconds)
 }
 
-// freeAddr returns a loopback address with a currently unused port.
+// freeAddr returns a loopback address with a currently unused port, which
+// another process can take once it returns.
 func freeAddr() (string, error) {
 	l, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
 	if err != nil {

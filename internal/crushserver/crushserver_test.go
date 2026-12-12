@@ -5,7 +5,6 @@ import (
 	"context"
 	"io"
 	"log/slog"
-	"net"
 	"net/http"
 	"os"
 	"strings"
@@ -169,16 +168,7 @@ func TestCancellingTheContextStopsTheServer(t *testing.T) {
 }
 
 func TestListenAddressIsHonoured(t *testing.T) {
-	probe, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	addr := probe.Addr().String()
-	require.NoError(t, probe.Close())
-	opts := fakeOptions("serve")
-	opts.Listen = addr
-
-	srv, err := crushserver.Start(t.Context(), opts)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = srv.Stop() })
+	srv, addr := startAtFreeAddr(t, fakeOptions("serve"))
 
 	assert.Equal(t, "http://"+addr, srv.URL())
 	assert.True(t, healthy("http://"+addr))

@@ -2,7 +2,6 @@ package crushserver_test
 
 import (
 	"context"
-	"net"
 	"os"
 	"path/filepath"
 	"testing"
@@ -102,13 +101,8 @@ func TestUnknownCacheContentsAreKept(t *testing.T) {
 
 func TestAnExplicitListenAddressKeepsItsCacheDirectory(t *testing.T) {
 	opts, cache := cacheOptions(t)
-	probe, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	opts.Listen = probe.Addr().String()
-	require.NoError(t, probe.Close())
-	srv, err := crushserver.Start(t.Context(), opts)
-	require.NoError(t, err)
-	dir := serverDir(t, cache)
+	srv, addr := startAtFreeAddr(t, opts)
+	dir := cacheDirOf(cache, addr)
 
 	require.NoError(t, srv.Stop())
 
