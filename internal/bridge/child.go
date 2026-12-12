@@ -113,20 +113,21 @@ func (a *Agent) forwardChild(u *translate.Update) {
 	turn, _ := a.spans.ctxFor(s, "", "")
 	c := *u
 	c.SessionID = root
-	id := reportID(u.MessageID) // the tool call that shows an update with none of its own
 	if u.ToolCallID != "" {
 		c.ToolCallID = childToolCallID(u.SessionID, u.ToolCallID)
-		id = acp.ToolCallId(c.ToolCallID)
 	}
+	id := acp.ToolCallId(c.ToolCallID)
 	switch kind.child {
 	case relayWhenShown:
 		if !a.showsChild(s, u.SessionID) {
 			return
 		}
-		s.setView(id, a.childView(u.SessionID))
-		if u.ToolCallID != "" {
+		if id != "" {
 			s.openChildCall(id)
+		} else {
+			id = reportID(u.MessageID) // a report is shown as a finished tool call of its own
 		}
+		s.setView(id, a.childView(u.SessionID))
 		kind.live(a, turn, s, sid, &c)
 	case finishShownCall:
 		if s.closeChildCall(id) {

@@ -406,8 +406,8 @@ func (t *Translator) FeedMessage(msg *crushevent.Message) ([]Update, error) {
 	return t.message(storedChange, msg)
 }
 
-// storedChange is the change a stored message is fed with: it is a complete
-// snapshot, not a created, updated or deleted event.
+// storedChange is the change a stored message or session is fed with: it is a
+// complete snapshot, not a created, updated or deleted event.
 const storedChange = ""
 
 // message reads one message snapshot. change is the event's inner type

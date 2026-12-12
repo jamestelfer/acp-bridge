@@ -25,3 +25,13 @@ func TestEveryUpdateKindHasABridgeEntry(t *testing.T) {
 		}
 	}
 }
+
+// A turn another Crush client runs is seen to start when it asks the user, even
+// when the events before the request were missed.
+func TestAskingTheUserShowsATurnUnderWay(t *testing.T) {
+	t.Parallel()
+	assert.True(t, isTurnWork(translate.Update{Kind: translate.PermissionRequested}))
+	assert.True(t, isTurnWork(translate.Update{Kind: translate.QuestionAsked}))
+	assert.False(t, isTurnWork(translate.Update{Kind: translate.PermissionResolved}))
+	assert.False(t, isTurnWork(translate.Update{Kind: translate.TurnEnded}))
+}
