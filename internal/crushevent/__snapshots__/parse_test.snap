@@ -1,7 +1,9 @@
 
 [TestRecordedKeysAreStable - 1]
 {
+ "background-shells.sse": "89 events, keys sha256 e7d04ff06f921dc0",
  "bash-permission.sse": "19 events, keys sha256 cc8c9ecf85d843f5",
+ "bash-progress.sse": "24 events, keys sha256 610db3c3647c9eaf",
  "collide-report-fold-runid.sse": "57 events, keys sha256 5902bbb42aa28b67",
  "collide-report-turn-runid.sse": "54 events, keys sha256 8d816b36d9005b6b",
  "compact-memory.sse": "116 events, keys sha256 87ff6fbc854ffb13",

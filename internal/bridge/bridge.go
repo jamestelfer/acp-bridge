@@ -321,6 +321,10 @@ type session struct {
 	viewsMu   sync.Mutex
 	views     map[acp.ToolCallId]toolView
 	childOpen map[acp.ToolCallId]bool
+	// liveOutput holds the update that waits to be written with each running
+	// tool call's output, by ACP tool call ID.
+	liveOutputMu sync.Mutex
+	liveOutput   map[acp.ToolCallId]*liveOutput
 	// shown is set once the editor knows the session, and seen holds the
 	// generation of each directory value the session was last sent or told.
 	// carried is the number of the mode in the session/new, session/load or
@@ -424,6 +428,13 @@ func (s *session) announce(id acp.ToolCallId) bool {
 	}
 	s.announced[id] = true
 	return true
+}
+
+// isAnnounced reports whether the editor has been sent a tool_call for id in s.
+func (s *session) isAnnounced(id acp.ToolCallId) bool {
+	s.announcedMu.Lock()
+	defer s.announcedMu.Unlock()
+	return s.announced[id]
 }
 
 // sessionOptions are a session's model and thought_level options, with the number
@@ -1495,7 +1506,7 @@ func (a *Agent) toolCallInput(_ context.Context, s *session, sid acp.SessionId, 
 // showToolInput sends a tool call's complete input on ctx.
 func (a *Agent) showToolInput(ctx context.Context, s *session, sid acp.SessionId, u *translate.Update) {
 	id := acp.ToolCallId(u.ToolCallID)
-	input := parseToolInput(u.RawInput) // the arguments are decoded once, for the title
+	input := parseToolInput(u.RawInput)
 	title, locs := describeTool(u.ToolName, input)
 	opts := []acp.ToolCallUpdateOpt{
 		acp.WithUpdateTitle(s.viewOf(id).title(title)),
@@ -1529,11 +1540,14 @@ func (a *Agent) showToolResult(ctx context.Context, s *session, sid acp.SessionI
 		// diff replaces Crush's confirmation message.
 		content = d
 	}
-	a.send(ctx, sid, acp.UpdateToolCall(
-		id,
+	opts := []acp.ToolCallUpdateOpt{
 		acp.WithUpdateStatus(status),
 		acp.WithUpdateContent(content),
-	))
+	}
+	if title := jobResultTitle(u.ToolName, u.RawInput, u.RawParams, u.Metadata); title != "" {
+		opts = append(opts, acp.WithUpdateTitle(s.viewOf(id).title(title)))
+	}
+	a.send(ctx, sid, acp.UpdateToolCall(id, opts...))
 }
 
 // turnEndOf is how a TurnEnded update ends the turn. ACP has no error stop

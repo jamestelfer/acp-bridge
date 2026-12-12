@@ -41,8 +41,10 @@ var updateKinds = map[translate.Kind]updateKind{
 	translate.ThoughtChunk: {live: showThought, replay: showThought, child: drop, turnWork: true},
 	translate.UserChunk:    {live: (*Agent).showUserChunk, replay: showUserText, child: drop, turnWork: true},
 
-	translate.ToolCallStarted:  {live: (*Agent).startToolCall, replay: (*Agent).showToolStart, child: relayWhenShown, turnWork: true},
-	translate.ToolCallInput:    {live: (*Agent).toolCallInput, replay: (*Agent).replayToolInput, child: relayWhenShown, turnWork: true},
+	translate.ToolCallStarted: {live: (*Agent).startToolCall, replay: (*Agent).showToolStart, child: relayWhenShown, turnWork: true},
+	translate.ToolCallInput:   {live: (*Agent).toolCallInput, replay: (*Agent).replayToolInput, child: relayWhenShown, turnWork: true},
+	// Crush stores no progress, so there is none to replay.
+	translate.ToolCallProgress: {live: (*Agent).showLiveOutput, child: updateShownCall, turnWork: true},
 	translate.ToolCallFinished: {live: (*Agent).finishToolCall, replay: (*Agent).replayToolResult, child: finishShownCall, turnWork: true},
 	translate.SubagentReported: {live: (*Agent).showReport, replay: (*Agent).renderReport, child: relayWhenShown},
 

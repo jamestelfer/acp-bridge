@@ -88,7 +88,7 @@ Methods `acp-bridge` calls on the editor.
 | `agent_thought_chunk` | Incremental reasoning text from Crush `reasoning` parts. |
 | `user_message_chunk` | User messages typed in other Crush clients (such as the Crush TUI) and replayed user messages during `session/load`. The echo of the editor's own prompt is suppressed. |
 | `tool_call` | Announces a tool call with kind, title, status, and (for subagents) `_meta.crushAcpBridge`. |
-| `tool_call_update` | Streams complete tool input (title, file locations, `rawInput`, fragment or whole-file diffs), permission diffs before `session/request_permission`, question batch summaries, and final status (`completed` or `failed`) with output or whole-file diffs. |
+| `tool_call_update` | Streams complete tool input (title, file locations, `rawInput`, fragment or whole-file diffs), permission diffs before `session/request_permission`, question batch summaries, the live output of running shell commands (see [Shell commands](#shell-commands)), and final status (`completed` or `failed`) with output or whole-file diffs. |
 | `plan` | Sent whenever Crush's `todos` list on the root session changes or is cleared, and after history on `session/load` and `session/resume`. Entries use imperative `content`, mapped status, and `medium` priority. Subagent todo lists are omitted. |
 | `usage_update` | Context tokens (`prompt_tokens + completion_tokens`), the session model's `context_window` as `size`, and cumulative session cost in USD (including subagent cost, omitted when `0`). Omitted when the model's context window is unknown. Sent on change, model switch (if window changes), `session/load`, and `session/resume`. |
 | `session_info_update` | Sent when Crush names a session after its first prompt or another client renames it. Carries `title` and ISO 8601 `updatedAt`. The initial `ACP` placeholder and subagent titles are suppressed. |
@@ -178,6 +178,26 @@ Crush's `question` tool is never mapped to `session/request_permission`, so edit
 ### Tool diffs
 
 Edit, multiedit, and write tool calls carry ACP `diff` content blocks when before-and-after content is available ([ADR 7](../adr/0007-diff-content-sources.md)). For permission requests on edit tools, the bridge sends a `tool_call_update` carrying the whole-file diff before `session/request_permission`. For an unprompted `write` (for example, after "allow for this session"), Crush provides only a unified diff string, which the bridge sends as tool text content.
+
+### Shell commands
+
+`bash`, `job_output`, `job_kill`, and `job_list` have kind `execute`.
+
+While a foreground `bash` call or a waiting `job_output` call runs, `tool_call_update` notifications with status `in_progress` carry what the command has printed so far. Each one replaces the content before it and holds at most the last 8 KiB, starting with `…` when earlier output is cut. The final update replaces it with Crush's result.
+
+The titles of background shell calls name the shell by its Crush ID, with the command it runs:
+
+| Tool call | Title while it runs | Title once it completes |
+| --- | --- | --- |
+| `bash` with `run_in_background` | `Start background job: npm run dev` | `Background job 001 started: npm run dev` |
+| `bash` that Crush moves to the background | Crush's description of the command | `Moved to background job 001: npm run dev` |
+| `job_output` | `Read output of background job 001` | `Read output of background job 001: npm run dev` |
+| `job_kill` | `Stop background job 001` | `Stop background job 001: npm run dev` |
+| `job_list` | `List background jobs` | Unchanged |
+
+- Titles show the command on one line, cut to 80 characters. The `bash` call's `rawInput` holds the whole command.
+- A title keeps its first form when the call fails, or when the command ends before Crush makes it a background job.
+- `started` does not mean the job still runs. When Crush reports that a job has ended, the report appears as a tool call titled `Background job 001 finished: <label>`, inside a prompt or a load only.
 
 ## Trace context
 

@@ -708,6 +708,24 @@ var modelChecks = []struct {
 		assert.NotEmpty(t, ed.permissions(), "running a shell command should ask for permission")
 		assert.Contains(t, ed.resetText(), "SHELL_42_123")
 	}},
+	{"background_shells", func(t *testing.T, ctx context.Context, r *modelRun) {
+		ed := newSmokeEditor(acp.ClientCapabilities{})
+		b, sid, _ := r.start(t, ctx, ed)
+		resp := prompt(t, ctx, b, sid, acp.TextBlock(
+			"Use your bash tool with run_in_background set to true to run exactly: for i in 1 2 3 4; do echo TICK_$i; sleep 2; done\n"+
+				"Then call job_output with wait set to true for its shell ID. "+
+				"Then use your bash tool with run_in_background set to true to run exactly: sleep 300\n"+
+				"Then call job_kill for its shell ID. Then reply with exactly: ALL_STOPPED"))
+		assert.Equal(t, acp.StopReasonEndTurn, resp.StopReason)
+		assert.Contains(t, ed.resetText(), "ALL_STOPPED")
+		needCalls(t, ed, acp.ToolKindExecute, 4)
+		titles := strings.Join(ed.toolCallTitles(), "\n")
+		assert.Regexp(t, `(?m)^Background job [0-9A-F]+ started: for i in 1 2 3 4; do echo TICK_\$i; sleep 2; done$`, titles)
+		assert.Regexp(t, `(?m)^Read output of background job [0-9A-F]+: for i in`, titles)
+		assert.Regexp(t, `(?m)^Background job [0-9A-F]+ started: sleep 300$`, titles)
+		assert.Regexp(t, `(?m)^Stop background job [0-9A-F]+: sleep 300$`, titles)
+		assert.Positive(t, ed.liveOutputCount(), "the wait for the shell should show its output as it is printed")
+	}},
 	{"tool_error_recovery", func(t *testing.T, ctx context.Context, r *modelRun) {
 		ed := newSmokeEditor(acp.ClientCapabilities{})
 		b, sid, _ := r.start(t, ctx, ed)
@@ -1492,6 +1510,7 @@ type smokeEditor struct {
 	kinds             []acp.ToolKind
 	toolCalls         int
 	failedCalls       int
+	liveOutputs       int // updates that showed a running call's output so far
 	thoughts          int
 	outputOnce        sync.Once
 	output            chan struct{}
@@ -1714,6 +1733,9 @@ func (e *smokeEditor) SessionUpdate(_ context.Context, n acp.SessionNotification
 		e.calls[tu.ToolCallId] = call
 		e.maxOpen = max(e.maxOpen, e.openCalls())
 		if contents, ok := tu.Content.Value(); ok {
+			if status, _ := tu.Status.Value(); status == acp.ToolCallStatusInProgress {
+				e.liveOutputs++
+			}
 			e.recordToolContent(contents)
 		}
 	}
@@ -1984,6 +2006,13 @@ func (e *smokeEditor) toolKinds() []acp.ToolKind {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return append([]acp.ToolKind(nil), e.kinds...)
+}
+
+// liveOutputCount is how many updates showed a running call's output so far.
+func (e *smokeEditor) liveOutputCount() int {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.liveOutputs
 }
 
 func (e *smokeEditor) failedToolCalls() int {

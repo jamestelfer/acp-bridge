@@ -168,6 +168,9 @@ func (p *Parser) body(ev *Event, src []byte) error {
 	case "run_complete":
 		ev.RunComplete = new(RunComplete)
 		return json.UnmarshalDecode(&p.dec, ev.RunComplete)
+	case "tool_progress":
+		ev.Progress = new(ToolProgress)
+		return json.UnmarshalDecode(&p.dec, ev.Progress)
 	}
 	return p.sessionID(ev)
 }

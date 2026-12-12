@@ -1,0 +1,49 @@
+: crush-version v0.105.0
+data: {"type":"session","payload":{"type":"created","payload":{"id":"70dcd8fc-5568-4ff9-9a64-4568d49de443","parent_session_id":"","title":"trace","message_count":0,"prompt_tokens":0,"completion_tokens":0,"summary_message_id":"","cost":0,"created_at":1797091207,"updated_at":1797091207,"is_busy":false,"attached_clients":0}}}
+
+data: {"type":"client_session","payload":{"type":"updated","payload":{"client_id":"6803a483-0176-48f1-b746-6bb8604b32f1","session_id":"70dcd8fc-5568-4ff9-9a64-4568d49de443"}}}
+
+data: {"type":"mcp_event","payload":{"type":"updated","payload":{"type":"state_changed","name":"exa","state":"connected","tool_count":2,"prompt_count":1}}}
+
+data: {"type":"message","payload":{"type":"created","payload":{"parts":[{"type":"text","data":{"text":"Run this exact command with the bash tool, in the foreground: for i in 1 2 3; do echo $i; sleep 5; done   Then reply only 'done'."}},{"type":"finish","data":{"reason":"stop","time":0}}],"id":"d308d24b-3d1a-4421-93e3-7cd55fbc1ec2","role":"user","session_id":"70dcd8fc-5568-4ff9-9a64-4568d49de443","model":"","provider":"","created_at":1797091207,"updated_at":1797091207}}}
+
+data: {"type":"message","payload":{"type":"created","payload":{"parts":[],"id":"8bcb4e25-a0e1-4cb4-a6cd-c372c420102b","role":"assistant","session_id":"70dcd8fc-5568-4ff9-9a64-4568d49de443","model":"gemini-4-hydrogen","model_name":"Gemini 4 Hydrogen","provider":"vertexai","created_at":1797091207,"updated_at":1797091207}}}
+
+data: {"type":"session","payload":{"type":"updated","payload":{"id":"70dcd8fc-5568-4ff9-9a64-4568d49de443","parent_session_id":"","title":"Bash Command Execution Loop","message_count":2,"prompt_tokens":185,"completion_tokens":4,"summary_message_id":"","cost":0.00010449999999999999,"created_at":1797091207,"updated_at":1797091209,"is_busy":false,"attached_clients":0}}}
+
+data: {"type":"message","payload":{"type":"updated","payload":{"parts":[{"type":"reasoning","data":{"thinking":"","signature":"","started_at":1797091210,"finished_at":1797091210}}],"id":"8bcb4e25-a0e1-4cb4-a6cd-c372c420102b","role":"assistant","session_id":"70dcd8fc-5568-4ff9-9a64-4568d49de443","model":"gemini-4-hydrogen","model_name":"Gemini 4 Hydrogen","provider":"vertexai","created_at":1797091207,"updated_at":1797091207}}}
+
+data: {"type":"message","payload":{"type":"updated","payload":{"parts":[{"type":"reasoning","data":{"thinking":"","signature":"","started_at":1797091210,"finished_at":1797091210}},{"type":"tool_call","data":{"id":"call_10390736227085874130","name":"bash","input":"","started_at_ms":1797091210878}}],"id":"8bcb4e25-a0e1-4cb4-a6cd-c372c420102b","role":"assistant","session_id":"70dcd8fc-5568-4ff9-9a64-4568d49de443","model":"gemini-4-hydrogen","model_name":"Gemini 4 Hydrogen","provider":"vertexai","created_at":1797091207,"updated_at":1797091207}}}
+
+data: {"type":"message","payload":{"type":"updated","payload":{"parts":[{"type":"reasoning","data":{"thinking":"","signature":"","started_at":1797091210,"finished_at":1797091210}},{"type":"tool_call","data":{"id":"call_10390736227085874130","name":"bash","input":"{\"command\":\"for i in 1 2 3; do echo $i; sleep 5; done\",\"description\":\"Count 1 to 3 with 5s sleep\",\"run_in_background\":false}","finished":true,"started_at_ms":1797091210878}}],"id":"8bcb4e25-a0e1-4cb4-a6cd-c372c420102b","role":"assistant","session_id":"70dcd8fc-5568-4ff9-9a64-4568d49de443","model":"gemini-4-hydrogen","model_name":"Gemini 4 Hydrogen","provider":"vertexai","created_at":1797091207,"updated_at":1797091207}}}
+
+data: {"type":"permission_notification","payload":{"type":"created","payload":{"session_id":"70dcd8fc-5568-4ff9-9a64-4568d49de443","tool_call_id":"call_10390736227085874130","granted":false,"denied":false,"cancelled":false}}}
+
+data: {"type":"permission_request","payload":{"type":"created","payload":{"id":"54ba8c87-f4e7-4dea-9834-9d6f40e7b44f","session_id":"70dcd8fc-5568-4ff9-9a64-4568d49de443","tool_call_id":"call_10390736227085874130","tool_name":"bash","description":"Execute command: for i in 1 2 3; do echo $i; sleep 5; done","action":"execute","params":{"description":"Count 1 to 3 with 5s sleep","command":"for i in 1 2 3; do echo $i; sleep 5; done","working_dir":"","run_in_background":false,"auto_background_after":0},"path":"/tmp/crushtrace/shells"}}}
+
+data: {"type":"permission_notification","payload":{"type":"created","payload":{"session_id":"70dcd8fc-5568-4ff9-9a64-4568d49de443","tool_call_id":"call_10390736227085874130","granted":true,"denied":false,"cancelled":false}}}
+
+data: {"type":"tool_progress","payload":{"type":"updated","payload":{"session_id":"70dcd8fc-5568-4ff9-9a64-4568d49de443","tool_call_id":"call_10390736227085874130","shell_id":"001","output":"1"}}}
+
+data: {"type":"tool_progress","payload":{"type":"updated","payload":{"session_id":"70dcd8fc-5568-4ff9-9a64-4568d49de443","tool_call_id":"call_10390736227085874130","shell_id":"001","output":"1\n2"}}}
+
+data: {"type":"tool_progress","payload":{"type":"updated","payload":{"session_id":"70dcd8fc-5568-4ff9-9a64-4568d49de443","tool_call_id":"call_10390736227085874130","shell_id":"001","output":"1\n2\n3"}}}
+
+data: {"type":"message","payload":{"type":"created","payload":{"parts":[{"type":"tool_result","data":{"tool_call_id":"call_10390736227085874130","name":"bash","content":"1\n2\n3\n\n\n\u003ccwd\u003e/tmp/crushtrace/shells\u003c/cwd\u003e","metadata":"{\"start_time\":1797091211848,\"end_time\":1797091226851,\"output\":\"1\\n2\\n3\\n\",\"description\":\"Count 1 to 3 with 5s sleep\",\"working_directory\":\"/tmp/crushtrace/shells\"}","is_error":false,"finished_at_ms":1797091226851}},{"type":"finish","data":{"reason":"stop","time":0}}],"id":"a4749271-214b-4a3b-abaa-f7dcf3fa866f","role":"tool","session_id":"70dcd8fc-5568-4ff9-9a64-4568d49de443","model":"","provider":"","created_at":1797091226,"updated_at":1797091226}}}
+
+data: {"type":"session","payload":{"type":"updated","payload":{"id":"70dcd8fc-5568-4ff9-9a64-4568d49de443","parent_session_id":"","title":"Bash Command Execution Loop","message_count":3,"prompt_tokens":22937,"completion_tokens":121,"summary_message_id":"","cost":0.0354175,"created_at":1797091207,"updated_at":1797091226,"is_busy":false,"attached_clients":0}}}
+
+data: {"type":"message","payload":{"type":"updated","payload":{"parts":[{"type":"reasoning","data":{"thinking":"","signature":"","started_at":1797091210,"finished_at":1797091210}},{"type":"tool_call","data":{"id":"call_10390736227085874130","name":"bash","input":"{\"command\":\"for i in 1 2 3; do echo $i; sleep 5; done\",\"description\":\"Count 1 to 3 with 5s sleep\",\"run_in_background\":false}","finished":true,"started_at_ms":1797091210878}},{"type":"finish","data":{"reason":"tool_use","time":1797091227}}],"id":"8bcb4e25-a0e1-4cb4-a6cd-c372c420102b","role":"assistant","session_id":"70dcd8fc-5568-4ff9-9a64-4568d49de443","model":"gemini-4-hydrogen","model_name":"Gemini 4 Hydrogen","provider":"vertexai","created_at":1797091207,"updated_at":1797091207}}}
+
+data: {"type":"message","payload":{"type":"created","payload":{"parts":[],"id":"2157eda8-6c2b-427b-a8c1-0e915a73103e","role":"assistant","session_id":"70dcd8fc-5568-4ff9-9a64-4568d49de443","model":"gemini-4-hydrogen","model_name":"Gemini 4 Hydrogen","provider":"vertexai","created_at":1797091227,"updated_at":1797091227}}}
+
+data: {"type":"message","payload":{"type":"updated","payload":{"parts":[{"type":"text","data":{"text":"done"}}],"id":"2157eda8-6c2b-427b-a8c1-0e915a73103e","role":"assistant","session_id":"70dcd8fc-5568-4ff9-9a64-4568d49de443","model":"gemini-4-hydrogen","model_name":"Gemini 4 Hydrogen","provider":"vertexai","created_at":1797091227,"updated_at":1797091227}}}
+
+data: {"type":"session","payload":{"type":"updated","payload":{"id":"70dcd8fc-5568-4ff9-9a64-4568d49de443","parent_session_id":"","title":"Bash Command Execution Loop","message_count":4,"prompt_tokens":43976,"completion_tokens":25,"summary_message_id":"","cost":0.0719194,"created_at":1797091207,"updated_at":1797091227,"is_busy":false,"attached_clients":0}}}
+
+data: {"type":"message","payload":{"type":"updated","payload":{"parts":[{"type":"text","data":{"text":"done"}},{"type":"finish","data":{"reason":"end_turn","time":1797091230}}],"id":"2157eda8-6c2b-427b-a8c1-0e915a73103e","role":"assistant","session_id":"70dcd8fc-5568-4ff9-9a64-4568d49de443","model":"gemini-4-hydrogen","model_name":"Gemini 4 Hydrogen","provider":"vertexai","created_at":1797091227,"updated_at":1797091227}}}
+
+data: {"type":"agent_event","payload":{"type":"created","payload":{"type":"agent_finished","message":{"parts":[],"id":"","role":"","session_id":"","model":"","provider":"","created_at":0,"updated_at":0},"session_id":"70dcd8fc-5568-4ff9-9a64-4568d49de443","session_title":"Bash Command Execution Loop"}}}
+
+data: {"type":"run_complete","payload":{"type":"updated","payload":{"session_id":"70dcd8fc-5568-4ff9-9a64-4568d49de443","run_id":"edcd4671-50ff-41ab-8307-158b7f8cab5b","message_id":"2157eda8-6c2b-427b-a8c1-0e915a73103e","text":"done"}}}
+

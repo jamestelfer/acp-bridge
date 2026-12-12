@@ -60,6 +60,7 @@ func (a *Agent) replay(ctx context.Context, cwd string, stored crush.Session, mo
 	s := a.visibleSession(sid)
 	if s != nil {
 		s.resetAnnounced()
+		s.resetLiveOutput()
 	}
 	// A fresh translator emits everything, even messages this bridge has
 	// already shown in another load or a live run.

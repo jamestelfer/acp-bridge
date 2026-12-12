@@ -145,3 +145,6 @@ func (a *Agent) SessionStale(id string) bool {
 
 // DropSession is the one teardown for a session, as the shutdown runs it.
 func (a *Agent) DropSession(id, reason string) { a.dropSession(id, reason) }
+
+// Answering reports whether the session's prompt is being answered.
+func (a *Agent) Answering(id string) bool { return a.session(id).status().Phase == phaseAnswering }

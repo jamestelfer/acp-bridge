@@ -32,6 +32,9 @@ const (
 	// ToolCallInput carries a tool call's complete input, which arrives after
 	// the call is first seen.
 	ToolCallInput
+	// ToolCallProgress is what a running shell command has printed so far:
+	// Output holds all of it, or its tail, not only what is new.
+	ToolCallProgress
 	// ToolCallFinished carries a tool call's result.
 	ToolCallFinished
 	// PermissionRequested asks the client to approve a tool call.
@@ -124,6 +127,7 @@ var kinds = [kindCount]kindInfo{
 	UserChunk:           {name: "user_chunk", scope: SessionScope},
 	ToolCallStarted:     {name: "tool_call_started", scope: SessionScope},
 	ToolCallInput:       {name: "tool_call_input", scope: SessionScope},
+	ToolCallProgress:    {name: "tool_call_progress", scope: SessionScope},
 	ToolCallFinished:    {name: "tool_call_finished", scope: SessionScope},
 	PermissionRequested: {name: "permission_requested", scope: SessionScope},
 	QuestionAsked:       {name: "question_asked", scope: SessionScope},
@@ -214,7 +218,7 @@ type Update struct {
 	Text      string
 
 	// Tool call fields, set for ToolCallStarted, ToolCallInput and
-	// ToolCallFinished.
+	// ToolCallFinished. ToolCallProgress sets ToolCallID and Output.
 	ToolCallID string
 	ToolName   string
 	Output     string
@@ -390,6 +394,8 @@ func (t *Translator) Feed(ev *crushevent.Event) ([]Update, error) {
 		return permissionResolved(ev.Notified), nil
 	case "run_complete":
 		return runComplete(ev.RunComplete), nil
+	case "tool_progress":
+		return t.progress(ev.Progress), nil
 	case "session":
 		return t.session(ev.Change, ev.Session), nil
 	case "skills_event", "mcp_event":
@@ -539,6 +545,17 @@ func (t *Translator) toolResult(out []Update, sessionID string, d *crushevent.To
 		u.Metadata = meta
 	}
 	return append(out, u)
+}
+
+// progress reads a running command's output so far. Crush publishes it apart
+// from the messages, so it can trail the result, which replaces it; it counts
+// only for a call seen to start and not to finish.
+func (t *Translator) progress(d *crushevent.ToolProgress) []Update {
+	st := t.sessions[d.SessionID]
+	if st == nil || !st.startedTool[d.ToolCallID] || st.doneTool[d.ToolCallID] || d.Output == "" {
+		return nil
+	}
+	return []Update{{Kind: ToolCallProgress, SessionID: d.SessionID, ToolCallID: d.ToolCallID, Output: d.Output}}
 }
 
 func (t *Translator) finish(out []Update, msg *crushevent.Message, d *crushevent.Finish) []Update {

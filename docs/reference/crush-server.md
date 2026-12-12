@@ -119,6 +119,18 @@ Agent notifications, named by `type`. The bridge does not process them.
 
 Workspace-wide events that carry no session. `skills_event` carries `states` (`name`, `path`, `state`, `error`) when the skill catalogue changes. `mcp_event` carries `type`, `name`, `state`, `tool_count`, and `prompt_count` when an MCP server's state changes. The bridge reads either as a sign that the directory's slash commands may have changed, and lists them again.
 
+### `tool_progress`
+
+Live output of a running shell command. Carries `session_id`, `tool_call_id`, `shell_id`, and `output`. Crush publishes it while a foreground `bash` call or a `job_output` call with `wait: true` runs (`internal/agent/tools/progress.go`):
+
+- `output` is all the command has printed so far, standard output before standard error, or the last 64 KiB of it. Each event replaces the one before.
+- Crush checks every 200 ms and publishes only when the output changed, so a command that prints nothing until it ends publishes none.
+- A background shell that no call waits on publishes none.
+- The events are not stored, and are ordered separately from `message` events, so one can arrive after the call's `tool_result`.
+- Only clients viewing the session receive them, as for permission requests. A subagent's go to the clients viewing its root session.
+
+`testdata/bash-progress.sse` records a foreground command, and `testdata/background-shells.sse` a wait on a background shell.
+
 ### Subagent sessions and reports
 
 - Subagent sessions use IDs formatted as `<messageID>$$<toolCallID>` and carry `parent_session_id`. A write subagent's backgrounded `agentic_fetch` is a grandchild two levels below the root.
@@ -129,6 +141,8 @@ Workspace-wide events that carry no session. `skills_event` carries `states` (`n
 - On Crush after `v0.104.0`, a `sub_agent_report` with a `job` field reports a finished background shell rather than a subagent.
 - Background shell IDs (`001`, `002`, and so on, in hexadecimal) come from one counter for the whole server process, shared by every workspace and session. Each `bash` command that starts takes an ID, even one that finishes in the foreground. A session's first background shell therefore need not be `001` (`internal/shell/background.go`).
 - `job_output` and `job_kill` reach only background shells started in the same workspace and root session tree. A root session and its subagents can read and stop each other's shells; an ID from any other session returns `background shell not found` (`internal/agent/tools/background_jobs.go` and `job_output.go`).
+- A `bash` result's `metadata` has `shell_id` only when the command still runs as a background shell: one started with `run_in_background`, or one moved there after `auto_background_after` seconds (default `60`). A command started in the background that ends within a second has `background: true` and no `shell_id`.
+- `job_output` and `job_kill` results carry `shell_id`, `command`, and `description` in `metadata`, and `job_output` also `done`. An error result, such as one for an unknown ID, has none.
 
 ### `permission_request`
 

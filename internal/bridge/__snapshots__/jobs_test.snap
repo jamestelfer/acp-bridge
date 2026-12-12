@@ -1,0 +1,138 @@
+
+[TestBackgroundShellsAreTitledLiveAndOnLoad - 1]
+[
+ {
+  "kind": "execute",
+  "titles": [
+   "bash",
+   "Start background job: for i in 1 2 3; do echo $i; sleep 4; done",
+   "Background job 001 started: for i in 1 2 3; do echo $i; sleep 4; done"
+  ]
+ },
+ {
+  "kind": "execute",
+  "titles": [
+   "job_output",
+   "Read output of background job 001",
+   "Read output of background job 001: for i in 1 2 3; do echo $i; sleep 4; done"
+  ]
+ },
+ {
+  "kind": "execute",
+  "titles": [
+   "bash",
+   "Start background job: sleep 300",
+   "Background job 002 started: sleep 300"
+  ]
+ },
+ {
+  "kind": "execute",
+  "titles": [
+   "job_list",
+   "List background jobs"
+  ]
+ },
+ {
+  "kind": "execute",
+  "titles": [
+   "job_output",
+   "Read output of background job 002",
+   "Read output of background job 002: sleep 300"
+  ]
+ },
+ {
+  "kind": "execute",
+  "titles": [
+   "job_kill",
+   "Stop background job 002",
+   "Stop background job 002: sleep 300"
+  ]
+ },
+ {
+  "kind": "execute",
+  "titles": [
+   "bash",
+   "Sleep 8 seconds then echo later",
+   "Moved to background job 003: sleep 8; echo later"
+  ]
+ }
+]
+---
+
+[TestRunningCommandStreamsItsOutput - 1]
+[
+ {
+  "kind": "execute",
+  "sessionUpdate": "tool_call",
+  "status": "in_progress",
+  "title": "bash",
+  "toolCallId": "call_10390736227085874130"
+ },
+ {
+  "rawInput": {
+   "command": "for i in 1 2 3; do echo $i; sleep 5; done",
+   "description": "Count 1 to 3 with 5s sleep",
+   "run_in_background": false
+  },
+  "sessionUpdate": "tool_call_update",
+  "title": "Count 1 to 3 with 5s sleep",
+  "toolCallId": "call_10390736227085874130"
+ },
+ {
+  "content": [
+   {
+    "content": {
+     "text": "1",
+     "type": "text"
+    },
+    "type": "content"
+   }
+  ],
+  "sessionUpdate": "tool_call_update",
+  "status": "in_progress",
+  "toolCallId": "call_10390736227085874130"
+ },
+ {
+  "content": [
+   {
+    "content": {
+     "text": "1\n2",
+     "type": "text"
+    },
+    "type": "content"
+   }
+  ],
+  "sessionUpdate": "tool_call_update",
+  "status": "in_progress",
+  "toolCallId": "call_10390736227085874130"
+ },
+ {
+  "content": [
+   {
+    "content": {
+     "text": "1\n2\n3",
+     "type": "text"
+    },
+    "type": "content"
+   }
+  ],
+  "sessionUpdate": "tool_call_update",
+  "status": "in_progress",
+  "toolCallId": "call_10390736227085874130"
+ },
+ {
+  "content": [
+   {
+    "content": {
+     "text": "1\n2\n3\n\n\n<cwd>/tmp/crushtrace/shells</cwd>",
+     "type": "text"
+    },
+    "type": "content"
+   }
+  ],
+  "sessionUpdate": "tool_call_update",
+  "status": "completed",
+  "toolCallId": "call_10390736227085874130"
+ }
+]
+---

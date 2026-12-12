@@ -1,0 +1,153 @@
+
+[TestUpdateStreamForProgressingCommand - 1]
+[
+ {
+  "kind": "commands_changed"
+ },
+ {
+  "kind": "user_chunk",
+  "message_id": "d308d24b-3d1a-4421-93e3-7cd55fbc1ec2",
+  "session_id": "70dcd8fc-5568-4ff9-9a64-4568d49de443",
+  "text": "Run this exact command with the bash tool, in the foreground: for i in 1 2 3; do echo $i; sleep 5; done   Then reply only 'done'."
+ },
+ {
+  "kind": "session_info_changed",
+  "session_id": "70dcd8fc-5568-4ff9-9a64-4568d49de443",
+  "title": "Bash Command Execution Loop",
+  "updated_at": "2026-12-12T16:00:09Z"
+ },
+ {
+  "cost": 0.00010449999999999999,
+  "kind": "usage_updated",
+  "session_id": "70dcd8fc-5568-4ff9-9a64-4568d49de443",
+  "used": 189
+ },
+ {
+  "kind": "tool_call_started",
+  "session_id": "70dcd8fc-5568-4ff9-9a64-4568d49de443",
+  "tool_call_id": "call_10390736227085874130",
+  "tool_name": "bash"
+ },
+ {
+  "kind": "tool_call_input",
+  "raw_input": {
+   "command": "for i in 1 2 3; do echo $i; sleep 5; done",
+   "description": "Count 1 to 3 with 5s sleep",
+   "run_in_background": false
+  },
+  "session_id": "70dcd8fc-5568-4ff9-9a64-4568d49de443",
+  "tool_call_id": "call_10390736227085874130",
+  "tool_name": "bash"
+ },
+ {
+  "description": "Execute command: for i in 1 2 3; do echo $i; sleep 5; done",
+  "kind": "permission_requested",
+  "permission_id": "54ba8c87-f4e7-4dea-9834-9d6f40e7b44f",
+  "raw_params": {
+   "auto_background_after": 0,
+   "command": "for i in 1 2 3; do echo $i; sleep 5; done",
+   "description": "Count 1 to 3 with 5s sleep",
+   "run_in_background": false,
+   "working_dir": ""
+  },
+  "raw_permission": {
+   "action": "execute",
+   "description": "Execute command: for i in 1 2 3; do echo $i; sleep 5; done",
+   "id": "54ba8c87-f4e7-4dea-9834-9d6f40e7b44f",
+   "params": {
+    "auto_background_after": 0,
+    "command": "for i in 1 2 3; do echo $i; sleep 5; done",
+    "description": "Count 1 to 3 with 5s sleep",
+    "run_in_background": false,
+    "working_dir": ""
+   },
+   "path": "/tmp/crushtrace/shells",
+   "session_id": "70dcd8fc-5568-4ff9-9a64-4568d49de443",
+   "tool_call_id": "call_10390736227085874130",
+   "tool_name": "bash"
+  },
+  "session_id": "70dcd8fc-5568-4ff9-9a64-4568d49de443",
+  "tool_call_id": "call_10390736227085874130",
+  "tool_name": "bash"
+ },
+ {
+  "kind": "permission_resolved",
+  "session_id": "70dcd8fc-5568-4ff9-9a64-4568d49de443",
+  "tool_call_id": "call_10390736227085874130"
+ },
+ {
+  "kind": "tool_call_progress",
+  "output": "1",
+  "session_id": "70dcd8fc-5568-4ff9-9a64-4568d49de443",
+  "tool_call_id": "call_10390736227085874130"
+ },
+ {
+  "kind": "tool_call_progress",
+  "output": "1\n2",
+  "session_id": "70dcd8fc-5568-4ff9-9a64-4568d49de443",
+  "tool_call_id": "call_10390736227085874130"
+ },
+ {
+  "kind": "tool_call_progress",
+  "output": "1\n2\n3",
+  "session_id": "70dcd8fc-5568-4ff9-9a64-4568d49de443",
+  "tool_call_id": "call_10390736227085874130"
+ },
+ {
+  "kind": "tool_call_finished",
+  "metadata": {
+   "description": "Count 1 to 3 with 5s sleep",
+   "end_time": 1797091226851,
+   "output": "1\n2\n3\n",
+   "start_time": 1797091211848,
+   "working_directory": "/tmp/crushtrace/shells"
+  },
+  "output": "1\n2\n3\n\n\n<cwd>/tmp/crushtrace/shells</cwd>",
+  "raw_input": {
+   "command": "for i in 1 2 3; do echo $i; sleep 5; done",
+   "description": "Count 1 to 3 with 5s sleep",
+   "run_in_background": false
+  },
+  "raw_params": {
+   "auto_background_after": 0,
+   "command": "for i in 1 2 3; do echo $i; sleep 5; done",
+   "description": "Count 1 to 3 with 5s sleep",
+   "run_in_background": false,
+   "working_dir": ""
+  },
+  "session_id": "70dcd8fc-5568-4ff9-9a64-4568d49de443",
+  "tool_call_id": "call_10390736227085874130",
+  "tool_name": "bash"
+ },
+ {
+  "cost": 0.0354175,
+  "kind": "usage_updated",
+  "session_id": "70dcd8fc-5568-4ff9-9a64-4568d49de443",
+  "used": 23058
+ },
+ {
+  "kind": "message_chunk",
+  "message_id": "2157eda8-6c2b-427b-a8c1-0e915a73103e",
+  "session_id": "70dcd8fc-5568-4ff9-9a64-4568d49de443",
+  "text": "done"
+ },
+ {
+  "cost": 0.0719194,
+  "kind": "usage_updated",
+  "session_id": "70dcd8fc-5568-4ff9-9a64-4568d49de443",
+  "used": 44001
+ },
+ {
+  "kind": "turn_ended",
+  "message_id": "2157eda8-6c2b-427b-a8c1-0e915a73103e",
+  "session_id": "70dcd8fc-5568-4ff9-9a64-4568d49de443",
+  "stop_reason": "end_turn"
+ },
+ {
+  "kind": "run_completed",
+  "message_id": "2157eda8-6c2b-427b-a8c1-0e915a73103e",
+  "run_id": "edcd4671-50ff-41ab-8307-158b7f8cab5b",
+  "session_id": "70dcd8fc-5568-4ff9-9a64-4568d49de443"
+ }
+]
+---

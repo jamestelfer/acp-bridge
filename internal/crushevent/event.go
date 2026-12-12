@@ -24,6 +24,7 @@ type Event struct {
 	Resolved    *QuestionResolved // "question_batch_notification"
 	Notified    *PermissionNotice // "permission_notification"
 	RunComplete *RunComplete      // "run_complete"
+	Progress    *ToolProgress     // "tool_progress"
 
 	// SessionID is the session an event of any other type names, or "".
 	SessionID string
@@ -82,6 +83,11 @@ func (e *Event) Keys() Keys {
 		k.SessionID, k.ParentSessionID = e.Session.ID, e.Session.ParentID
 	case e.RunComplete != nil:
 		k.SessionID = e.RunComplete.SessionID
+	case e.Progress != nil:
+		k.SessionID = e.Progress.SessionID
+		if e.Progress.ToolCallID != "" {
+			k.ToolCallIDs = []string{e.Progress.ToolCallID}
+		}
 	}
 	return k
 }
@@ -267,4 +273,13 @@ type RunComplete struct {
 	MessageID string `json:"message_id"`
 	Error     string `json:"error"`
 	Cancelled bool   `json:"cancelled"`
+}
+
+// ToolProgress is a tool_progress event's payload: what a running shell command
+// has printed so far, or the tail of it, whole in every event. Crush stores
+// none of them.
+type ToolProgress struct {
+	SessionID  string `json:"session_id"`
+	ToolCallID string `json:"tool_call_id"`
+	Output     string `json:"output"`
 }
