@@ -86,6 +86,9 @@ const (
 	// relayWhenShown shows it while the root holds a prompt for the child's
 	// work (ADR 15), titled with the child's label (issue #64).
 	relayWhenShown
+	// updateShownCall updates the tool call it names, while relayWhenShown
+	// applies and the root shows that call as unfinished.
+	updateShownCall
 	// finishShownCall finishes the tool call it names, when the root shows
 	// that as unfinished.
 	finishShownCall
@@ -129,6 +132,10 @@ func (a *Agent) forwardChild(u *translate.Update) {
 		}
 		s.setView(id, a.childView(u.SessionID))
 		kind.live(a, turn, s, sid, &c)
+	case updateShownCall:
+		if a.showsChild(s, u.SessionID) && s.childCallOpen(id) {
+			kind.live(a, turn, s, sid, &c)
+		}
 	case finishShownCall:
 		if s.closeChildCall(id) {
 			kind.live(a, turn, s, sid, &c)
@@ -243,6 +250,14 @@ func (s *session) openChildCall(id acp.ToolCallId) {
 		s.childOpen = map[acp.ToolCallId]bool{}
 	}
 	s.childOpen[id] = true
+}
+
+// childCallOpen reports whether s shows the subagent's tool call id as
+// unfinished.
+func (s *session) childCallOpen(id acp.ToolCallId) bool {
+	s.viewsMu.Lock()
+	defer s.viewsMu.Unlock()
+	return s.childOpen[id]
 }
 
 // closeChildCall reports whether s shows the subagent's tool call id as

@@ -15,7 +15,7 @@ import (
 // and grouping.
 func toolKind(name string) acp.ToolKind {
 	switch name {
-	case "bash":
+	case "bash", "job_output", "job_kill", "job_list":
 		return acp.ToolKindExecute
 	case "edit", "multiedit", "write", "lsp_replace_symbol":
 		return acp.ToolKindEdit
@@ -46,10 +46,10 @@ type toolArgs struct {
 }
 
 // toolInput is the input of a Crush tool call: the arguments worth showing,
-// decoded once, and the input itself, which inputDiffs reads only for the tools
-// that replace file content. The two are decoded apart, so a member of one
-// shape that has another type in the input, such as a content that is not a
-// string, never costs the other.
+// and the input itself, which inputDiffs reads for the tools that replace file
+// content, and jobInputTitle for those that run background jobs. Each decodes
+// its own members, so one that has another type in the input, such as a content
+// that is not a string, never costs the others.
 type toolInput struct {
 	toolArgs
 	// shown is false when the arguments did not decode: the title is then the
@@ -59,7 +59,7 @@ type toolInput struct {
 }
 
 // parseToolInput decodes the arguments of a tool call's input worth showing,
-// and keeps the input for inputDiffs.
+// and keeps the input for inputDiffs and jobInputTitle.
 func parseToolInput(input jsontext.Value) *toolInput {
 	in := &toolInput{raw: input}
 	in.shown = json.Unmarshal(input, &in.toolArgs) == nil
@@ -67,7 +67,8 @@ func parseToolInput(input jsontext.Value) *toolInput {
 }
 
 // describeTool returns a one-line title and the file locations for a tool
-// call. Crush's own description wins; otherwise the title is the tool name
+// call. Background jobs and subagent tools have titles of their own. For any
+// other, Crush's own description wins; otherwise the title is the tool name
 // followed by its main argument. Input that did not decode (a nil in) yields
 // the tool name.
 func describeTool(name string, in *toolInput) (string, []acp.ToolCallLocation) {
@@ -76,6 +77,9 @@ func describeTool(name string, in *toolInput) (string, []acp.ToolCallLocation) {
 	}
 	a := in.toolArgs
 	if title, ok := subagentToolTitle(name, a); ok {
+		return title, nil
+	}
+	if title := jobInputTitle(name, in.raw); title != "" {
 		return title, nil
 	}
 	var locs []acp.ToolCallLocation

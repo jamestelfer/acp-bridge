@@ -125,6 +125,8 @@ CI runs `go test -race ./...` on Linux. Run `go test -race ./...` locally on sup
 | `unix-bash-deny.sse` | Denied `bash` call followed by a second prompt over `unix://` |
 | `question-batch.sse` | `question` call asking `single_choice`, `yes_no`, and `free_text` questions over `unix://` |
 | `todos-plan.sse` | Crush `v0.104.0`: `todos` planning three steps, advancing them, and clearing the list on a second prompt |
+| `bash-progress.sse` | Crush `v0.105.0`: foreground `bash` call that prints as it runs, with `tool_progress` events |
+| `background-shells.sse` | Crush `v0.105.0`: background shells started, waited on, listed, read, and stopped, and a foreground command moved to the background |
 | `collide-report-turn-runid.sse` | Crush `v0.103.0`: prompt with `run_id` sent 0.3 s into a single-step subagent report turn |
 | `collide-report-fold-runid.sse` | Crush `v0.103.0`: prompt with `run_id` sent during a multi-step report turn without folding into it |
 
@@ -158,7 +160,7 @@ CI runs `go test -race ./...` on Linux. Run `go test -race ./...` locally on sup
 `TestSmoke` (`internal/live/smoke_test.go`) runs bridge-level checks once (session lifecycle, probe clean-up, SSE resubscription, `--managed` cache clean-up, missing-credential errors, and `--shared` isolation), then runs per-model checks in parallel across `SMOKE_MODELS`:
 
 - **Replies:** multi-byte replies, 300 ordered lines, needle in a 40 KB prompt, and multi-turn memory.
-- **Tools and permissions:** edits with diffs, multi-file turns, permission allow/deny/allow-session, failed tool recovery, 1,500-line output, quoted/Unicode output, and parallel reads.
+- **Tools and permissions:** edits with diffs, multi-file turns, permission allow/deny/allow-session, failed tool recovery, 1,500-line output, quoted/Unicode output, parallel reads, and background shells started, waited on, and stopped.
 - **Prompts, modes, and questions:** `plan` mode read-only check, image and PDF attachments and vision checks, resource links, chat fallback questions, form elicitation, and declined forms.
 - **Cancellation, subagents, and sessions:** mid-stream, mid-permission, and mid-question cancellation; dispatched write subagents held until report with root permission relay and cancellation during hold; concurrent sessions on one bridge, `session/load` replay, and mid-conversation model switching.
 
