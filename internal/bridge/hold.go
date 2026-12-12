@@ -38,6 +38,32 @@ func (a *Agent) beginHold(s *session, root, text, runID string) (*prompt, error)
 	return p, nil
 }
 
+// finishShowing ends what p shows, once its end is decided, and waits for the
+// editor to have it, so the response that follows comes after every update sent
+// as the prompt's.
+func (a *Agent) finishShowing(ctx context.Context, s *session, sid acp.SessionId, p *prompt) {
+	// The calls are failed outside the lock: in a session already dropped, send
+	// writes to the editor rather than queueing.
+	a.failChildCalls(s, sid, a.stopShowing(s, p))
+	a.flush(ctx, s.cwd)
+}
+
+// stopShowing marks p as answering and returns the subagent tool calls it
+// leaves unfinished. It holds the directory's trMu, as everything that shows an
+// update as a prompt's does: an update the bridge handles first is queued ahead
+// of finishShowing's wait, and one it handles later finds the prompt answering
+// and is not shown.
+func (a *Agent) stopShowing(s *session, p *prompt) []acp.ToolCallId {
+	if w := a.dir(s.cwd); w != nil {
+		w.trMu.Lock()
+		defer w.trMu.Unlock()
+	}
+	if posted := s.answering(p); !posted {
+		return nil // not known to have reached Crush, so the open calls are taken for other work's
+	}
+	return s.takeOpenChildCalls()
+}
+
 // endHold stops holding p once its Prompt call has returned. The work it
 // started carries on; what it does from here reaches the editor out of turn.
 // It does nothing to the session if a later prompt has taken it over.

@@ -144,14 +144,15 @@ func (a *Agent) forwardChild(u *translate.Update) {
 }
 
 // showsChild reports whether the root session s shows the work of child: a
-// prompt is held in s, and child is one of its held children or descends from
-// one.
+// prompt is held in s and not yet being answered, and child is one of its held
+// children or descends from one. The caller holds the directory's trMu, as
+// stopShowing requires.
 func (a *Agent) showsChild(s *session, child string) bool {
-	h := s.currentPrompt()
-	if h == nil {
+	st := s.status()
+	if !st.active() {
 		return false
 	}
-	held := a.work.Held(h.work)
+	held := a.work.Held(st.prompt.work)
 	return a.tree.Root(child, func(id string) bool { return slices.Contains(held, id) }) != ""
 }
 
@@ -264,14 +265,14 @@ func (s *session) takeOpenChildCalls() []acp.ToolCallId {
 	return out
 }
 
-// closeChildCalls fails, when a prompt answers, every subagent tool call it
-// showed and did not see finish, so none is left pending in the editor. When
-// the hold settled, the subagents had stopped, so such a call will never
-// finish; after a hand-off, the limit or a cancel the subagent may still
+// failChildCalls fails, when a prompt answers, the subagent tool calls it showed
+// and did not see finish (takeOpenChildCalls), so none is left pending in the
+// editor. When the hold settled, the subagents had stopped, so such a call will
+// never finish; after a hand-off, the limit or a cancel the subagent may still
 // finish it, out of turn, and the editor is told the prompt stopped following
 // it.
-func (a *Agent) closeChildCalls(s *session, sid acp.SessionId) {
-	for _, id := range s.takeOpenChildCalls() {
+func (a *Agent) failChildCalls(s *session, sid acp.SessionId, ids []acp.ToolCallId) {
+	for _, id := range ids {
 		tool, _ := a.spans.ctxFor(s, "", string(id))
 		a.send(tool, sid, acp.UpdateToolCall(id,
 			acp.WithUpdateStatus(acp.ToolCallStatusFailed),
@@ -288,8 +289,9 @@ func reportID(messageID string) acp.ToolCallId { return acp.ToolCallId("report:"
 // showReport shows a subagent's report, or a background job's, in the session
 // it landed in, as a finished tool call carrying the report's text: failed
 // when the subagent failed or was stopped. A live report reaches the editor
-// only inside a prompt; one that arrives between prompts, such as a Stopped
-// report after a cancel, is not shown.
+// only inside a prompt; one that arrives between prompts, or while one is being
+// answered, such as a Stopped report after a cancel, is not shown. The caller
+// holds the directory's trMu, as stopShowing requires.
 func (a *Agent) showReport(turn context.Context, s *session, sid acp.SessionId, u *translate.Update) {
 	if !s.status().active() {
 		return

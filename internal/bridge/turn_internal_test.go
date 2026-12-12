@@ -282,6 +282,50 @@ func TestFinishingACancellingPromptReturnsTheSessionToIdle(t *testing.T) {
 	assert.Nil(t, s.currentPrompt())
 }
 
+// Once a prompt's end is decided nothing more is shown as its work, whatever
+// asks it to end again, and it stays the session's prompt until it returns, so
+// a later prompt waits for it.
+func TestAnsweringAPromptEndsWhatItShows(t *testing.T) {
+	t.Parallel()
+	a, s := turnAgent(), &session{}
+	p := begin(t, a, s, "hello", "run-1")
+
+	s.answering(p)
+
+	assert.Equal(t, phaseAnswering, s.status().Phase)
+	assert.False(t, s.status().active())
+	s.interrupt(p)
+	s.cancelPrompt()
+	assert.Equal(t, phaseAnswering, s.status().Phase, "a late cancel does not show the prompt's work again")
+	_, external := s.externalWork()
+	assert.False(t, external, "the prompt has not returned")
+	assert.Same(t, p, s.currentPrompt())
+	s.finishPrompt(p)
+	assert.Equal(t, phaseIdle, s.status().Phase)
+}
+
+func TestAnsweringAReplacedPromptLeavesTheNextOneRunning(t *testing.T) {
+	t.Parallel()
+	a, s := turnAgent(), &session{}
+	first := begin(t, a, s, "hello", "run-1")
+	begin(t, a, s, "again", "run-2")
+
+	s.answering(first)
+
+	assert.Equal(t, phaseRunning, s.status().Phase)
+}
+
+func TestAnsweringAPromptLeavesAClosedSessionClosed(t *testing.T) {
+	t.Parallel()
+	a, s := turnAgent(), &session{}
+	p := begin(t, a, s, "hello", "run-1")
+	s.close("test")
+
+	s.answering(p)
+
+	assert.Equal(t, phaseClosed, s.status().Phase)
+}
+
 func TestHandOffTellsTheHeldPromptAndWaitsForItToReturn(t *testing.T) {
 	t.Parallel()
 	a, s := turnAgent(), &session{}
@@ -387,6 +431,7 @@ func TestStatusIsSteerableOnlyWhileARunIsInFlightAndNothingAsksTheEditor(t *test
 		"held, a report turn runs":       {turnStatus{Phase: phaseHeld, RootBusy: true}, true},
 		"held, the root is idle":         {turnStatus{Phase: phaseHeld}, false},
 		"cancelling":                     {turnStatus{Phase: phaseCancelling, Posted: true, RootBusy: true}, false},
+		"answering":                      {turnStatus{Phase: phaseAnswering, Posted: true, RootBusy: true}, false},
 		"another client's turn":          {turnStatus{Phase: phaseExternal, RootBusy: true}, false},
 		"closed":                         {turnStatus{Phase: phaseClosed}, false},
 	}

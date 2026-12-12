@@ -23,7 +23,11 @@ const (
 	phaseRunning    // this editor's prompt waits for its own run
 	phaseHeld       // its own run ended; the prompt waits for the work it started (ADR 15)
 	phaseCancelling // session/cancel, or the SDK cancelled the prompt; waiting for Crush to confirm
-	phaseClosed     // dropSession closed the session; no prompt begins and no transition leaves it
+	// phaseAnswering is a prompt whose end is decided, until it returns. What it
+	// showed is on its way to the editor and its response follows, so nothing
+	// more is shown as its work.
+	phaseAnswering
+	phaseClosed // dropSession closed the session; no prompt begins and no transition leaves it
 )
 
 func (p phase) String() string {
@@ -38,6 +42,8 @@ func (p phase) String() string {
 		return "held"
 	case phaseCancelling:
 		return "cancelling"
+	case phaseAnswering:
+		return "answering"
 	case phaseClosed:
 		return "closed"
 	}
@@ -45,7 +51,7 @@ func (p phase) String() string {
 }
 
 // promptPhase reports whether p is a phase in which a prompt of this editor is
-// in the session.
+// in the session and its end is not decided.
 func (p phase) promptPhase() bool {
 	return p == phaseRunning || p == phaseHeld || p == phaseCancelling
 }
@@ -154,6 +160,18 @@ func (s *session) finishPrompt(p *prompt) {
 			s.phase = phaseIdle
 		}
 	}
+}
+
+// answering records that p's end is decided, and reports whether Crush accepted
+// p. It leaves the session alone when a later prompt has replaced p, or the
+// session is closed.
+func (s *session) answering(p *prompt) (posted bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.prompt == p && s.phase.promptPhase() {
+		s.phase = phaseAnswering
+	}
+	return p.posted
 }
 
 // closeDone tells a prompt that waits for p to return that it has.
@@ -415,10 +433,11 @@ func (st turnStatus) steerable() bool {
 		return st.Posted // the own run is in flight from POST to its run_complete
 	case phaseHeld:
 		return st.RootBusy // a report turn is running in the root
-	case phaseIdle, phaseExternal, phaseCancelling, phaseClosed:
+	case phaseIdle, phaseExternal, phaseCancelling, phaseAnswering, phaseClosed:
 	}
 	return false
 }
 
-// active reports whether a prompt of this editor is in the session.
+// active reports whether a prompt of this editor is in the session and its end
+// is not decided: an update shown now reaches the editor before its response.
 func (st turnStatus) active() bool { return st.Phase.promptPhase() }
