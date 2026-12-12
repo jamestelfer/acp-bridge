@@ -8,12 +8,16 @@ import (
 	"encoding/json/jsontext"
 	"fmt"
 	"regexp"
+	"slices"
 	"time"
 
 	"github.com/jamestelfer/acp-bridge/internal/crushevent"
 )
 
-// Kind identifies the type of an Update.
+// Kind identifies the type of an Update. A new one is declared here, described
+// in kinds, given its fields in Update, and shown by its entry in the bridge's
+// updateKinds. A session record that changes in several ways reports them in
+// the order the kinds are declared.
 type Kind int
 
 const (
@@ -52,15 +56,15 @@ const (
 	// whose queue has drained, or a run started by a prompt that carried a
 	// run ID. RunID, MessageID, Cancelled and RunError describe it.
 	RunCompleted
+	// SessionInfoChanged reports a session's new title: Title holds it, and
+	// UpdatedAt when Crush recorded the session's last activity.
+	SessionInfoChanged
 	// UsageUpdated is a session's new context occupancy, Used, in tokens,
 	// or its new cumulative Cost in USD. Unchanged values are not repeated.
 	UsageUpdated
 	// PlanUpdated is a session's todo list after it changed: Todos holds the
 	// whole list, empty when it was cleared.
 	PlanUpdated
-	// SessionInfoChanged reports a new title for a top-level session: Title
-	// holds it, and UpdatedAt when Crush recorded the session's last activity.
-	SessionInfoChanged
 	// CompactionStarted is the first sighting of a summary Crush writes as it
 	// compacts a session. MessageID, the summary message's ID, names the
 	// compaction.
@@ -74,29 +78,122 @@ const (
 	// CommandsChanged reports that a workspace's skills or MCP prompts may
 	// have changed. It names no session.
 	CommandsChanged
+
+	kindCount // one past the last kind; stays last
 )
 
-var kindNames = map[Kind]string{
-	MessageChunk:        "message_chunk",
-	ThoughtChunk:        "thought_chunk",
-	UserChunk:           "user_chunk",
-	ToolCallStarted:     "tool_call_started",
-	ToolCallInput:       "tool_call_input",
-	ToolCallFinished:    "tool_call_finished",
-	PermissionRequested: "permission_requested",
-	QuestionAsked:       "question_asked",
-	QuestionResolved:    "question_resolved",
-	PermissionResolved:  "permission_resolved",
-	TurnEnded:           "turn_ended",
-	SubagentReported:    "subagent_reported",
-	RunCompleted:        "run_completed",
-	UsageUpdated:        "usage_updated",
-	PlanUpdated:         "plan_updated",
-	SessionInfoChanged:  "session_info_changed",
-	CompactionStarted:   "compaction_started",
-	CompactionChunk:     "compaction_chunk",
-	CompactionEnded:     "compaction_ended",
-	CommandsChanged:     "commands_changed",
+// Scope is what an Update concerns.
+type Scope int
+
+const (
+	// SessionScope is one session, which the update's SessionID names.
+	SessionScope Scope = iota + 1
+	// WorkspaceScope is a whole workspace: the update names no session.
+	WorkspaceScope
+)
+
+// kindInfo describes a Kind.
+type kindInfo struct {
+	name  string // for logs and snapshots
+	scope Scope
+	// record is set for a kind read from a session's record. The others are
+	// read from messages, requests and notices.
+	record *recordKind
+}
+
+// recordKind is how a kind is read from a session's record, which Crush sends
+// whole on every change and stores for its REST API.
+type recordKind struct {
+	// same reports whether the record holds what the editor was told, which is
+	// the zero Update until it has been told something.
+	same func(told *Update, s *crushevent.Session) bool
+	// read returns the kind's fields of the Update.
+	read func(s *crushevent.Session) Update
+	// knownOnCreate is set when the editor has a created session's value
+	// already, so it is recorded and not reported.
+	knownOnCreate bool
+	// listed is set when an editor has the value from the session list before
+	// it attaches to the session, so an attach does not report it.
+	listed bool
+}
+
+// kinds describes every Kind.
+var kinds = [kindCount]kindInfo{
+	MessageChunk:        {name: "message_chunk", scope: SessionScope},
+	ThoughtChunk:        {name: "thought_chunk", scope: SessionScope},
+	UserChunk:           {name: "user_chunk", scope: SessionScope},
+	ToolCallStarted:     {name: "tool_call_started", scope: SessionScope},
+	ToolCallInput:       {name: "tool_call_input", scope: SessionScope},
+	ToolCallFinished:    {name: "tool_call_finished", scope: SessionScope},
+	PermissionRequested: {name: "permission_requested", scope: SessionScope},
+	QuestionAsked:       {name: "question_asked", scope: SessionScope},
+	QuestionResolved:    {name: "question_resolved", scope: SessionScope},
+	PermissionResolved:  {name: "permission_resolved", scope: SessionScope},
+	TurnEnded:           {name: "turn_ended", scope: SessionScope},
+	SubagentReported:    {name: "subagent_reported", scope: SessionScope},
+	RunCompleted:        {name: "run_completed", scope: SessionScope},
+	SessionInfoChanged: {name: "session_info_changed", scope: SessionScope, record: &recordKind{
+		same: func(told *Update, s *crushevent.Session) bool {
+			return s.Title == "" || told.Title == s.Title
+		},
+		read: func(s *crushevent.Session) Update {
+			u := Update{Title: s.Title}
+			if s.UpdatedAt != 0 { // unset, not 1970
+				u.UpdatedAt = time.Unix(s.UpdatedAt, 0).UTC()
+			}
+			return u
+		},
+		// A created session's title is the one its creator chose, such as the
+		// bridge's placeholder.
+		knownOnCreate: true,
+		listed:        true,
+	}},
+	UsageUpdated: {name: "usage_updated", scope: SessionScope, record: &recordKind{
+		same: func(told *Update, s *crushevent.Session) bool {
+			return told.Used == contextTokens(s) && told.Cost == s.Cost
+		},
+		read: func(s *crushevent.Session) Update { return Update{Used: contextTokens(s), Cost: s.Cost} },
+	}},
+	PlanUpdated: {name: "plan_updated", scope: SessionScope, record: &recordKind{
+		same: func(told *Update, s *crushevent.Session) bool {
+			return slices.EqualFunc(told.Todos, s.Todos, func(a Todo, b crushevent.Todo) bool { return a == todoOf(b) })
+		},
+		read: func(s *crushevent.Session) Update { return Update{Todos: todosOf(s.Todos)} },
+	}},
+	CompactionStarted: {name: "compaction_started", scope: SessionScope},
+	CompactionChunk:   {name: "compaction_chunk", scope: SessionScope},
+	CompactionEnded:   {name: "compaction_ended", scope: SessionScope},
+	CommandsChanged:   {name: "commands_changed", scope: WorkspaceScope},
+}
+
+// Kinds returns every Kind, in the order they are declared.
+func Kinds() []Kind {
+	out := make([]Kind, 0, kindCount-1)
+	for k := Kind(1); k < kindCount; k++ {
+		out = append(out, k)
+	}
+	return out
+}
+
+// info returns the kind's description, or the zero kindInfo for a value that
+// is not a Kind.
+func (k Kind) info() kindInfo {
+	if k < 0 || k >= kindCount {
+		return kindInfo{}
+	}
+	return kinds[k]
+}
+
+// Scope returns what an Update of the kind concerns, or 0 for a value that is
+// not a Kind.
+func (k Kind) Scope() Scope { return k.info().scope }
+
+// String returns the kind's name, for logs and snapshots.
+func (k Kind) String() string {
+	if name := k.info().name; name != "" {
+		return name
+	}
+	return fmt.Sprintf("kind(%d)", int(k))
 }
 
 // CompactionStatus is how a compaction ended.
@@ -108,14 +205,6 @@ const (
 	CompactionFailed    CompactionStatus = "failed"
 	CompactionCancelled CompactionStatus = "cancelled"
 )
-
-// String returns the kind's name, for logs and snapshots.
-func (k Kind) String() string {
-	if name, ok := kindNames[k]; ok {
-		return name
-	}
-	return fmt.Sprintf("kind(%d)", int(k))
-}
 
 // Update is a single incremental change derived from a Crush event.
 type Update struct {
@@ -240,9 +329,10 @@ type sessionState struct {
 	// summaries are the compactions seen, by summary message ID: true once
 	// the compaction's end was emitted.
 	summaries map[string]bool
-	usage     usage  // the last usage emitted
-	plan      []Todo // the last non-empty todo list
-	title     string // the title the editor has
+	// told is what the editor has of the session's record, by kind: the last
+	// update emitted, or what it already knew. It is nil for a kind the editor
+	// has been told nothing of.
+	told [kindCount]*Update
 }
 
 func newSessionState() *sessionState {
@@ -259,11 +349,6 @@ func newSessionState() *sessionState {
 		reported:    map[string]bool{},
 		summaries:   map[string]bool{},
 	}
-}
-
-type usage struct {
-	used int64
-	cost float64
 }
 
 // New returns a Translator with no history.
@@ -321,8 +406,8 @@ func (t *Translator) FeedMessage(msg *crushevent.Message) ([]Update, error) {
 	return t.message(storedChange, msg)
 }
 
-// storedChange is the change a stored message is fed with: it is a complete
-// snapshot, not a created, updated or deleted event.
+// storedChange is the change a stored message or session is fed with: it is a
+// complete snapshot, not a created, updated or deleted event.
 const storedChange = ""
 
 // message reads one message snapshot. change is the event's inner type
@@ -528,22 +613,6 @@ func runComplete(d *crushevent.RunComplete) []Update {
 		Kind: RunCompleted, SessionID: d.SessionID, RunID: d.RunID, MessageID: d.MessageID,
 		Cancelled: d.Cancelled, RunError: d.Error,
 	}}
-}
-
-// Usage returns a UsageUpdated update for a session record's token counts and
-// cost, unless they give the usage last returned for the session. A session
-// starts with none, so zero usage is never returned. Crush's prompt_tokens and
-// completion_tokens are the latest step's, so their sum is what the context
-// window holds, as Crush counts it to auto-summarise.
-func (t *Translator) Usage(sessionID string, promptTokens, completionTokens int64, cost float64) []Update {
-	used := promptTokens + completionTokens
-	u := usage{used, cost}
-	st := t.state(sessionID)
-	if st.usage == u {
-		return nil
-	}
-	st.usage = u
-	return []Update{{Kind: UsageUpdated, SessionID: sessionID, Used: used, Cost: cost}}
 }
 
 // delta returns the part of full not yet emitted for id, and records it as sent.

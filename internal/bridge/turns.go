@@ -90,15 +90,7 @@ func (t *turnTrace) ctxFor(s *session, askID, toolCallID string) (context.Contex
 }
 
 // isTurnWork reports whether an update shows that a turn is under way.
-func isTurnWork(u translate.Update) bool {
-	switch u.Kind {
-	case translate.UserChunk, translate.MessageChunk, translate.ThoughtChunk,
-		translate.ToolCallStarted, translate.ToolCallInput, translate.ToolCallFinished,
-		translate.PermissionRequested, translate.QuestionAsked:
-		return true
-	}
-	return false
-}
+func isTurnWork(u translate.Update) bool { return updateKinds[u.Kind].turnWork }
 
 // routeEvent starts an external turn when an event shows another client's turn
 // under way, and returns the context the event is recorded on, with the reason

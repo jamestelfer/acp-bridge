@@ -1035,11 +1035,12 @@ func (a *Agent) dispatch(w *workspace, ev *crushevent.Event, keys crushevent.Key
 		roots = a.work.Observe(ev)
 	}
 	for i := range updates {
-		if updates[i].Kind == translate.CommandsChanged {
-			go a.refreshCommands(ctx, w.cwd) //nolint:contextcheck // detached on the event's span
+		u := &updates[i]
+		if u.Kind.Scope() == translate.WorkspaceScope {
+			updateKinds[u.Kind].workspace(a, ctx, w, u)
 			continue
 		}
-		a.forward(&updates[i])
+		a.forward(u)
 	}
 	a.pokeHolds(roots)
 }
@@ -1147,9 +1148,7 @@ func (a *Agent) catchUpTurn(ctx context.Context, w *workspace, s *session, id st
 			a.log.WarnContext(ctx, "stored message not translated", "session_id", id, "error", err)
 			continue
 		}
-		for j := range updates {
-			a.forward(&updates[j])
-		}
+		a.forwardAll(updates)
 		if !ended && s.endsRun(stored, i) {
 			ended = s.settleStored(stored[i].id)
 		}
@@ -1178,9 +1177,7 @@ func (a *Agent) rebuildHold(ctx context.Context, b Backend, w *workspace, h *pro
 			if err != nil {
 				continue
 			}
-			for j := range updates {
-				a.forward(&updates[j])
-			}
+			a.forwardAll(updates)
 		}
 		w.trMu.Unlock()
 	}
@@ -1402,77 +1399,35 @@ func (a *Agent) reportSessions(ctx context.Context, b Backend, cwd string) (unre
 	return unreported
 }
 
-func (a *Agent) forward(u *translate.Update) {
-	if u.Kind == translate.PermissionResolved {
-		a.permissionResolved(u)
-		return
+// forwardAll forwards updates in order. The caller holds the directory's trMu.
+func (a *Agent) forwardAll(updates []translate.Update) {
+	for i := range updates {
+		a.forward(&updates[i])
 	}
+}
+
+// forward handles an update as updateKinds says, in the session it names, or
+// through the root when that is a subagent's session.
+func (a *Agent) forward(u *translate.Update) {
 	s := a.reportableSession(u.SessionID)
 	if s == nil {
 		a.forwardChild(u)
 		return
 	}
-	sid := acp.SessionId(u.SessionID)
-	turn, _ := a.spans.ctxFor(s, "", "")
-
-	switch u.Kind {
-	case translate.UserChunk:
-		a.showUserChunk(turn, s, sid, u)
-	case translate.MessageChunk:
-		a.send(turn, sid, acp.UpdateAgentMessageText(u.Text))
-	case translate.ThoughtChunk:
-		a.send(turn, sid, acp.UpdateAgentThoughtText(u.Text))
-	case translate.ToolCallStarted, translate.ToolCallInput, translate.ToolCallFinished:
-		a.forwardToolCall(s, sid, u)
-	case translate.PermissionRequested:
-		a.requestPermission(s, u)
-	case translate.QuestionAsked, translate.QuestionResolved:
-		a.questionEvent(s, u)
-	case translate.TurnEnded:
-		a.endRootTurn(s, u)
-	case translate.CompactionStarted, translate.CompactionChunk, translate.CompactionEnded:
-		a.showCompaction(turn, sid, u)
-	case translate.RunCompleted:
-		s.runCompleted(u)
-	case translate.SubagentReported:
-		a.showReport(turn, s, sid, u)
-	case translate.UsageUpdated, translate.PlanUpdated, translate.SessionInfoChanged:
-		a.showSessionRecord(turn, s, sid, u)
-	}
-}
-
-func (a *Agent) forwardToolCall(s *session, sid acp.SessionId, u *translate.Update) {
-	switch u.Kind {
-	case translate.ToolCallStarted:
-		a.startToolCall(s, sid, u)
-	case translate.ToolCallInput:
-		a.toolCallInput(s, sid, u)
-	default:
-		a.finishToolCall(s, sid, u)
+	if live := updateKinds[u.Kind].live; live != nil {
+		turn, _ := a.spans.ctxFor(s, "", "")
+		live(a, turn, s, acp.SessionId(u.SessionID), u)
 	}
 }
 
 // endRootTurn ends the turn Crush finished in a session the editor sees: its
 // open questions, its span, and the prompt waiting on it.
-func (a *Agent) endRootTurn(s *session, u *translate.Update) {
+func (a *Agent) endRootTurn(_ context.Context, s *session, _ acp.SessionId, u *translate.Update) {
 	s.withdrawQuestions(func(k *ask) bool { return k.origin == u.SessionID })
 	_, wasExternal := s.externalEnded(u)
 	a.spans.endTurn(s, u, wasExternal)
 	s.recordFinish(u)
 	s.noteRootTurn(turnEndOf(u), u.MessageID)
-}
-
-// showSessionRecord shows what changed in a session's Crush record: its usage,
-// plan or title.
-func (a *Agent) showSessionRecord(ctx context.Context, s *session, sid acp.SessionId, u *translate.Update) {
-	switch u.Kind {
-	case translate.UsageUpdated:
-		a.sendUsage(ctx, s, sid, usage{u.Used, u.Cost})
-	case translate.PlanUpdated:
-		a.showPlan(ctx, sid, u)
-	case translate.SessionInfoChanged:
-		a.send(ctx, sid, sessionInfo(u))
-	}
 }
 
 // showUserChunk shows a user message's text, unless it is the echo of the
@@ -1486,7 +1441,7 @@ func (a *Agent) showUserChunk(ctx context.Context, s *session, sid acp.SessionId
 
 // toolCallInput shows a tool call's complete input: its title, locations and
 // any diff the input describes.
-func (a *Agent) toolCallInput(s *session, sid acp.SessionId, u *translate.Update) {
+func (a *Agent) toolCallInput(_ context.Context, s *session, sid acp.SessionId, u *translate.Update) {
 	id := acp.ToolCallId(u.ToolCallID)
 	tool := a.ensureToolCall(s, sid, id, u.ToolName, acp.ToolCallStatusInProgress)
 	a.showToolInput(tool, s, sid, u)
@@ -1509,7 +1464,7 @@ func (a *Agent) showToolInput(ctx context.Context, s *session, sid acp.SessionId
 }
 
 // finishToolCall reports a tool call's result to the editor.
-func (a *Agent) finishToolCall(s *session, sid acp.SessionId, u *translate.Update) {
+func (a *Agent) finishToolCall(_ context.Context, s *session, sid acp.SessionId, u *translate.Update) {
 	s.withdrawQuestions(func(k *ask) bool { return k.toolCallID == u.ToolCallID })
 	id := acp.ToolCallId(u.ToolCallID)
 	tool := a.ensureToolCall(s, sid, id, u.ToolName, acp.ToolCallStatusInProgress)
@@ -1549,7 +1504,7 @@ func turnEndOf(u *translate.Update) turnEnd {
 // startToolCall announces a tool call when Crush's start event arrives first,
 // or updates it to in_progress if an early question or permission already
 // announced the same ID.
-func (a *Agent) startToolCall(s *session, sid acp.SessionId, u *translate.Update) {
+func (a *Agent) startToolCall(_ context.Context, s *session, sid acp.SessionId, u *translate.Update) {
 	a.showToolStart(a.spans.startTool(s, u), s, sid, u)
 }
 
@@ -1790,18 +1745,10 @@ func (a *Agent) denyWithdrawn(ctx context.Context, backend Backend, withdrawn []
 // holds it: its context ends, which closes the dialog ($/cancel_request), no
 // answer goes to Crush, and its span ends abandoned. A request the bridge has
 // already answered is left alone.
-func (a *Agent) permissionResolved(u *translate.Update) {
-	s, toolCallID := a.reportableSession(u.SessionID), u.ToolCallID
-	if s == nil {
-		_, rs := a.rootOf(u.SessionID)
-		if rs == nil {
-			return
-		}
-		s, toolCallID = rs, childToolCallID(u.SessionID, u.ToolCallID)
-	}
-	s.forgetFailedGrant(toolCallID)
-	if n := len(s.withdrawPermissions(causeSettled, func(k *ask) bool { return k.toolCallID == toolCallID })); n > 0 {
-		a.log.InfoContext(a.serveCtx, "permission request settled by Crush", "tool_call_id", toolCallID, "withdrawn", n)
+func (a *Agent) permissionResolved(_ context.Context, s *session, _ acp.SessionId, u *translate.Update) {
+	s.forgetFailedGrant(u.ToolCallID)
+	if n := len(s.withdrawPermissions(causeSettled, func(k *ask) bool { return k.toolCallID == u.ToolCallID })); n > 0 {
+		a.log.InfoContext(a.serveCtx, "permission request settled by Crush", "tool_call_id", u.ToolCallID, "withdrawn", n)
 	}
 }
 

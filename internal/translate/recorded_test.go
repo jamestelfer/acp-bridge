@@ -64,7 +64,8 @@ func TestEveryTraceReplays(t *testing.T) {
 				updates, err := feed(tr, data)
 				require.NoError(t, err)
 				for _, u := range updates {
-					assert.NotEmpty(t, u.SessionID, "update kind %d has no session", u.Kind)
+					assert.Equal(t, u.Kind.Scope() == translate.SessionScope, u.SessionID != "",
+						"%s: a session-scoped update names its session, and no other does", u.Kind)
 				}
 			}
 			assert.NotEmpty(t, stopReasons(t, name), "trace has no turn end")

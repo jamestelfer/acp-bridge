@@ -554,13 +554,18 @@ func TestEachSessionRenameIsReported(t *testing.T) {
 	assert.True(t, got[1].UpdatedAt.IsZero(), "updated_at 0 is unset, not 1970")
 }
 
-func TestSubagentSessionTitlesAreNotReported(t *testing.T) {
+// A subagent's session is read as any other: what becomes of a child's update
+// is the bridge's to decide.
+func TestSubagentSessionTitleIsReportedUnderItsOwnSession(t *testing.T) {
 	got := feedAll(t, translate.New(),
 		titleEvent(t, "created", "m1$$call_1", "root", "Subagent: notes", 1),
 		titleEvent(t, "updated", "m1$$call_1", "root", "Create notes.txt", 2),
 	)
 
-	assert.Empty(t, got)
+	require.Len(t, got, 1, "the title the session was created with is not a change")
+	assert.Equal(t, translate.SessionInfoChanged, got[0].Kind)
+	assert.Equal(t, "m1$$call_1", got[0].SessionID)
+	assert.Equal(t, "Create notes.txt", got[0].Title)
 }
 
 func TestSessionEventWithoutATitleIsNotReported(t *testing.T) {

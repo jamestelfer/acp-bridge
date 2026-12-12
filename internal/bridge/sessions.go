@@ -75,8 +75,7 @@ func (a *Agent) replay(ctx context.Context, cwd string, stored crush.Session, mo
 			a.renderHistory(ctx, s, &updates[i])
 		}
 	}
-	a.restoreUsage(ctx, w, stored)
-	a.restorePlan(w, stored)
+	a.attachRecord(w, &stored)
 	a.showDirectory(ctx, w, sid, mode)
 }
 
@@ -85,36 +84,27 @@ func (a *Agent) replay(ctx context.Context, cwd string, stored crush.Session, mo
 // settle the live turn, withdraw its asks or take its spans, because the
 // session may be running a turn, or holding a prompt, while it is loaded.
 func (a *Agent) renderHistory(ctx context.Context, s *session, u *translate.Update) {
-	if s == nil {
-		return
+	if replay := updateKinds[u.Kind].replay; s != nil && replay != nil {
+		replay(a, ctx, s, acp.SessionId(u.SessionID), u)
 	}
-	sid := acp.SessionId(u.SessionID)
-	id := acp.ToolCallId(u.ToolCallID)
-	switch u.Kind {
-	case translate.UserChunk:
-		a.send(ctx, sid, acp.UpdateUserMessageText(u.Text))
-	case translate.MessageChunk:
-		a.send(ctx, sid, acp.UpdateAgentMessageText(u.Text))
-	case translate.ThoughtChunk:
-		a.send(ctx, sid, acp.UpdateAgentThoughtText(u.Text))
-	case translate.ToolCallStarted:
-		a.showToolStart(ctx, s, sid, u)
-	case translate.ToolCallInput:
-		if s.announce(id) {
-			a.announceToolCall(ctx, s, sid, id, u.ToolName, acp.ToolCallStatusInProgress)
-		}
-		a.showToolInput(ctx, s, sid, u)
-	case translate.ToolCallFinished:
-		if s.announce(id) {
-			a.announceToolCall(ctx, s, sid, id, u.ToolName, acp.ToolCallStatusInProgress)
-		}
-		a.showToolResult(ctx, s, sid, u)
-	case translate.SubagentReported:
-		a.renderReport(ctx, s, sid, u)
-	case translate.CompactionStarted, translate.CompactionChunk, translate.CompactionEnded:
-		a.showCompaction(ctx, sid, u)
-	case translate.UsageUpdated, translate.PlanUpdated, translate.SessionInfoChanged:
-		a.showSessionRecord(ctx, s, sid, u)
+}
+
+// replayToolInput shows a stored tool call's input.
+func (a *Agent) replayToolInput(ctx context.Context, s *session, sid acp.SessionId, u *translate.Update) {
+	a.replayToolCall(ctx, s, sid, u)
+	a.showToolInput(ctx, s, sid, u)
+}
+
+// replayToolResult shows a stored tool call's result.
+func (a *Agent) replayToolResult(ctx context.Context, s *session, sid acp.SessionId, u *translate.Update) {
+	a.replayToolCall(ctx, s, sid, u)
+	a.showToolResult(ctx, s, sid, u)
+}
+
+// replayToolCall announces a stored tool call, when nothing before it did.
+func (a *Agent) replayToolCall(ctx context.Context, s *session, sid acp.SessionId, u *translate.Update) {
+	if id := acp.ToolCallId(u.ToolCallID); s.announce(id) {
+		a.announceToolCall(ctx, s, sid, id, u.ToolName, acp.ToolCallStatusInProgress)
 	}
 }
 
@@ -193,8 +183,7 @@ func (a *Agent) resumeSessionWithModels(ctx context.Context, req acp.ResumeSessi
 	}
 	w := a.dir(req.Cwd)
 	w.trMu.Lock()
-	a.restoreUsage(ctx, w, reopened.stored)
-	a.restorePlan(w, reopened.stored)
+	a.attachRecord(w, &reopened.stored)
 	a.showDirectory(ctx, w, string(req.SessionId), reopened.modes.CurrentModeId)
 	w.trMu.Unlock()
 	a.flush(ctx, req.Cwd)

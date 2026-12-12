@@ -4,9 +4,6 @@ import (
 	"context"
 
 	"github.com/coder/acp-go-sdk"
-
-	"github.com/jamestelfer/acp-bridge/internal/crush"
-	"github.com/jamestelfer/acp-bridge/internal/translate"
 )
 
 // usage is what a usage_update reports, short of the context window's size.
@@ -55,17 +52,5 @@ func (a *Agent) resendUsage(ctx context.Context, s *session, sid acp.SessionId) 
 	defer w.trMu.Unlock()
 	if u := s.lastUsage.Load(); u != nil {
 		a.sendUsage(ctx, s, sid, *u)
-	}
-}
-
-// restoreUsage reports a stored session's usage to an editor that attaches to
-// it. As replay does for messages, a fresh translator decides what to send and
-// the directory's translator records it, so the stream does not repeat it. The
-// caller holds w.trMu.
-func (a *Agent) restoreUsage(ctx context.Context, w *workspace, stored crush.Session) {
-	w.tr.Usage(stored.ID, stored.PromptTokens, stored.CompletionTokens, stored.Cost)
-	updates := translate.New().Usage(stored.ID, stored.PromptTokens, stored.CompletionTokens, stored.Cost)
-	for i := range updates {
-		a.forward(&updates[i])
 	}
 }
