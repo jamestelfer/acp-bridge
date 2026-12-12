@@ -930,10 +930,12 @@ func TestRefusingALongRequestDoesNotHoldUpTheNextLine(t *testing.T) {
 	tap.Writer(unread)
 	last := promptLine("sess-1", 2, 10<<20-stampSize(t)+1)
 
+	crlf := promptLine("sess-1", 3, 10<<20-stampSize(t)) + "\r\n" // the CR is one byte too many
+
 	got, err := io.ReadAll(tap.Reader(strings.NewReader(
-		promptLine("sess-1", 1, 11<<20) + "\n" + `{"jsonrpc":"2.0","method":"next","params":{}}` + "\n" + last)))
+		promptLine("sess-1", 1, 11<<20) + "\n" + crlf + `{"jsonrpc":"2.0","method":"next","params":{}}` + "\n" + last)))
 
 	require.NoError(t, err)
-	assert.Less(t, len(got), 1024, "neither long request reaches the library")
+	assert.Less(t, len(got), 1024, "no long request reaches the library")
 	assert.Contains(t, string(got), `"next"`)
 }

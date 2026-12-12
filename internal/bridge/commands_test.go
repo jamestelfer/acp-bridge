@@ -464,3 +464,24 @@ func TestCompactRefusesAnAttachmentItWouldDrop(t *testing.T) {
 
 	requireInvalidParams(t, err, "/compact does not take PDFs")
 }
+
+func TestPDFIsCheckedAgainstTheModelChosenWhileAnMCPPromptAskedForArguments(t *testing.T) {
+	t.Parallel()
+	backend := attachmentBackend(t)
+	withCommands(backend)
+	ed := &editor{onElicit: func(context.Context, acp.CreateElicitationRequest) (acp.CreateElicitationResponse, error) {
+		backend.mu.Lock()
+		defer backend.mu.Unlock()
+		backend.pins = map[string]crush.SelectedModel{backend.sessionID: {Provider: "vertexai", Model: "text-only"}}
+		return acp.CreateElicitationResponse{Accept: &acp.CreateElicitationAccept{Content: map[string]acp.ElicitationContentValue{
+			"table": str("users"),
+		}}}, nil
+	}}
+	conn := connect(t, backend, ed)
+	sid := initializeWith(t, conn, acp.ClientCapabilities{Elicitation: &acp.ElicitationCapabilities{Form: &acp.ElicitationFormCapabilities{}}})
+
+	_, err := promptBlocks(t, conn, sid, acp.TextBlock("/db:query"), pdfBlock("file:///work/proj/spec.pdf", "application/pdf"))
+
+	requireInvalidParams(t, err, "Text Only")
+	assert.Empty(t, backend.prompts)
+}

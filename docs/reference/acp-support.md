@@ -136,7 +136,7 @@ Embedded PDFs are sent to Crush as `application/pdf` attachments.
 - **Type:** The MIME type matches in any case and with parameters (`application/pdf; version=1.7`). A resource with no MIME type, or `application/octet-stream`, is accepted as a PDF when its content starts with `%PDF-`. A `.pdf` file name alone is not enough.
 - **Content:** A resource declared as a PDF is refused with invalid-params when its first 1,024 bytes hold no `%PDF-` header.
 - **Name:** A PDF whose URI names no file is sent as `document.pdf`.
-- **Model:** Crush reports no PDF capability and sends PDFs only to models with vision. The bridge refuses a PDF with invalid-params when the session's model is known to lack vision.
+- **Model:** Crush reports no PDF capability and sends PDFs only to models with vision. The bridge refuses a PDF with invalid-params when the session's model lacks vision, or when it cannot read the model's capabilities from Crush.
 - **Provider rejection:** Some models with vision reject PDFs, and providers reject damaged ones. The prompt then fails with the provider's error, such as `Crush ended the turn with an error: Bad Request: …`. Crush keeps the PDF in the session and sends it again with each later prompt, so those prompts can fail too. Continue in a new session.
 - **Links:** A `resource_link` to a PDF sends only its path. Crush's `view` tool does not read PDFs, so embed the file for the model to read it directly.
 - **Replay:** `session/load` replays the prompt's text without its attachments.

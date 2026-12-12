@@ -124,7 +124,7 @@ func resourceAttachment(r acp.EmbeddedResourceResource) (crush.Attachment, error
 			if !hasPDFHeader(data) {
 				return crush.Attachment{}, fmt.Errorf("%w: resource %s is declared as a PDF but its content is not a PDF", errContent, res.Uri)
 			}
-			if a.FileName == "." || a.FileName == "/" { // the URI names no file
+			if a.FileName == "." || a.FileName == "/" || a.FileName == string(filepath.Separator) { // the URI names no file
 				a.FileName = "document.pdf"
 			}
 		default:
@@ -172,12 +172,16 @@ type contentGate struct {
 	needs   string // what a model that accepts it has
 	is      func(mime string) bool
 	accepts func(crush.Model) bool
+	// confirm refuses the content unless Crush says what the session's model
+	// accepts. Without it, the content is sent to a model Crush does not list,
+	// and Crush decides.
+	confirm bool
 }
 
 var contentGates = []contentGate{
-	{"images", "vision", isImage, func(m crush.Model) bool { return m.Vision }},
+	{plural: "images", needs: "vision", is: isImage, accepts: func(m crush.Model) bool { return m.Vision }},
 	// Crush has no capability for PDFs and goes by vision.
-	{"PDFs", "vision", isPDF, func(m crush.Model) bool { return m.Vision }},
+	{plural: "PDFs", needs: "vision", is: isPDF, accepts: func(m crush.Model) bool { return m.Vision }, confirm: true},
 }
 
 // hasContent reports whether p carries an attachment of a type is accepts.
@@ -233,28 +237,37 @@ func localPath(uri string) (string, bool) {
 	return filepath.FromSlash(p), true
 }
 
-// checkCapabilities fails when p carries gated content and the session's model
-// is known not to accept it. When the model cannot be identified among those
-// Crush lists, Crush decides.
+// checkCapabilities fails when p carries gated content that the session's model
+// does not accept, as far as Crush says. See contentGate.confirm for what
+// happens when it does not say.
 func (a *Agent) checkCapabilities(ctx context.Context, backend Backend, sid string, p crush.Prompt) error {
-	if len(gatedIn(p)) == 0 {
+	gated := gatedIn(p)
+	if len(gated) == 0 {
 		return nil
 	}
+	var m crush.Model
+	known := false
 	models, err := backend.Models(ctx)
+	if err == nil {
+		models, m, known, err = sessionModel(ctx, backend, sid, models)
+	}
 	if err != nil {
-		a.log.WarnContext(ctx, "model capabilities unknown; sending the attachments", "error", err)
-		return nil
+		a.log.WarnContext(ctx, "model capabilities not read", "session_id", sid, "error", err)
 	}
-	models, _, _, _ = a.withSessionModel(ctx, backend, sid, models)
-	m, ok := models.CurrentModel()
-	if !ok {
-		return nil
+	current, listed := models.CurrentModel()
+	if !known {
+		m = current // the directory's default, which a session with no replies follows
 	}
-	for _, g := range gatedIn(p) {
-		if !g.accepts(m) {
-			return fmt.Errorf("%w: the current model, %s, does not accept %s; switch to a model with %s, or send the prompt without them",
-				errContent, cmp.Or(m.Name, m.ID), g.plural, g.needs)
+	for _, g := range gated {
+		switch {
+		case g.confirm && !known:
+			return fmt.Errorf("%w: Crush did not report whether the current model accepts %s; send the prompt again, or without them",
+				errContent, g.plural)
+		case !g.confirm && !listed, g.accepts(m):
+			continue
 		}
+		return fmt.Errorf("%w: the current model, %s, does not accept %s; switch to a model with %s, or send the prompt without them",
+			errContent, cmp.Or(m.Name, m.ID), g.plural, g.needs)
 	}
 	return nil
 }

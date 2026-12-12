@@ -3,6 +3,7 @@ package bridge_test
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -233,7 +234,7 @@ func TestPDFWithLeadingBytesBeforeItsHeaderIsAccepted(t *testing.T) {
 
 func TestPDFWithoutAFileNameIsNamedForItsType(t *testing.T) {
 	t.Parallel()
-	for _, uri := range []string{"", "zed:///"} {
+	for uri, path := range map[string]string{"": "", "zed:///": "zed:///", "file:///": filepath.FromSlash("/")} {
 		t.Run(uri, func(t *testing.T) {
 			t.Parallel()
 			backend := attachmentBackend(t)
@@ -245,7 +246,7 @@ func TestPDFWithoutAFileNameIsNamedForItsType(t *testing.T) {
 
 			require.Len(t, backend.attachments, 1)
 			assert.Equal(t, []crush.Attachment{{
-				FilePath: uri, FileName: "document.pdf", MimeType: "application/pdf", Content: []byte(pdfData),
+				FilePath: path, FileName: "document.pdf", MimeType: "application/pdf", Content: []byte(pdfData),
 			}}, backend.attachments[0])
 		})
 	}
@@ -262,6 +263,60 @@ func TestPDFIsRefusedWhenTheModelHasNoVision(t *testing.T) {
 
 	requireInvalidParams(t, err, "the current model, Text Only, does not accept PDFs; switch to a model with vision, or send the prompt without them")
 	assert.Empty(t, backend.prompts, "Crush would drop the PDF without telling the model")
+}
+
+// Crush would drop a PDF for a model without vision, so one is sent only when
+// Crush says that the session's own model has it.
+func TestPDFIsRefusedUnlessTheSessionsModelIsKnownToTakeIt(t *testing.T) {
+	t.Parallel()
+	const unconfirmed = "Crush did not report whether the current model accepts PDFs"
+	cases := map[string]struct {
+		change func(*fakeCrush)
+		want   string
+	}{
+		"models not read": {
+			change: func(f *fakeCrush) { f.modelsErr = errors.New("no config") },
+			want:   unconfirmed,
+		},
+		"session model not read": {
+			change: func(f *fakeCrush) { f.sessionModelErr = errors.New("no session") },
+			want:   unconfirmed,
+		},
+		"unlisted model without vision": {
+			change: func(f *fakeCrush) {
+				f.pins = map[string]crush.SelectedModel{f.sessionID: {Provider: "custom", Model: "unlisted"}}
+			},
+			want: "the current model, unlisted, does not accept PDFs",
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			backend := attachmentBackend(t)
+			tc.change(backend)
+			conn := connect(t, backend, &editor{})
+			sid := start(t, conn)
+
+			_, err := promptBlocks(t, conn, sid, acp.TextBlock("hi"), pdfBlock("file:///work/proj/spec.pdf", "application/pdf"))
+
+			requireInvalidParams(t, err, tc.want)
+			assert.Empty(t, backend.prompts)
+		})
+	}
+}
+
+func TestPDFIsSentToAnUnlistedModelCrushSaysHasVision(t *testing.T) {
+	t.Parallel()
+	backend := attachmentBackend(t)
+	backend.unlisted = []crush.Model{{Provider: "custom", ID: "unlisted", Vision: true}}
+	backend.pins = map[string]crush.SelectedModel{backend.sessionID: {Provider: "custom", Model: "unlisted"}}
+	conn := connect(t, backend, &editor{})
+	sid := start(t, conn)
+
+	_, err := promptBlocks(t, conn, sid, acp.TextBlock(tcpPrompt), pdfBlock("file:///work/proj/spec.pdf", "application/pdf"))
+
+	require.NoError(t, err)
+	assert.Len(t, backend.attachments, 1)
 }
 
 func TestLoadReplaysTheTextOfAPromptThatCarriedAPDF(t *testing.T) {

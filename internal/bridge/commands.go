@@ -305,6 +305,10 @@ func (a *Agent) runMCPPrompt(ctx context.Context, s *session, id acp.SessionId, 
 		return acp.PromptResponse{StopReason: acp.StopReasonEndTurn}, nil
 	}
 	p.Text = text
+	// The user may have switched the session's model while the form was open.
+	if err := a.checkCapabilities(ctx, a.backend(s.cwd), string(id), p); err != nil {
+		return acp.PromptResponse{}, a.refuseContent(ctx, id, err)
+	}
 	return a.runPrompt(ctx, s, id, p, a.postPrompt)
 }
 

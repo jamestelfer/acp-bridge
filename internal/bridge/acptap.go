@@ -222,8 +222,11 @@ func (t *acpTap) deliver(ctx context.Context, m rpcMessage, p rpcParams, line []
 		stamped, key = line, ""
 	}
 	t.arrived(m.Method, p, key)
-	// The SDK needs room for the newline even when the input ends without one.
-	if m.isRequest() && len(trimLine(stamped))+1 > maxLine {
+	size := len(stamped)
+	if !bytes.HasSuffix(stamped, []byte("\n")) {
+		size++ // the SDK needs room for the newline even when the input ends without one
+	}
+	if m.isRequest() && size > maxLine {
 		t.refuseTooLong(ctx, m, len(line))
 		return nil
 	}
