@@ -27,12 +27,21 @@ func (s *Server) Exited() <-chan struct{} {
 // StartWithTidy is Start with the removal of a dead child's cache directory
 // replaced by tidy.
 func StartWithTidy(ctx context.Context, opts Options, tidy func(context.Context, *slog.Logger, string)) (*Server, error) {
-	return start(ctx, opts, hooks{pick: freeAddr, tidy: tidy})
+	return start(ctx, opts, hooks{pick: freeAddr, tidy: tidy, listening: listening})
 }
 
 // StartWithPick is Start with pick choosing the port when opts names none.
 func StartWithPick(ctx context.Context, opts Options, pick func() (string, error)) (*Server, error) {
-	return start(ctx, opts, hooks{pick: pick, tidy: removeServerCache})
+	return StartWithPickAndAsk(ctx, opts, pick, listening)
+}
+
+// StartWithPickAndAsk is StartWithPick with ask saying whether a process is
+// listening on an address.
+func StartWithPickAndAsk(
+	ctx context.Context, opts Options,
+	pick func() (string, error), ask func(ctx context.Context, pid int, addr string) (bool, error),
+) (*Server, error) {
+	return start(ctx, opts, hooks{pick: pick, tidy: removeServerCache, listening: ask})
 }
 
 // FreeAddr exposes freeAddr.

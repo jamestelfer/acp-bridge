@@ -61,7 +61,13 @@ type Options struct {
 const (
 	defaultStartTimeout = 30 * time.Second
 	// maxPorts is how many ports Start tries before it gives up.
-	maxPorts       = 3
+	maxPorts = 3
+	// maxUnsure is how many times in a row a health check must succeed, with
+	// the child running and the system not saying who is listening, for the
+	// child to be taken to be. One such failure proves nothing: on Linux it is
+	// also what a child that is exiting looks like. It comes to about half a
+	// second, and a child that could not bind exits sooner.
+	maxUnsure      = 10
 	stopGrace      = 5 * time.Second
 	idleTimeoutVar = "CRUSH_SERVER_IDLE_TIMEOUT"
 	// idleTimeoutSeconds keeps the server up for a day. Zero would shut it
@@ -82,7 +88,7 @@ type Server struct {
 	env     []string
 	timeout time.Duration
 	tidyDir string // the server's cache directory, removed once a child exits
-	tidy    func(ctx context.Context, log *slog.Logger, dir string)
+	hooks   hooks
 	runCtx  context.Context // ends every child, whichever is current: Start's context, or Stop
 
 	mu      sync.Mutex // held while a child is replaced, so replacements are one at a time
@@ -113,7 +119,7 @@ func (s *Server) URL() string { return s.url }
 // up to maxPorts in all and within the one StartTimeout. No other failure is
 // retried, and an address the caller chose is never swapped for another.
 func Start(ctx context.Context, opts Options) (*Server, error) {
-	return start(ctx, opts, hooks{pick: freeAddr, tidy: removeServerCache})
+	return start(ctx, opts, hooks{pick: freeAddr, tidy: removeServerCache, listening: listening})
 }
 
 // hooks are the parts of Start that tests replace.
@@ -122,6 +128,8 @@ type hooks struct {
 	pick func() (string, error)
 	// tidy removes an exited server's cache directory.
 	tidy func(ctx context.Context, log *slog.Logger, dir string)
+	// listening reports whether a process, or one it started, listens on addr.
+	listening func(ctx context.Context, pid int, addr string) (bool, error)
 }
 
 func start(ctx context.Context, opts Options, h hooks) (*Server, error) {
@@ -140,11 +148,11 @@ func start(ctx context.Context, opts Options, h hooks) (*Server, error) {
 	runCtx, stop := context.WithCancel(ctx)
 	s := &Server{
 		log: log, binary: binary, env: childEnv(opts.Env), timeout: timeout,
-		tidy: h.tidy, runCtx: runCtx, stop: stop,
+		hooks: h, runCtx: runCtx, stop: stop,
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := s.launchAnywhere(ctx, opts, h.pick); err != nil {
+	if err := s.launchAnywhere(ctx, opts); err != nil {
 		stop()
 		return nil, err
 	}
@@ -154,7 +162,7 @@ func start(ctx context.Context, opts Options, h hooks) (*Server, error) {
 // launchAnywhere launches the first child, at the address opts names or else
 // at a picked one, which it replaces when another process takes it first. The
 // caller holds mu.
-func (s *Server) launchAnywhere(ctx context.Context, opts Options, pick func() (string, error)) error {
+func (s *Server) launchAnywhere(ctx context.Context, opts Options) error {
 	deadline := time.Now().Add(s.timeout)
 	if opts.Listen != "" {
 		s.setAddr(opts.Listen, opts.DataDir)
@@ -162,7 +170,7 @@ func (s *Server) launchAnywhere(ctx context.Context, opts Options, pick func() (
 	}
 	cache := cacheDir(runtime.GOOS, envLookup(runtime.GOOS, s.env))
 	for attempt := 1; ; attempt++ {
-		addr, err := pick()
+		addr, err := s.hooks.pick()
 		if err != nil {
 			return fmt.Errorf("pick a port for crush server: %w", err)
 		}
@@ -194,9 +202,10 @@ func (s *Server) setAddr(addr, dataDir string) {
 // exited and its cache directory is gone, and returns once the server answers
 // health checks. When a child is running it does nothing. Clients hold the
 // server's URL, so the address does not change: while another process has it,
-// Ensure fails, and a later call tries again. Calls are one at a time, so several callers that
-// find the child gone start one replacement between them. The replacement
-// lives as long as Start's context, not ctx, which only bounds the wait for it.
+// Ensure fails, and a later call tries again. Calls are one at a time, so
+// several callers that find the child gone start one replacement between them.
+// The replacement lives as long as Start's context, not ctx, which only bounds
+// the wait for it.
 func (s *Server) Ensure(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -259,20 +268,26 @@ func (s *Server) launch(ctx context.Context, deadline time.Time) error {
 			s.log.InfoContext(detached, "crush server exited", "error", err)
 		}
 		if s.tidyDir != "" && !s.otherCrushHasAddr(detached) {
-			s.tidy(detached, s.log, s.tidyDir)
+			s.hooks.tidy(detached, s.log, s.tidyDir)
 		}
 		close(c.done)
 	}()
 
 	client := crush.New(s.url)
 	other := false // whether another process answered in the child's place
+	unsure := 0    // how many times in a row the system has not said who answered
 	ready := func(ctx context.Context) bool {
 		if !ping(ctx, client) {
 			return false
 		}
-		mine := s.isListening(ctx, c)
-		other = !mine
-		return mine
+		mine, err := s.hooks.listening(ctx, c.pid, s.addr)
+		if err != nil {
+			s.log.DebugContext(ctx, "could not tell which process is listening", "addr", s.addr, "pid", c.pid, "error", err)
+			unsure++
+			return unsure >= maxUnsure && ctx.Err() == nil && c.running()
+		}
+		other, unsure = !mine, 0
+		return mine && c.running()
 	}
 	switch err := pollHealthy(ctx, ready, time.Until(deadline), c.done); {
 	case errors.Is(err, errExited):
@@ -290,20 +305,13 @@ func (s *Server) launch(ctx context.Context, deadline time.Time) error {
 	return nil
 }
 
-// isListening reports whether c, rather than another process, is listening at
-// the server's address. When the system does not say, a child that is still
-// running is taken to be.
-func (s *Server) isListening(ctx context.Context, c *child) bool {
-	mine, err := listening(ctx, c.pid, s.addr)
-	if err != nil {
-		s.log.DebugContext(ctx, "could not tell which process is listening", "addr", s.addr, "pid", c.pid, "error", err)
-		mine = true
-	}
+// running reports whether the process has yet to exit.
+func (c *child) running() bool {
 	select {
 	case <-c.exited:
 		return false
 	default:
-		return mine
+		return true
 	}
 }
 

@@ -30,7 +30,7 @@ func parentPIDs() (map[int]int, error) {
 // anyListening reports whether one of pids is listening on port. It asks lsof,
 // which macOS ships, because the system calls behind it need cgo.
 func anyListening(ctx context.Context, pids []int, port int) (bool, error) {
-	out, err := exec.CommandContext(ctx, "/usr/sbin/lsof", "-nP", "-t", "-iTCP:"+strconv.Itoa(port), "-sTCP:LISTEN").Output() //nolint:gosec // port is a number
+	out, err := exec.CommandContext(ctx, "/usr/sbin/lsof", "-nPwt", "-iTCP:"+strconv.Itoa(port), "-sTCP:LISTEN").Output() //nolint:gosec // port is a number
 	if err != nil {
 		if exit, ok := errors.AsType[*exec.ExitError](err); !ok || exit.ExitCode() != 1 || len(exit.Stderr) > 0 {
 			return false, fmt.Errorf("lsof: %w", err)

@@ -78,7 +78,7 @@ func (t tcpTable) read() ([]byte, error) {
 	size := uint32(16 << 10)
 	for range 5 { // the table can grow between calls
 		buf := make([]byte, size)
-		code, _, _ := procGetExtendedTCPTable.Call(uintptr(unsafe.Pointer(&buf[0])), uintptr(unsafe.Pointer(&size)), 0, t.family, ownerPIDListener, 0)
+		code, _, _ := procGetExtendedTCPTable.Call(uintptr(unsafe.Pointer(&buf[0])), uintptr(unsafe.Pointer(&size)), 0, t.family, ownerPIDListener, 0) //nolint:gosec // the call writes at most size bytes to buf
 		switch errno := windows.Errno(code); errno {
 		case windows.ERROR_SUCCESS:
 			return buf, nil

@@ -2,6 +2,7 @@ package crushserver_test
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -118,15 +120,64 @@ func TestStartDoesNotAcceptAnotherCrushServerOnThePickedPort(t *testing.T) {
 // its address.
 func TestStartTimesOutWhenOnlyAnotherServerAnswers(t *testing.T) {
 	opts := fakeOptions("silent")
-	opts.StartTimeout = 300 * time.Millisecond
+	opts.StartTimeout = time.Second
 	other := squatOn(t, "127.0.0.1:0", otherCrush())
 	pick, count := picks(other.addr)
 
 	_, err := crushserver.StartWithPick(t.Context(), opts, pick)
 
-	require.ErrorContains(t, err, "not ready after 300ms")
+	require.ErrorContains(t, err, "not ready after 1s")
 	require.ErrorContains(t, err, "another process answers at "+other.addr)
 	assert.Equal(t, 1, count(), "a start timeout is not retried")
+}
+
+// The system cannot say who is listening while the child is exiting, for one.
+// That does not make the server that answered the child's.
+func TestStartDoesNotTakeAPassingFailureToTellWhoListensAsProof(t *testing.T) {
+	other := squatOn(t, "127.0.0.1:0", otherCrush())
+	pick, _ := picks(other.addr)
+	var asked atomic.Int32
+	ask := func(ctx context.Context, pid int, addr string) (bool, error) {
+		if asked.Add(1) == 1 {
+			return false, errors.New("permission denied")
+		}
+		return crushserver.Listening(ctx, pid, addr)
+	}
+
+	srv, err := crushserver.StartWithPickAndAsk(t.Context(), fakeOptions("serve"), pick, ask)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = srv.Stop() })
+
+	assert.NotEqual(t, "http://"+other.addr, srv.URL())
+}
+
+// Asking can outlast the start timeout, which ends it with an error.
+func TestStartTimesOutWhileAskingWhoListens(t *testing.T) {
+	opts := fakeOptions("silent")
+	opts.StartTimeout = 200 * time.Millisecond
+	other := squatOn(t, "127.0.0.1:0", otherCrush())
+	pick, _ := picks(other.addr)
+	ask := func(ctx context.Context, _ int, _ string) (bool, error) {
+		<-ctx.Done()
+		return false, ctx.Err()
+	}
+
+	_, err := crushserver.StartWithPickAndAsk(t.Context(), opts, pick, ask)
+
+	require.ErrorContains(t, err, "not ready")
+}
+
+// Where the system never says who is listening, a child that goes on running
+// is taken to be.
+func TestStartWorksWhereTheSystemNeverSaysWhoListens(t *testing.T) {
+	pick, _ := picks()
+	ask := func(context.Context, int, string) (bool, error) { return false, errors.ErrUnsupported }
+
+	srv, err := crushserver.StartWithPickAndAsk(t.Context(), fakeOptions("serve"), pick, ask)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = srv.Stop() })
+
+	assert.NotEmpty(t, fakeGet(t, srv.URL(), "/_fake/pid"))
 }
 
 func TestStartGivesUpAfterThreeTakenPorts(t *testing.T) {
