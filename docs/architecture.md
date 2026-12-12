@@ -186,7 +186,7 @@ Locks are taken from the top of this table down: a goroutine that holds one take
 | Order | Lock | Takes while held |
 | ----- | ---- | ---------------- |
 | 1 | A workspace's `park.mu` | `Tree.mu`, `Agent.mu` |
-| 2 | `session.selMu` | `trMu` (`resendUsage`), `configMu`, leaves |
+| 2 | `session.selMu` | `trMu` (`resendUsage`) and what it takes, `configMu`, leaves |
 | 3 | A workspace's `trMu` | `Tracker.mu`, `Tree.mu`, leaves; in a direct write, also `configMu` and the writer locks |
 | 4 | `session.configMu` | `Agent.mu`, the writer locks |
 | 5 | The ACP library's write lock | `tapWriter.mu` and what it takes |
@@ -204,7 +204,7 @@ The order alone does not prevent every stall. These rules also apply:
 - `Agent.send` and `Agent.sendBuilt` are called with no lock held, with `trMu`, or with `selMu` and `trMu`. The function given to `sendBuilt` may run under any of rows 2 to 4, so it takes only leaves and sends nothing.
 - `Agent.flush` and a mode turn are never waited for with a lock held.
 - Under `session.mu`, nothing is sent to the editor, and a cancel function runs after it is released.
-- The functions given to `acpTap.beforeReply`, and `acpTap.answered`, run under the writer locks. They take only leaves and send nothing.
+- The functions given to `acpTap.beforeReply`, and `acpTap.answered`, can run under the writer locks. They take only leaves and send nothing.
 - Logging is allowed under any lock: the log handler's own lock comes after the leaves.
 
 **Direct write:** `sendBuilt` writes to the editor at once, on the caller's goroutine, when the bridge no longer tracks the session. The update can then overtake queued ones. When the caller holds `trMu`, the directory waits for the editor, and so does `dropSession`, which takes `trMu` without a time limit. Only shutdown drops sessions today. A feature that calls `dropSession` while the bridge runs brings this path into normal operation.
