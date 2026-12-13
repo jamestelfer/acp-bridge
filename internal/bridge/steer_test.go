@@ -590,21 +590,38 @@ func TestFailedPromptDoesNotWaitForASteerCrushKeeps(t *testing.T) {
 	assert.Contains(t, end, "provider exploded")
 }
 
+// leavesSteer has the prompt's run fail with a steer of text unread, which Crush
+// keeps for the session's next run.
+func (s *steering) leavesSteer(text string) {
+	s.t.Helper()
+	s.steer(10, text)
+	s.answers(10, injected)
+	s.events(reply("a-2", "error", ""), runDone(steerRun, "a-2", "provider exploded"))
+	s.response(3)
+}
+
 // The next run reads that steer. The editor has shown it, and it makes the run no
 // other client's.
-func TestNextPromptReadsTheSteerAFailedRunLeft(t *testing.T) {
+func TestNextRunReadsTheSteerAFailedRunLeft(t *testing.T) {
 	t.Parallel()
-	for name, left := range map[string]string{"another text": "use tabs", "the next prompt's text": "again"} {
+	for name, c := range map[string]struct {
+		left    string
+		between func(*steering)
+	}{
+		"straight after":               {left: "use tabs"},
+		"with the prompt's text":       {left: "again"},
+		"after a prompt Crush refused": {left: "use tabs", between: (*steering).refusedPrompt},
+	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			s := startSteering(t).running()
-			s.steer(10, left)
-			s.answers(10, injected)
-			s.events(reply("a-2", "error", ""), runDone(steerRun, "a-2", "provider exploded"))
-			s.response(3)
+			s.leavesSteer(c.left)
+			if c.between != nil {
+				c.between(s)
+			}
 
 			s.prompt("again")
-			s.events(userText("u-2", "again"), steerText("u-3", left), reply("a-3", "tool_use", "switching"))
+			s.events(userText("u-2", "again"), steerText("u-3", c.left), reply("a-3", "tool_use", "switching"))
 			s.steer(11, "and be quick")
 
 			got, before := s.response(11)
@@ -614,23 +631,89 @@ func TestNextPromptReadsTheSteerAFailedRunLeft(t *testing.T) {
 	}
 }
 
-// A cancel drops the steers the model has not read, so a message with the same
-// text is another client's and the editor has not seen it.
-func TestTextOfADroppedSteerIsShownWhenAnotherClientSendsIt(t *testing.T) {
+func (s *steering) refusedPrompt() {
+	s.t.Helper()
+	s.crush.setPromptErr(errors.New("no"))
+	s.send(`{"jsonrpc":"2.0","id":4,"method":"session/prompt","params":{"sessionId":"sess-1","prompt":[{"type":"text","text":"refused"}]}}`)
+	s.response(4)
+	s.crush.setPromptErr(nil)
+}
+
+func (f *fakeCrush) setPromptErr(err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.promptErr = err
+}
+
+// Once Crush no longer has a steer, a message with its text is another client's,
+// which the editor has not seen.
+func TestTextOfASteerCrushDroppedIsShownWhenAnotherClientSendsIt(t *testing.T) {
+	t.Parallel()
+	cancelled := `{"type":"run_complete","payload":{"type":"updated","payload":{"session_id":"sess-1","run_id":"run-1","message_id":"a-2","cancelled":true}}}`
+	cancel := func(s *steering) {
+		s.send(`{"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"sess-1"}}`)
+	}
+	for name, dropped := range map[string]func(*steering){
+		"cancelled by the editor": func(s *steering) {
+			s.steer(10, "use tabs")
+			s.answers(10, injected)
+			s.crush.onCancel = trace{[]byte(reply("a-2", "canceled", "")), []byte(cancelled)}
+			cancel(s)
+			s.response(3)
+		},
+		"cancelled by another client": func(s *steering) {
+			s.steer(10, "use tabs")
+			s.answers(10, injected)
+			s.events(reply("a-2", "canceled", ""), cancelled)
+			s.response(3)
+		},
+		"queue cleared by another client": func(s *steering) {
+			s.steer(10, "use tabs")
+			s.answers(10, injected)
+			s.ends()
+		},
+		"cancelled after the run failed": func(s *steering) {
+			s.leavesSteer("use tabs")
+			cancel(s)
+			require.Eventually(s.t, func() bool { return len(s.crush.cancelled()) > 0 }, 3*time.Second, time.Millisecond)
+			s.steer(11, "sync") // the library starts it once the cancel has returned
+			s.answers(11, promptRequired)
+		},
+		"lost with the run": func(s *steering) {
+			s.steer(10, "use tabs")
+			s.answers(10, injected)
+			s.crush.history = trace{[]byte(userText("u-1", "hi"))}
+			s.crush.drop()
+			s.response(3)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := startSteering(t, withTiming(lostRunTiming)).running()
+			dropped(s)
+
+			s.crush.events <- []byte(userText("u-9", "use tabs"))
+
+			line := s.next()
+			assert.Contains(t, line, "user_message_chunk")
+			assert.Contains(t, line, "use tabs")
+		})
+	}
+}
+
+// The prompt is known by its own message, though a steer left from before has the
+// same text: a disconnect has to stop its run.
+func TestDisconnectStopsAPromptWithTheTextOfALeftSteer(t *testing.T) {
 	t.Parallel()
 	s := startSteering(t).running()
-	s.crush.onCancel = trace{[]byte(reply("a-2", "canceled", "")),
-		[]byte(`{"type":"run_complete","payload":{"type":"updated","payload":{"session_id":"sess-1","run_id":"run-1","message_id":"a-2","cancelled":true}}}`)}
-	s.steer(10, "use tabs")
-	s.answers(10, injected)
-	s.send(`{"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"sess-1"}}`)
-	s.answers(3, `{"stopReason":"cancelled"}`)
+	s.leavesSteer("again")
+	s.prompt("again")
+	s.events(userText("u-2", "again"))
 
-	s.crush.events <- []byte(userText("u-9", "use tabs"))
+	require.NoError(t, s.in.Close())
+	<-s.done
 
-	line := s.next()
-	assert.Contains(t, line, "user_message_chunk")
-	assert.Contains(t, line, "use tabs")
+	assert.Equal(t, []string{steerSession}, s.crush.cancelled())
 }
 
 // The catch-up after a gap reads the turn's messages again, a steer among them.

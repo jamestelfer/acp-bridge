@@ -803,6 +803,7 @@ func (a *Agent) Cancel(ctx context.Context, n acp.CancelNotification) error {
 	// Steers stop before the permissions below are withdrawn: the turn would take
 	// one again once nothing waits on the editor.
 	var steersSent <-chan struct{}
+	gen := s.status().gen
 	if p := s.currentPrompt(); p != nil {
 		steersSent = s.stopSteers(p)
 	}
@@ -815,6 +816,9 @@ func (a *Agent) Cancel(ctx context.Context, n acp.CancelNotification) error {
 	}
 	backend := a.backend(s.cwd)
 	err = backend.Cancel(ctx, string(n.SessionId))
+	if err == nil && steersSent == nil {
+		s.forgetSteers(gen) // a prompt forgets them when it finishes
+	}
 	a.cancelHeld(ctx, s, backend)
 	a.denyWithdrawn(ctx, backend, withdrawn)
 	return err

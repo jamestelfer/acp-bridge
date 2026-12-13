@@ -205,6 +205,7 @@ type steerMessage struct {
 // promptSteers is a prompt's account of its steers. session.mu guards it.
 type promptSteers struct {
 	closed  bool   // the prompt takes no more steers
+	settled bool   // Crush was found idle with every steer answered
 	begun   uint64 // steers sent, or being sent, to Crush
 	posting int    // of those, the ones Crush has not answered
 	// unchecked counts the busy checks in a row that failed with a steer waiting.
@@ -264,19 +265,24 @@ func (s *session) hasUnreadLocked(p *prompt) bool {
 	return slices.ContainsFunc(s.unread, func(m *steerMessage) bool { return m.prompt == p })
 }
 
-// forgetSteersLocked forgets the unread steers that Crush no longer has once p
-// has finished: p's own after a cancel, which drops them, and those of earlier
-// prompts, which p's run has read.
-func (s *session) forgetSteersLocked(p *prompt) {
-	cancelled := false
-	select {
-	case <-p.cancel:
-		cancelled = true
-	default:
-	}
-	s.unread = slices.DeleteFunc(s.unread, func(m *steerMessage) bool {
-		return m.prompt.gen < p.gen || m.prompt == p && cancelled
-	})
+// steersOverLocked reports whether Crush has no unread steer once p has finished:
+// the session went idle after a run that did not fail, or session/cancel stopped it.
+// A failed run, or a prompt that ended while a run went on, may leave one queued.
+func (s *session) steersOverLocked(p *prompt) bool {
+	return p.steers.settled && p.end.err == nil || p.stopping
+}
+
+// forgetSteers forgets the unread steers sent into the prompts up to number gen,
+// which Crush no longer has. A message with the text of one is then another
+// client's, or the editor's next prompt.
+func (s *session) forgetSteers(gen uint64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.forgetSteersLocked(gen)
+}
+
+func (s *session) forgetSteersLocked(gen uint64) {
+	s.unread = slices.DeleteFunc(s.unread, func(m *steerMessage) bool { return m.prompt.gen <= gen })
 }
 
 // maxUncheckedSteer is how many busy checks in a row may fail before a prompt
@@ -320,7 +326,7 @@ func (s *session) closeSteersAt(p *prompt, begun uint64) bool {
 	if p.steers.begun != begun {
 		return false
 	}
-	p.steers.closed = true
+	p.steers.closed, p.steers.settled = true, true
 	return true
 }
 
@@ -448,14 +454,18 @@ func (s *session) rootAfterLocked(p *prompt, messageID, text string, hidden, rep
 
 // takeSteerLocked returns the oldest unread steer with text text, as user message
 // messageID is taken to be it, or nil. A steer's message carries nothing else to
-// know it by. It is looked for before the prompt's own message: a steer sent into
-// a turn ahead of the prompt's run is read first.
+// know it by. It is looked for before the prompt's own message, as a steer sent
+// into a turn ahead of the prompt's run is read first. One that an earlier prompt
+// left is read after it instead, unless the prompt waits behind another turn.
 func (s *session) takeSteerLocked(text, messageID string) *steerMessage {
 	i := slices.IndexFunc(s.unread, func(m *steerMessage) bool { return m.text == text })
 	if i < 0 {
 		return nil
 	}
 	steer := s.unread[i]
+	if p := s.prompt; p != nil && steer.prompt != p && !p.local && !p.queued && p.echo == "" && p.text == text {
+		return nil
+	}
 	s.unread = slices.Delete(s.unread, i, i+1)
 	if s.steered == nil {
 		s.steered = map[string]bool{}

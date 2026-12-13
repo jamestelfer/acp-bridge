@@ -167,7 +167,6 @@ func (s *session) beginPrompt(p *prompt, rootBusy bool) error {
 			p.root = rootOther
 		}
 	}
-	s.steered = nil
 	s.prompt, s.phase = p, phaseRunning
 	return nil
 }
@@ -195,7 +194,9 @@ func (s *session) finishPrompt(p *prompt) {
 		p.run.timer.Stop()
 	}
 	p.run.ended = true
-	s.forgetSteersLocked(p)
+	if s.steersOverLocked(p) {
+		s.forgetSteersLocked(p.gen)
+	}
 	if s.prompt == p {
 		s.prompt = nil
 		if s.phase != phaseClosed {
@@ -448,6 +449,7 @@ type turnStatus struct {
 	SteersClosed bool
 
 	prompt *prompt
+	gen    uint64 // prompts begun in the session
 }
 
 // askRef names a pending ask.
@@ -465,7 +467,7 @@ func (s *session) status() turnStatus {
 }
 
 func (s *session) statusLocked() turnStatus {
-	st := turnStatus{Phase: s.phase, Stale: s.stale, prompt: s.prompt}
+	st := turnStatus{Phase: s.phase, Stale: s.stale, prompt: s.prompt, gen: s.gens}
 	if p := s.prompt; p != nil {
 		st.Posted, st.Own, st.Pending = p.posted, p.echo, p.text
 		st.Compacting, st.Root, st.SteersClosed = p.local || p.compacting, p.root, p.steers.closed
