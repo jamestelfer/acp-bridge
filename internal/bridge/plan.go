@@ -61,11 +61,12 @@ func recordOf(s *crush.Session) *crushevent.Session {
 	return rec
 }
 
-// attachRecord sends what Crush stores on a session, such as its usage and
-// plan, to an editor that attaches to it. The directory's translator records
-// it, so the stream does not send it again. The caller holds w.trMu.
-func (a *Agent) attachRecord(w *workspace, stored *crush.Session) {
-	a.forwardAll(w.tr.AttachSession(recordOf(stored)))
+// attachRecord sends what Crush stores on a session, such as its usage and plan,
+// to an editor that attaches to it, or what the stream brought since it was read.
+// The directory's translator records it, so the stream does not send it again.
+// The caller holds w.trMu.
+func (a *Agent) attachRecord(w *workspace, stored *storedSession) {
+	a.forwardAll(w, w.tr.AttachSession(recordOf(&stored.Session), stored.records))
 }
 
 // catchUpSessions sends what changed on the record of each session this bridge
@@ -89,7 +90,7 @@ func (a *Agent) catchUpSessions(ctx context.Context, b Backend, cwd string, w *w
 		if _, ok := viewed[stored.ID]; !ok {
 			continue
 		}
-		a.forwardAll(w.tr.FeedSession(recordOf(stored)))
+		a.forwardAll(w, w.tr.FeedSession(recordOf(stored)))
 	}
 	return true
 }
@@ -122,10 +123,12 @@ func (a *Agent) catchUpCompactions(ctx context.Context, b Backend, cwd string, w
 			var updates []translate.Update
 			if m, ok := stored[msgID]; ok {
 				updates, _ = w.tr.FeedMessage(m)
+				w.noteStored(id, m)
 			} else {
 				updates = w.tr.CancelCompaction(id, msgID)
+				w.noteEvent(id, &crushevent.Event{Type: "message", Change: "deleted", Message: &crushevent.Message{ID: msgID, SessionID: id, IsSummary: true}})
 			}
-			a.forwardAll(updates)
+			a.forwardAll(w, updates)
 		}
 		w.trMu.Unlock()
 	}
