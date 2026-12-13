@@ -198,7 +198,7 @@ Locks are taken from the top of this table down: a goroutine that holds one take
 | 6 | `tapWriter.mu` | Leaves: `acpTap.mu`, `promptCancels.mu`, the `mu` of `modeTurns` and of `steerTurns`, `Agent.mu` |
 | 7 | `subagent.Tracker.mu` | `Tree.mu` |
 | 8 | `subagent.Tree.mu` | `Agent.mu`, because `Tree.Subtree` runs its callback under the lock (`dropSession`) |
-| 9 | Leaves: `Agent.mu`, `session.mu`, the session's `trace.mu`, `viewsMu`, `announcedMu` and `liveOutputMu`, `sender.mu`, `acpTap.mu`, `promptCancels.mu`, the `mu` of `modeTurns` and of `steerTurns`, `settleRecorder.mu` | Nothing in this table, another leaf included. The one exception is `Agent.mu`, which takes `sender.mu` (`Agent.enqueue`) |
+| 9 | Leaves: `Agent.mu`, `session.mu`, the session's `trace.mu`, `viewsMu`, `announcedMu` and `liveOutputMu`, `sender.mu`, `acpTap.mu`, `promptCancels.mu`, the `mu` of `modeTurns` and of `steerTurns`, `settleRecorder.mu` | Nothing in this table, another leaf included. The one exception is `Agent.mu`, which takes `sender.mu` (`Agent.enqueue`) and `session.mu` (`beginDelete`, `endDelete`) |
 
 The order alone does not prevent every stall. These rules also apply:
 

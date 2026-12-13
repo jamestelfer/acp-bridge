@@ -374,6 +374,47 @@ func TestAttachOverlappedByADeletionFails(t *testing.T) {
 			require.ErrorContains(t, receiveErr(t, attached, "the request never returned"), "was deleted")
 		})
 	}
+	for name, attach := range map[string]func(*acp.ClientSideConnection) error{
+		"a load while delete stops the session":   loading,
+		"a resume while delete stops the session": resuming,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			backend := newFakeCrush("s1", nil)
+			backend.stored = []crush.Session{{ID: "old", MessageCount: 1}}
+			reading, release := make(chan struct{}), make(chan struct{})
+			backend.onSessionModel = sync.OnceFunc(func() {
+				close(reading)
+				<-release
+			})
+			stopping, finishStop := make(chan struct{}), make(chan struct{})
+			var markStopping sync.Once
+			backend.answerBusy(func() bool {
+				markStopping.Do(func() { close(stopping) })
+				select {
+				case <-finishStop:
+					return false
+				default:
+					return true
+				}
+			})
+			conn := connect(t, backend, &editor{})
+			initialize(t, conn)
+			listIn(t, conn, "/work/proj")
+			attached := make(chan error, 1)
+			go func() { attached <- attach(conn) }()
+			receive(t, reading, "the request never got there")
+
+			deleted := make(chan error, 1)
+			go func() { deleted <- deleteSession(t, conn, "old") }()
+			receive(t, stopping, "delete never reached stopSession")
+			close(release)
+
+			require.ErrorContains(t, receiveErr(t, attached, "the request never returned"), "is being deleted")
+			close(finishStop)
+			require.NoError(t, receiveErr(t, deleted, "delete never returned"))
+		})
+	}
 }
 
 // Another client deletes a session while a prompt runs in it: the prompt ends, what

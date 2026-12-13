@@ -61,7 +61,7 @@ func (a *Agent) DeleteSession(ctx context.Context, req acp.DeleteSessionRequest)
 		}
 	}
 	if d.err != nil {
-		a.log.WarnContext(ctx, "session not deleted", "session_id", id, "error", d.err)
+		a.log.WarnContext(ctx, "session not deleted", "error", d.err)
 	}
 	return acp.DeleteSessionResponse{}, d.err
 }
@@ -115,6 +115,12 @@ func (s *session) setDeleting(deleting bool) {
 	s.deleting = deleting
 }
 
+func (s *session) isDeleting() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.deleting
+}
+
 // deleteSession finds the session, stops it and deletes it. s is the session when
 // the bridge tracks it.
 func (a *Agent) deleteSession(ctx context.Context, id string, s *session) error {
@@ -138,7 +144,7 @@ func (a *Agent) deleteSession(ctx context.Context, id string, s *session) error 
 		a.dropDeleted(a.sharing(w), id)
 	}
 	a.flush(ctx, w.cwd) // the updates already queued reach the editor before the response
-	a.log.InfoContext(ctx, "session deleted", "session_id", id, "cwd", w.cwd, "already_gone", gone)
+	a.log.InfoContext(ctx, "session deleted", "cwd", w.cwd, "already_gone", gone)
 	return nil
 }
 
@@ -158,6 +164,9 @@ func (a *Agent) findSession(ctx context.Context, id string, s *session) (w *work
 	stores := map[string]bool{} // directories can share one store
 	for _, at := range open {
 		if err := a.awaitConnected(ctx, at.cwd); err != nil {
+			if len(open) == 1 || s != nil && at.cwd == s.cwd {
+				return nil, false, internalError(fmt.Sprintf("the session was not deleted: crush did not open %s: %v", at.cwd, err))
+			}
 			return nil, false, internalError(fmt.Sprintf("the session was not deleted: it may also be in %s, which crush did not open: %v", at.cwd, err))
 		}
 		backend := a.backend(at.cwd)
@@ -256,7 +265,7 @@ func (a *Agent) awaitStopped(ctx context.Context, w *workspace, id string, s *se
 		case errors.Is(err, crush.ErrNoSession):
 			return true, nil
 		case err != nil:
-			a.log.WarnContext(ctx, "session's state not read before its deletion", "session_id", id, "error", err)
+			a.log.WarnContext(ctx, "session's state not read before its deletion", "error", err)
 			idleSince = time.Time{}
 		case running || s != nil && s.currentPrompt() != nil:
 			idleSince = time.Time{}
@@ -336,11 +345,11 @@ func (a *Agent) sessionDeleted(w *workspace, id string) {
 		a.dropDeleted(stores, id) // the bridge tracks a copy in another store, whose runs go on
 		return
 	}
-	ctx := a.spans.streamCtx(w)
+	ctx, inTurn := a.spans.streamCtx(w), false
 	var running []string
 	if s != nil {
 		if turn, ok := a.spans.ctxFor(s, "", ""); ok {
-			ctx = turn
+			ctx, inTurn = turn, true
 		}
 		if s.currentPrompt() != nil {
 			running = append(running, id)
@@ -353,23 +362,34 @@ func (a *Agent) sessionDeleted(w *workspace, id string) {
 	}
 	a.dropDeleted(stores, id)
 	if s != nil || len(running) > 0 {
-		a.log.InfoContext(ctx, "session dropped: crush no longer has it", "session_id", id, "cwd", w.cwd, "cancelled", running)
+		if inTurn {
+			a.log.InfoContext(ctx, "session dropped: crush no longer has it", "cwd", w.cwd, "cancelled", running)
+		} else {
+			a.log.InfoContext(ctx, "session dropped: crush no longer has it", "session_id", id, "cwd", w.cwd, "cancelled", running)
+		}
 	}
 	if len(running) > 0 {
-		go a.cancelDeleted(ctx, stores, running) // the event stream does not wait for it
+		go a.cancelDeleted(ctx, stores, id, inTurn, running) // the event stream does not wait for it
 	}
 }
 
 // cancelDeleted stops the runs of sessions that were deleted from the store of the
 // directories in stores: Crush cancels only the runs of the workspace it is asked in.
-func (a *Agent) cancelDeleted(ctx context.Context, stores []*workspace, ids []string) {
+func (a *Agent) cancelDeleted(ctx context.Context, stores []*workspace, root string, inTurn bool, ids []string) {
 	ctx, cancel := context.WithTimeout(ctx, a.timing.CleanupWait)
 	defer cancel()
 	for _, w := range stores {
 		backend := a.backend(w.cwd)
 		for _, id := range ids {
 			if err := backend.Cancel(ctx, id); err != nil {
-				a.log.WarnContext(ctx, "run of a deleted session not cancelled", "session_id", id, "cwd", w.cwd, "error", err)
+				switch {
+				case id != root:
+					a.log.WarnContext(ctx, "run of a deleted session not cancelled", "child_session_id", id, "cwd", w.cwd, "error", err)
+				case !inTurn:
+					a.log.WarnContext(ctx, "run of a deleted session not cancelled", "session_id", id, "cwd", w.cwd, "error", err)
+				default:
+					a.log.WarnContext(ctx, "run of a deleted session not cancelled", "cwd", w.cwd, "error", err)
+				}
 			}
 		}
 	}
@@ -423,11 +443,26 @@ func (a *Agent) dropMissing(ctx context.Context, b Backend, w *workspace, viewed
 // recordOnly records an event on the span it belongs to, and does nothing else with
 // it. The caller holds w.trMu.
 func (a *Agent) recordOnly(w *workspace, ev *crushevent.Event, keys crushevent.Keys) {
+	if s, _ := a.spans.lookup(keys.SessionID); s != nil && !a.sameStore(w, s) {
+		diag.Wire(a.spans.streamCtx(w), diag.WireRecord{
+			Protocol: diag.ProtocolCrushSSE, Direction: diag.In, Payload: ev.Data, Valid: true,
+			Unattributed: "event for an untracked session",
+		})
+		return
+	}
 	ctx, unattributed, attrs := a.spans.routeEvent(w, keys, nil, nil)
 	diag.Wire(ctx, diag.WireRecord{
 		Protocol: diag.ProtocolCrushSSE, Direction: diag.In, Payload: ev.Data, Valid: true,
 		Unattributed: unattributed, Attrs: attrs,
 	})
+}
+
+func (a *Agent) sameStore(w *workspace, s *session) bool {
+	if w.cwd == s.cwd {
+		return true
+	}
+	other := a.dir(s.cwd)
+	return other != nil && storeID(a.backend(w.cwd), w.cwd) == storeID(a.backend(other.cwd), other.cwd)
 }
 
 // ignores reports whether an event is of a session Crush has deleted from w's

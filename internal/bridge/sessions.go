@@ -72,8 +72,11 @@ func (a *Agent) replay(ctx context.Context, w *workspace, stored storedSession, 
 	win, _ := w.leaveWindow(sid)
 	win.held = nil
 	s := a.visibleSession(sid)
-	if s == nil {
+	switch {
+	case s == nil:
 		return a.untracked(sid)
+	case s.isDeleting():
+		return errDeleting
 	}
 	st := a.status(sid, s)
 	// A prompt waits, or the stream has yet to end what it showed.
@@ -225,9 +228,14 @@ func (a *Agent) resumeSessionWithModels(ctx context.Context, req acp.ResumeSessi
 	}
 	w := a.dir(req.Cwd)
 	w.trMu.Lock()
-	if a.visibleSession(string(req.SessionId)) == nil { // dropped since it was attached
+	s := a.visibleSession(string(req.SessionId))
+	switch {
+	case s == nil: // dropped since it was attached
 		w.trMu.Unlock()
 		return resumeSessionResponse{}, a.untracked(string(req.SessionId))
+	case s.isDeleting():
+		w.trMu.Unlock()
+		return resumeSessionResponse{}, errDeleting
 	}
 	a.attachRecord(w, &reopened.stored)
 	a.showDirectory(ctx, w, string(req.SessionId), reopened.mode)
