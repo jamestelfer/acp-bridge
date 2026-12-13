@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"testing"
 	"time"
 
@@ -226,7 +227,21 @@ func TestOverlappingLoadsReplayTheNewestRead(t *testing.T) {
 func TestAToolCallThatFinishesDuringALoadWithdrawsItsQuestion(t *testing.T) {
 	t.Parallel()
 	w := newLoadWindow(t)
-	asked, withdrawn := make(chan struct{}), make(chan struct{})
+	withdrawn := w.asks(t)
+	w.sendsAfterRead(t, messageOf("r-1", "tool", callResult))
+
+	_, err := load(t, w.conn, windowSession)
+	require.NoError(t, err)
+
+	requireClosed(t, withdrawn, "the question stayed open")
+}
+
+// asks loads the session and has its tool call ask a question, which the editor
+// leaves open. The channel is closed once the question is withdrawn.
+func (w *loadWindow) asks(t *testing.T) (withdrawn chan struct{}) {
+	t.Helper()
+	asked := make(chan struct{})
+	withdrawn = make(chan struct{})
 	w.ed.onElicit = func(ctx context.Context, _ acp.CreateElicitationRequest) (acp.CreateElicitationResponse, error) {
 		close(asked)
 		<-ctx.Done()
@@ -238,12 +253,7 @@ func TestAToolCallThatFinishesDuringALoadWithdrawsItsQuestion(t *testing.T) {
 	w.send(t, fmt.Appendf(nil, `{"type":"question_batch_request","payload":{"type":"created","payload":{"id":"b-1","session_id":%q,`+
 		`"tool_call_id":"call-1","questions":[{"id":"q1","type":"yes_no","question":"Go on?"}]}}}`, windowSession))
 	requireClosed(t, asked, "the editor was never asked")
-	w.sendsAfterRead(t, messageOf("r-1", "tool", callResult))
-
-	_, err = load(t, w.conn, windowSession)
-	require.NoError(t, err)
-
-	requireClosed(t, withdrawn, "the question stayed open")
+	return withdrawn
 }
 
 func requireClosed(t *testing.T, ch <-chan struct{}, msg string) {
@@ -303,4 +313,85 @@ func TestAttachSendsUsageNewerThanTheListing(t *testing.T) {
 			assert.Equal(t, int64(25), got[len(got)-1].Used)
 		})
 	}
+}
+
+// failedTurn is the prompt "again" and the reply that failed.
+var failedTurn = trace{
+	messageOf("u-2", "user", `{"type":"text","data":{"text":"again"}}`),
+	messageOf("a-2", "assistant", `{"type":"text","data":{"text":"Tr"}},{"type":"finish","data":{"reason":"error","message":"Bad Request","details":"no credit"}}`),
+}
+
+// promptToFail sends the prompt "again", whose echo the bridge has seen, and has
+// Crush store how its turn failed without sending it.
+func (w *loadWindow) promptToFail(t *testing.T) <-chan promptResult {
+	t.Helper()
+	_, err := load(t, w.conn, windowSession)
+	require.NoError(t, err)
+	done := promptAsync(t, w.conn, windowSession, "again")
+	require.Eventually(t, func() bool { return w.backend.promptCount() == 1 }, 3*time.Second, 5*time.Millisecond)
+	w.send(t, failedTurn[0])
+	w.backend.mu.Lock()
+	defer w.backend.mu.Unlock()
+	w.backend.history = append(w.backend.history[:2:2], failedTurn...)
+	return done
+}
+
+// Crush stores how a turn ended before its event reaches the bridge. A load in
+// between shows the turn, and the event still ends it, with its error.
+func TestATurnsEndThatALoadReadFirstStillEndsThePrompt(t *testing.T) {
+	t.Parallel()
+	for _, loads := range []int{1, 2} {
+		t.Run(fmt.Sprintf("loads %d", loads), func(t *testing.T) {
+			t.Parallel()
+			w := newLoadWindow(t)
+			done := w.promptToFail(t)
+			for range loads {
+				_, err := load(t, w.conn, windowSession)
+				require.NoError(t, err)
+			}
+			before := len(w.ed.snapshot())
+
+			w.send(t, failedTurn[1], runCompleteEvent(windowSession, "a-2", ""))
+
+			require.ErrorContains(t, awaitPrompt(t, done).err, "no credit")
+			assert.Empty(t, transcript(w.ed.snapshot()[before:]), "the load showed the reply")
+		})
+	}
+}
+
+// When the stream drops before that event, the catch-up reads the turn's end
+// after the load did, and ends the prompt with it.
+func TestATurnsEndThatALoadReadFirstIsStillCaughtUp(t *testing.T) {
+	t.Parallel()
+	w := newLoadWindow(t)
+	done := w.promptToFail(t)
+	loaded := make(chan error, 1)
+	w.backend.onPing = sync.OnceFunc(func() { // the stream is down, and not caught up
+		_, err := load(t, w.conn, windowSession)
+		loaded <- err
+	})
+
+	w.backend.drop()
+
+	require.NoError(t, <-loaded)
+	assert.ErrorContains(t, awaitPrompt(t, done).err, "no credit")
+}
+
+// The result of a tool call that a load read first withdraws its question when it
+// comes, and is not shown again.
+func TestAToolResultThatALoadReadFirstStillWithdrawsItsQuestion(t *testing.T) {
+	t.Parallel()
+	w := newLoadWindow(t)
+	withdrawn := w.asks(t)
+	result := messageOf("r-1", "tool", callResult)
+	w.backend.history = append(w.backend.history[:2:2], result)
+	_, err := load(t, w.conn, windowSession)
+	require.NoError(t, err)
+	before := len(w.ed.snapshot())
+
+	w.send(t, result)
+
+	requireClosed(t, withdrawn, "the question stayed open")
+	w.processed.syncEditor(t, w.backend, w.ed, windowSession)
+	assert.Empty(t, transcript(w.ed.snapshot()[before:]), "the load showed the result")
 }

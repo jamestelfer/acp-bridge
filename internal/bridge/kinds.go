@@ -24,7 +24,8 @@ type updateKind struct {
 	// attachRecord sends.
 	replay showFunc
 	// settle is the part of live that changes the turn, for an update that a
-	// session/load in progress is to show (loadWindow). It reports whether the
+	// session/load in progress is to show (loadWindow), or that one has shown
+	// already (translate.Update.Replayed). It reports whether the
 	// editor is to be shown the update. It is nil when live changes nothing.
 	// Only a kind with a replay has one: the others stay live during a load.
 	settle func(a *Agent, s *session, u *translate.Update) (show bool)

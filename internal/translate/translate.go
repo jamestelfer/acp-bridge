@@ -216,6 +216,10 @@ type Update struct {
 	SessionID string
 	MessageID string
 	Text      string
+	// Replayed is set when a replay showed the editor this update before the
+	// stream brought it (Translator.Replay): only the turn's state has yet to have
+	// it.
+	Replayed bool
 
 	// Tool call fields, set for ToolCallStarted, ToolCallInput and
 	// ToolCallFinished. ToolCallProgress sets ToolCallID and Output.
@@ -333,6 +337,8 @@ type sessionState struct {
 	// summaries are the compactions seen, by summary message ID: true once
 	// the compaction's end was emitted.
 	summaries map[string]bool
+	// owed is what a replay showed and the stream has not brought yet.
+	owed map[owedUpdate]bool
 	// told is what the editor has of the session's record, by kind: the last
 	// update emitted, or what it already knew. It is nil for a kind the editor
 	// has been told nothing of.
@@ -355,6 +361,7 @@ func newSessionState() *sessionState {
 		ended:       map[string]bool{},
 		reported:    map[string]bool{},
 		summaries:   map[string]bool{},
+		owed:        map[owedUpdate]bool{},
 	}
 }
 
@@ -515,9 +522,9 @@ func (t *Translator) report(out []Update, msg *crushevent.Message, d *crushevent
 
 func (t *Translator) toolCall(out []Update, sessionID string, d *crushevent.ToolCall) []Update {
 	st := t.state(sessionID)
-	if !st.startedTool[d.ID] {
+	if replayed := st.startedTool[d.ID]; !replayed || st.takeOwed(ToolCallStarted, d.ID) {
 		st.startedTool[d.ID] = true
-		out = append(out, Update{Kind: ToolCallStarted, ToolCallID: d.ID, ToolName: d.Name})
+		out = append(out, Update{Kind: ToolCallStarted, ToolCallID: d.ID, ToolName: d.Name, Replayed: replayed})
 	}
 	if d.Finished && d.Input != "" && !st.inputTool[d.ID] {
 		st.inputTool[d.ID] = true
@@ -531,13 +538,14 @@ func (t *Translator) toolCall(out []Update, sessionID string, d *crushevent.Tool
 
 func (t *Translator) toolResult(out []Update, sessionID string, d *crushevent.ToolResult) []Update {
 	st := t.state(sessionID)
-	if st.doneTool[d.ToolCallID] {
+	replayed := st.doneTool[d.ToolCallID]
+	if replayed && !st.takeOwed(ToolCallFinished, d.ToolCallID) {
 		return out
 	}
 	st.doneTool[d.ToolCallID] = true
 
 	u := Update{
-		Kind: ToolCallFinished, ToolCallID: d.ToolCallID, ToolName: d.Name,
+		Kind: ToolCallFinished, ToolCallID: d.ToolCallID, ToolName: d.Name, Replayed: replayed,
 		Output: d.Content, IsError: d.IsError,
 		RawInput: st.input[d.ToolCallID], RawParams: st.params[d.ToolCallID],
 	}
@@ -563,15 +571,16 @@ func (t *Translator) progress(d *crushevent.ToolProgress) []Update {
 
 func (t *Translator) finish(out []Update, msg *crushevent.Message, d *crushevent.Finish) []Update {
 	st := t.state(msg.SessionID)
-	if st.ended[msg.ID] {
-		return out
-	}
 	reason, ok := stopReason(d.Reason)
 	if !ok {
 		return out
 	}
+	replayed := st.ended[msg.ID]
+	if replayed && !st.takeOwed(TurnEnded, msg.ID) {
+		return out
+	}
 	st.ended[msg.ID] = true
-	u := Update{Kind: TurnEnded, MessageID: msg.ID, StopReason: reason, Provider: msg.Provider, Model: msg.Model}
+	u := Update{Kind: TurnEnded, MessageID: msg.ID, Replayed: replayed, StopReason: reason, Provider: msg.Provider, Model: msg.Model}
 	u.ErrorTitle, u.ErrorDetail = errorAccount(d)
 	return append(out, u)
 }

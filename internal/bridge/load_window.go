@@ -144,10 +144,16 @@ func (win *loadWindow) merge(stored []*crushevent.Message) []*crushevent.Event {
 // holdBack handles an update of the conversation in s that a load is to replay:
 // the turn's state changes now, and the update is kept in case the load fails.
 func (a *Agent) holdBack(win *loadWindow, s *session, u *translate.Update) {
-	if settle := updateKinds[u.Kind].settle; settle != nil && !settle(a, s, u) {
-		return
+	if a.settle(s, u) {
+		win.held = append(win.held, *u)
 	}
-	win.held = append(win.held, *u)
+}
+
+// settle changes the turn of s for an update without showing it, and reports
+// whether the editor is to be shown it.
+func (a *Agent) settle(s *session, u *translate.Update) (show bool) {
+	settle := updateKinds[u.Kind].settle
+	return settle == nil || settle(a, s, u)
 }
 
 // showWindowOutput shows the live output that came during a load, which Crush

@@ -1527,16 +1527,23 @@ func (a *Agent) forwardAll(w *workspace, updates []translate.Update) {
 
 // forward handles an update as updateKinds says, in the session it names, or
 // through the root when that is a subagent's session. While w loads the session,
-// its conversation is left to the replay. The caller holds w.trMu.
+// its conversation is left to the replay, and what a replay has shown already only
+// changes the turn's state. The caller holds w.trMu.
 func (a *Agent) forward(w *workspace, u *translate.Update) {
 	s := a.reportableSession(u.SessionID)
 	if s == nil {
 		a.forwardChild(u)
 		return
 	}
-	if win := w.windows[u.SessionID]; win != nil && updateKinds[u.Kind].replay != nil {
-		a.holdBack(win, s, u)
-		return
+	if updateKinds[u.Kind].replay != nil {
+		if u.Replayed {
+			a.settle(s, u)
+			return
+		}
+		if win := w.windows[u.SessionID]; win != nil {
+			a.holdBack(win, s, u)
+			return
+		}
 	}
 	if live := updateKinds[u.Kind].live; live != nil {
 		turn, _ := a.spans.ctxFor(s, "", "")

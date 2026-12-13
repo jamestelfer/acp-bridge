@@ -56,9 +56,11 @@ func (a *Agent) loadSessionWithModels(ctx context.Context, req acp.LoadSessionRe
 // stream brought since they were read (loadWindow), then its usage and plan. The
 // directory's live translator also records them, so when a turn still in progress
 // sends a later snapshot of a replayed message, or the session's unchanged todo
-// list, the editor receives only what is new. The live stream waits while the
-// replay runs, and shows the session's conversation again once no other load of it
-// has still to replay.
+// list, the editor receives only what is new. The stored messages can be ahead of
+// the stream, so what a running turn's state needs, such as the turn's end, still
+// comes from the stream or a catch-up (translate.Translator.Replay). The live
+// stream waits while the replay runs, and shows the session's conversation again
+// once no other load of it has still to replay.
 func (a *Agent) replay(ctx context.Context, w *workspace, stored storedSession, mode modeRecord, messages []jsontext.Value) {
 	sid := stored.ID
 	w.trMu.Lock()
@@ -67,7 +69,10 @@ func (a *Agent) replay(ctx context.Context, w *workspace, stored storedSession, 
 	win, _ := w.leaveWindow(sid)
 	win.held = nil
 	s := a.visibleSession(sid)
+	inTurn := false // the stream has yet to end a turn it showed, or a prompt waits
 	if s != nil {
+		st := a.status(sid, s)
+		inTurn = st.Phase != phaseIdle || st.RootBusy
 		s.resetAnnounced()
 		s.resetLiveOutput()
 	}
@@ -84,7 +89,12 @@ func (a *Agent) replay(ctx context.Context, w *workspace, stored storedSession, 
 			a.log.WarnContext(ctx, "stored message not translated", "session_id", sid, "error", err)
 			continue
 		}
-		_, _ = w.tr.Feed(ev) // the editor has this content now
+		// The editor has this content now.
+		if inTurn {
+			_ = w.tr.Replay(ev)
+		} else {
+			_, _ = w.tr.Feed(ev) // history, which no turn waits for
+		}
 		for i := range updates {
 			a.renderHistory(ctx, s, &updates[i])
 		}
