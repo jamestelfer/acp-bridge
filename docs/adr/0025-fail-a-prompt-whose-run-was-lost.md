@@ -33,11 +33,13 @@ A busy answer, an event of the session, another gap, or a check that fails start
 
 **Why 2 minutes.** A wait shorter than the hooks would fail prompts that Crush is about to run. With Crush's default timeouts, the hooks keep a session idle for up to 62 seconds. That rises to 92 seconds when the turn also replies to an MCP channel. Two minutes leaves a margin above both.
 
+The limit stays fixed at 2 minutes. Crush has no call or event that distinguishes a running hook from a dropped or failed run, so a longer or configurable wait would delay every genuinely lost prompt. Diagnostic logging separates the cases after the fact instead.
+
 **What the person sees.** The prompt stays in progress for at least 2 minutes after the resubscribe. A lost run then shows this error:
 
-> crush is no longer running this prompt, and how it ended was lost while the connection to crush was down: it may have been cancelled from another client, or it may have failed. Check the session for any work it did, then send the prompt again.
+> crush is no longer running this prompt, and how it ended was lost while the connection to crush was down: it may have been cancelled from another client, it may have failed, or a hook may have run for more than 2 minutes. Check the session for any work it did, then send the prompt again.
 
-A dropped run and a failed run give the same error, because Crush records no outcome for either. A dropped run stores no message, and neither does a run that fails before it starts.
+A dropped run, a failed run, and a hook that outlasted 2 minutes give the same error, because Crush records no outcome for any of them. A dropped run stores no message, and neither does a run that fails before it starts. The diagnostic log separates them by recording when the check starts, when Crush first reports the session idle, what made the session active again (such as Crush becoming busy after a hook), and whether stored messages settled the run or the bridge gave up and cancelled.
 
 Rejected alternatives:
 

@@ -96,6 +96,20 @@ Set `F` to the diagnostic file for the run you want to inspect.
      | with_entries(select(.value != null))' "$F"
    ```
 
+## Recognise a slow hook
+
+Crush sends no event while a `TurnEnd` or `PreCompact` hook runs and reports the session idle. After a stream reconnect with a prompt waiting, inspect the lost-run records for trace `T`:
+
+```sh
+jq -c --arg t "$T" 'select(.trace_id==$t and (.msg | startswith("lost run") or startswith("crush reports session idle") or startswith("session active again") or .=="prompt ended from stored result"))
+  | {time, level, msg, idle_for, reason, prompt_stored}
+  | with_entries(select(.value != null))' "$F"
+```
+
+1. Look for `lost run check started` followed by `crush reports session idle; prompt will fail at limit`.
+2. If a hook finishes before the 2-minute limit, `session active again; lost run check reset` follows with `idle_for` and `reason` (`crush busy` or `session event`), and the prompt continues.
+3. If the idle period reaches the limit, the bridge logs `lost run check gave up; session cancelled (run may be lost or a hook ran longer than the limit)` at `WARN` level, and `span.end` records `lost_run_outcome: "gave_up"`. Check your Crush `TurnEnd` and `PreCompact` hook timeouts when the bridge gives up after a reconnect, or when an earlier `session active again` record shows a long `idle_for`.
+
 ## Diagnose with an agent
 
 This repository ships an agent skill at [`.agents/skills/diagnose-acp-bridge/SKILL.md`](../../.agents/skills/diagnose-acp-bridge/SKILL.md) with `jq` and PowerShell recipes for reading diagnostic files. Point your coding agent at that skill (its raw GitHub URL is also printed by `acp-bridge --help`) and tell it which session or symptom to investigate.

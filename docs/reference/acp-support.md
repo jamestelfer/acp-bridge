@@ -207,7 +207,7 @@ When an MCP prompt takes arguments and none were typed, or a required one is mis
 | `error`, `content_filter`, `unknown` (with error details) | JSON-RPC error carrying Crush's error title and detail |
 | Missing provider credentials | JSON-RPC error naming the provider and required environment variables, also placed in `error.data` (`provider`, `variables`) |
 | Lost connection to a restarted server mid-turn | JSON-RPC error instructing the user to resend once reconnected ([ADR 8](../adr/0008-turn-failure-on-event-stream-loss.md), [ADR 10](../adr/0010-resubscribe-on-event-stream-loss.md)) |
-| Run that ended while the event stream was down, with no recorded end of its turn | JSON-RPC error, after Crush has reported the session idle for 2 minutes, saying that the prompt may have been cancelled or have failed ([ADR 25](../adr/0025-fail-a-prompt-whose-run-was-lost.md)) |
+| Run that ended while the event stream was down, with no recorded end of its turn | JSON-RPC error, after Crush has reported the session idle for 2 minutes, saying that the prompt may have been cancelled, have failed, or have hit a hook that ran for more than 2 minutes ([ADR 25](../adr/0025-fail-a-prompt-whose-run-was-lost.md)) |
 
 ## Questions and diffs
 

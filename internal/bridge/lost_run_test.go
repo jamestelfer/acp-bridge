@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"slices"
 	"strings"
 	"sync"
@@ -16,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/jamestelfer/acp-bridge/internal/bridge"
+	"github.com/jamestelfer/acp-bridge/internal/diag"
 )
 
 // lostRunChecks is how many checks in a row must find the session idle before
@@ -49,6 +51,15 @@ var (
 	}
 )
 
+func connectWithLogger(t *testing.T, backend *fakeCrush, ed *editor, logger *slog.Logger, opts ...bridge.Option) *acp.ClientSideConnection {
+	t.Helper()
+	base := diag.WithLogger(t.Context(), logger)
+	opts = append([]bridge.Option{bridge.WithLogger(logger)}, opts...)
+	return serveIn(t, base, func(context.Context, string) (bridge.Backend, error) {
+		return backend.open(), nil
+	}, ed, nil, opts...).conn
+}
+
 // promptThroughAGap sends the prompt, then drops the stream. sent is what Crush
 // sends of the run before the drop, stored its messages afterwards, and before
 // sets what Crush reports from then on.
@@ -56,8 +67,8 @@ func promptThroughAGap(t *testing.T, sent, stored trace, before func(*fakeCrush)
 	t.Helper()
 	g := &gap{fakeCrush: newFakeCrush(gapSession, sent), ed: &editor{}, logs: &logCapture{}}
 	g.history = stored
-	opts = append([]bridge.Option{withTiming(lostRunTiming), bridge.WithLogger(g.logs.logger())}, opts...)
-	g.conn = connect(t, g.fakeCrush, g.ed, opts...)
+	opts = append([]bridge.Option{withTiming(lostRunTiming)}, opts...)
+	g.conn = connectWithLogger(t, g.fakeCrush, g.ed, g.logs.logger(), opts...)
 	g.sid = start(t, g.conn)
 	if before != nil {
 		before(g.fakeCrush)
@@ -123,7 +134,19 @@ func assertRunLost(t *testing.T, r promptResult) {
 	require.True(t, ok, "the prompt fails with an ACP error, got %v", r.err)
 	assert.Equal(t, -32603, reqErr.Code)
 	assert.Contains(t, reqErr.Message, "crush is no longer running this prompt")
+	assert.Contains(t, reqErr.Message, "hook may have run for more than 2 minutes")
 	assert.Contains(t, reqErr.Message, "send the prompt again")
+}
+
+func promptSpanEnd(t *testing.T, logs *logCapture) map[string]any {
+	t.Helper()
+	for _, rec := range logs.records(t) {
+		if rec["msg"] == "span.end" && rec["op"] == "acp.in" && rec["run_id"] != nil {
+			return rec
+		}
+	}
+	require.FailNow(t, "no session/prompt span.end record")
+	return nil
 }
 
 // A run that ended while the stream was down and left no finish ends the
@@ -134,13 +157,14 @@ func TestRunThatEndsInAStreamGapWithoutAFinishFailsThePrompt(t *testing.T) {
 	for _, tt := range []struct {
 		name         string
 		sent, stored trace
+		wantStored   bool
 	}{
 		{name: "dropped from the queue, or failed before its message was stored", stored: earlierTurn},
 		{name: "first prompt failed before its message was stored", stored: trace{}},
-		{name: "failed before it answered", stored: append(slices.Clone(earlierTurn), gapPrompt)},
+		{name: "failed before it answered", stored: append(slices.Clone(earlierTurn), gapPrompt), wantStored: true},
 		{
 			name: "ended between steps", sent: trace{gapPrompt},
-			stored: trace{gapPrompt, assistantText(gapSession, "a-1", "", "tool_use")},
+			stored: trace{gapPrompt, assistantText(gapSession, "a-1", "", "tool_use")}, wantStored: true,
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -150,7 +174,13 @@ func TestRunThatEndsInAStreamGapWithoutAFinishFailsThePrompt(t *testing.T) {
 			assertRunLost(t, awaitPrompt(t, g.done))
 			assert.Equal(t, []string{gapSession}, g.cancelled())
 			assert.NotContains(t, agentText(g.ed), "earlier answer")
-			g.logs.await(t, "run ended while the event stream was down and left no finish")
+			rec := g.logs.await(t, "lost run check gave up; session cancelled (run may be lost or a hook ran longer than the limit)")
+			assert.Equal(t, "WARN", rec["level"])
+			assert.NotContains(t, rec, "session_id")
+			assert.NotContains(t, rec, "run_id")
+			assert.Contains(t, rec, "idle_for")
+			assert.Equal(t, tt.wantStored, rec["prompt_stored"])
+			assert.Equal(t, "gave_up", promptSpanEnd(t, g.logs)["lost_run_outcome"])
 
 			// The session carries on with the next prompt.
 			g.mu.Lock()
@@ -183,6 +213,10 @@ func TestSessionIdleBetweenTurnsDoesNotEndAQueuedPrompt(t *testing.T) {
 	})
 	g.stillWaits(t, "the session was never idle for long enough")
 	g.answers(t)
+	reset := g.logs.await(t, "session active again; lost run check reset")
+	assert.Equal(t, "crush busy", reset["reason"])
+	assert.Contains(t, reset, "idle_for")
+	assert.Equal(t, "ended", promptSpanEnd(t, g.logs)["lost_run_outcome"])
 }
 
 // An event of the session shows it at work, whatever the checks said before.
@@ -217,6 +251,8 @@ func TestSessionEventStartsTheLostRunCountAgain(t *testing.T) {
 	assert.Empty(t, g.cancelled())
 	close(reads)
 	assertRunLost(t, awaitPrompt(t, g.done))
+	reset := g.logs.await(t, "session active again; lost run check reset")
+	assert.Equal(t, "session event", reset["reason"])
 }
 
 // What Crush did not say is not taken for idle.
@@ -227,6 +263,7 @@ func TestUnreadableSessionStateDoesNotEndThePromptAfterAStreamGap(t *testing.T) 
 	assert.Never(t, func() bool { return len(g.done) > 0 }, 100*time.Millisecond, 5*time.Millisecond)
 	g.heal("busy")
 	assertRunLost(t, awaitPrompt(t, g.done))
+	assert.Equal(t, 1, g.logs.count(t, "lost run not checked: crush did not say whether the session is busy"))
 }
 
 // The prompt is not failed until Crush has taken the cancel, or it could still
@@ -238,6 +275,9 @@ func TestPromptWaitsWhileTheLostRunCannotBeCancelled(t *testing.T) {
 	assert.Never(t, func() bool { return len(g.done) > 0 }, 100*time.Millisecond, 5*time.Millisecond)
 	g.heal("cancel")
 	assertRunLost(t, awaitPrompt(t, g.done))
+	assert.Equal(t, 1, g.logs.count(t, "lost run not cancelled; checking again"))
+	reset := g.logs.await(t, "session active again; lost run check reset")
+	assert.Equal(t, "failed check", reset["reason"])
 }
 
 // A run that starts while the bridge reads the stored messages one last time
@@ -286,6 +326,10 @@ func TestLastCheckEndsThePromptOnAFinishTheResubscribeCouldNotRead(t *testing.T)
 	assert.Equal(t, acp.StopReasonEndTurn, r.resp.StopReason)
 	assert.Equal(t, "answer", agentText(g.ed))
 	assert.Empty(t, g.cancelled())
+	rec := g.logs.await(t, "prompt ended from stored result")
+	assert.NotContains(t, rec, "session_id")
+	assert.Equal(t, 1, g.logs.count(t, "lost run not confirmed: its stored messages could not be read"))
+	assert.Equal(t, "stored", promptSpanEnd(t, g.logs)["lost_run_outcome"])
 }
 
 // Crush failing to say whether the session is busy, just after the last check
@@ -311,12 +355,18 @@ func TestUnreadableStateAfterTheLastCheckDoesNotHoldThePrompt(t *testing.T) {
 // A second gap starts the checks again, and they still end the prompt.
 func TestSecondStreamGapStillEndsTheLostRun(t *testing.T) {
 	t.Parallel()
-	g := promptThroughAGap(t, nil, earlierTurn, func(f *fakeCrush) { f.setBusy(gapSession, true) })
+	g := promptThroughAGap(t, nil, earlierTurn, func(f *fakeCrush) { f.setBusy(gapSession, true) },
+		withTiming(func(tm *bridge.Timing) {
+			tm.LostRunCheck = 20 * time.Millisecond
+			tm.LostRunQuiet = lostRunChecks * tm.LostRunCheck
+		}))
 	g.stillWaits(t, "the prompt is queued")
+	g.setBusy(gapSession, false)
+	g.logs.await(t, "crush reports session idle; prompt will fail at limit")
 	g.drop()
 	require.Eventually(t, func() bool { return g.subscribes.Load() == 3 }, 5*time.Second, time.Millisecond)
-	g.stillWaits(t, "the prompt is still queued")
-	g.setBusy(gapSession, false)
+	reset := g.logs.await(t, "session active again; lost run check reset")
+	assert.Equal(t, "another gap", reset["reason"])
 	assertRunLost(t, awaitPrompt(t, g.done))
 }
 
@@ -345,12 +395,15 @@ func TestRunIsNotCheckedWithoutAStreamGap(t *testing.T) {
 	t.Parallel()
 	backend := newFakeCrush(gapSession, trace{gapPrompt})
 	ed := &editor{}
-	conn := connect(t, backend, ed, withTiming(lostRunTiming))
+	logs := &logCapture{}
+	conn := connectWithLogger(t, backend, ed, logs.logger(), withTiming(lostRunTiming))
 	sid := start(t, conn)
 	done := promptAsync(t, conn, sid, "hi")
 	assert.Never(t, func() bool { return len(done) > 0 || backend.busyReadCount() > 0 }, 100*time.Millisecond, 5*time.Millisecond)
 	backend.push(trace{assistantText(gapSession, "a-1", "answer", "end_turn"), runCompleteEvent(gapSession, "a-1", "")})
 	require.NoError(t, awaitPrompt(t, done).err)
+	assert.Zero(t, logs.count(t, "lost run check started"))
+	assert.Nil(t, promptSpanEnd(t, logs)["lost_run_outcome"])
 }
 
 // A compaction is a call of the bridge's own, not a run: its answer ends the
