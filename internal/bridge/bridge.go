@@ -223,8 +223,8 @@ type Agent struct {
 	// advertised, when set, is called with each session once its commands
 	// have been advertised after its response.
 	advertised func(sessionID string)
-	// answering runs when a response that carries a session's mode and options
-	// has them, before it is written; only tests set it.
+	// answering runs when a response that carries a session's mode or options, or
+	// accepts a mode, is ready, before it is written; only tests set it.
 	answering func()
 
 	mu         sync.Mutex
@@ -357,6 +357,9 @@ type session struct {
 	carried   uint64
 	overtaken uint64
 	configDue bool
+	// sentMode is the mode in the last current_mode_update built for the session,
+	// empty before the first. Agent.mu guards it.
+	sentMode acp.SessionModeId
 
 	// announced holds the ACP tool call IDs this bridge has sent a tool_call
 	// notification for in this session, keyed by the ID as sent to the editor.

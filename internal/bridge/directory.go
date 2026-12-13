@@ -96,33 +96,44 @@ func (s *session) markSeen(slot dirSlot, gen uint64) {
 // sendDir sends v to the session, in its turn's trace when it has one, else in
 // ctx's, the operation that changed or showed the value.
 func (a *Agent) sendDir(ctx context.Context, s *session, id string, slot dirSlot, v dirValue) {
-	if turn, ok := a.spans.ctxFor(s, "", ""); ok {
-		ctx = turn
-	}
 	s.markSeen(slot, v.gen)
 	var guard sync.Locker
 	if v.config {
 		guard = &s.configMu
 	}
-	a.sendBuilt(ctx, acp.SessionId(id), guard, func() acp.SessionUpdate { return v.render(s) })
+	a.sendState(ctx, s, id, guard, v.render)
 }
 
 // modeValue is the directory value for Crush's main agent as a legacy mode update.
-func modeValue(mode acp.SessionModeId, seq uint64) dirValue {
-	return dirValue{seq: seq, render: func(*session) acp.SessionUpdate {
-		return acp.SessionUpdate{CurrentModeUpdate: &acp.SessionCurrentModeUpdate{
-			CurrentModeId: mode, SessionUpdate: "current_mode_update",
-		}}
-	}}
+func (a *Agent) modeValue(seq uint64) dirValue {
+	return dirValue{seq: seq, render: a.modeUpdate}
 }
 
 // modeConfigValue is the directory value for Crush's main agent as a full
 // config_option_update built from each session's own model and thought_level.
-func modeConfigValue(mode acp.SessionModeId, seq uint64) dirValue {
-	return dirValue{seq: seq, config: true, render: func(s *session) acp.SessionUpdate {
-		return acp.SessionUpdate{ConfigOptionUpdate: &acp.SessionConfigOptionUpdate{
-			ConfigOptions: s.configWithMode(mode), SessionUpdate: "config_option_update",
-		}}
+func (a *Agent) modeConfigValue(seq uint64) dirValue {
+	return dirValue{seq: seq, config: true, render: a.configUpdate}
+}
+
+// modeUpdate is the session's current_mode_update, with the mode recorded for its
+// directory now. Built as it is written, it never shows a session an older mode
+// than one the session has set since the update was queued. The mode is noted
+// under the lock it is read under, so once a change is recorded, sentMode names
+// any other mode that is still being written.
+func (a *Agent) modeUpdate(s *session) acp.SessionUpdate {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	s.sentMode = a.modeLocked(s.cwd).mode
+	return acp.SessionUpdate{CurrentModeUpdate: &acp.SessionCurrentModeUpdate{
+		CurrentModeId: s.sentMode, SessionUpdate: "current_mode_update",
+	}}
+}
+
+// configUpdate is the session's config_option_update, with its options and its
+// directory's mode now. The caller holds s.configMu until the update is written.
+func (a *Agent) configUpdate(s *session) acp.SessionUpdate {
+	return acp.SessionUpdate{ConfigOptionUpdate: &acp.SessionConfigOptionUpdate{
+		ConfigOptions: s.configWithMode(a.currentMode(s.cwd).mode), SessionUpdate: "config_option_update",
 	}}
 }
 
@@ -149,16 +160,26 @@ type answerSeqs struct {
 	options uint64 // sessionOptions.seq
 }
 
-// afterAnswer runs then once a response that carries the session's options and the
-// mode of cwd has been written. written is what was recorded just before that write.
+// writtenState is what was recorded just before a response to the editor was
+// written.
+type writtenState struct {
+	answerSeqs
+	sentMode acp.SessionModeId // session.sentMode
+}
+
+// afterAnswer runs then once a response that carries the session's options or the
+// mode of cwd, or accepts a mode, has been written. written is what was recorded
+// just before that write.
 // An update with anything later than the response carries may have reached the
 // editor first, and the response then puts the older value back, so then sends
 // the later one again. A change made after the write needs no such care: its
 // update follows the response.
-func (a *Agent) afterAnswer(ctx context.Context, s *session, cwd string, then func(written answerSeqs)) {
-	var written answerSeqs
+func (a *Agent) afterAnswer(ctx context.Context, s *session, cwd string, then func(written writtenState)) {
+	var written writtenState
 	a.tap.beforeReply(ctx, func() {
-		written = answerSeqs{mode: a.currentMode(cwd).seq, options: s.optionsSeq()}
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		written = writtenState{mode: a.modeLocked(cwd).seq, options: s.optionsSeq(), sentMode: s.sentMode}
 	})
 	a.tap.afterReply(ctx, func() { then(written) })
 	if a.answering != nil {
@@ -173,7 +194,7 @@ func (a *Agent) afterAnswer(ctx context.Context, s *session, cwd string, then fu
 // The session's options are sent too when the response carried older ones, or a
 // refresh changed them before the editor knew the session, and no directory value
 // carried them.
-func (a *Agent) showSession(ctx context.Context, id string, answer, written answerSeqs) {
+func (a *Agent) showSession(ctx context.Context, id string, answer answerSeqs, written writtenState) {
 	s := a.visibleSession(id)
 	if s == nil {
 		return
@@ -207,9 +228,11 @@ type modeCarriers struct{ modes, config string }
 // config_option_update; one that asked through session/set_config_option has
 // configOptions in its response and receives only current_mode_update; one that
 // is attaching has both and receives neither. Every other session receives both.
+// Updates around a response can still leave its session on another mode, which
+// SetSessionMode, answerOptions and showSession put right after it.
 // It runs apart from the request that changed or read the mode, so that request
 // never waits for the directory's lock, which an editor write may hold.
-func (a *Agent) publishMode(ctx context.Context, cwd string, carriers modeCarriers, mode acp.SessionModeId, seq uint64) {
+func (a *Agent) publishMode(ctx context.Context, cwd string, carriers modeCarriers, seq uint64) {
 	defer a.publishing(seq, true)
 	a.publishing(seq, false)
 	w := a.dir(cwd)
@@ -219,8 +242,8 @@ func (a *Agent) publishMode(ctx context.Context, cwd string, carriers modeCarrie
 	changed := a.refreshConfigs(ctx, cwd)
 	w.trMu.Lock()
 	defer w.trMu.Unlock()
-	a.publish(ctx, cwd, w, slotMode, modeValue(mode, seq), carriers.modes)
-	sent := a.publish(ctx, cwd, w, slotModeConfig, modeConfigValue(mode, seq), carriers.config)
+	a.publish(ctx, cwd, w, slotMode, a.modeValue(seq), carriers.modes)
+	sent := a.publish(ctx, cwd, w, slotModeConfig, a.modeConfigValue(seq), carriers.config)
 	// A session whose options the refresh changed, and that this publication
 	// did not reach (the origin, whose response may predate the refresh, or
 	// every session when a newer publication superseded this one), is sent
@@ -240,20 +263,23 @@ func (a *Agent) publishMode(ctx context.Context, cwd string, carriers modeCarrie
 			a.sendConfig(ctx, s, id)
 		}
 	}
-	a.log.DebugContext(ctx, "mode shown to the directory's sessions", "cwd", cwd, "mode", string(mode))
+	a.log.DebugContext(ctx, "mode shown to the directory's sessions", "cwd", cwd, "mode", string(a.currentMode(cwd).mode))
 }
 
 // sendConfig sends the session its config options, built as the update is
 // written, with the directory's mode then.
 func (a *Agent) sendConfig(ctx context.Context, s *session, id string) {
+	a.sendState(ctx, s, id, &s.configMu, a.configUpdate)
+}
+
+// sendState sends the session an update render builds from its state as it is
+// written, in its turn's trace when it has one, else in ctx's. guard is as for
+// sendBuilt.
+func (a *Agent) sendState(ctx context.Context, s *session, id string, guard sync.Locker, render func(*session) acp.SessionUpdate) {
 	if turn, ok := a.spans.ctxFor(s, "", ""); ok {
 		ctx = turn
 	}
-	a.sendBuilt(ctx, acp.SessionId(id), &s.configMu, func() acp.SessionUpdate {
-		return acp.SessionUpdate{ConfigOptionUpdate: &acp.SessionConfigOptionUpdate{
-			ConfigOptions: s.configWithMode(a.currentMode(s.cwd).mode), SessionUpdate: "config_option_update",
-		}}
-	})
+	a.sendBuilt(ctx, acp.SessionId(id), guard, func() acp.SessionUpdate { return render(s) })
 }
 
 // showDirectory is what an attach that carries its own state does, with the
