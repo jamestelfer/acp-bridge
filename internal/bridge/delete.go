@@ -158,7 +158,7 @@ func (a *Agent) findSession(ctx context.Context, id string, s *session) (w *work
 	stores := map[string]bool{} // directories can share one store
 	for _, at := range open {
 		if err := a.awaitConnected(ctx, at.cwd); err != nil {
-			return nil, false, err
+			return nil, false, internalError(fmt.Sprintf("the session was not deleted: it may also be in %s, which crush did not open: %v", at.cwd, err))
 		}
 		backend := a.backend(at.cwd)
 		_, err := backend.Session(ctx, id)
@@ -270,7 +270,7 @@ func (a *Agent) awaitStopped(ctx context.Context, w *workspace, id string, s *se
 		select {
 		case <-time.After(a.timing.DeletePoll):
 		case <-ctx.Done():
-			return false, internalError(fmt.Sprintf("the session was not deleted: it still runs %s after it was cancelled; try again", a.timing.DeleteWait))
+			return false, internalError(fmt.Sprintf("the session was not deleted: crush did not report it stopped within %s of the cancel; try again", a.timing.DeleteWait))
 		}
 	}
 }
@@ -332,39 +332,45 @@ func deletesSession(ev *crushevent.Event, keys crushevent.Keys) bool {
 func (a *Agent) sessionDeleted(w *workspace, id string) {
 	stores := a.sharing(w)
 	s := a.session(id)
-	if s == nil || !slices.ContainsFunc(stores, func(at *workspace) bool { return at.cwd == s.cwd }) {
-		a.dropDeleted(stores, id)
+	if s != nil && !slices.ContainsFunc(stores, func(at *workspace) bool { return at.cwd == s.cwd }) {
+		a.dropDeleted(stores, id) // the bridge tracks a copy in another store, whose runs go on
 		return
 	}
+	ctx := a.spans.streamCtx(w)
 	var running []string
-	if s.currentPrompt() != nil {
-		running = append(running, id)
+	if s != nil {
+		if turn, ok := a.spans.ctxFor(s, "", ""); ok {
+			ctx = turn
+		}
+		if s.currentPrompt() != nil {
+			running = append(running, id)
+		}
 	}
 	for _, i := range a.tree.Subtree(id, a.owned) {
 		if a.work.Busy(i) && !slices.Contains(running, i) {
 			running = append(running, i)
 		}
 	}
-	in := a.dir(s.cwd)
-	ctx, inTurn := a.spans.ctxFor(s, "", "")
-	if !inTurn {
-		ctx = a.spans.streamCtx(in)
-	}
 	a.dropDeleted(stores, id)
-	a.log.InfoContext(ctx, "session dropped: crush no longer has it", "session_id", id, "cwd", s.cwd, "cancelled", running)
+	if s != nil || len(running) > 0 {
+		a.log.InfoContext(ctx, "session dropped: crush no longer has it", "session_id", id, "cwd", w.cwd, "cancelled", running)
+	}
 	if len(running) > 0 {
-		go a.cancelDeleted(ctx, in, running) // the event stream does not wait for it
+		go a.cancelDeleted(ctx, stores, running) // the event stream does not wait for it
 	}
 }
 
-// cancelDeleted stops the runs of sessions that were deleted.
-func (a *Agent) cancelDeleted(ctx context.Context, w *workspace, ids []string) {
+// cancelDeleted stops the runs of sessions that were deleted from the store of the
+// directories in stores: Crush cancels only the runs of the workspace it is asked in.
+func (a *Agent) cancelDeleted(ctx context.Context, stores []*workspace, ids []string) {
 	ctx, cancel := context.WithTimeout(ctx, a.timing.CleanupWait)
 	defer cancel()
-	backend := a.backend(w.cwd)
-	for _, id := range ids {
-		if err := backend.Cancel(ctx, id); err != nil {
-			a.log.WarnContext(ctx, "run of a deleted session not cancelled", "session_id", id, "error", err)
+	for _, w := range stores {
+		backend := a.backend(w.cwd)
+		for _, id := range ids {
+			if err := backend.Cancel(ctx, id); err != nil {
+				a.log.WarnContext(ctx, "run of a deleted session not cancelled", "session_id", id, "cwd", w.cwd, "error", err)
+			}
 		}
 	}
 }

@@ -137,7 +137,7 @@ func TestDeleteInDirectoriesThatShareAStore(t *testing.T) {
 }
 
 // Crush sends the deleted event only in the workspace the session was deleted
-// through, which can be another one than the session is open in.
+// through, which can be another one than the session is open in, or runs in.
 func TestDeletionThroughADirectoryThatSharesTheStoreEndsThePrompt(t *testing.T) {
 	t.Parallel()
 	one, two := newFakeCrush("s1", nil), newFakeCrush("s2", nil)
@@ -151,6 +151,10 @@ func TestDeletionThroughADirectoryThatSharesTheStoreEndsThePrompt(t *testing.T) 
 	two.push(trace{deletedEvent(string(sid))})
 
 	require.ErrorContains(t, awaitPrompt(t, done).err, "was deleted")
+	for where, f := range map[string]*fakeCrush{"/work/proj": one, "/work/proj/sub": two} {
+		require.Eventually(t, func() bool { return slices.Contains(f.cancelled(), string(sid)) }, 2*time.Second, time.Millisecond,
+			"a run in %s goes on", where)
+	}
 }
 
 var childIDPattern = regexp.MustCompile(`[0-9a-f-]{36}\$\$\w+`)
@@ -278,7 +282,7 @@ func TestFailedDeleteLeavesTheSessionUsable(t *testing.T) {
 			func(f *fakeCrush) { f.fail("cancel", errCrush) }, func(f *fakeCrush) { f.heal("cancel") }, "did not stop it",
 		},
 		"the run does not end": {
-			func(f *fakeCrush) { f.answerBusy(func() bool { return true }) }, func(f *fakeCrush) { f.answerBusy(nil) }, "still runs",
+			func(f *fakeCrush) { f.answerBusy(func() bool { return true }) }, func(f *fakeCrush) { f.answerBusy(nil) }, "did not report it stopped",
 		},
 		"the deletion fails": {
 			func(f *fakeCrush) { f.setDeleteErr(errCrush) }, func(f *fakeCrush) { f.setDeleteErr(nil) }, "did not delete the session",

@@ -71,6 +71,8 @@ Rejected alternatives:
 - An idle session that another client deletes stays open in the editor until its next request fails.
 - A subagent that the bridge has not seen, such as one of a session that was only listed, is deleted with its session but is not stopped. Crush has no call that lists a session's subagents.
 - A run or a deletion through a directory that shares the store, but that this bridge has not opened, is not seen. The bridge neither stops the run, nor hears of the deletion until it next asks Crush for the session.
+- While Crush cannot open one of the bridge's directories, the bridge refuses every deletion, because a copy of the session may be there. The error names the directory.
+- Directories opened through different symlinks to one project count as two stores, because Crush reports their data directories by different paths. A session in both cannot be deleted from the editor.
 - Background shell jobs go on, as they do after `session/cancel`.
 - Another client can send a prompt between the last idle check and the deletion. Its run fails when it next stores a message. The same holds for the hooks before an automatic compaction, during which Crush reports the session idle.
 - An MCP arguments form that is open when another client deletes the session stays open until it is answered. The prompt then fails.
