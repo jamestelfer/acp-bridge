@@ -61,10 +61,10 @@ func recordOf(s *crush.Session) *crushevent.Session {
 	return rec
 }
 
-// attachRecord sends what Crush stores on a session, such as its usage and
-// plan, to an editor that attaches to it, or what the stream brought since it was
-// read. The directory's translator records it, so the stream does not send it
-// again. The caller holds w.trMu.
+// attachRecord sends what Crush stores on a session, such as its usage and plan,
+// to an editor that attaches to it, or what the stream brought since it was read.
+// The directory's translator records it, so the stream does not send it again.
+// The caller holds w.trMu.
 func (a *Agent) attachRecord(w *workspace, stored *storedSession) {
 	a.forwardAll(w, w.tr.AttachSession(recordOf(&stored.Session), stored.records))
 }

@@ -53,11 +53,11 @@ func (a *Agent) loadSessionWithModels(ctx context.Context, req acp.LoadSessionRe
 }
 
 // replay sends a stored session's messages to the editor in full, with what the
-// stream brought since they were read (loadWindow), then its usage and plan. The directory's live translator also records them, so when a
-// turn still in progress sends a later snapshot of a replayed message, or the
-// session's unchanged todo list, the editor receives only what is new. The
-// live stream waits while the replay runs, and shows the session's conversation
-// again once it has.
+// stream brought since they were read (loadWindow), then its usage and plan. The
+// directory's live translator also records them, so when a turn still in progress
+// sends a later snapshot of a replayed message, or the session's unchanged todo
+// list, the editor receives only what is new. The live stream waits while the
+// replay runs, and shows the session's conversation again once it has.
 func (a *Agent) replay(ctx context.Context, w *workspace, stored storedSession, mode modeRecord, messages []jsontext.Value) {
 	sid := stored.ID
 	w.trMu.Lock()
@@ -73,7 +73,11 @@ func (a *Agent) replay(ctx context.Context, w *workspace, stored storedSession, 
 	// A fresh translator emits everything, even messages this bridge has
 	// already shown in another load or a live run.
 	full := translate.New()
-	for _, ev := range win.merge(a.parseStored(ctx, sid, messages)) {
+	read := a.parseStored(ctx, sid, messages)
+	for _, m := range read {
+		w.noteStored(sid, m) // for another load still to replay, which may have read older ones
+	}
+	for _, ev := range win.merge(read) {
 		updates, err := full.Feed(ev)
 		if err != nil {
 			a.log.WarnContext(ctx, "stored message not translated", "session_id", sid, "error", err)

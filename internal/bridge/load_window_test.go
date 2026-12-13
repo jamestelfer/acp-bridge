@@ -1,6 +1,7 @@
 package bridge_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"testing"
@@ -47,7 +48,8 @@ func newLoadWindow(t *testing.T) *loadWindow {
 		messageOf("a-1", "assistant", `{"type":"text","data":{"text":"Buil"}},`+callRunning),
 	}
 	w.conn = connect(t, w.backend, w.ed, w.processed.option())
-	initialize(t, w.conn)
+	_, err := w.conn.Initialize(t.Context(), acp.InitializeRequest{ProtocolVersion: acp.ProtocolVersionNumber, ClientCapabilities: formCaps})
+	require.NoError(t, err)
 	return w
 }
 
@@ -55,13 +57,19 @@ func newLoadWindow(t *testing.T) *loadWindow {
 // next attach has read the session and before it goes on.
 func (w *loadWindow) sendsAfterRead(t *testing.T, events ...[]byte) {
 	t.Helper()
+	w.afterRead(func() { w.send(t, events...) })
+}
+
+// afterRead runs f once the next attach has read the session and before it goes
+// on.
+func (w *loadWindow) afterRead(f func()) {
 	w.backend.mu.Lock()
 	defer w.backend.mu.Unlock()
 	w.backend.onCurrent = func(string) {
 		w.backend.mu.Lock()
 		w.backend.onCurrent = nil
 		w.backend.mu.Unlock()
-		w.send(t, events...)
+		f()
 	}
 }
 
@@ -157,6 +165,94 @@ func TestAFailedLoadShowsWhatItKeptBack(t *testing.T) {
 	assert.Equal(t, []string{"update: completed built", "agent: Done."}, transcript(w.ed.snapshot()[before:]))
 	require.NoError(t, w.conn.Cancel(t.Context(), acp.CancelNotification{SessionId: windowSession}))
 	awaitPrompt(t, done)
+}
+
+// A catch-up after a stream gap gives the live translator what it read, so the
+// replay needs that too. An event that was on its way before the catch-up read is
+// older, and does not take its place.
+func TestLoadIncludesWhatACatchUpReadWhileItRan(t *testing.T) {
+	t.Parallel()
+	w := newLoadWindow(t)
+	_, err := load(t, w.conn, windowSession)
+	require.NoError(t, err)
+	done := promptAsync(t, w.conn, windowSession, "again")
+	require.Eventually(t, func() bool { return w.backend.promptCount() == 1 }, 3*time.Second, 5*time.Millisecond)
+	echo := messageOf("u-2", "user", `{"type":"text","data":{"text":"again"}}`)
+	answer := func(text string) []byte {
+		return messageOf("a-2", "assistant", fmt.Sprintf(`{"type":"text","data":{"text":%q}}`, text))
+	}
+	w.send(t, echo)
+	stored := w.backend.history
+	w.backend.history = append(stored[:2:2], echo, answer("D"))
+	before := len(w.ed.snapshot())
+	w.afterRead(func() {
+		w.backend.history = append(stored[:2:2], echo, answer("Done."))
+		w.backend.drop()
+		w.send(t, answer("Do")) // handled once the catch-up has run
+	})
+
+	_, err = load(t, w.conn, windowSession)
+	require.NoError(t, err)
+
+	got := transcript(w.ed.snapshot()[before:])
+	assert.Equal(t, []string{"user: again", "agent: Done."}, got[len(got)-2:], "%v", got)
+	require.NoError(t, w.conn.Cancel(t.Context(), acp.CancelNotification{SessionId: windowSession}))
+	awaitPrompt(t, done)
+}
+
+// A load that read the session before another did, and replays it afterwards,
+// shows what the other read: the live translator has counted it as shown, so its
+// event adds nothing.
+func TestOverlappingLoadsReplayTheNewestRead(t *testing.T) {
+	t.Parallel()
+	w := newLoadWindow(t)
+	result := messageOf("r-1", "tool", callResult)
+	w.afterRead(func() {
+		w.backend.history = append(w.backend.history[:2:2], result)
+		_, err := load(t, w.conn, windowSession)
+		assert.NoError(t, err)
+	})
+
+	_, err := load(t, w.conn, windowSession)
+	require.NoError(t, err)
+
+	whole := []string{"user: go", "agent: Buil", "call: in_progress", "update: ", "update: completed built"}
+	assert.Equal(t, append(whole, whole...), transcript(w.ed.snapshot()))
+}
+
+// Only the conversation waits for the replay. A question whose tool call finishes
+// meanwhile, answered in another client, is withdrawn from the editor, which
+// would otherwise keep a form that answers nothing.
+func TestAToolCallThatFinishesDuringALoadWithdrawsItsQuestion(t *testing.T) {
+	t.Parallel()
+	w := newLoadWindow(t)
+	asked, withdrawn := make(chan struct{}), make(chan struct{})
+	w.ed.onElicit = func(ctx context.Context, _ acp.CreateElicitationRequest) (acp.CreateElicitationResponse, error) {
+		close(asked)
+		<-ctx.Done()
+		close(withdrawn)
+		return acp.CreateElicitationResponse{}, ctx.Err()
+	}
+	_, err := load(t, w.conn, windowSession)
+	require.NoError(t, err)
+	w.send(t, fmt.Appendf(nil, `{"type":"question_batch_request","payload":{"type":"created","payload":{"id":"b-1","session_id":%q,`+
+		`"tool_call_id":"call-1","questions":[{"id":"q1","type":"yes_no","question":"Go on?"}]}}}`, windowSession))
+	requireClosed(t, asked, "the editor was never asked")
+	w.sendsAfterRead(t, messageOf("r-1", "tool", callResult))
+
+	_, err = load(t, w.conn, windowSession)
+	require.NoError(t, err)
+
+	requireClosed(t, withdrawn, "the question stayed open")
+}
+
+func requireClosed(t *testing.T, ch <-chan struct{}, msg string) {
+	t.Helper()
+	select {
+	case <-ch:
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, msg)
+	}
 }
 
 // Crush stores no live output, and a command may print nothing more, so the

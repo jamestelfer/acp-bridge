@@ -18,6 +18,10 @@ type loadWindow struct {
 	// running command's output, oldest first by when the first of them came.
 	messages []*crushevent.Event
 	output   []*crushevent.Event
+	// read are the messages that a catch-up, or another load, read from Crush
+	// and gave the live translator. They are kept apart from the events, since
+	// either can be the older.
+	read []*crushevent.Message
 	// held are the conversation's updates not shown, for a load that fails.
 	held []translate.Update
 }
@@ -80,9 +84,12 @@ func (w *workspace) noteEvent(sid string, ev *crushevent.Event) {
 	}
 }
 
-// noteStored is noteEvent for a message that a catch-up read from Crush.
+// noteStored records m, which a catch-up or another load read from Crush, for the
+// session's load, as noteEvent does an event. The caller holds w.trMu.
 func (w *workspace) noteStored(sid string, m *crushevent.Message) {
-	w.noteEvent(sid, &crushevent.Event{Type: "message", Message: m})
+	if win := w.windows[sid]; win != nil {
+		win.read = append(win.read, m)
+	}
 }
 
 // putLatest puts ev in place of the event of events with its key, or last.
@@ -95,33 +102,40 @@ func putLatest(events []*crushevent.Event, ev *crushevent.Event, key func(*crush
 	return append(events, ev)
 }
 
-// merge returns the session's history: the stored messages, each with the
-// snapshot of it that came since they were read, then the messages that came
-// since. Crush sends a message whole, and a translator takes only what is new
-// from each snapshot, so a stored message that is the newer of the two, its
-// event having been slow, still adds what it has. The event goes first, as it is
-// most often the newer, and so shows the message's text in one piece; but a
-// deletion follows the message it deletes.
+// merge returns the session's history: the stored messages, then those that came
+// since they were read, each as every snapshot the window has of it. Crush sends
+// a message whole, and a translator takes only what is new from each snapshot, so
+// an older one adds nothing. The stream's goes first, then the latest read, as the
+// newest is most often first that way and shows the message's text in one piece;
+// but a deletion follows the message it deletes.
 func (win *loadWindow) merge(stored []*crushevent.Message) []*crushevent.Event {
-	out := make([]*crushevent.Event, 0, len(stored)+len(win.messages))
-	since := make(map[string]*crushevent.Event, len(win.messages))
-	for _, ev := range win.messages {
-		since[ev.Message.ID] = ev
-	}
-	for _, m := range stored {
-		ev := since[m.ID]
-		delete(since, m.ID)
-		if ev != nil && ev.Change != "deleted" {
-			out = append(out, ev)
+	var order []string
+	first, rest, last := map[string]*crushevent.Event{}, map[string][]*crushevent.Event{}, map[string]*crushevent.Event{}
+	for _, m := range slices.Concat(stored, win.read) {
+		if rest[m.ID] == nil {
+			order = append(order, m.ID)
 		}
-		out = append(out, &crushevent.Event{Type: "message", Message: m})
-		if ev != nil && ev.Change == "deleted" {
-			out = append(out, ev)
-		}
+		rest[m.ID] = slices.Insert(rest[m.ID], 0, &crushevent.Event{Type: "message", Message: m})
 	}
 	for _, ev := range win.messages {
-		if since[ev.Message.ID] != nil && ev.Change != "deleted" {
-			out = append(out, ev)
+		id := ev.Message.ID
+		switch {
+		case ev.Change == "deleted":
+			last[id] = ev
+			continue // one not read is gone, and is not shown
+		case rest[id] == nil:
+			order = append(order, id)
+		}
+		first[id] = ev
+	}
+	out := make([]*crushevent.Event, 0, len(stored)+len(win.read)+len(win.messages))
+	for _, id := range order {
+		if first[id] != nil {
+			out = append(out, first[id])
+		}
+		out = append(out, rest[id]...)
+		if last[id] != nil {
+			out = append(out, last[id])
 		}
 	}
 	return out
