@@ -147,6 +147,12 @@
 // The end record of a prompt's acp.in span and of a crush.turn carries provider,
 // model and stop_reason. A prompt's also carries run_id, the run ID the bridge
 // sent with the prompt, which Crush echoes on the run's run_complete event.
+// When the event stream dropped and resumed while a prompt waited for its own
+// run, its span.end also carries lost_run_outcome (ended, stored, gave_up,
+// disconnected, handed_off or cancelled), and ordinary log records on the span
+// record when the lost-run check started, when Crush first reported the session
+// idle, why the idle count reset (reason and idle_for), and whether stored
+// messages settled the prompt or the bridge gave up and cancelled.
 //
 // A _session/steering request (ADR 24) is an acp.in span linked to the turn it
 // arrived in. Its end record carries steer_outcome: injected or promptRequired.
