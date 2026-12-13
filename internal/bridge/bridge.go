@@ -325,6 +325,11 @@ type session struct {
 	asks     map[uint64]*ask // the pending permission requests and question batches, by registration number
 	askSpans map[uint64]*ask // those of them whose span is open
 	askRuns  uint64
+	// unread are the steers Crush has, or may have, and has not put in the
+	// conversation, oldest first. They outlive the prompt they were sent to when
+	// its run fails. steered are the user messages that steers became, by ID.
+	unread  []*steerMessage
+	steered map[string]bool
 	// failedGrants are the permission IDs, with their tool calls, whose answer
 	// did not reach Crush; a request that comes again is explained once.
 	failedGrants map[string]string

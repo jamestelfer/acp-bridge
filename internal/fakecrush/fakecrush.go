@@ -59,7 +59,7 @@ type Hooks struct {
 	// OnPrompt is called with the session and text of each prompt a client sends.
 	OnPrompt func(sessionID, prompt string)
 	// OnSteer is called with the session and text of each message a client adds
-	// to a running turn, or would have: a prompt marked hidden.
+	// to a running turn, or would have: a prompt without a run ID.
 	OnSteer func(sessionID, prompt string)
 	// OnRelease is called with the client ID of each client that gives up
 	// its hold on the workspace.
@@ -429,13 +429,13 @@ func (s *Server) promptRoute(hooks Hooks) http.HandlerFunc {
 			SessionID string `json:"session_id"`
 			Prompt    string `json:"prompt"`
 			RunID     string `json:"run_id"`
-			Hidden    bool   `json:"hidden_user_message"`
 		}
 		if err := json.UnmarshalRead(r.Body, &body); err != nil {
 			http.Error(w, `{"message":"failed to decode request"}`, http.StatusBadRequest)
 			return
 		}
-		if body.Hidden {
+		steer := body.RunID == ""
+		if steer {
 			if hooks.OnSteer != nil {
 				hooks.OnSteer(body.SessionID, body.Prompt)
 			}
@@ -449,10 +449,10 @@ func (s *Server) promptRoute(hooks Hooks) http.HandlerFunc {
 			s.held[body.SessionID] = body.RunID
 		}
 		s.mu.Unlock()
-		if hold || body.Hidden {
+		if hold || steer {
 			s.publish("message", "created", map[string]any{
 				"id": "user-" + cmp.Or(body.RunID, "steer"), "session_id": body.SessionID, "role": "user",
-				"parts": []any{map[string]any{"type": "text", "data": map[string]any{"text": body.Prompt, "hidden": body.Hidden}}},
+				"parts": []any{map[string]any{"type": "text", "data": map[string]any{"text": body.Prompt}}},
 			})
 		}
 		if hold {

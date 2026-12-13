@@ -138,7 +138,7 @@ func TestClosingSteersWaitsForAtMostSteerWait(t *testing.T) {
 	})
 }
 
-func TestASteerIsReadOnceAndOnlyItsOwnHiddenMessageCounts(t *testing.T) {
+func TestASteerIsReadOnceAndOnlyItsOwnMessageCounts(t *testing.T) {
 	t.Parallel()
 	a, s := turnAgent(), &session{}
 	p := steerablePrompt(t, a, s)
@@ -148,15 +148,15 @@ func TestASteerIsReadOnceAndOnlyItsOwnHiddenMessageCounts(t *testing.T) {
 	s.steerSent(p, second, true)
 	third, _ := s.beginSteer(p, "again", true)
 
-	assert.Same(t, first, s.noteUserMessage(userMessageOf("u2", "again", true)))
-	assert.Nil(t, s.noteUserMessage(userMessageOf("u2", "again", true)), "the same message, updated")
+	assert.Same(t, first, s.noteUserMessage(userMessageOf("u2", "again", false)))
+	assert.Nil(t, s.noteUserMessage(userMessageOf("u2", "again", false)), "the same message, updated")
 	assert.True(t, s.maySteerRun(p))
-	assert.Same(t, second, s.noteUserMessage(userMessageOf("u3", "again", true)))
+	assert.Same(t, second, s.noteUserMessage(userMessageOf("u3", "again", false)))
 	assert.Equal(t, rootOwn, s.status().Root, "they joined the prompt's own turn")
 
 	s.steerSent(p, third, true)
-	assert.Nil(t, s.noteUserMessage(userMessageOf("x1", "again", false)), "not hidden: another client's")
-	assert.Nil(t, s.noteUserMessage(userMessageOf("x2", "something else", true)), "another client's steer")
+	assert.Nil(t, s.noteUserMessage(userMessageOf("x1", "again", true)), "hidden: another client's")
+	assert.Nil(t, s.noteUserMessage(userMessageOf("x2", "something else", false)), "another client's steer")
 	assert.True(t, s.maySteerRun(p))
 	assert.Equal(t, rootOther, s.status().Root, "it may be another client's turn by now")
 }

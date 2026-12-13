@@ -197,8 +197,9 @@ func (r rootTurn) takesSteers() bool {
 
 // steerMessage is a steer that Crush has, or may have, and has not read yet.
 type steerMessage struct {
-	text string
-	sent time.Time
+	prompt *prompt // the one whose turn it was sent into
+	text   string
+	sent   time.Time
 }
 
 // promptSteers is a prompt's account of its steers. session.mu guards it.
@@ -208,8 +209,7 @@ type promptSteers struct {
 	posting int    // of those, the ones Crush has not answered
 	// unchecked counts the busy checks in a row that failed with a steer waiting.
 	unchecked int
-	idle      chan struct{}   // closed when posting is back to zero; made by the first
-	waiting   []*steerMessage // those Crush has not put in the conversation
+	idle      chan struct{} // closed when posting is back to zero; made by the first
 	// end is how the last turn a steer started ended, when that was before the
 	// prompt's own run_complete: Crush sends that one after such a turn.
 	end *turnEnd
@@ -226,13 +226,13 @@ func (s *session) beginSteer(target *prompt, text string, rootBusy bool) (*steer
 	if st.prompt != target || !st.steerable() {
 		return nil, false
 	}
-	p, m := target, &steerMessage{text: text, sent: time.Now()}
+	p, m := target, &steerMessage{prompt: target, text: text, sent: time.Now()}
 	if p.steers.posting == 0 {
 		p.steers.idle = make(chan struct{})
 	}
 	p.steers.posting++
 	p.steers.begun++
-	p.steers.waiting = append(p.steers.waiting, m)
+	s.unread = append(s.unread, m)
 	return m, true
 }
 
@@ -242,7 +242,7 @@ func (s *session) steerSent(p *prompt, m *steerMessage, taken bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !taken {
-		p.steers.waiting = slices.DeleteFunc(p.steers.waiting, func(w *steerMessage) bool { return w == m })
+		s.unread = slices.DeleteFunc(s.unread, func(u *steerMessage) bool { return u == m })
 	}
 	p.steers.posting--
 	if p.steers.posting == 0 {
@@ -257,7 +257,26 @@ func (s *session) steerSent(p *prompt, m *steerMessage, taken bool) {
 func (s *session) maySteerRun(p *prompt) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return len(p.steers.waiting) > 0 || p.root == rootSteered
+	return s.hasUnreadLocked(p) || p.root == rootSteered
+}
+
+func (s *session) hasUnreadLocked(p *prompt) bool {
+	return slices.ContainsFunc(s.unread, func(m *steerMessage) bool { return m.prompt == p })
+}
+
+// forgetSteersLocked forgets the unread steers that Crush no longer has once p
+// has finished: p's own after a cancel, which drops them, and those of earlier
+// prompts, which p's run has read.
+func (s *session) forgetSteersLocked(p *prompt) {
+	cancelled := false
+	select {
+	case <-p.cancel:
+		cancelled = true
+	default:
+	}
+	s.unread = slices.DeleteFunc(s.unread, func(m *steerMessage) bool {
+		return m.prompt.gen < p.gen || m.prompt == p && cancelled
+	})
 }
 
 // maxUncheckedSteer is how many busy checks in a row may fail before a prompt
@@ -276,7 +295,7 @@ func (s *session) steerChecked(p *prompt) {
 func (s *session) recheckSteer(p *prompt, failed bool) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !failed || len(p.steers.waiting) == 0 {
+	if !failed || !s.hasUnreadLocked(p) {
 		p.steers.unchecked = 0
 		return false
 	}
@@ -391,35 +410,65 @@ func (s *session) noteUserMessage(m *crushevent.Message) *steerMessage {
 	defer s.mu.Unlock()
 	s.ended, s.lastUser = false, m.ID
 	p := s.prompt
-	if p == nil || p.userMessages[m.ID] {
+	if s.steered[m.ID] || p != nil && p.userMessages[m.ID] {
 		return nil
 	}
+	if prompted && !hidden {
+		if steer := s.takeSteerLocked(text, m.ID); steer != nil {
+			return steer
+		}
+	}
+	if p != nil {
+		p.root = s.rootAfterLocked(p, m.ID, text, hidden, report)
+	}
+	return nil
+}
+
+// rootAfterLocked is whose turn the session runs once user message messageID,
+// which no steer became, has come while p is the prompt.
+func (s *session) rootAfterLocked(p *prompt, messageID, text string, hidden, report bool) rootTurn {
 	if p.userMessages == nil {
 		p.userMessages = map[string]bool{}
 	}
-	p.userMessages[m.ID] = true
-	if report {
-		p.root = p.root.or(rootReport)
-		return nil
-	}
-	if hidden {
-		i := slices.IndexFunc(p.steers.waiting, func(w *steerMessage) bool { return w.text == text })
-		if i >= 0 {
-			steer := p.steers.waiting[i]
-			p.steers.waiting = slices.Delete(p.steers.waiting, i, i+1)
-			p.root = p.root.or(rootSteered)
-			return steer
-		}
-	} else if s.takeSentLocked(text, m.ID) || p.echo != "" && text == continuation(p.sent) {
+	p.userMessages[messageID] = true
+	switch {
+	case report:
+		return p.root.or(rootReport)
+	case hidden:
+		return rootOther
+	case s.takeSentLocked(text, messageID), p.echo != "" && text == continuation(p.sent):
 		// Crush never folds a prompt with a run ID into another turn, so a match
 		// during another client's turn is that client's message.
 		if p.root != rootOther {
-			p.root = rootOwn
+			return rootOwn
 		}
+	}
+	return rootOther
+}
+
+// takeSteerLocked returns the oldest unread steer with text text, as user message
+// messageID is taken to be it, or nil. A steer's message carries nothing else to
+// know it by. It is looked for before the prompt's own message: a steer sent into
+// a turn ahead of the prompt's run is read first.
+func (s *session) takeSteerLocked(text, messageID string) *steerMessage {
+	i := slices.IndexFunc(s.unread, func(m *steerMessage) bool { return m.text == text })
+	if i < 0 {
 		return nil
 	}
-	p.root = rootOther
-	return nil
+	steer := s.unread[i]
+	s.unread = slices.Delete(s.unread, i, i+1)
+	if s.steered == nil {
+		s.steered = map[string]bool{}
+	}
+	s.steered[messageID] = true
+	if p := s.prompt; p != nil {
+		started := rootSteered
+		if steer.prompt != p {
+			started = rootReport // left from an earlier prompt, like its subagents' reports
+		}
+		p.root = p.root.or(started)
+	}
+	return steer
 }
 
 // readUserMessage returns the text of m, and whether it has any part that is

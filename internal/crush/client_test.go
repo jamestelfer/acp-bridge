@@ -321,7 +321,7 @@ func TestPromptWhileBusyReturnsErrBusy(t *testing.T) {
 }
 
 // Crush folds a prompt into the running turn only when it carries no run ID.
-func TestSteerSendsAHiddenMessageWithoutARunID(t *testing.T) {
+func TestSteerSendsAMessageWithoutARunID(t *testing.T) {
 	ws, srv := openFake(t, map[string]http.HandlerFunc{
 		"POST /v1/workspaces/ws-1/agent": func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusAccepted)
@@ -334,7 +334,7 @@ func TestSteerSendsAHiddenMessageWithoutARunID(t *testing.T) {
 	}))
 
 	assert.Equal(t, map[string]any{
-		"session_id": "sess-9", "prompt": "use tabs", "hidden_user_message": true,
+		"session_id": "sess-9", "prompt": "use tabs",
 		"attachments": []any{map[string]any{"file_path": "/a.txt", "file_name": "a.txt", "mime_type": "text/plain", "content": "QQ=="}},
 	}, srv.last().Body)
 }

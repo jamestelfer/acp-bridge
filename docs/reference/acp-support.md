@@ -89,7 +89,8 @@ Further behaviour:
 
 - **Order:** A session's steers reach Crush in the order the editor sent them. Crush can still swap two sent within moments of each other.
 - **Content:** Images, PDFs, and other blocks follow the rules in [Prompt content blocks](#prompt-content-blocks).
-- **Display:** The bridge sends no `user_message_chunk` for a steer. The Crush TUI does not show it, and `session/load` does not replay it.
+- **Display:** The editor that sent a steer shows it: the bridge sends that editor no `user_message_chunk` for it. Other clients of the session receive it as a user message, and `session/load` replays it where the model read it.
+- **Note to the model:** Crush tells the model that the user sent the message while it was working. No client receives that note.
 - **Cancel:** A `session/cancel` drops a steer that the model has not read.
 - **Failed turns:** A steer that a failed turn did not read stays in Crush, and the model reads it with the next prompt.
 

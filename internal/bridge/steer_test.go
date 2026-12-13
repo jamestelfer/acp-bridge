@@ -167,7 +167,7 @@ func userText(id, text string) string {
 
 // steerText is how Crush stores a steered message.
 func steerText(id, text string) string {
-	return userMessage(id, fmt.Sprintf(`{"type":"text","data":{"text":%q,"hidden":true}}`, text))
+	return userText(id, text) // Crush keeps its note to the model to itself
 }
 
 func report(id string) string {
@@ -588,6 +588,73 @@ func TestFailedPromptDoesNotWaitForASteerCrushKeeps(t *testing.T) {
 
 	end, _ := s.response(3)
 	assert.Contains(t, end, "provider exploded")
+}
+
+// The next run reads that steer. The editor has shown it, and it makes the run no
+// other client's.
+func TestNextPromptReadsTheSteerAFailedRunLeft(t *testing.T) {
+	t.Parallel()
+	for name, left := range map[string]string{"another text": "use tabs", "the next prompt's text": "again"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := startSteering(t).running()
+			s.steer(10, left)
+			s.answers(10, injected)
+			s.events(reply("a-2", "error", ""), runDone(steerRun, "a-2", "provider exploded"))
+			s.response(3)
+
+			s.prompt("again")
+			s.events(userText("u-2", "again"), steerText("u-3", left), reply("a-3", "tool_use", "switching"))
+			s.steer(11, "and be quick")
+
+			got, before := s.response(11)
+			assert.JSONEq(t, injected, got)
+			assert.NotContains(t, strings.Join(before, ""), "user_message_chunk")
+		})
+	}
+}
+
+// A cancel drops the steers the model has not read, so a message with the same
+// text is another client's and the editor has not seen it.
+func TestTextOfADroppedSteerIsShownWhenAnotherClientSendsIt(t *testing.T) {
+	t.Parallel()
+	s := startSteering(t).running()
+	s.crush.onCancel = trace{[]byte(reply("a-2", "canceled", "")),
+		[]byte(`{"type":"run_complete","payload":{"type":"updated","payload":{"session_id":"sess-1","run_id":"run-1","message_id":"a-2","cancelled":true}}}`)}
+	s.steer(10, "use tabs")
+	s.answers(10, injected)
+	s.send(`{"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"sess-1"}}`)
+	s.answers(3, `{"stopReason":"cancelled"}`)
+
+	s.crush.events <- []byte(userText("u-9", "use tabs"))
+
+	line := s.next()
+	assert.Contains(t, line, "user_message_chunk")
+	assert.Contains(t, line, "use tabs")
+}
+
+// The catch-up after a gap reads the turn's messages again, a steer among them.
+func TestCatchUpDoesNotShowASteer(t *testing.T) {
+	t.Parallel()
+	for name, live := range map[string]bool{"read before the gap": true, "read in the gap": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := startSteering(t).running()
+			s.steer(10, "use tabs")
+			s.answers(10, injected)
+			if live {
+				s.events(steerText("u-2", "use tabs"))
+			}
+
+			s.gap(userText("u-1", "hi"), reply("a-1", "tool_use", "working"), steerText("u-2", "use tabs"), reply("a-2", "tool_use", "switching"))
+			s.steer(11, "and be quick")
+
+			got, before := s.response(11)
+			assert.JSONEq(t, injected, got)
+			assert.Contains(t, strings.Join(before, ""), "switching")
+			assert.NotContains(t, strings.Join(before, ""), "user_message_chunk")
+		})
+	}
 }
 
 func TestSteersReachCrushOneAtATimeInTheOrderSent(t *testing.T) {

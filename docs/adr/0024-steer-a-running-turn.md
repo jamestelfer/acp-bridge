@@ -1,6 +1,6 @@
-# 24. Steer a running turn with a hidden Crush message
+# 24. Steer a running turn with a visible message
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Date**: 2026-12-13
 
 ## Context
@@ -15,7 +15,8 @@ Crush has no request that only steers. `POST …/agent` answers `202` before it 
 - When the turn fails, the message stays queued and joins the session's next run (read in the source).
 - A cancel drops the message, or cancels the run it has started.
 - When Crush compacts a long session during a run, it ends the run, then carries it on from a new user message that quotes the prompt (read in the source). A message queued by then runs first.
-- `hidden_user_message: true` marks the stored message as hidden. The Crush TUI does not draw it.
+- Crush leads a message that joins a turn with a note to the model: "The user sent the following message while you were working. Read it before your next action, decide whether it changes your plan, and address it as you continue." It stores the note apart from the text and sends it to no client.
+- `hidden_user_message: true` marks the stored message as hidden. The Crush TUI does not draw it, and Crush leaves the note out.
 
 The response therefore cannot say where a message went, and a late one can start a run no prompt waits for.
 
@@ -28,7 +29,9 @@ The response therefore cannot say where a message went, and a late one can start
 
 A message Crush refuses, or does not answer, is a JSON-RPC error. The bridge never starts a turn for a steer, whether or not the editor set `idleBehavior`.
 
-**What is sent.** `Backend.Steer` sends the message with `hidden_user_message: true` and no `run_id`. Its content is checked as a prompt's is.
+**What is sent.** `Backend.Steer` sends the message as an ordinary prompt without a `run_id`. Its content is checked as a prompt's is. Issue #133 proposed `hidden_user_message: true`, on the premise that hiding marks the message for the model. The reverse is true. The owner chose the visible form, so that the correction stays in the conversation and the model gets Crush's note.
+
+**What is shown.** The editor that sent the steer shows it. The bridge sends that editor no `user_message_chunk` when Crush stores the message, as for a prompt. The bridge recognises the message by its text, whichever prompt is running by then. `session/load` replays it in its place, and every other client shows it as a user message.
 
 **When a turn can take a steer.** The turn must be one the editor's prompt owns: the prompt's own run, a turn that a subagent's report started, or a turn that an earlier steer started. The bridge reads the owner from the user message that starts each turn, and the event stream must show the turn running. Every other state answers `promptRequired` and leaves the turn alone:
 
@@ -52,16 +55,17 @@ A message Crush refuses, or does not answer, is a JSON-RPC error. The bridge nev
 
 Rejected alternatives:
 
-- **A prompt without a `run_id`, not hidden.** Crush then adds a note for the model: "The user sent the following message while you were working". It adds none to a hidden message, so the issue's premise that hiding marks the text is the wrong way round. The TUI and `session/load` would also show the message. The hidden form is the one approved in issue #133. In live runs, models followed it without the note.
+- **A hidden message (`hidden_user_message: true`), as issue #133 proposed.** The model gets no note that the message came while it was working, although models followed it in live runs. No client shows the message, and `session/load` does not replay it, so a reloaded session changes course with no visible reason.
 - **Answering once the model has read the message.** The answer would wait for a tool call that can take minutes. `codex-acp` also answers on acceptance.
 - **Starting a turn when none is running (`startedNewTurn`).** `session/prompt` does that already, and reports the turn's result.
 - **Crush's `operator_steering` field.** It is not in a release.
 
 ## Consequences
 
-- The editor shows its own steer. The bridge sends no `user_message_chunk` for it, as for a prompt.
-- Other clients do not show the steer, and `session/load` does not replay it. A reloaded session shows the turn changing course with no visible reason. The bridge cannot tell a stored steer from a hidden message that another client sent.
-- `injected` does not promise that the model has acted on the message. A cancel that follows drops it. After a failed run, the model reads it with the next prompt.
+- The conversation reads the same in every client and after a reload. As for a prompt, only the text is replayed, not its attachments.
+- The Crush TUI lists a steer among its queued prompts until the model reads it. Clearing that queue drops the steer, which the bridge is not told.
+- When another client sends the same text as a steer that the model has not read, the bridge takes the first of the two for the steer.
+- `injected` does not promise that the model has acted on the message. A cancel that follows drops it. After a failed run, the model reads it with the next prompt, and the sending editor is not shown it again.
 - The diagnostic file records when the model read each steer.
 - A steer sent in the moment before Crush starts the prompt's run answers `promptRequired`.
 - Crush does not say which client sent a message, so the bridge knows its prompt by the text. When another client has queued a prompt with the same text ahead of the editor's, a steer can join that client's turn. The same holds for a running turn with that text whose first message the bridge never saw, when the event stream then drops.

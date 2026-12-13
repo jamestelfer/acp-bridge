@@ -452,9 +452,6 @@ type agentMessage struct {
 	Prompt      string       `json:"prompt"`
 	Attachments []Attachment `json:"attachments,omitempty"`
 	RunID       string       `json:"run_id,omitempty"`
-	// HiddenUserMessage has Crush store the prompt as a user message it marks
-	// hidden. The model reads it as any other.
-	HiddenUserMessage bool `json:"hidden_user_message,omitzero"`
 }
 
 // Prompt starts an agent turn in the session. The run continues on the server
@@ -472,7 +469,8 @@ func (w *Workspace) Prompt(ctx context.Context, sessionID string, p Prompt) erro
 }
 
 // Steer adds p to the session's running turn: the model reads it at the turn's
-// next step. It sends no run ID, since Crush never folds a prompt that has one
+// next step, with a note that the user sent it meanwhile, which Crush keeps to
+// itself. It sends no run ID, since Crush never folds a prompt that has one
 // into a running turn. Crush answers once it has taken the prompt, before it
 // decides where the prompt goes. One that finds no further step in the turn gets
 // a run of its own after it, and so does one in an idle session; the run_complete
@@ -481,7 +479,7 @@ func (w *Workspace) Prompt(ctx context.Context, sessionID string, p Prompt) erro
 //
 // Unanswered says whether a failed Steer may have reached Crush.
 func (w *Workspace) Steer(ctx context.Context, sessionID string, p Prompt) error {
-	body := agentMessage{SessionID: sessionID, Prompt: p.Text, Attachments: p.Attachments, HiddenUserMessage: true}
+	body := agentMessage{SessionID: sessionID, Prompt: p.Text, Attachments: p.Attachments}
 	if err := w.c.do(ctx, http.MethodPost, w.path("/agent"), body, nil); err != nil {
 		return fmt.Errorf("steer: %w", err)
 	}

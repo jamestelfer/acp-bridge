@@ -117,7 +117,9 @@ Read in Crush v0.105.0 (`internal/agent/agent.go`) and checked live with raw API
 
 When Crush compacts a long session during a run, it ends the turn and queues the rest of the run behind any message already waiting. The run carries on from a user message that starts ``The previous session was interrupted because it got too long, the initial user request was:`` and quotes the prompt (read in the source, not checked live).
 
-`hidden_user_message: true` sets `hidden` on the stored message's `text` part, in events and in `GET …/sessions/{sid}/messages`. The Crush TUI does not draw such a message. Crush leads a prompt that joins a turn with a note to the model that the user sent it mid-turn, and leaves the note out when the prompt is hidden. Crush v0.105.0 writes no hidden messages of its own: each one came from a client.
+`hidden_user_message: true` sets `hidden` on the stored message's `text` part, in events and in `GET …/sessions/{sid}/messages`. The Crush TUI does not draw such a message. Crush v0.105.0 writes no hidden messages of its own: each one came from a client. The bridge sends none.
+
+Crush leads a prompt that joins a turn with a note to the model that the user sent it mid-turn. It leaves the note out when the prompt is hidden, and when the prompt gets a turn of its own. The note is stored in the text part's `context` field. Neither events nor `GET …/sessions/{sid}/messages` carry that field.
 
 ### `agent_event`
 

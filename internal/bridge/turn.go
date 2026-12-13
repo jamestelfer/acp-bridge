@@ -167,6 +167,7 @@ func (s *session) beginPrompt(p *prompt, rootBusy bool) error {
 			p.root = rootOther
 		}
 	}
+	s.steered = nil
 	s.prompt, s.phase = p, phaseRunning
 	return nil
 }
@@ -194,6 +195,7 @@ func (s *session) finishPrompt(p *prompt) {
 		p.run.timer.Stop()
 	}
 	p.run.ended = true
+	s.forgetSteersLocked(p)
 	if s.prompt == p {
 		s.prompt = nil
 		if s.phase != phaseClosed {
@@ -323,11 +325,12 @@ func (p *prompt) cancelledChildren() []string {
 }
 
 // takeSent reports whether user message messageID, with text text, is the echo
-// of the editor's own prompt. The first message that matches is.
+// of a steer, or of the editor's own prompt. The first message that matches the
+// prompt is its echo.
 func (s *session) takeSent(text, messageID string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.takeSentLocked(text, messageID)
+	return s.steered[messageID] || s.takeSentLocked(text, messageID)
 }
 
 func (s *session) takeSentLocked(text, messageID string) bool {
