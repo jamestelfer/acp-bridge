@@ -255,7 +255,7 @@ func (a *Agent) reopen(ctx context.Context, cwd, sid string, before func(Backend
 			return reopened{}, err
 		}
 	}
-	mode, err := a.attach(ctx, backend, sid, cwd, false, stored.MessageCount)
+	mode, err := a.attach(ctx, backend, sid, cwd, false, int(stored.MessageCount))
 	if err != nil {
 		return reopened{}, err
 	}

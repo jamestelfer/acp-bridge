@@ -381,19 +381,30 @@ func TestATurnsEndThatALoadReadFirstIsStillCaughtUp(t *testing.T) {
 // comes, and is not shown again.
 func TestAToolResultThatALoadReadFirstStillWithdrawsItsQuestion(t *testing.T) {
 	t.Parallel()
-	w := newLoadWindow(t)
-	withdrawn := w.asks(t)
-	result := messageOf("r-1", "tool", callResult)
-	w.backend.history = append(w.backend.history[:2:2], result)
-	_, err := load(t, w.conn, windowSession)
-	require.NoError(t, err)
-	before := len(w.ed.snapshot())
+	for _, gap := range []bool{false, true} { // a gap leaves the question, and no turn
+		t.Run(fmt.Sprintf("after a stream gap %v", gap), func(t *testing.T) {
+			t.Parallel()
+			w := newLoadWindow(t)
+			withdrawn := w.asks(t)
+			if gap {
+				w.backend.drop()
+				w.send(t, usageOf(11)) // handled once the stream is back
+			}
+			result := messageOf("r-1", "tool", callResult)
+			w.backend.mu.Lock()
+			w.backend.history = append(w.backend.history[:2:2], result)
+			w.backend.mu.Unlock()
+			_, err := load(t, w.conn, windowSession)
+			require.NoError(t, err)
+			before := len(w.ed.snapshot())
 
-	w.send(t, result)
+			w.send(t, result)
 
-	requireClosed(t, withdrawn, "the question stayed open")
-	w.processed.syncEditor(t, w.backend, w.ed, windowSession)
-	assert.Empty(t, transcript(w.ed.snapshot()[before:]), "the load showed the result")
+			requireClosed(t, withdrawn, "the question stayed open")
+			w.processed.syncEditor(t, w.backend, w.ed, windowSession)
+			assert.Empty(t, transcript(w.ed.snapshot()[before:]), "the load showed the result")
+		})
+	}
 }
 
 // A turn that came before the prompt, which a load shows, does not end it, even
@@ -442,4 +453,51 @@ func TestATurnThatALoadShowedDoesNotEndALaterPrompt(t *testing.T) {
 			require.NoError(t, awaitPrompt(t, done).err)
 		})
 	}
+}
+
+// What Crush deletes after the bridge attached, such as a compaction another
+// client undid, leaves the prompt's own turn where older messages were. A catch-up
+// still knows it for the prompt's.
+func TestAPromptIsCaughtUpAfterAMessageWasDeleted(t *testing.T) {
+	t.Parallel()
+	w := newLoadWindow(t)
+	w.backend.stored[0].MessageCount = 3
+	_, err := w.conn.ResumeSession(t.Context(), acp.ResumeSessionRequest{SessionId: windowSession, Cwd: "/work/proj"})
+	require.NoError(t, err)
+	w.send(t, summaryEvent(windowSession, "deleted", `{"type":"finish","data":{"reason":"end_turn"}}`))
+	done := promptAsync(t, w.conn, windowSession, "again")
+	require.Eventually(t, func() bool { return w.backend.promptCount() == 1 }, 3*time.Second, 5*time.Millisecond)
+	w.backend.mu.Lock()
+	w.backend.history = append(w.backend.history[:2:2], failedTurn...)
+	w.backend.mu.Unlock()
+
+	w.backend.drop()
+
+	require.ErrorContains(t, awaitPrompt(t, done).err, "no credit")
+}
+
+// Crush stores no user message for /compact. A catch-up shows the summary it
+// stored in a stream gap, and takes no earlier turn for the command's.
+func TestACompactionThatEndsInAStreamGapIsShown(t *testing.T) {
+	t.Parallel()
+	w := newLoadWindow(t)
+	w.backend.mu.Lock()
+	w.backend.history = append(w.backend.history, failedTurn...)
+	w.backend.stored[0].MessageCount = 4
+	w.backend.onSummarize = func(context.Context, string) error {
+		w.backend.mu.Lock()
+		w.backend.history = append(w.backend.history[:4:4],
+			summaryEvent(windowSession, "created", `{"type":"text","data":{"text":"short"}},{"type":"finish","data":{"reason":"end_turn"}}`))
+		w.backend.mu.Unlock()
+		w.backend.drop()
+		w.send(t, usageOf(11)) // handled once the catch-up has run
+		return nil
+	}
+	w.backend.mu.Unlock()
+	_, err := w.conn.ResumeSession(t.Context(), acp.ResumeSessionRequest{SessionId: windowSession, Cwd: "/work/proj"})
+	require.NoError(t, err)
+
+	require.NoError(t, awaitPrompt(t, promptAsync(t, w.conn, windowSession, "/compact")).err)
+
+	assert.Equal(t, []string{"agent: shortContext compacted"}, transcript(w.ed.snapshot()))
 }

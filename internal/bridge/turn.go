@@ -446,6 +446,10 @@ type turnStatus struct {
 	Own, Pending string
 	// Compacting: Crush compacts the session, on its own or for /compact.
 	Compacting bool
+	// Local: the bridge runs the prompt's turn with a call of its own.
+	Local bool
+	// History is how many stored messages are from before the bridge attached.
+	History int
 	// Root is whose turn the session runs.
 	Root rootTurn
 	// SteersClosed: the prompt takes no more steers.
@@ -470,9 +474,9 @@ func (s *session) status() turnStatus {
 }
 
 func (s *session) statusLocked() turnStatus {
-	st := turnStatus{Phase: s.phase, Stale: s.stale, prompt: s.prompt, gen: s.gens}
+	st := turnStatus{Phase: s.phase, Stale: s.stale, History: s.history, prompt: s.prompt, gen: s.gens}
 	if p := s.prompt; p != nil {
-		st.Posted, st.Own, st.Pending = p.posted, p.echo, p.text
+		st.Posted, st.Own, st.Pending, st.Local = p.posted, p.echo, p.text, p.local
 		st.Compacting, st.Root, st.SteersClosed = p.local || p.compacting, p.root, p.steers.closed
 	}
 	for _, k := range s.asks {
