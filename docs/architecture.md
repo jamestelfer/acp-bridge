@@ -194,7 +194,7 @@ Locks are taken from the top of this table down: a goroutine that holds one take
 | 6 | `tapWriter.mu` | Leaves: `acpTap.mu`, `promptCancels.mu`, the `mu` of `modeTurns` and of `steerTurns`, `Agent.mu` |
 | 7 | `subagent.Tracker.mu` | `Tree.mu` |
 | 8 | `subagent.Tree.mu` | `Agent.mu`, because `Tree.Subtree` runs its callback under the lock (`dropSession`) |
-| 9 | Leaves: `Agent.mu`, `session.mu`, the session's `trace.mu`, `viewsMu`, `announcedMu` and `liveOutputMu`, `sender.mu`, `acpTap.mu`, `promptCancels.mu`, the `mu` of `modeTurns` and of `steerTurns`, `settleRecorder.mu` | Nothing in this table, another leaf included |
+| 9 | Leaves: `Agent.mu`, `session.mu`, the session's `trace.mu`, `viewsMu`, `announcedMu` and `liveOutputMu`, `sender.mu`, `acpTap.mu`, `promptCancels.mu`, the `mu` of `modeTurns` and of `steerTurns`, `settleRecorder.mu` | Nothing in this table, another leaf included. The one exception is `Agent.mu`, which takes `sender.mu` (`Agent.enqueue`) |
 
 The order alone does not prevent every stall. These rules also apply:
 
@@ -208,7 +208,7 @@ The order alone does not prevent every stall. These rules also apply:
 - The functions given to `acpTap.beforeReply`, and `acpTap.answered`, can run under the writer locks. They take only leaves and send nothing.
 - Logging is allowed under any lock: the log handler's own lock comes after the leaves.
 
-**Dropping a session:** `dropSession` takes the directory's `trMu` before it changes anything. An event or a replay under way finishes first, with its session still tracked and its updates in the queue. An update sent afterwards for the dropped session is discarded. Updates queued before the drop are still written.
+**Dropping a session:** `dropSession` takes the directory's `trMu` before it changes anything. An event or a replay under way finishes first, with its session still tracked and its updates in the queue. An update sent afterwards for the dropped session is discarded: `sendBuilt` looks the session up and queues the update in one step under `Agent.mu`, which the removal takes too. Updates queued before the drop are still written.
 
 `internal/crushserver` has its own order: `Server.mu`, then a child's `tailMu`. The bridge calls it with none of the locks above held.
 

@@ -69,17 +69,22 @@ func (q *sender) flush(done <-chan struct{}) {
 	}
 }
 
-// out returns the sender for the directory the session sid is in, or nil when
-// the bridge does not track the session.
-func (a *Agent) out(sid string) *sender {
-	s := a.session(sid)
+// enqueue queues write in the directory the session sid is in, and reports
+// whether the bridge tracks the session; deep is as for sender.later. The lookup
+// and the queueing are one step under mu, which a drop takes to remove the
+// session, so nothing is queued for it afterwards.
+func (a *Agent) enqueue(sid string, write func()) (deep, tracked bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	s := a.sessions[sid]
 	if s == nil {
-		return nil
+		return false, false
 	}
-	if w := a.dir(s.cwd); w != nil {
-		return &w.out
+	w := a.workspaces[s.cwd]
+	if w == nil {
+		return false, false
 	}
-	return nil
+	return w.out.later(write), true
 }
 
 // flush waits, up to ReplyWait, for the updates already queued for cwd to be
@@ -120,8 +125,8 @@ func (a *Agent) send(ctx context.Context, sid acp.SessionId, update acp.SessionU
 // update until it is written.
 //
 // An update for a session the bridge does not track is discarded: the session
-// was dropped after the caller looked it up, and the editor is sent no more
-// updates for it. sendBuilt never writes to the editor itself, so it is safe under trMu.
+// was dropped after the caller looked it up, and no more updates are queued for
+// it. sendBuilt never writes to the editor itself, so it is safe under trMu.
 func (a *Agent) sendBuilt(ctx context.Context, sid acp.SessionId, guard sync.Locker, build func() acp.SessionUpdate) {
 	// The write may run after the request that queued it has returned, which
 	// ends ctx; the update is still owed to the editor.
@@ -135,12 +140,12 @@ func (a *Agent) sendBuilt(ctx context.Context, sid acp.SessionId, guard sync.Loc
 			a.log.WarnContext(ctx, "session update not delivered", "session_id", string(sid), "error", err)
 		}
 	}
-	q := a.out(string(sid))
-	if q == nil {
+	deep, tracked := a.enqueue(string(sid), write)
+	if !tracked {
 		a.log.DebugContext(ctx, "session update discarded: the session is no longer tracked", "session_id", string(sid))
 		return
 	}
-	if q.later(write) {
+	if deep {
 		a.log.WarnContext(ctx, "editor writes are queueing up: the editor is not reading", "session_id", string(sid), "queued", deepQueue)
 	}
 }
