@@ -1,11 +1,14 @@
 package bridge
 
 import (
+	"bytes"
 	"fmt"
+	"io"
 	"log/slog"
 	"testing"
 	"time"
 
+	"github.com/coder/acp-go-sdk"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -165,4 +168,21 @@ func TestDropSessionLeavesOtherSessionsAlone(t *testing.T) {
 
 	assert.Same(t, other, d.a.session("other"))
 	assert.NotEqual(t, phaseClosed, other.status().Phase)
+}
+
+// Once a session is dropped the editor is sent nothing more for it, whoever
+// looked it up before: an update is not written past the queue.
+func TestUpdateForADroppedSessionIsNotSent(t *testing.T) {
+	t.Parallel()
+	d := newDroppable(t)
+	in, stop := io.Pipe()
+	defer func() { _ = stop.Close() }()
+	var out bytes.Buffer
+	d.a.editor = editorConn{conn: acp.NewConnection(d.a.handleACP, &out, in)}
+
+	d.a.dropSession("root", "closed")
+	d.a.failChildCalls(d.root, "root", []acp.ToolCallId{"call_1"}) // runs with no lock held, so a drop can overtake it
+	d.w.out.flush(nil)
+
+	assert.Empty(t, out.String())
 }

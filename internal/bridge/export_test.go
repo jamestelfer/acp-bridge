@@ -149,3 +149,6 @@ func (a *Agent) DropSession(id, reason string) { a.dropSession(id, reason) }
 
 // Answering reports whether the session's prompt is being answered.
 func (a *Agent) Answering(id string) bool { return a.session(id).status().Phase == phaseAnswering }
+
+// Tracked reports whether the bridge tracks the session.
+func (a *Agent) Tracked(id string) bool { return a.session(id) != nil }

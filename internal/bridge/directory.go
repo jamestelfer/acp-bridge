@@ -231,7 +231,7 @@ type modeCarriers struct{ modes, config string }
 // Updates around a response can still leave its session on another mode, which
 // SetSessionMode, answerOptions and showSession put right after it.
 // It runs apart from the request that changed or read the mode, so that request
-// never waits for the directory's lock, which an editor write may hold.
+// never waits for the directory's lock, which a long replay may hold.
 func (a *Agent) publishMode(ctx context.Context, cwd string, carriers modeCarriers, seq uint64) {
 	defer a.publishing(seq, true)
 	a.publishing(seq, false)
