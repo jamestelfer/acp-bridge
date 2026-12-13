@@ -875,17 +875,60 @@ func TestSteerJoinsAQueuedPromptThatStartedInAStreamGap(t *testing.T) {
 			s := startSteering(t)
 			s.events(userText("u-0", "theirs"), reply("a-0", "tool_use", "for them"))
 			s.prompt("hi")
-			s.crush.setBusy(steerSession, true)
-			s.crush.history = trace{[]byte(userText("u-0", "theirs")), []byte(reply("a-0", "tool_use", "for them")),
-				[]byte(reply("a-1", finish, "more")), []byte(userText("u-1", "hi")), []byte(reply("a-2", "tool_use", "working"))}
-			s.crush.drop()
-			s.logged("crush event stream resumed")
+			s.gap(userText("u-0", "theirs"), reply("a-0", "tool_use", "for them"), reply("a-1", finish, "more"),
+				userText("u-1", "hi"), reply("a-2", "tool_use", "working"))
 
 			s.steer(10, "use tabs")
 
 			s.answers(10, want)
 		})
 	}
+}
+
+// The turn the prompt is queued behind is still running after the gap, and the
+// end stored before it is that of an older one.
+func TestSteerStaysOutOfATurnThatOutlivesAStreamGap(t *testing.T) {
+	t.Parallel()
+	t.Run("with the prompt's text", func(t *testing.T) {
+		t.Parallel()
+		s := startSteering(t)
+		s.events(userText("u-5", "hi"), reply("a-5", "tool_use", "for them"))
+		s.prompt("hi")
+		s.gap(userText("u-0", "older"), reply("a-0", "end_turn", "done"), userText("u-5", "hi"), reply("a-5", "tool_use", "for them"))
+
+		s.steer(10, "use tabs")
+
+		s.answers(10, promptRequired)
+	})
+	t.Run("the prompt has no text", func(t *testing.T) {
+		t.Parallel()
+		backend := newFakeCrush(steerSession, nil)
+		backend.skills = []crush.Skill{contractSkill}
+		backend.skillContent = map[string]crush.SkillContent{contractSkill.ID: {Name: contractSkill.Name, Content: []byte(contractSkillMD)}}
+		s := startSteeringOn(t, backend)
+		name := s.skillCommand()
+		s.events(userText("u-0", "theirs"), reply("a-0", "tool_use", "for them"))
+		s.prompt("/" + name)
+		s.events(reply("a-1", "end_turn", "done"), userText("u-5", "theirs too"), reply("a-5", "tool_use", "for them"))
+		s.gap(userText("u-0", "theirs"), reply("a-1", "end_turn", "done"), userText("u-5", "theirs too"), reply("a-5", "tool_use", "for them"))
+		s.events(report("u-6"), reply("a-6", "tool_use", "still theirs"))
+
+		s.steer(10, "use tabs")
+
+		s.answers(10, promptRequired)
+	})
+}
+
+// gap drops the event stream of a busy session, with stored as its messages, and
+// waits until it is back.
+func (s *steering) gap(stored ...string) {
+	s.t.Helper()
+	s.crush.setBusy(steerSession, true)
+	for _, m := range stored {
+		s.crush.history = append(s.crush.history, []byte(m))
+	}
+	s.crush.drop()
+	s.logged("crush event stream resumed")
 }
 
 // The echo of a queued skill without arguments is not known, but what runs once

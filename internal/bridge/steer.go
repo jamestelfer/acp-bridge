@@ -389,7 +389,7 @@ func (s *session) noteUserMessage(m *crushevent.Message) *steerMessage {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.ended = false
+	s.ended, s.lastUser = false, m.ID
 	p := s.prompt
 	if p == nil || p.userMessages[m.ID] {
 		return nil
@@ -480,11 +480,12 @@ func (s *session) noteTurnEnd(end turnEnd) {
 }
 
 // missedTurnEnd records that the turn that ran when p began ended while the event
-// stream was down.
-func (s *session) missedTurnEnd(p *prompt) {
+// stream was down, as Crush has stored turn, the next one, since. A turn whose
+// first message was read before is the one that ran, and still may.
+func (s *session) missedTurnEnd(p *prompt, turn []*crushevent.Message) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if p.root == rootOther {
+	if p.root == rootOther && len(turn) > 0 && turn[0].ID != s.lastUser {
 		p.root = rootNone
 	}
 }

@@ -64,7 +64,7 @@ Rejected alternatives:
 - `injected` does not promise that the model has acted on the message. A cancel that follows drops it. After a failed run, the model reads it with the next prompt.
 - The diagnostic file records when the model read each steer.
 - A steer sent in the moment before Crush starts the prompt's run answers `promptRequired`.
-- Crush does not say which client sent a message, so the bridge knows its prompt by the text. When another client has queued a prompt with the same text ahead of the editor's, a steer can join that client's turn.
+- Crush does not say which client sent a message, so the bridge knows its prompt by the text. When another client has queued a prompt with the same text ahead of the editor's, a steer can join that client's turn. The same holds for a running turn with that text whose first message the bridge never saw, when the event stream then drops.
 - A skill run without arguments has no text to know it by. When it was queued behind another turn, its run takes no steer, and a disconnect does not cancel it. The alternative is to steer or cancel another client's skill.
 - A message that Crush has not answered within 3 seconds gets an error that says it may still arrive. If Crush takes it after a cancel, it starts a run that no prompt waits for. Crush has no call that withdraws one message.
 - A steer sent while a `PreCompact` hook runs, before Crush shows that it compacts, can run ahead of the turn it was meant for. The prompt still waits for both.

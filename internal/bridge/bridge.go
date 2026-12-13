@@ -319,6 +319,7 @@ type session struct {
 	phase    phase
 	stale    bool            // the event stream dropped and the session has not caught up since
 	ended    bool            // the last turn the stream showed has ended, though its run may not have
+	lastUser string          // the last user message the bridge read for a turn, by ID
 	gens     uint64          // prompts begun in the session
 	prompt   *prompt         // the prompt of this editor in the session; nil in phaseIdle and phaseExternal
 	asks     map[uint64]*ask // the pending permission requests and question batches, by registration number
@@ -1216,7 +1217,7 @@ func (a *Agent) catchUpOwn(ctx context.Context, b Backend, w *workspace, s *sess
 		return nil, nil
 	}
 	if st.Own == "" && endsTurn(parsed[:len(parsed)-len(turn)]) {
-		s.missedTurnEnd(st.prompt)
+		s.missedTurnEnd(st.prompt, turn)
 	}
 	a.catchUpTurn(ctx, w, s, id, turn)
 	return turn, nil
