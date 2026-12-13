@@ -330,6 +330,7 @@ type session struct {
 	stale    bool            // the event stream dropped and the session has not caught up since
 	ended    bool            // the last turn the stream showed has ended, though its run may not have
 	lastUser string          // the last user message the bridge read for a turn, by ID
+	history  int64           // how many messages Crush had stored when the bridge attached to the session
 	gens     uint64          // prompts begun in the session
 	prompt   *prompt         // the prompt of this editor in the session; nil in phaseIdle and phaseExternal
 	asks     map[uint64]*ask // the pending permission requests and question batches, by registration number
@@ -619,7 +620,7 @@ func (a *Agent) newSessionWithModels(ctx context.Context, req acp.NewSessionRequ
 		return newSessionResponse{}, err
 	}
 	a.knowTitle(req.Cwd, id, newSessionTitle)
-	mode, err := a.attach(ctx, backend, id, req.Cwd, true)
+	mode, err := a.attach(ctx, backend, id, req.Cwd, true, 0)
 	if err != nil {
 		// The editor never learns the ID, so nothing can use the session.
 		dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), a.timing.CleanupWait)
@@ -652,14 +653,15 @@ func (a *Agent) newSessionWithModels(ctx context.Context, req acp.NewSessionRequ
 // attach reports the session to Crush as the one this client views, and
 // starts tracking it. It returns the directory's mode, read from Crush,
 // for the response. created says that this bridge made the session; it is recorded
-// before the read, because a shutdown may drop the session meanwhile.
-func (a *Agent) attach(ctx context.Context, backend Backend, id, cwd string, created bool) (modeRecord, error) {
+// before the read, because a shutdown may drop the session meanwhile. history is
+// how many messages Crush has stored in it.
+func (a *Agent) attach(ctx context.Context, backend Backend, id, cwd string, created bool, history int64) (modeRecord, error) {
 	if err := backend.SetCurrentSession(ctx, id); err != nil {
 		return modeRecord{}, err
 	}
 	a.mu.Lock()
 	if _, ok := a.sessions[id]; !ok {
-		a.sessions[id] = &session{cwd: cwd, created: created}
+		a.sessions[id] = &session{cwd: cwd, created: created, history: history}
 	}
 	a.mu.Unlock()
 	return a.syncMode(ctx, backend, cwd, id), nil
@@ -1237,7 +1239,12 @@ func (a *Agent) catchUpOwn(ctx context.Context, b Backend, w *workspace, s *sess
 	}
 	parsed := a.parseStored(ctx, id, messages)
 	turn, stored := ownTurn(parsed, st.Own, st.Pending)
-	if !stored || st.Own == "" && len(turn) > 0 && turn[0].ID == st.prompt.before {
+	// Without the echo, an earlier turn can look like the prompt's: one stored
+	// before the bridge attached, or whose message was read before the prompt began.
+	if st.Own == "" && len(turn) > 0 {
+		stored = stored && int64(len(messages)-len(turn)) >= s.history && turn[0].ID != st.prompt.before
+	}
+	if !stored {
 		return nil, nil
 	}
 	if st.Own == "" && endsTurn(parsed[:len(parsed)-len(turn)]) {

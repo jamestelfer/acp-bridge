@@ -403,8 +403,9 @@ func TestATurnThatALoadShowedDoesNotEndALaterPrompt(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct {
 		name    string
+		resumed bool // the prompt begins before the bridge has read any history
 		running bool // the earlier turn runs as the prompt begins
-	}{{name: "stored before the load"}, {name: "another client's, still running", running: true}} {
+	}{{name: "stored before the load"}, {name: "stored before a resume", resumed: true}, {name: "another client's, still running", running: true}} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			w := newLoadWindow(t)
@@ -412,14 +413,20 @@ func TestATurnThatALoadShowedDoesNotEndALaterPrompt(t *testing.T) {
 			if !tt.running {
 				w.backend.history = stored
 			}
-			_, err := load(t, w.conn, windowSession)
+			var err error
+			if tt.resumed {
+				w.backend.stored[0].MessageCount = int64(len(stored))
+				_, err = w.conn.ResumeSession(t.Context(), acp.ResumeSessionRequest{SessionId: windowSession, Cwd: "/work/proj"})
+			} else {
+				_, err = load(t, w.conn, windowSession)
+			}
 			require.NoError(t, err)
 			if tt.running {
 				w.send(t, failedTurn[0])
 			}
 			done := promptAsync(t, w.conn, windowSession, "again")
 			require.Eventually(t, func() bool { return w.backend.promptCount() == 1 }, 3*time.Second, 5*time.Millisecond)
-			if tt.running {
+			if tt.running || tt.resumed {
 				w.backend.mu.Lock()
 				w.backend.history = stored
 				w.backend.mu.Unlock()
