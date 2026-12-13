@@ -138,7 +138,7 @@ func (a *Agent) confirmLost(ctx context.Context, s *session, p *prompt, sid stri
 		}
 		return false
 	}
-	s.forgetSteers(p.gen)
+	s.steersDropped(p, p.gen)
 	a.log.WarnContext(ctx, "run ended while the event stream was down and left no finish", "prompt_stored", len(turn) > 0)
 	return true
 }

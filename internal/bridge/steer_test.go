@@ -654,6 +654,15 @@ func TestTextOfASteerCrushDroppedIsShownWhenAnotherClientSendsIt(t *testing.T) {
 		s.send(`{"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"sess-1"}}`)
 	}
 	for name, dropped := range map[string]func(*steering){
+		"cancelled after the prompt gave up on the cancel": func(s *steering) {
+			s.steer(10, "use tabs")
+			s.answers(10, injected)
+			s.crush.cancelLatency = 300 * time.Millisecond // longer than CancelGrace
+			cancel(s)
+			s.response(3)
+			s.steer(11, "sync") // the library starts it once the cancel has returned
+			s.answers(11, promptRequired)
+		},
 		"cancelled by the editor": func(s *steering) {
 			s.steer(10, "use tabs")
 			s.answers(10, injected)
@@ -697,6 +706,38 @@ func TestTextOfASteerCrushDroppedIsShownWhenAnotherClientSendsIt(t *testing.T) {
 			line := s.next()
 			assert.Contains(t, line, "user_message_chunk")
 			assert.Contains(t, line, "use tabs")
+		})
+	}
+}
+
+// A prompt can end with the steer still in Crush's queue. The editor is not shown
+// it when Crush reads it after all.
+func TestSteerReadAfterThePromptEndedIsNotShown(t *testing.T) {
+	t.Parallel()
+	for name, ends := range map[string]func(*steering){
+		"Crush did not say whether it was busy": func(s *steering) {
+			s.crush.fail("busy", errors.New("timed out"))
+			s.ends()
+		},
+		"Crush did not take the cancel": func(s *steering) {
+			s.crush.fail("cancel", errors.New("timed out"))
+			s.send(`{"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"sess-1"}}`)
+			s.response(3)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := startSteering(t).running()
+			s.steer(10, "use tabs")
+			s.answers(10, injected)
+			ends(s)
+
+			s.crush.events <- []byte(steerText("u-2", "use tabs"))
+			s.crush.events <- []byte(reply("a-9", "tool_use", "switching"))
+
+			for line := s.next(); !strings.Contains(line, "switching"); line = s.next() {
+				require.NotContains(t, line, "user_message_chunk")
+			}
 		})
 	}
 }

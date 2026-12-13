@@ -63,6 +63,7 @@ Rejected alternatives:
 ## Consequences
 
 - The conversation reads the same in every client and after a reload. As for a prompt, only the text is replayed, not its attachments.
+- Crush queues messages for each mode apart. When a failed run leaves a steer in one mode and the editor then completes or cancels a prompt in the other, the bridge forgets it. Back in the first mode, Crush reads it, and the sending editor is shown it again.
 - The Crush TUI lists a steer among its queued prompts until the model reads it. Clearing that queue drops the steer, which the bridge is not told.
 - When another client sends the same text as a steer that the model has not read, the bridge takes the first of the two for the steer.
 - `injected` does not promise that the model has acted on the message. A cancel that follows drops it. After a failed run, the model reads it with the next prompt, and the sending editor is not shown it again.

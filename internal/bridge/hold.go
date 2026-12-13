@@ -188,7 +188,7 @@ func (a *Agent) confirmIdle(ctx context.Context, s *session, p *prompt, idle boo
 	if s.recheckSteer(p, failed) {
 		return turnEnd{}, false
 	}
-	if !s.closeSteersAt(p, steers) {
+	if !s.closeSteersAt(p, steers, !failed) {
 		return turnEnd{}, false // a steer sent since may have started a run
 	}
 	a.log.InfoContext(ctx, "held prompt settled", "rest_checks_busy", *checks, "held_children", len(a.work.Held(p.work)))
