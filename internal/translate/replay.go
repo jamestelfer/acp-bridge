@@ -16,24 +16,19 @@ type owedUpdate struct {
 // FeedMessage brings it.
 func (t *Translator) Replay(ev *crushevent.Event) error {
 	st := t.state(ev.Message.SessionID)
-	owed := st.owed
-	started := owedUpdate{CompactionStarted, ev.Message.ID}
+	// Whether the stream showed this message's compaction start.
 	_, compacts := st.summaries[ev.Message.ID]
-	compacts = compacts && !owed[started] // the stream showed this compaction start
-	// A second replay brings nothing that is owed.
-	st.owed = nil
-	updates, err := t.Feed(ev)
-	st.owed = owed
+	compacts = compacts && !st.owed[owedUpdate{CompactionStarted, ev.Message.ID}]
+	updates, err := t.Feed(ev) // with what an earlier replay left owed, which stays so
 	for i := range updates {
 		switch u := &updates[i]; u.Kind {
 		case ToolCallStarted, ToolCallFinished:
-			owed[owedUpdate{u.Kind, u.ToolCallID}] = true
+			st.owed[owedUpdate{u.Kind, u.ToolCallID}] = true
 		case TurnEnded, CompactionStarted:
-			owed[owedUpdate{u.Kind, u.MessageID}] = true
+			st.owed[owedUpdate{u.Kind, u.MessageID}] = true
 		case CompactionEnded:
-			delete(owed, started)
 			if compacts {
-				owed[owedUpdate{u.Kind, u.MessageID}] = true
+				st.owed[owedUpdate{u.Kind, u.MessageID}] = true
 			}
 		}
 	}

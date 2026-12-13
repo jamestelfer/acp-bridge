@@ -67,6 +67,9 @@ type prompt struct {
 	text   string // the prompt as Crush stores it, until Crush echoes it back; then ""
 	echo   string // the ID of that echo, the prompt's own user message
 	posted bool   // Crush accepted the prompt: its run is in flight
+	// before is the ID of the last user message read before the prompt began, which
+	// is not the prompt's own, whatever its text.
+	before string
 
 	// run is the Crush run the prompt started (see run.go).
 	run promptRun
@@ -160,7 +163,7 @@ func (s *session) beginPrompt(p *prompt, rootBusy bool) error {
 		return errClosing
 	}
 	s.gens++
-	p.gen = s.gens
+	p.gen, p.before = s.gens, s.lastUser
 	if rootBusy || s.phase == phaseExternal {
 		p.queued = true
 		if !s.ended {

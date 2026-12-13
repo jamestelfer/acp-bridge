@@ -64,3 +64,26 @@ func TestAReplayedCompactionTheStreamNeverShowedIsNotOwed(t *testing.T) {
 
 	assert.Empty(t, tr.OpenCompactions("s1"))
 }
+
+// The turn learns that Crush compacts, from the first event after a replay showed
+// it, and that it stopped, when the summary is gone after a stream gap.
+func TestACompactionThatAReplayShowedStillStartsAndStops(t *testing.T) {
+	t.Parallel()
+	tr := translate.New()
+	replay := func(parts string) {
+		var parser crushevent.Parser
+		ev, err := parser.Parse(summaryEvent("updated", parts))
+		require.NoError(t, err)
+		require.NoError(t, tr.Replay(&ev))
+	}
+	replay(text("sho"))
+
+	assert.Equal(t, []translate.Update{
+		{Kind: translate.CompactionStarted, SessionID: "s1", MessageID: "sum-1", Replayed: true},
+	}, feedAll(t, tr, summaryEvent("created", ``)))
+
+	replay(text("short") + `,` + endPart)
+	assert.Equal(t, []translate.Update{
+		{Kind: translate.CompactionEnded, SessionID: "s1", MessageID: "sum-1", Replayed: true},
+	}, tr.CancelCompaction("s1", "sum-1"))
+}

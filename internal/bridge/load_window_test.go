@@ -395,3 +395,44 @@ func TestAToolResultThatALoadReadFirstStillWithdrawsItsQuestion(t *testing.T) {
 	w.processed.syncEditor(t, w.backend, w.ed, windowSession)
 	assert.Empty(t, transcript(w.ed.snapshot()[before:]), "the load showed the result")
 }
+
+// A turn that came before the prompt, which a load shows, does not end it, even
+// when a stream gap hides the prompt's own message and the earlier one has the
+// same text.
+func TestATurnThatALoadShowedDoesNotEndALaterPrompt(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name    string
+		running bool // the earlier turn runs as the prompt begins
+	}{{name: "stored before the load"}, {name: "another client's, still running", running: true}} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			w := newLoadWindow(t)
+			stored := append(w.backend.history[:2:2], failedTurn...)
+			if !tt.running {
+				w.backend.history = stored
+			}
+			_, err := load(t, w.conn, windowSession)
+			require.NoError(t, err)
+			if tt.running {
+				w.send(t, failedTurn[0])
+			}
+			done := promptAsync(t, w.conn, windowSession, "again")
+			require.Eventually(t, func() bool { return w.backend.promptCount() == 1 }, 3*time.Second, 5*time.Millisecond)
+			if tt.running {
+				w.backend.mu.Lock()
+				w.backend.history = stored
+				w.backend.mu.Unlock()
+				_, err = load(t, w.conn, windowSession)
+				require.NoError(t, err)
+			}
+
+			w.backend.drop()
+			w.send(t, // handled once the catch-up has run
+				messageOf("u-3", "user", `{"type":"text","data":{"text":"again"}}`),
+				assistantText(windowSession, "a-3", "Done.", "end_turn"), runCompleteEvent(windowSession, "a-3", ""))
+
+			require.NoError(t, awaitPrompt(t, done).err)
+		})
+	}
+}

@@ -69,10 +69,10 @@ func (a *Agent) replay(ctx context.Context, w *workspace, stored storedSession, 
 	win, _ := w.leaveWindow(sid)
 	win.held = nil
 	s := a.visibleSession(sid)
-	inTurn := false // the stream has yet to end a turn it showed, or a prompt waits
+	inTurn := false // a prompt waits, or the stream has yet to end what it showed
 	if s != nil {
 		st := a.status(sid, s)
-		inTurn = st.Phase != phaseIdle || st.RootBusy
+		inTurn = st.Phase != phaseIdle || st.RootBusy || len(st.Asks) > 0
 		s.resetAnnounced()
 		s.resetLiveOutput()
 	}

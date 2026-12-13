@@ -1237,7 +1237,7 @@ func (a *Agent) catchUpOwn(ctx context.Context, b Backend, w *workspace, s *sess
 	}
 	parsed := a.parseStored(ctx, id, messages)
 	turn, stored := ownTurn(parsed, st.Own, st.Pending)
-	if !stored {
+	if !stored || st.Own == "" && len(turn) > 0 && turn[0].ID == st.prompt.before {
 		return nil, nil
 	}
 	if st.Own == "" && endsTurn(parsed[:len(parsed)-len(turn)]) {
