@@ -13,11 +13,14 @@ import (
 func (t *Translator) summary(change string, msg *crushevent.Message) []Update {
 	st := t.state(msg.SessionID)
 	done, seen := st.summaries[msg.ID]
-	if done {
-		return nil
-	}
 	text, finish := summaryParts(msg)
 	var out []Update
+	if done {
+		if finish != nil {
+			out = st.endOwedCompaction(out, msg.ID)
+		}
+		return withSession(out, msg.SessionID)
+	}
 	if change == "deleted" {
 		if !seen {
 			return nil
@@ -29,6 +32,8 @@ func (t *Translator) summary(change string, msg *crushevent.Message) []Update {
 	if !seen && (finish == nil || change != storedChange) {
 		st.summaries[msg.ID] = false
 		out = append(out, Update{Kind: CompactionStarted, MessageID: msg.ID})
+	} else if st.takeOwed(CompactionStarted, msg.ID) {
+		out = append(out, Update{Kind: CompactionStarted, MessageID: msg.ID, Replayed: true})
 	}
 	if finish == nil {
 		out = delta(out, CompactionChunk, msg.ID, text, st.sentText)
@@ -127,7 +132,8 @@ func (t *Translator) CompactionsEnded(sessionID string) int {
 }
 
 // OpenCompactions returns the IDs of the session's compactions that have
-// started and not ended, as the translator has seen them.
+// started and not ended, as the stream has shown them: one that the stream showed
+// start, and only a replay showed end, is open.
 func (t *Translator) OpenCompactions(sessionID string) []string {
 	st, ok := t.sessions[sessionID]
 	if !ok {
@@ -135,7 +141,7 @@ func (t *Translator) OpenCompactions(sessionID string) []string {
 	}
 	var open []string
 	for id, done := range st.summaries {
-		if !done {
+		if !done || st.owed[owedUpdate{CompactionEnded, id}] {
 			open = append(open, id)
 		}
 	}
@@ -149,8 +155,11 @@ func (t *Translator) CancelCompaction(sessionID, messageID string) []Update {
 	if !ok {
 		return nil
 	}
-	if done, seen := st.summaries[messageID]; !seen || done {
+	switch done, seen := st.summaries[messageID]; {
+	case !seen:
 		return nil
+	case done:
+		return withSession(st.endOwedCompaction(nil, messageID), sessionID)
 	}
 	st.summaries[messageID] = true
 	return []Update{{Kind: CompactionEnded, SessionID: sessionID, MessageID: messageID, Compaction: CompactionCancelled}}

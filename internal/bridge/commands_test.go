@@ -13,13 +13,16 @@ import (
 	"github.com/jamestelfer/acp-bridge/internal/crush"
 )
 
+// summaryEvent is one event of a compaction's summary message.
+func summaryEvent(sid, change, parts string) []byte {
+	return fmt.Appendf(nil, `{"type":"message","payload":{"type":%q,"payload":{"id":"sum-1","session_id":%q,"role":"assistant",`+
+		`"is_summary_message":true,"parts":[%s]}}}`, change, sid, parts)
+}
+
 // summaryEvents is a compaction as Crush streams it: the summary message
 // created, its text growing, then its finish.
 func summaryEvents(sid string, finish string) trace {
-	msg := func(change, parts string) []byte {
-		return fmt.Appendf(nil, `{"type":"message","payload":{"type":%q,"payload":{"id":"sum-1","session_id":%q,"role":"assistant",`+
-			`"is_summary_message":true,"parts":[%s]}}}`, change, sid, parts)
-	}
+	msg := func(change, parts string) []byte { return summaryEvent(sid, change, parts) }
 	tr := trace{
 		msg("created", ``),
 		msg("updated", `{"type":"text","data":{"text":"## Current State"}}`),
