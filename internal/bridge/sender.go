@@ -69,17 +69,22 @@ func (q *sender) flush(done <-chan struct{}) {
 	}
 }
 
-// out returns the sender for the directory the session sid is in, or nil when
-// the bridge does not track the session.
-func (a *Agent) out(sid string) *sender {
-	s := a.session(sid)
+// enqueue queues write in the directory the session sid is in, and reports
+// whether the bridge tracks the session; deep is as for sender.later. The lookup
+// and the queueing are one step under mu, which a drop takes to remove the
+// session, so nothing is queued for it afterwards.
+func (a *Agent) enqueue(sid string, write func()) (deep, tracked bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	s := a.sessions[sid]
 	if s == nil {
-		return nil
+		return false, false
 	}
-	if w := a.dir(s.cwd); w != nil {
-		return &w.out
+	w := a.workspaces[s.cwd]
+	if w == nil {
+		return false, false
 	}
-	return nil
+	return w.out.later(write), true
 }
 
 // flush waits, up to ReplyWait, for the updates already queued for cwd to be
@@ -118,6 +123,10 @@ func (a *Agent) send(ctx context.Context, sid acp.SessionId, update acp.SessionU
 // drawn from the session's state carries that state as the editor receives
 // it, not as it was when queued. guard, when set, is held from building the
 // update until it is written.
+//
+// An update for a session the bridge does not track is discarded: the session
+// was dropped after the caller looked it up, and no more updates are queued for
+// it. sendBuilt never writes to the editor itself, so it is safe under trMu.
 func (a *Agent) sendBuilt(ctx context.Context, sid acp.SessionId, guard sync.Locker, build func() acp.SessionUpdate) {
 	// The write may run after the request that queued it has returned, which
 	// ends ctx; the update is still owed to the editor.
@@ -131,13 +140,14 @@ func (a *Agent) sendBuilt(ctx context.Context, sid acp.SessionId, guard sync.Loc
 			a.log.WarnContext(ctx, "session update not delivered", "session_id", string(sid), "error", err)
 		}
 	}
-	if q := a.out(string(sid)); q != nil {
-		if q.later(write) {
-			a.log.WarnContext(ctx, "editor writes are queueing up: the editor is not reading", "session_id", string(sid), "queued", deepQueue)
-		}
+	deep, tracked := a.enqueue(string(sid), write)
+	if !tracked {
+		a.log.DebugContext(ctx, "session update discarded: the session is no longer tracked", "session_id", string(sid))
 		return
 	}
-	write() // no tracked session or directory to order it with; the update is still owed
+	if deep {
+		a.log.WarnContext(ctx, "editor writes are queueing up: the editor is not reading", "session_id", string(sid), "queued", deepQueue)
+	}
 }
 
 // eventHandled runs afterEvent behind the updates the event queued.
@@ -147,12 +157,21 @@ func (a *Agent) eventHandled(w *workspace) {
 	}
 }
 
-// flushAll waits for every directory's queued updates, as a flush does.
+// flushAll waits, up to ReplyWait for all of them together, for every
+// directory's queued updates to be written before the bridge exits. Unlike
+// flush, it waits after the editor's connection has closed too: an editor that
+// closed only stdin still reads, and nothing writes the updates once the bridge
+// is gone.
 func (a *Agent) flushAll(ctx context.Context) {
 	a.mu.Lock()
-	dirs := slices.Collect(maps.Keys(a.workspaces))
+	dirs := slices.Collect(maps.Values(a.workspaces))
 	a.mu.Unlock()
-	for _, cwd := range dirs {
-		a.flush(ctx, cwd)
+	wait, cancel := context.WithTimeout(context.WithoutCancel(ctx), a.timing.ReplyWait)
+	defer cancel()
+	for _, w := range dirs {
+		w.out.flush(wait.Done())
+	}
+	if wait.Err() != nil {
+		a.log.WarnContext(ctx, "editor writes not finished before the exit", "waited", a.timing.ReplyWait)
 	}
 }

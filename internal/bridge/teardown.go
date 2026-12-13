@@ -28,13 +28,40 @@ func (a *Agent) reportableSession(id string) *session { return a.session(id) }
 // directory's translator. A hold rooted at the session is settled, not left
 // waiting for work that nothing will report. It returns the session, or nil
 // when the bridge does not track id.
+//
+// It all happens under the directory's trMu, so an event or a replay under way
+// finishes with its session still tracked and its updates queued in order, and
+// one that comes later finds no session to send for.
 func (a *Agent) dropSession(id, reason string) *session {
 	s := a.session(id)
 	if s == nil {
 		return nil
 	}
+	p, ok := a.forget(s, id, reason)
+	if !ok {
+		return nil
+	}
+	if p != nil {
+		p.poke() // after Forget settled the hold, or a waiting prompt sees the report still owed
+	}
+	return s
+}
+
+// forget is dropSession's work under the directory's trMu. It returns the
+// prompt in the session, for the caller to wake, and whether the bridge still
+// tracked s as id: another drop may have had the lock first, and the session may
+// have been loaded again since.
+func (a *Agent) forget(s *session, id, reason string) (p *prompt, ok bool) {
+	w := a.dir(s.cwd)
+	if w != nil {
+		w.trMu.Lock()
+		defer w.trMu.Unlock()
+	}
+	if a.session(id) != s {
+		return nil, false
+	}
 	ids := a.tree.Subtree(id, a.owned)
-	p := s.close(reason)
+	p = s.close(reason)
 	a.spans.abandonSession(s, reason)
 	a.mu.Lock()
 	for _, i := range ids {
@@ -43,15 +70,10 @@ func (a *Agent) dropSession(id, reason string) *session {
 	a.mu.Unlock()
 	a.work.Forget(ids...)
 	a.tree.Forget(ids...)
-	if w := a.dir(s.cwd); w != nil {
-		w.trMu.Lock()
+	if w != nil {
 		w.tr.Forget(ids...)
-		w.trMu.Unlock()
 	}
-	if p != nil {
-		p.poke() // after Forget settled the hold, or a waiting prompt sees the report still owed
-	}
-	return s
+	return p, true
 }
 
 // dropAll drops every session the bridge tracks, for a shutdown, and returns

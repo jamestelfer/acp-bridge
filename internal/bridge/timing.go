@@ -8,7 +8,8 @@ type timing struct {
 	// CleanupWait bounds how long Serve spends deleting empty sessions.
 	CleanupWait time.Duration
 	// ReplyWait bounds how long Serve waits, after the editor closes stdin,
-	// for the requests it already sent to be answered.
+	// for the requests it already sent to be answered. It also bounds each wait
+	// for queued updates to be written, the last one before the exit included.
 	ReplyWait time.Duration
 	// CancelGrace bounds how long a held prompt waits, after session/cancel,
 	// for Crush to end the cancelled runs before answering the editor anyway.

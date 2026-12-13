@@ -43,8 +43,6 @@ func (a *Agent) beginHold(s *session, root, text, runID string) (*prompt, error)
 // as the prompt's.
 func (a *Agent) finishShowing(ctx context.Context, s *session, sid acp.SessionId, p *prompt) {
 	a.closeSteers(ctx, s, p)
-	// The calls are failed outside the lock: in a session already dropped, send
-	// writes to the editor rather than queueing.
 	a.failChildCalls(s, sid, a.stopShowing(s, p))
 	a.flush(ctx, s.cwd)
 }

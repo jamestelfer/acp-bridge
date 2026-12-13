@@ -159,8 +159,14 @@ func Serve(ctx context.Context, open Opener, in io.Reader, out io.Writer, opts .
 		// cancel its held children, so it answers before the tracker is cleared.
 		a.awaitReplies(ctx)
 	}
-	a.flushAll(ctx)
 	dropped := a.dropAll("the bridge is stopping")
+	// The last updates are written while clean-up runs, so an editor that does
+	// not read them takes none of the time Crush is given.
+	flushed := make(chan struct{})
+	go func() {
+		defer close(flushed)
+		a.flushAll(ctx)
+	}()
 	// ctx may already be cancelled by a signal; clean-up still gets a bounded
 	// chance to reach Crush.
 	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), a.timing.CleanupWait)
@@ -168,6 +174,7 @@ func Serve(ctx context.Context, open Opener, in io.Reader, out io.Writer, opts .
 	cleanup, span := diag.Start(cleanup, diag.OpCleanup)
 	a.deleteEmpty(cleanup, dropped)
 	span.End()
+	<-flushed
 	a.tap.shutdown("connection closed")
 	return ctx.Err()
 }
