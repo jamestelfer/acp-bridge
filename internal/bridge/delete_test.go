@@ -418,6 +418,10 @@ func TestSessionDeletedInAStreamGapEndsItsPrompt(t *testing.T) {
 			}, withTiming(func(tm *bridge.Timing) { tm.LostRunQuiet = time.Minute }))
 
 			require.ErrorContains(t, awaitPrompt(t, g.done).err, "was deleted")
+			if unlisted {
+				assert.Equal(t, "deleted", promptSpanEnd(t, g.logs)["lost_run_outcome"])
+				assert.Zero(t, g.logs.count(t, "session active again; lost run check reset"))
+			}
 		})
 	}
 }
