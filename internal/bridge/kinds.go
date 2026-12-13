@@ -23,6 +23,11 @@ type updateKind struct {
 	// in a turn now over, and for one read from the session's record, which
 	// attachRecord sends.
 	replay showFunc
+	// settle is the part of live that changes the turn, for an update that a
+	// session/load in progress is to show (loadWindow). It reports whether the
+	// editor is to be shown the update. It is nil when live changes nothing.
+	// Only a kind with a replay has one: the others stay live during a load.
+	settle func(a *Agent, s *session, u *translate.Update) (show bool)
 	// child says what becomes of a subagent's update.
 	child childPolicy
 	// turnWork is set when the update shows that a turn is under way.
@@ -39,14 +44,14 @@ var updateKinds = map[translate.Kind]updateKind{
 	// A subagent's report carries its result, so its text is not shown.
 	translate.MessageChunk: {live: showMessage, replay: showMessage, child: drop, turnWork: true},
 	translate.ThoughtChunk: {live: showThought, replay: showThought, child: drop, turnWork: true},
-	translate.UserChunk:    {live: (*Agent).showUserChunk, replay: showUserText, child: drop, turnWork: true},
+	translate.UserChunk:    {live: (*Agent).showUserChunk, replay: showUserText, settle: settleUserChunk, child: drop, turnWork: true},
 
-	translate.ToolCallStarted: {live: (*Agent).startToolCall, replay: (*Agent).showToolStart, child: relayWhenShown, turnWork: true},
+	translate.ToolCallStarted: {live: (*Agent).startToolCall, replay: (*Agent).showToolStart, settle: settleToolStart, child: relayWhenShown, turnWork: true},
 	translate.ToolCallInput:   {live: (*Agent).toolCallInput, replay: (*Agent).replayToolInput, child: relayWhenShown, turnWork: true},
 	// Crush stores no progress, so there is none to replay.
 	translate.ToolCallProgress: {live: (*Agent).showLiveOutput, child: updateShownCall, turnWork: true},
-	translate.ToolCallFinished: {live: (*Agent).finishToolCall, replay: (*Agent).replayToolResult, child: finishShownCall, turnWork: true},
-	translate.SubagentReported: {live: (*Agent).showReport, replay: (*Agent).renderReport, child: relayWhenShown},
+	translate.ToolCallFinished: {live: (*Agent).finishToolCall, replay: (*Agent).replayToolResult, settle: settleToolResult, child: finishShownCall, turnWork: true},
+	translate.SubagentReported: {live: (*Agent).showReport, replay: (*Agent).renderReport, settle: settleReport, child: relayWhenShown},
 
 	translate.PermissionRequested: {live: askForPermission, child: askInRoot, turnWork: true},
 	translate.PermissionResolved:  {live: (*Agent).permissionResolved, child: settleInRoot},
@@ -56,9 +61,9 @@ var updateKinds = map[translate.Kind]updateKind{
 	translate.TurnEnded:    {live: (*Agent).endRootTurn, child: drop},
 	translate.RunCompleted: {live: completeRun, child: drop},
 
-	translate.CompactionStarted: {live: (*Agent).followCompaction, replay: (*Agent).showCompaction, child: drop},
-	translate.CompactionChunk:   {live: (*Agent).followCompaction, replay: (*Agent).showCompaction, child: drop},
-	translate.CompactionEnded:   {live: (*Agent).followCompaction, replay: (*Agent).showCompaction, child: drop},
+	translate.CompactionStarted: {live: (*Agent).followCompaction, replay: (*Agent).showCompaction, settle: settleCompaction, child: drop},
+	translate.CompactionChunk:   {live: (*Agent).followCompaction, replay: (*Agent).showCompaction, settle: settleCompaction, child: drop},
+	translate.CompactionEnded:   {live: (*Agent).followCompaction, replay: (*Agent).showCompaction, settle: settleCompaction, child: drop},
 
 	// A subagent's title and plan are not the root's, and Crush rolls a
 	// subagent's cost up into its parent's.

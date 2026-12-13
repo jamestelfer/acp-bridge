@@ -283,6 +283,9 @@ type workspace struct {
 	// newer one.
 	cmdSeq atomic.Uint64
 
+	// windows are the sessions of the directory being loaded; guarded by trMu.
+	windows map[string]*loadWindow
+
 	// out writes the directory's updates to the editor in order, outside trMu.
 	out sender
 
@@ -1105,6 +1108,7 @@ func (a *Agent) dispatch(w *workspace, ev *crushevent.Event, keys crushevent.Key
 			a.tree.Learn(keys.SessionID, keys.ParentSessionID)
 		}
 		updates, err = w.tr.Feed(ev)
+		w.noteEvent(keys.SessionID, ev)
 	}
 	// Recorded once, on the span it belongs to, before any update from it is
 	// forwarded. Translation comes first only so an event that starts another
@@ -1130,7 +1134,7 @@ func (a *Agent) dispatch(w *workspace, ev *crushevent.Event, keys crushevent.Key
 			updateKinds[u.Kind].workspace(a, ctx, w, u)
 			continue
 		}
-		a.forward(u)
+		a.forward(w, u)
 	}
 	a.pokeHolds(roots)
 }
@@ -1254,8 +1258,9 @@ func (a *Agent) catchUpTurn(ctx context.Context, w *workspace, s *session, id st
 			a.log.WarnContext(ctx, "stored message not translated", "session_id", id, "error", err)
 			continue
 		}
+		w.noteStored(id, m)
 		a.noteUserMessage(ctx, m)
-		a.forwardAll(updates)
+		a.forwardAll(w, updates)
 		if !ended && s.endsRun(stored, i) {
 			ended = s.settleStored(stored[i].id)
 		}
@@ -1284,7 +1289,7 @@ func (a *Agent) rebuildHold(ctx context.Context, b Backend, w *workspace, h *pro
 			if err != nil {
 				continue
 			}
-			a.forwardAll(updates)
+			a.forwardAll(w, updates)
 		}
 		w.trMu.Unlock()
 	}
@@ -1507,18 +1512,23 @@ func (a *Agent) reportSessions(ctx context.Context, b Backend, cwd string) (unre
 }
 
 // forwardAll forwards updates in order. The caller holds the directory's trMu.
-func (a *Agent) forwardAll(updates []translate.Update) {
+func (a *Agent) forwardAll(w *workspace, updates []translate.Update) {
 	for i := range updates {
-		a.forward(&updates[i])
+		a.forward(w, &updates[i])
 	}
 }
 
 // forward handles an update as updateKinds says, in the session it names, or
-// through the root when that is a subagent's session.
-func (a *Agent) forward(u *translate.Update) {
+// through the root when that is a subagent's session. While w loads the session,
+// its conversation is left to the replay. The caller holds w.trMu.
+func (a *Agent) forward(w *workspace, u *translate.Update) {
 	s := a.reportableSession(u.SessionID)
 	if s == nil {
 		a.forwardChild(u)
+		return
+	}
+	if win := w.windows[u.SessionID]; win != nil && updateKinds[u.Kind].replay != nil {
+		a.holdBack(win, s, u)
 		return
 	}
 	if live := updateKinds[u.Kind].live; live != nil {

@@ -337,6 +337,9 @@ type sessionState struct {
 	// update emitted, or what it already knew. It is nil for a kind the editor
 	// has been told nothing of.
 	told [kindCount]*Update
+	// record is the session's record as last read, and records how many were.
+	record  *crushevent.Session
+	records int
 }
 
 func newSessionState() *sessionState {

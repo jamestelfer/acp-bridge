@@ -12,6 +12,8 @@ func (t *Translator) session(change string, s *crushevent.Session) []Update {
 		return nil
 	}
 	st := t.state(s.ID)
+	st.record = s
+	st.records++
 	var out []Update
 	for k := range kinds {
 		u := st.changed(Kind(k), s)
@@ -32,9 +34,14 @@ func (t *Translator) FeedSession(s *crushevent.Session) []Update {
 
 // AttachSession consumes the record of a stored session an editor attaches to,
 // and returns an update for each kind that has a value, whatever was reported
-// before. It leaves out the kinds the editor has from the session list.
-func (t *Translator) AttachSession(s *crushevent.Session) []Update {
+// before. It leaves out the kinds the editor has from the session list. since is
+// what Records gave before s was read from Crush: a record that came after that
+// is newer than s, and is used in its place.
+func (t *Translator) AttachSession(s *crushevent.Session, since int) []Update {
 	st := t.state(s.ID)
+	if st.records > since {
+		s = st.record
+	}
 	var out []Update
 	for k := range kinds {
 		if r := kinds[k].record; r == nil || r.listed {
@@ -46,6 +53,14 @@ func (t *Translator) AttachSession(s *crushevent.Session) []Update {
 		}
 	}
 	return out
+}
+
+// Records returns how many records of the session the translator has consumed.
+func (t *Translator) Records(sessionID string) int {
+	if st := t.sessions[sessionID]; st != nil {
+		return st.records
+	}
+	return 0
 }
 
 // untold stands for what the editor has of a kind it was told nothing of. It is

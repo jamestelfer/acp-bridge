@@ -77,8 +77,8 @@ func TestAttachReportsTheRecordAgainExceptTheTitle(t *testing.T) {
 	tr.KnowTitle("s1", "an older title")
 	stored := storedRecord()
 
-	first := tr.AttachSession(stored)
-	again := tr.AttachSession(stored)
+	first := tr.AttachSession(stored, tr.Records(stored.ID))
+	again := tr.AttachSession(stored, tr.Records(stored.ID))
 
 	assert.Equal(t, []translate.Update{storedUsage, storedPlan}, first)
 	assert.Equal(t, first, again)
@@ -92,7 +92,7 @@ func TestAttachToAnEmptyRecordReportsNothing(t *testing.T) {
 	tr := translate.New()
 	require.Len(t, tr.FeedSession(storedRecord()), 3)
 
-	assert.Empty(t, tr.AttachSession(&crushevent.Session{ID: "s1", Title: "Fix the build"}))
+	assert.Empty(t, tr.AttachSession(&crushevent.Session{ID: "s1", Title: "Fix the build"}, tr.Records("s1")))
 
 	assert.Equal(t, []translate.Update{storedUsage, storedPlan}, tr.FeedSession(storedRecord()))
 }

@@ -26,6 +26,11 @@ func (a *Agent) LoadSession(ctx context.Context, req acp.LoadSessionRequest) (ac
 func (a *Agent) loadSessionWithModels(ctx context.Context, req acp.LoadSessionRequest) (loadSessionResponse, error) {
 	ctx = a.adopt(ctx, req.Meta)
 	sid := string(req.SessionId)
+	if _, err := a.workspace(ctx, req.Cwd); err != nil {
+		return loadSessionResponse{}, err
+	}
+	w := a.dir(req.Cwd)
+	w.openWindow(sid) // before anything is read: the replay includes what comes after
 	var messages []jsontext.Value
 	reopened, err := a.reopen(ctx, req.Cwd, sid, func(backend Backend) error {
 		var err error
@@ -33,10 +38,11 @@ func (a *Agent) loadSessionWithModels(ctx context.Context, req acp.LoadSessionRe
 		return err
 	})
 	if err != nil {
+		a.abandonWindow(w, sid)
 		return loadSessionResponse{}, err
 	}
 
-	a.replay(ctx, req.Cwd, reopened.stored, reopened.mode, messages)
+	a.replay(ctx, w, reopened.stored, reopened.mode, messages)
 	a.flush(ctx, req.Cwd) // the history reaches the editor before the response
 	a.followUp(ctx, sid, req.Cwd, answerSeqs{mode: reopened.mode.seq, options: reopened.seq})
 	a.log.InfoContext(ctx, "session loaded", "session_id", sid, "cwd", req.Cwd, "messages", len(messages))
@@ -46,17 +52,19 @@ func (a *Agent) loadSessionWithModels(ctx context.Context, req acp.LoadSessionRe
 	}, nil
 }
 
-// replay sends a stored session's messages to the editor in full, then its
-// usage and plan. The directory's live translator also records them, so when a
+// replay sends a stored session's messages to the editor in full, with what the
+// stream brought since they were read (loadWindow), then its usage and plan. The directory's live translator also records them, so when a
 // turn still in progress sends a later snapshot of a replayed message, or the
 // session's unchanged todo list, the editor receives only what is new. The
-// live stream waits while the replay runs.
-func (a *Agent) replay(ctx context.Context, cwd string, stored crush.Session, mode modeRecord, messages []jsontext.Value) {
+// live stream waits while the replay runs, and shows the session's conversation
+// again once it has.
+func (a *Agent) replay(ctx context.Context, w *workspace, stored storedSession, mode modeRecord, messages []jsontext.Value) {
 	sid := stored.ID
-	w := a.dir(cwd)
 	w.trMu.Lock()
 	defer w.trMu.Unlock()
 
+	win, _ := w.leaveWindow(sid)
+	win.held = nil
 	s := a.visibleSession(sid)
 	if s != nil {
 		s.resetAnnounced()
@@ -65,17 +73,18 @@ func (a *Agent) replay(ctx context.Context, cwd string, stored crush.Session, mo
 	// A fresh translator emits everything, even messages this bridge has
 	// already shown in another load or a live run.
 	full := translate.New()
-	for _, m := range a.parseStored(ctx, sid, messages) {
-		updates, err := full.FeedMessage(m)
+	for _, ev := range win.merge(a.parseStored(ctx, sid, messages)) {
+		updates, err := full.Feed(ev)
 		if err != nil {
 			a.log.WarnContext(ctx, "stored message not translated", "session_id", sid, "error", err)
 			continue
 		}
-		_, _ = w.tr.FeedMessage(m) // the editor has this content now
+		_, _ = w.tr.Feed(ev) // the editor has this content now
 		for i := range updates {
 			a.renderHistory(ctx, s, &updates[i])
 		}
 	}
+	a.showWindowOutput(w, win)
 	a.attachRecord(w, &stored)
 	a.showDirectory(ctx, w, sid, mode)
 }
@@ -109,23 +118,34 @@ func (a *Agent) replayToolCall(ctx context.Context, s *session, sid acp.SessionI
 	}
 }
 
+// storedSession is a session as Crush listed it. records is how many records of
+// it the directory's translator had read before that, so a later one is newer.
+type storedSession struct {
+	crush.Session
+	records int
+}
+
 // stored returns the backend for cwd and the session Crush stores there.
-func (a *Agent) stored(ctx context.Context, cwd, sid string) (Backend, crush.Session, error) {
+func (a *Agent) stored(ctx context.Context, cwd, sid string) (Backend, storedSession, error) {
 	backend, err := a.workspace(ctx, cwd)
 	if err != nil {
-		return nil, crush.Session{}, err
+		return nil, storedSession{}, err
 	}
+	w := a.dir(cwd)
+	w.trMu.Lock()
+	records := w.tr.Records(sid)
+	w.trMu.Unlock()
 	sessions, err := backend.Sessions(ctx)
 	if err != nil {
-		return nil, crush.Session{}, err
+		return nil, storedSession{}, err
 	}
 	i := slices.IndexFunc(sessions, func(s crush.Session) bool { return s.ID == sid })
 	if i < 0 {
-		return nil, crush.Session{}, acp.NewInvalidParams(map[string]string{
+		return nil, storedSession{}, acp.NewInvalidParams(map[string]string{
 			"error": fmt.Sprintf("crush has no session %q in %s", sid, cwd),
 		})
 	}
-	return backend, sessions[i], nil
+	return backend, storedSession{Session: sessions[i], records: records}, nil
 }
 
 // knowTitle tells cwd's translator the title the editor has for the session:
@@ -152,7 +172,7 @@ func (a *Agent) showTitleSinceAttach(cwd, sid, listed string) {
 	w.trMu.Lock()
 	defer w.trMu.Unlock()
 	if title := w.tr.Title(sid); title != listed {
-		a.forward(&translate.Update{Kind: translate.SessionInfoChanged, SessionID: sid, Title: title})
+		a.forward(w, &translate.Update{Kind: translate.SessionInfoChanged, SessionID: sid, Title: title})
 	}
 }
 
@@ -203,7 +223,7 @@ type reopened struct {
 	seq    uint64 // as for sessionConfigResult
 	models *sessionModelState
 	mode   modeRecord
-	stored crush.Session
+	stored storedSession
 }
 
 // reopen checks that Crush has the stored session, runs before (when set)
