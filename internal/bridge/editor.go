@@ -116,7 +116,7 @@ func (a *Agent) turnLinks(method, sessionID string) []diag.SpanContext {
 		return nil
 	}
 	switch method {
-	case "session/cancel":
+	case "session/cancel", agentMethodSessionSteering:
 		if sc, ok := s.trace.turnContext(); ok {
 			return []diag.SpanContext{sc}
 		}

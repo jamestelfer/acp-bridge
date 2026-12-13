@@ -21,7 +21,7 @@ All paths are under `/v1`. Workspace paths are under `/v1/workspaces/{id}`, wher
 | `GET …/sessions/{sid}` | — | Returns one stored session, including `parent_session_id`. Used for subagent sessions encountered before a `session` event names their parent. |
 | `DELETE …/sessions/{sid}` | — | Deletes a session and its messages. |
 | `GET …/sessions/{sid}/messages` | — | Returns a session's messages in order, matching the event stream's `message` payload shape. |
-| `POST …/agent` | `session_id`, `prompt`, `attachments`, `run_id` | Starts a turn asynchronously. Prompts sent while busy queue: a prompt without `run_id` folds into the running turn at its next step, while one with `run_id` runs as its own turn and echoes `run_id` on `run_complete`. Attachments carry `file_path`, `file_name`, `mime_type`, and base64 `content`. Crush inlines `text/*`, forwards `audio/*` to models with `capabilities.audio` and any other type to models with `capabilities.vision`, and silently drops the rest. There is no capability for PDFs. The provider layer (`fantasy` `v0.48.3`) then matches `application/pdf` exactly on every provider but Google, and drops other spellings and other binary types with only a warning in the server log. The server puts no limit on the body. Requires prompt text or a `text/*` attachment. |
+| `POST …/agent` | `session_id`, `prompt`, `attachments`, `run_id`, `hidden_user_message` | Starts a turn asynchronously, or adds to a running one (see [Messages sent during a turn](#messages-sent-during-a-turn)). Prompts sent while busy queue: a prompt without `run_id` folds into the running turn at its next step, while one with `run_id` runs as its own turn and echoes `run_id` on `run_complete`. Attachments carry `file_path`, `file_name`, `mime_type`, and base64 `content`. Crush inlines `text/*`, forwards `audio/*` to models with `capabilities.audio` and any other type to models with `capabilities.vision`, and silently drops the rest. There is no capability for PDFs. The provider layer (`fantasy` `v0.48.3`) then matches `application/pdf` exactly on every provider but Google, and drops other spellings and other binary types with only a warning in the server log. The server puts no limit on the body. Requires prompt text or a `text/*` attachment. |
 | `POST …/agent/sessions/{sid}/cancel` | — | Cancels the running turn. Leaves dispatched subagents running; each subagent must be cancelled by its own session ID. A cancelled subagent still emits a `Stopped:` report without starting a parent turn. |
 | `GET …/agent/sessions/{sid}` | — | Returns `id`, `title`, `is_busy`, and (from `v0.105.0`) `model` (`id`, `name`, `context_window`, `default_max_tokens`, `capabilities`, `reasoning`) and `model_cfg` (full `config.SelectedModel`, including `reasoning_effort`, `think`, and generation overrides). `is_busy` reflects active runs on subagents and backgrounded `agentic_fetch` calls (unlike `session` SSE events, where `is_busy` is always `false`). Leaves `parent_session_id` empty. |
 | `POST …/agent/sessions/{sid}/model` | `model` (full `config.SelectedModel`) | From `v0.105.0`. Pins the session to a model selection (`provider`, `model`, `reasoning_effort`, `think`, and optional generation overrides) from its next turn on without changing the workspace's default model. Fails if the model cannot be built. |
@@ -102,6 +102,24 @@ Read in Crush v0.105.0 (`internal/agent/agent.go`) and checked by `just live -ru
 - The message with a run's `finish` is not always its last. The results of the tool calls it ended on, and the summary of an automatic compaction, are stored after it.
 - Each main agent (`coder`, `plan`) has its own queue. `POST …/agent/sessions/{sid}/cancel` clears only the current agent's.
 - For a deleted session, `GET …/agent/sessions/{sid}` answers `500`.
+
+### Messages sent during a turn
+
+Read in Crush v0.105.0 (`internal/agent/agent.go`) and checked live with raw API calls, except where noted. `POST …/agent` answers `202` before Crush decides between these cases, so the answer does not tell them apart. They apply to a prompt without a `run_id`:
+
+| The session | What becomes of the prompt |
+| --- | --- |
+| Has a turn with a step left | It joins the turn. Crush stores its user message before the next step, after the results of the tool calls under way. It gets no `run_complete`. |
+| Has a turn on its last step | It runs as a turn of its own afterwards. The stream carries the first turn's last message, the user message, the second turn, a `run_complete` with no `run_id`, and then the first run's `run_complete`. |
+| Is idle | It starts a run whose `run_complete` has no `run_id`. |
+| Has a turn that then fails | It stays queued in the idle session, which is not busy, and joins the next run (source only). |
+| Has a turn that is then cancelled | It is dropped, or its run ends at once as cancelled. |
+
+When Crush compacts a long session during a run, it ends the turn and queues the rest of the run behind any message already waiting. The run carries on from a user message that starts ``The previous session was interrupted because it got too long, the initial user request was:`` and quotes the prompt (read in the source, not checked live).
+
+`hidden_user_message: true` sets `hidden` on the stored message's `text` part, in events and in `GET …/sessions/{sid}/messages`. The Crush TUI does not draw such a message. Crush v0.105.0 writes no hidden messages of its own: each one came from a client. The bridge sends none.
+
+Crush leads a prompt that joins a turn with a note to the model that the user sent it mid-turn. It leaves the note out when the prompt is hidden, and when the prompt gets a turn of its own. The note is stored in the text part's `context` field. Neither events nor `GET …/sessions/{sid}/messages` carry that field.
 
 ### `agent_event`
 

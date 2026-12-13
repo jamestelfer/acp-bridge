@@ -58,6 +58,9 @@ type Hooks struct {
 	OnDelete func(sessionID string)
 	// OnPrompt is called with the session and text of each prompt a client sends.
 	OnPrompt func(sessionID, prompt string)
+	// OnSteer is called with the session and text of each message a client adds
+	// to a running turn, or would have: a prompt without a run ID.
+	OnSteer func(sessionID, prompt string)
 	// OnRelease is called with the client ID of each client that gives up
 	// its hold on the workspace.
 	OnRelease func(clientID string)
@@ -108,7 +111,8 @@ type MCPPrompt struct {
 	ClientID    string `json:"client_id"`
 }
 
-// HoldPrompt in a prompt makes the fake start a run that never ends.
+// HoldPrompt in a prompt makes the fake start a run that ends only when the
+// session is cancelled. The session is busy until then.
 const HoldPrompt = "HOLD"
 
 // subscribers are the open event streams of a fake server.
@@ -173,6 +177,7 @@ type Server struct {
 	created   int
 	forgotten bool // restarted, and not opened since
 	subs      subscribers
+	held      map[string]string // the run ID of each session's held run
 }
 
 // Restart makes the server restart as Crush does: it forgets the workspace
@@ -184,6 +189,7 @@ func (s *Server) Restart() {
 	defer s.mu.Unlock()
 	s.forgotten = true
 	clear(s.pins)
+	clear(s.held)
 	s.mainAgent = ""
 }
 
@@ -192,7 +198,7 @@ func Handler(hooks Hooks) http.Handler { return NewServer(hooks) }
 
 // NewServer returns the fake server.
 func NewServer(hooks Hooks) *Server {
-	s := &Server{pins: map[string]Model{}}
+	s := &Server{pins: map[string]Model{}, held: map[string]string{}}
 	mux := http.NewServeMux()
 	s.Handler = mux
 	s.workspaceRoutes(mux, hooks)
@@ -324,7 +330,8 @@ func (s *Server) workspaceRoutes(mux *http.ServeMux, hooks Hooks) {
 // agentRoutes serves the agent: a prompt, the main agent, and a session's model
 // and busy state.
 func (s *Server) agentRoutes(mux *http.ServeMux, hooks Hooks) {
-	mux.HandleFunc("POST /v1/workspaces/ws-1/agent", promptRoute(hooks, &s.subs))
+	mux.HandleFunc("POST /v1/workspaces/ws-1/agent", s.promptRoute(hooks))
+	mux.HandleFunc("POST /v1/workspaces/ws-1/agent/sessions/{sid}/cancel", s.cancelRoute)
 	mux.HandleFunc("GET /v1/workspaces/ws-1/agent", func(w http.ResponseWriter, _ *http.Request) {
 		s.mu.Lock()
 		agent := cmp.Or(s.mainAgent, "coder")
@@ -347,12 +354,13 @@ func (s *Server) agentRoutes(mux *http.ServeMux, hooks Hooks) {
 		sid := r.PathValue("sid")
 		s.mu.Lock()
 		pin, ok := s.pins[sid]
+		_, busy := s.held[sid]
 		s.mu.Unlock()
 		if !ok {
 			pin = hooks.Large
 		}
 		_ = json.MarshalWrite(w, map[string]any{
-			"id": sid, "is_busy": false, "model": map[string]string{"id": pin.Model}, "model_cfg": pin,
+			"id": sid, "is_busy": busy, "model": map[string]string{"id": pin.Model}, "model_cfg": pin,
 		})
 	})
 	mux.HandleFunc("POST /v1/workspaces/ws-1/agent/sessions/{sid}/model", func(w http.ResponseWriter, r *http.Request) {
@@ -411,8 +419,11 @@ func (s *Server) sessionRoutes(mux *http.ServeMux, hooks Hooks) {
 }
 
 // promptRoute answers a prompt at once, with its run's run_complete on the
-// event streams, unless the prompt contains HoldPrompt: that run never ends.
-func promptRoute(hooks Hooks, subs *subscribers) http.HandlerFunc {
+// event streams, unless the prompt contains HoldPrompt: that run is held. A
+// prompt without a run ID joins a held run as Crush folds one in, as a user
+// message with no run_complete; in an idle session it gets a run of its own,
+// whose run_complete has no run ID.
+func (s *Server) promptRoute(hooks Hooks) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			SessionID string `json:"session_id"`
@@ -423,19 +434,57 @@ func promptRoute(hooks Hooks, subs *subscribers) http.HandlerFunc {
 			http.Error(w, `{"message":"failed to decode request"}`, http.StatusBadRequest)
 			return
 		}
-		if hooks.OnPrompt != nil {
+		steer := body.RunID == ""
+		if steer {
+			if hooks.OnSteer != nil {
+				hooks.OnSteer(body.SessionID, body.Prompt)
+			}
+		} else if hooks.OnPrompt != nil {
 			hooks.OnPrompt(body.SessionID, body.Prompt)
 		}
-		if strings.Contains(body.Prompt, HoldPrompt) {
+		hold := strings.Contains(body.Prompt, HoldPrompt)
+		s.mu.Lock()
+		_, running := s.held[body.SessionID]
+		if hold && !running {
+			s.held[body.SessionID] = body.RunID
+		}
+		s.mu.Unlock()
+		if hold || steer {
+			s.publish("message", "created", map[string]any{
+				"id": "user-" + cmp.Or(body.RunID, "steer"), "session_id": body.SessionID, "role": "user",
+				"parts": []any{map[string]any{"type": "text", "data": map[string]any{"text": body.Prompt}}},
+			})
+		}
+		if hold {
+			s.publish("message", "created", map[string]any{
+				"id": "msg-" + body.RunID, "session_id": body.SessionID, "role": "assistant", "parts": []any{},
+			})
+		}
+		if hold || running && body.RunID == "" {
 			return
 		}
-		event, _ := json.Marshal(map[string]any{"type": "run_complete", "payload": map[string]any{
-			"type": "updated", "payload": map[string]string{
-				"session_id": body.SessionID, "run_id": body.RunID, "message_id": "msg-" + body.RunID, "text": "done",
-			},
-		}})
-		subs.publish(event)
+		s.publish("run_complete", "updated", map[string]any{
+			"session_id": body.SessionID, "run_id": body.RunID, "message_id": "msg-" + body.RunID, "text": "done",
+		})
 	}
+}
+
+// cancelRoute ends the session's held run, if it has one.
+func (s *Server) cancelRoute(_ http.ResponseWriter, r *http.Request) {
+	sid := r.PathValue("sid")
+	s.mu.Lock()
+	runID, running := s.held[sid]
+	delete(s.held, sid)
+	s.mu.Unlock()
+	if running {
+		s.publish("run_complete", "updated", map[string]any{"session_id": sid, "run_id": runID, "cancelled": true})
+	}
+}
+
+// publish sends an event of the kind Crush wraps twice.
+func (s *Server) publish(kind, change string, payload map[string]any) {
+	event, _ := json.Marshal(map[string]any{"type": kind, "payload": map[string]any{"type": change, "payload": payload}})
+	s.subs.publish(event)
 }
 
 // MaybeRunAsServer turns the process into a fake `crush server` when EnvMode

@@ -246,6 +246,7 @@ func TestPromptSendsTextToSession(t *testing.T) {
 	req := srv.last()
 	require.Equal(t, "sess-9", req.Body["session_id"])
 	require.Equal(t, "hello", req.Body["prompt"])
+	assert.NotContains(t, req.Body, "hidden_user_message")
 	assert.NotContains(t, req.Body, "attachments", "a text-only prompt sends no attachments")
 }
 
@@ -317,6 +318,46 @@ func TestPromptWhileBusyReturnsErrBusy(t *testing.T) {
 	err := ws.Prompt(t.Context(), "sess-9", crush.Prompt{Text: "hello"})
 
 	require.ErrorIs(t, err, crush.ErrBusy)
+}
+
+// Crush folds a prompt into the running turn only when it carries no run ID.
+func TestSteerSendsAMessageWithoutARunID(t *testing.T) {
+	ws, srv := openFake(t, map[string]http.HandlerFunc{
+		"POST /v1/workspaces/ws-1/agent": func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusAccepted)
+		},
+	})
+
+	require.NoError(t, ws.Steer(t.Context(), "sess-9", crush.Prompt{
+		Text: "use tabs", RunID: "ignored",
+		Attachments: []crush.Attachment{{FilePath: "/a.txt", FileName: "a.txt", MimeType: "text/plain", Content: []byte("A")}},
+	}))
+
+	assert.Equal(t, map[string]any{
+		"session_id": "sess-9", "prompt": "use tabs",
+		"attachments": []any{map[string]any{"file_path": "/a.txt", "file_name": "a.txt", "mime_type": "text/plain", "content": "QQ=="}},
+	}, srv.last().Body)
+}
+
+func TestUnansweredTellsALostAnswerFromARefusal(t *testing.T) {
+	drop := false
+	ws, _ := openFake(t, map[string]http.HandlerFunc{
+		"POST /v1/workspaces/ws-1/agent": func(w http.ResponseWriter, _ *http.Request) {
+			if drop {
+				panic(http.ErrAbortHandler) // the connection ends with no response
+			}
+			http.Error(w, `{"message":"no"}`, http.StatusInternalServerError)
+		},
+	})
+
+	refused := ws.Steer(t.Context(), "sess-9", crush.Prompt{Text: "hello"})
+	drop = true
+	lost := ws.Steer(t.Context(), "sess-9", crush.Prompt{Text: "hello"})
+
+	require.Error(t, refused)
+	assert.False(t, crush.Unanswered(refused))
+	require.Error(t, lost)
+	assert.True(t, crush.Unanswered(lost), "%v", lost)
 }
 
 func TestCancelTargetsTheSession(t *testing.T) {

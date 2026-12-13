@@ -22,6 +22,7 @@ In `initialize`, `acp-bridge` returns `agentInfo` (`name: "acp-bridge"`, `versio
 | `sessionCapabilities.delete` | omitted | Not advertised |
 | `sessionCapabilities.fork` | omitted | Not advertised |
 | `mcpCapabilities` | omitted | Client-supplied `mcpServers` are ignored; Crush uses its own MCP config |
+| `_meta.steering.supported` (beside `agentCapabilities`) | `true` | Enables `_session/steering`; see [Steering](#steering) |
 
 ### Consumed from the editor
 
@@ -45,12 +46,55 @@ Methods the editor sends to `acp-bridge`.
 | `session/new` | Opens or reuses the Crush workspace for `cwd` (or `--cwd`), creates a Crush session titled `ACP`, marks it as this client's current session, and returns `sessionId`, `configOptions` (`model`, `thought_level` when configurable, and `mode`), `models` (when Crush lists models, with per-model reasoning `_meta`), and `modes` (`coder`, `plan`). Empty sessions that never receive a prompt are deleted on bridge exit ([ADR 9](../adr/0009-delete-empty-sessions-on-exit.md), [ADR 20](../adr/0020-models-and-per-model-reasoning-metadata.md)). |
 | `session/prompt` | Translates prompt blocks, checks that the model has vision when the prompt carries images or PDFs, sends `POST /v1/workspaces/{id}/agent` with a fresh `run_id`, streams updates, and holds the prompt open until the prompt's own run and any subagent work it started have finished ([ADR 15](../adr/0015-hold-prompt-until-dispatched-subagents-report.md)). |
 | `session/cancel` | Notification (returns no response). Cancels the root session and every held subagent with a run in flight and cancels active question batches; the pending `session/prompt` request returns `stopReason: "cancelled"`. |
+| `_session/steering` | Extension method. Adds a message to the running turn without cancelling it; see [Steering](#steering). |
 | `session/load` | Attaches to a stored Crush session in `cwd`, replays stored user messages, reasoning, tool calls, and assistant replies, sends stored usage and plan, and returns `configOptions`, `models` (when Crush lists models), and `modes` ([ADR 6](../adr/0006-session-load-and-list.md), [ADR 20](../adr/0020-models-and-per-model-reasoning-metadata.md)). |
 | `session/resume` | Attaches to a stored Crush session without replaying message history, sends stored usage and plan, and returns `configOptions`, `models` (when Crush lists models), and `modes` ([ADR 6](../adr/0006-session-load-and-list.md), [ADR 20](../adr/0020-models-and-per-model-reasoning-metadata.md)). |
 | `session/list` | Lists non-empty, top-level Crush sessions newest first. With `cwd`, lists that directory; without `cwd`, lists directories already open in this bridge. Returns all matching sessions on one page without cursor pagination ([ADR 6](../adr/0006-session-load-and-list.md)). |
 | `session/set_mode` | Switches the workspace's main agent in Crush (`coder` or `plan`). Sends `config_option_update` to the requesting session and both `current_mode_update` and `config_option_update` to other sessions open in that directory on the same bridge. Fails while a turn is running in that directory. Mode changes in one directory, through this method or the `mode` config option, reach Crush one at a time in the order the editor sent them. Cancelling a change that has reached Crush does not undo it: the response reports its result. See `current_mode_update` for changes made by another bridge or Crush client ([ADR 22](../adr/0022-read-mode-from-crush.md)). |
 | `session/set_model` | Pins the requesting session's model in Crush (`provider/model`) using the same per-session pinning logic as `session/set_config_option` for `model`. Resets reasoning to the target model's default when the model differs from the session's current one (re-selecting the current model keeps its reasoning settings), ignores any `_meta.reasoningEffort`, returns `{}`, and sends `config_option_update` to the requesting session ([ADR 20](../adr/0020-models-and-per-model-reasoning-metadata.md)). |
 | `session/set_config_option` | Supports `model` (`provider/model`), `thought_level` (effort level or thinking toggle for the active model), and `mode` (`coder` or `plan`). Model and `thought_level` changes pin only the requesting session in Crush from its next turn on without modifying `.crush/crush.json` ([ADR 17](../adr/0017-models-per-session.md)). Mode changes switch the workspace's main agent, return the updated `configOptions`, send `current_mode_update` to the requesting session, and send both `current_mode_update` and `config_option_update` to other sessions in that directory. |
+
+### Steering
+
+`_session/steering` lets an editor correct a turn while it runs ([ADR 24](../adr/0024-steer-a-running-turn.md)). The request takes `sessionId`, the same `prompt` content blocks as `session/prompt`, and an optional `_meta`:
+
+```json
+{
+  "sessionId": "<session-id>",
+  "prompt": [{"type": "text", "text": "Use tabs instead"}],
+  "_meta": {"steering": {"idleBehavior": "promptRequired"}}
+}
+```
+
+| Result | Meaning |
+| --- | --- |
+| `{"outcome": "injected"}` | Crush has the message. The model reads it at the turn's next step, after the tool calls under way. When the turn has no step left, Crush runs the message as another turn inside the same `session/prompt`. |
+| `{"outcome": "promptRequired", "reason": "noRunningTurn"}` | Nothing was sent, and the turn is unchanged. Send the message with `session/prompt` once the running prompt has answered. |
+| JSON-RPC error | The request is invalid (`-32602`), or Crush did not take the message. When Crush gave no answer, the error says that the message may still reach the turn. |
+
+The result is `promptRequired` when:
+
+- no turn is running, or the turn has sent its last reply;
+- another Crush client's turn is running, or the prompt is queued behind one;
+- another Crush client has added a message to the turn;
+- the turn runs a skill without arguments that was queued behind another turn;
+- a permission request or a question waits for an answer;
+- the prompt is being cancelled;
+- the session is being compacted, by `/compact` or by Crush itself;
+- the prompt waits for subagents and the session itself runs no turn;
+- the bridge lost its event stream and has not caught up;
+- the message invokes an advertised [slash command](#slash-commands).
+
+Further behaviour:
+
+- **Order:** A session's steers reach Crush in the order the editor sent them. Crush can still swap two sent within moments of each other.
+- **Content:** Images, PDFs, and other blocks follow the rules in [Prompt content blocks](#prompt-content-blocks).
+- **Display:** The editor that sent a steer shows it: the bridge sends that editor no `user_message_chunk` for it. Other clients of the session receive it as a user message, and `session/load` replays it where the model read it.
+- **Note to the model:** Crush tells the model that the user sent the message while it was working. No client receives that note.
+- **Cancel:** A `session/cancel` drops a steer that the model has not read.
+- **Failed turns:** A steer that a failed turn did not read stays in Crush, and the model reads it with the next prompt.
+
+An `idleBehavior` other than `promptRequired` is refused with invalid-params. The method is a subset of the one in `codex-acp`: without an `idleBehavior`, the bridge answers `promptRequired` where `codex-acp` starts a turn, and it never returns `startedNewTurn` or `failed`.
 
 ### Unsupported methods
 

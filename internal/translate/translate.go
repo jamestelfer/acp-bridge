@@ -658,3 +658,10 @@ func stopReason(finish string) (string, bool) {
 		return "", false
 	}
 }
+
+// EndsTurn reports whether a message that finished with Crush's finish reason
+// ended its turn.
+func EndsTurn(finish string) bool {
+	_, ends := stopReason(finish)
+	return ends
+}

@@ -451,7 +451,7 @@ type agentMessage struct {
 	SessionID   string       `json:"session_id"`
 	Prompt      string       `json:"prompt"`
 	Attachments []Attachment `json:"attachments,omitempty"`
-	RunID       string       `json:"run_id"`
+	RunID       string       `json:"run_id,omitempty"`
 }
 
 // Prompt starts an agent turn in the session. The run continues on the server
@@ -466,6 +466,31 @@ func (w *Workspace) Prompt(ctx context.Context, sessionID string, p Prompt) erro
 		return fmt.Errorf("prompt: %w", err)
 	}
 	return nil
+}
+
+// Steer adds p to the session's running turn: the model reads it at the turn's
+// next step, with a note that the user sent it meanwhile, which Crush keeps to
+// itself. It sends no run ID, since Crush never folds a prompt that has one
+// into a running turn. Crush answers once it has taken the prompt, before it
+// decides where the prompt goes. One that finds no further step in the turn gets
+// a run of its own after it, and so does one in an idle session; the run_complete
+// of such a run carries no run ID. A turn that fails leaves the prompt queued for
+// the session's next run, and a cancel drops it.
+//
+// Unanswered says whether a failed Steer may have reached Crush.
+func (w *Workspace) Steer(ctx context.Context, sessionID string, p Prompt) error {
+	body := agentMessage{SessionID: sessionID, Prompt: p.Text, Attachments: p.Attachments}
+	if err := w.c.do(ctx, http.MethodPost, w.path("/agent"), body, nil); err != nil {
+		return fmt.Errorf("steer: %w", err)
+	}
+	return nil
+}
+
+// Unanswered reports whether err is a call that ended without a response from
+// Crush, which may have acted on it all the same.
+func Unanswered(err error) bool {
+	_, ok := errors.AsType[*url.Error](err)
+	return ok
 }
 
 // Cancel stops the running turn in the session.

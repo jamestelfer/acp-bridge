@@ -71,8 +71,18 @@ type prompt struct {
 	// run is the Crush run the prompt started (see run.go).
 	run promptRun
 	// local: the bridge runs the turn with a call of its own, whose return ends
-	// it, rather than a Crush run. Set before the prompt waits, by its goroutine.
+	// it, rather than a Crush run. Set before the prompt waits, by its goroutine,
+	// which reads it without the lock.
 	local bool
+
+	// root is whose turn the session runs, and userMessages the user messages
+	// that were read for it, by ID.
+	root         rootTurn
+	queued       bool   // p began while another turn ran, so its own run waits behind that
+	compacting   bool   // Crush compacts the session on its own
+	sent         string // the prompt as Crush stores it; unlike text, kept
+	userMessages map[string]bool
+	steers       promptSteers
 
 	// work is what the prompt holds for (hold.go).
 	work      *subagent.Hold
@@ -95,6 +105,7 @@ func (a *Agent) newPrompt(s *session, text string, work *subagent.Hold, runID st
 	return &prompt{
 		s:       s,
 		text:    text,
+		sent:    text,
 		run:     promptRun{id: runID, grace: a.timing.FinishGrace, finishes: map[string]turnEnd{}},
 		work:    work,
 		end:     turnEnd{reason: acp.StopReasonEndTurn},
@@ -140,7 +151,9 @@ func (p *prompt) ownRunEnded() bool {
 // beginPrompt makes p the session's prompt: the session is running it from here
 // until finishPrompt. A prompt that replaces another before that one returned
 // is the session's prompt from now on; the earlier one can no longer change it.
-func (s *session) beginPrompt(p *prompt) error {
+// rootBusy is whether the stream shows a run in the session already: p's own
+// run then waits behind it.
+func (s *session) beginPrompt(p *prompt, rootBusy bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.phase == phaseClosed {
@@ -148,6 +161,12 @@ func (s *session) beginPrompt(p *prompt) error {
 	}
 	s.gens++
 	p.gen = s.gens
+	if rootBusy || s.phase == phaseExternal {
+		p.queued = true
+		if !s.ended {
+			p.root = rootOther
+		}
+	}
 	s.prompt, s.phase = p, phaseRunning
 	return nil
 }
@@ -159,6 +178,13 @@ func (s *session) promptPosted(p *prompt) {
 	p.posted = true
 }
 
+// runsLocally records that the bridge runs p's turn with a call of its own.
+func (s *session) runsLocally(p *prompt) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p.local = true
+}
+
 // finishPrompt ends p's hold on the session, once its Prompt call is about to
 // return. It does nothing to the session when a later prompt has replaced p.
 func (s *session) finishPrompt(p *prompt) {
@@ -168,6 +194,9 @@ func (s *session) finishPrompt(p *prompt) {
 		p.run.timer.Stop()
 	}
 	p.run.ended = true
+	if s.steersOverLocked(p) {
+		s.forgetSteersLocked(p.gen)
+	}
 	if s.prompt == p {
 		s.prompt = nil
 		if s.phase != phaseClosed {
@@ -296,14 +325,25 @@ func (p *prompt) cancelledChildren() []string {
 	return slices.Clone(p.cancelled)
 }
 
-// takeSent reports whether text, from user message messageID, is the echo of
-// the editor's own prompt, and consumes the record if so.
+// takeSent reports whether user message messageID, with text text, is the echo
+// of a steer, or of the editor's own prompt. The first message that matches the
+// prompt is its echo.
 func (s *session) takeSent(text, messageID string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.steered[messageID] || s.takeSentLocked(text, messageID)
+}
+
+func (s *session) takeSentLocked(text, messageID string) bool {
 	p := s.prompt
-	if p == nil || p.text == "" || p.text != text {
-		return false
+	if p == nil || p.local {
+		return false // a compaction is not echoed
+	}
+	if p.echo != "" {
+		return p.echo == messageID
+	}
+	if p.text != text || text == "" && p.queued {
+		return false // any client's skill without arguments has no text
 	}
 	p.text, p.echo = "", messageID
 	return true
@@ -368,6 +408,7 @@ func (s *session) streamEnded() (transition, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.stale = true
+	s.ended = false // another may have begun unseen
 	if s.phase != phaseExternal {
 		return transition{}, false
 	}
@@ -400,8 +441,15 @@ type turnStatus struct {
 	// Own is the ID of the prompt's own user message, once Crush echoed it, and
 	// Pending its text while it has not.
 	Own, Pending string
+	// Compacting: Crush compacts the session, on its own or for /compact.
+	Compacting bool
+	// Root is whose turn the session runs.
+	Root rootTurn
+	// SteersClosed: the prompt takes no more steers.
+	SteersClosed bool
 
 	prompt *prompt
+	gen    uint64 // prompts begun in the session
 }
 
 // askRef names a pending ask.
@@ -415,9 +463,14 @@ type askRef struct {
 func (s *session) status() turnStatus {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	st := turnStatus{Phase: s.phase, Stale: s.stale, prompt: s.prompt}
+	return s.statusLocked()
+}
+
+func (s *session) statusLocked() turnStatus {
+	st := turnStatus{Phase: s.phase, Stale: s.stale, prompt: s.prompt, gen: s.gens}
 	if p := s.prompt; p != nil {
 		st.Posted, st.Own, st.Pending = p.posted, p.echo, p.text
+		st.Compacting, st.Root, st.SteersClosed = p.local || p.compacting, p.root, p.steers.closed
 	}
 	for _, k := range s.asks {
 		st.Asks = append(st.Asks, askRef{k.kind, k.id, k.origin})
@@ -436,17 +489,20 @@ func (a *Agent) status(id string, s *session) turnStatus {
 	return st
 }
 
-// steerable reports #133's "a turn is running and not waiting on the user":
-// something to steer, and no question or permission waiting on the editor.
+// steerable reports whether a steer can join the turn the session runs (ADR 24):
+// the prompt, a subagent's report or an earlier steer started it, and no question
+// or permission waits on the editor. The turn must show itself running: one that
+// ended while the event stream was down does not. Another client's turn never
+// takes one, nor does a run Crush has queued behind it.
 func (st turnStatus) steerable() bool {
-	if len(st.Asks) > 0 || st.Stale {
-		return false // #133 rule 3: the editor is asked, so the prompt is required
+	if len(st.Asks) > 0 || st.Stale || st.Compacting || st.SteersClosed || !st.RootBusy || !st.Root.takesSteers() {
+		return false
 	}
 	switch st.Phase {
 	case phaseRunning:
 		return st.Posted // the own run is in flight from POST to its run_complete
 	case phaseHeld:
-		return st.RootBusy // a report turn is running in the root
+		return true // a report turn, or a steered one
 	case phaseIdle, phaseExternal, phaseCancelling, phaseAnswering, phaseClosed:
 	}
 	return false

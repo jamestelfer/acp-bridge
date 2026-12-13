@@ -103,6 +103,9 @@ func (a *Agent) messageArrived(method string, p rpcParams, key string) {
 			a.modeTurns.arrived(key, s.cwd)
 		}
 	}
+	if method == agentMethodSessionSteering {
+		a.steerTurns.arrived(key, p.SessionID)
+	}
 }
 
 // messageAnswered forgets a request whose response is being written, whether or
@@ -110,6 +113,7 @@ func (a *Agent) messageArrived(method string, p rpcParams, key string) {
 func (a *Agent) messageAnswered(key string) {
 	a.promptCancels.retire(key)
 	a.modeTurns.retire(key)
+	a.steerTurns.retire(key)
 }
 
 func toReqErr(err error) *acp.RequestError {
@@ -168,17 +172,7 @@ func (a *Agent) handleACP(ctx context.Context, method string, params acp.ExtRequ
 		}
 		return resp, nil
 	case acp.AgentMethodSessionCancel:
-		key := messageKey(params)
-		req, reqErr := decodeParams[acp.CancelNotification](params)
-		if reqErr != nil {
-			a.promptCancels.retire(key)
-			return nil, reqErr
-		}
-		a.promptCancels.cancel(key, string(req.SessionId))
-		if err := a.Cancel(ctx, req); err != nil {
-			return nil, toReqErr(err)
-		}
-		return nil, nil
+		return nil, a.handleCancel(ctx, params)
 	case acp.AgentMethodSessionSetMode:
 		// An invalid request never takes its turn. It is given up here, not only
 		// as the response is written, which a slow editor can hold up.
@@ -187,11 +181,27 @@ func (a *Agent) handleACP(ctx context.Context, method string, params acp.ExtRequ
 	case acp.AgentMethodSessionSetConfigOption:
 		defer a.modeTurns.retire(messageKey(params)) // as above, for the mode option
 		return dispatchRequest(ctx, params, a.SetSessionConfigOption)
+	case agentMethodSessionSteering:
+		defer a.steerTurns.retire(messageKey(params)) // as for a mode change
+		return dispatchRequest(ctx, params, a.steer)
 	case agentMethodSessionSetModel:
 		return dispatchRequest(ctx, params, a.setSessionModel)
 	default:
 		return nil, acp.NewMethodNotFound(method)
 	}
+}
+
+// handleCancel interrupts the prompts a session/cancel was sent after, then has
+// Crush cancel the turn.
+func (a *Agent) handleCancel(ctx context.Context, params acp.ExtRequest) *acp.RequestError {
+	key := messageKey(params)
+	req, reqErr := decodeParams[acp.CancelNotification](params)
+	if reqErr != nil {
+		a.promptCancels.retire(key)
+		return reqErr
+	}
+	a.promptCancels.cancel(key, string(req.SessionId))
+	return toReqErr(a.Cancel(ctx, req))
 }
 
 // promptCancels tracks, per session, the prompts in flight and their cancel

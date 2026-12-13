@@ -644,6 +644,24 @@ func prompt(t *testing.T, ctx context.Context, b *smokeBridge, sid acp.SessionId
 	return resp
 }
 
+// steer sends text into sid's running turn and returns the outcome.
+func steer(t *testing.T, ctx context.Context, b *smokeBridge, sid acp.SessionId, text string) string {
+	t.Helper()
+	raw, err := b.conn.CallExtension(ctx, "_session/steering", map[string]any{
+		"sessionId": sid,
+		"prompt":    []acp.ContentBlock{acp.TextBlock(text)},
+		"_meta":     map[string]any{"steering": map[string]any{"idleBehavior": "promptRequired"}},
+	})
+	if !assert.NoError(t, err) {
+		return ""
+	}
+	var out struct {
+		Outcome string `json:"outcome"`
+	}
+	assert.NoError(t, json.Unmarshal(raw, &out))
+	return out.Outcome
+}
+
 // modelChecks are the checks every model in SMOKE_MODELS runs. Each targets
 // behaviour that differs between models: following exact instructions, tool
 // call shapes, multi-step tool use, vision, and how a turn ends.
@@ -928,6 +946,66 @@ var modelChecks = []struct {
 		resp := prompt(t, ctx, b, sid, acp.TextBlock("Reply with exactly: AFTER_CANCEL"))
 		assert.Equal(t, acp.StopReasonEndTurn, resp.StopReason)
 		assert.Contains(t, ed.resetText(), "AFTER_CANCEL", "the session should work after a cancel")
+	}},
+	{"steer_running_turn", func(t *testing.T, ctx context.Context, r *modelRun) {
+		ed := newSmokeEditor(acp.ClientCapabilities{})
+		b, sid, cwd := r.start(t, ctx, ed)
+		var meta struct {
+			Steering struct {
+				Supported bool `json:"supported"`
+			} `json:"steering"`
+		}
+		require.NoError(t, json.Unmarshal(b.init.Meta["steering"], &meta.Steering))
+		assert.True(t, meta.Steering.Supported)
+		const correction = "Change of plan: do not run any more commands. Reply with exactly this and stop: STEERED_BRAVO"
+		assert.Equal(t, "promptRequired", steer(t, ctx, b, sid, correction), "nothing is running")
+
+		approved := make(chan struct{}, 16)
+		ed.setOnPermission(func(req acp.RequestPermissionRequest) acp.RequestPermissionResponse {
+			approved <- struct{}{}
+			return choose(acp.PermissionOptionKindAllowOnce)(req)
+		})
+		type result struct {
+			resp acp.PromptResponse
+			err  error
+		}
+		done := make(chan result, 1)
+		go func() {
+			resp, err := b.turn(ctx, sid, acp.TextBlock(
+				"Use your bash tool to run these five commands, one tool call at a time, in this order, waiting for each to finish: "+
+					"`sleep 6; echo ONE`, `sleep 6; echo TWO`, `sleep 6; echo THREE`, `sleep 6; echo FOUR`, `sleep 6; echo FIVE`. "+
+					"Do not run them in the background. Then reply with exactly: FINISHED_ALPHA"))
+			done <- result{resp, err}
+		}()
+		select {
+		case <-approved:
+		case res := <-done:
+			require.NoError(t, res.err)
+			t.Skip("the model ran no command to steer it away from")
+		}
+		// Until Crush has the approval, the turn still waits on the editor.
+		assert.Eventually(t, func() bool { return steer(t, ctx, b, sid, correction) == "injected" }, 5*time.Second, 100*time.Millisecond)
+
+		res := <-done
+		require.NoError(t, res.err)
+		assert.Equal(t, acp.StopReasonEndTurn, res.resp.StopReason)
+		text := ed.resetText()
+		assert.Contains(t, text, "STEERED_BRAVO", "the model follows the correction")
+		assert.NotContains(t, text, "FINISHED_ALPHA")
+		assert.Less(t, len(ed.permissions()), 5, "the turn changed course before its last command")
+		assert.NotContains(t, ed.conversed(), "user: "+correction, "the editor shows its own steer")
+		b.close(t)
+
+		replay := newSmokeEditor(acp.ClientCapabilities{})
+		b2 := r.launch(t, ctx, replay)
+		_, err := b2.load(ctx, acp.LoadSessionRequest{SessionId: sid, Cwd: cwd, McpServers: []acp.McpServer{}})
+		require.NoError(t, err)
+		shown := replay.conversed()
+		at := slices.Index(shown, "user: "+correction)
+		require.Positive(t, at, "the load replays the correction as it was sent: %q", shown)
+		assert.Contains(t, shown[:at], "tool", "the correction follows the command it interrupted")
+		assert.Contains(t, shown[at:], "agent", "the reply to the correction follows it")
+		assert.NotContains(t, shown[at+1:], "user: "+correction, "it is replayed once")
 	}},
 	{"long_reply_streams_in_order", func(t *testing.T, ctx context.Context, r *modelRun) {
 		ed := newSmokeEditor(acp.ClientCapabilities{})
@@ -1523,6 +1601,7 @@ type smokeEditor struct {
 	violations    []string
 	updateCount   int
 	plans         [][]acp.PlanEntry
+	conversation  []string // each user message's text, tool call ("tool") and reply ("agent"), in order
 	chunks        int
 	interrupted   map[acp.SessionId]bool
 	usage         []acp.SessionUsageUpdate
@@ -1636,6 +1715,12 @@ func terminal(s acp.ToolCallStatus) bool {
 	return s == acp.ToolCallStatusCompleted || s == acp.ToolCallStatusFailed
 }
 
+func (e *smokeEditor) conversed() []string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return slices.Clone(e.conversation)
+}
+
 func (e *smokeEditor) openCalls() int {
 	n := 0
 	for _, c := range e.calls {
@@ -1682,7 +1767,11 @@ func (e *smokeEditor) SessionUpdate(_ context.Context, n acp.SessionNotification
 			e.violate("session %s: usage_update with used %d, size %d, cost %v", n.SessionId, v.Used, v.Size, v.Cost)
 		}
 	}
+	if c := u.UserMessageChunk; c != nil && c.Content.Text != nil {
+		e.conversation = append(e.conversation, "user: "+c.Content.Text.Text)
+	}
 	if c := u.AgentMessageChunk; c != nil && c.Content.Text != nil {
+		e.conversation = append(e.conversation, "agent")
 		e.buf.WriteString(c.Content.Text.Text)
 		if e.texts[n.SessionId] == nil {
 			e.texts[n.SessionId] = &strings.Builder{}
@@ -1699,6 +1788,7 @@ func (e *smokeEditor) SessionUpdate(_ context.Context, n acp.SessionNotification
 		e.outputOnce.Do(func() { close(e.output) })
 	}
 	if c := u.ToolCall; c != nil {
+		e.conversation = append(e.conversation, "tool")
 		e.toolCalls++
 		e.kinds = append(e.kinds, c.Kind)
 		if strings.TrimSpace(c.Title) == "" {

@@ -34,6 +34,9 @@ type Backend interface {
 	DeleteSession(ctx context.Context, sessionID string) error
 	SetCurrentSession(ctx context.Context, sessionID string) error
 	Prompt(ctx context.Context, sessionID string, p crush.Prompt) error
+	// Steer adds a message to the session's running turn. crush.Workspace.Steer
+	// says what becomes of one that finds none.
+	Steer(ctx context.Context, sessionID string, p crush.Prompt) error
 	Cancel(ctx context.Context, sessionID string) error
 	Grant(ctx context.Context, permission jsontext.Value, action crush.Action) (bool, error)
 	AnswerQuestions(ctx context.Context, batchID string, answers []crush.QuestionAnswer) (bool, error)
@@ -112,6 +115,11 @@ func Serve(ctx context.Context, open Opener, in io.Reader, out io.Writer, opts .
 	a.modeTurns.wait = a.timing.ModeTurnWait
 	a.modeTurns.lapsed = func(cwd string) {
 		a.log.WarnContext(ctx, "mode change not started in time; later ones go ahead", "cwd", cwd, "waited", a.timing.ModeTurnWait)
+	}
+	a.steerTurns.wait = a.timing.ModeTurnWait
+	a.steerTurns.refuseLate = true // a late steer would follow newer ones
+	a.steerTurns.lapsed = func(id string) {
+		a.log.WarnContext(ctx, "steer not started in time; later ones go ahead", "session_id", id, "waited", a.timing.ModeTurnWait)
 	}
 	// The library starts reading in, and dispatching requests to a, before
 	// NewConnection returns. The gate holds its reads until the connection is
@@ -245,7 +253,10 @@ type Agent struct {
 	promptCancels promptCancels
 	// modeTurns has the mode changes and reads of a directory reach Crush one
 	// at a time, the changes in the order the editor sent them.
-	modeTurns modeTurns
+	modeTurns turnLines
+	// steerTurns has the steers of a session reach Crush one at a time, in the
+	// order the editor sent them.
+	steerTurns turnLines
 }
 
 // errClosing refuses work that arrives while the bridge shuts down.
@@ -307,11 +318,18 @@ type session struct {
 	mu       sync.Mutex
 	phase    phase
 	stale    bool            // the event stream dropped and the session has not caught up since
+	ended    bool            // the last turn the stream showed has ended, though its run may not have
+	lastUser string          // the last user message the bridge read for a turn, by ID
 	gens     uint64          // prompts begun in the session
 	prompt   *prompt         // the prompt of this editor in the session; nil in phaseIdle and phaseExternal
 	asks     map[uint64]*ask // the pending permission requests and question batches, by registration number
 	askSpans map[uint64]*ask // those of them whose span is open
 	askRuns  uint64
+	// unread are the steers Crush has, or may have, and has not put in the
+	// conversation, oldest first. They outlive the prompt they were sent to when
+	// its run fails. steered are the user messages that steers became, by ID.
+	unread  []*steerMessage
+	steered map[string]bool
 	// failedGrants are the permission IDs, with their tool calls, whose answer
 	// did not reach Crush; a request that comes again is explained once.
 	failedGrants map[string]string
@@ -543,6 +561,7 @@ func (a *Agent) Initialize(ctx context.Context, req acp.InitializeRequest) (acp.
 	}
 	a.recordNegotiation(ctx, req, in, !first)
 	return acp.InitializeResponse{
+		Meta:            steeringMeta(),
 		ProtocolVersion: acp.ProtocolVersionNumber,
 		AgentInfo:       &acp.Implementation{Name: "acp-bridge", Version: a.build.Version},
 		AgentCapabilities: acp.AgentCapabilities{
@@ -677,14 +696,21 @@ func (a *Agent) postPrompt(ctx context.Context, backend Backend, sid string, p c
 	if cause == nil {
 		return nil
 	}
-	err := cause
-	if errors.Is(cause, crush.ErrNoProvider) {
-		err = a.noProviderError(ctx, backend)
-	} else if errors.Is(cause, crush.ErrBusy) {
-		err = refusedError(cause)
-	}
+	err := a.explainRefusal(ctx, backend, cause)
 	a.log.ErrorContext(ctx, "prompt rejected by crush", "error", err, "cause", cause)
 	return err
+}
+
+// explainRefusal is what the editor is told when Crush refuses a message with
+// cause.
+func (a *Agent) explainRefusal(ctx context.Context, backend Backend, cause error) error {
+	switch {
+	case errors.Is(cause, crush.ErrNoProvider):
+		return a.noProviderError(ctx, backend)
+	case errors.Is(cause, crush.ErrBusy):
+		return refusedError(cause)
+	}
+	return cause
 }
 
 // runPrompt runs the turn that post starts and returns when it ends.
@@ -774,12 +800,25 @@ func (a *Agent) Cancel(ctx context.Context, n acp.CancelNotification) error {
 		return err
 	}
 	a.log.InfoContext(ctx, "cancel requested", "session_id", string(n.SessionId))
+	// Steers stop before the permissions below are withdrawn: the turn would take
+	// one again once nothing waits on the editor.
+	var steersSent <-chan struct{}
+	st := s.status()
+	if p := st.prompt; p != nil {
+		steersSent = s.stopSteers(p)
+	}
 	s.withdrawQuestions(func(k *ask) bool { return k.origin == string(n.SessionId) })
 	// The editor's dialogs close now. Crush is told the requests were denied once
 	// it has been told to cancel, so it finds them cancelled rather than waiting.
 	withdrawn := s.withdrawPermissions(causeCancelled, func(*ask) bool { return true })
+	if steersSent != nil {
+		a.awaitSteersSent(ctx, steersSent) // a steer Crush takes after the cancel would start a run
+	}
 	backend := a.backend(s.cwd)
 	err = backend.Cancel(ctx, string(n.SessionId))
+	if err == nil {
+		s.steersDropped(st.prompt, st.gen)
+	}
 	a.cancelHeld(ctx, s, backend)
 	a.denyWithdrawn(ctx, backend, withdrawn)
 	return err
@@ -1078,6 +1117,9 @@ func (a *Agent) dispatch(w *workspace, ev *crushevent.Event, keys crushevent.Key
 	if keysErr == nil {
 		roots = a.work.Observe(ev)
 	}
+	if keysErr == nil && ev.Message != nil && ev.Change != "deleted" {
+		a.noteUserMessage(ctx, ev.Message)
+	}
 	for i := range updates {
 		u := &updates[i]
 		if u.Kind.Scope() == translate.WorkspaceScope {
@@ -1178,9 +1220,13 @@ func (a *Agent) catchUpOwn(ctx context.Context, b Backend, w *workspace, s *sess
 	if err != nil {
 		return nil, err
 	}
-	turn, stored := ownTurn(a.parseStored(ctx, id, messages), st.Own, st.Pending)
+	parsed := a.parseStored(ctx, id, messages)
+	turn, stored := ownTurn(parsed, st.Own, st.Pending)
 	if !stored {
 		return nil, nil
+	}
+	if st.Own == "" && endsTurn(parsed[:len(parsed)-len(turn)]) {
+		s.missedTurnEnd(st.prompt, turn)
 	}
 	a.catchUpTurn(ctx, w, s, id, turn)
 	return turn, nil
@@ -1204,6 +1250,7 @@ func (a *Agent) catchUpTurn(ctx context.Context, w *workspace, s *session, id st
 			a.log.WarnContext(ctx, "stored message not translated", "session_id", id, "error", err)
 			continue
 		}
+		a.noteUserMessage(ctx, m)
 		a.forwardAll(updates)
 		if !ended && s.endsRun(stored, i) {
 			ended = s.settleStored(stored[i].id)
@@ -1482,6 +1529,7 @@ func (a *Agent) endRootTurn(_ context.Context, s *session, _ acp.SessionId, u *t
 	s.withdrawQuestions(func(k *ask) bool { return k.origin == u.SessionID })
 	_, wasExternal := s.externalEnded(u)
 	a.spans.endTurn(s, u, wasExternal)
+	s.noteTurnEnd(turnEndOf(u))
 	s.recordFinish(u)
 	s.noteRootTurn(turnEndOf(u), u.MessageID)
 }

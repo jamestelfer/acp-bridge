@@ -152,7 +152,7 @@ func TestDropSessionRefusesALaterPromptAndIsRepeatable(t *testing.T) {
 	assert.NotNil(t, d.a.dropSession("root", "closed"))
 	assert.Nil(t, d.a.dropSession("root", "closed"), "a session already dropped")
 
-	assert.ErrorIs(t, d.root.beginPrompt(&prompt{}), errClosing)
+	assert.ErrorIs(t, d.root.beginPrompt(&prompt{}, false), errClosing)
 }
 
 func TestDropSessionLeavesOtherSessionsAlone(t *testing.T) {

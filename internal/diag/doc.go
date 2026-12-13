@@ -148,6 +148,11 @@
 // model and stop_reason. A prompt's also carries run_id, the run ID the bridge
 // sent with the prompt, which Crush echoes on the run's run_complete event.
 //
+// A _session/steering request (ADR 24) is an acp.in span linked to the turn it
+// arrived in. Its end record carries steer_outcome: injected or promptRequired.
+// "message not steered" on it says why a prompt is required. "steered message
+// read by the model" (message_id, waited) is on the span of the turn that read it.
+//
 // A prompt is held after its own run ends until the subagent work it started
 // has finished (ADR 15), so its acp.in span covers the subagents' runs, their
 // reports and the root turns those reports start; their events are recorded on

@@ -27,6 +27,7 @@ Each record states one decision, its context and its consequences. Records are n
 | [0021](0021-compaction-summary-without-crush-footer.md) | Show a compaction's summary without Crush's footer | Accepted |
 | [0022](0022-read-mode-from-crush.md) | Read the mode from Crush | Accepted |
 | [0023](0023-check-the-managed-server-owns-its-port.md) | Check that the managed server owns its port | Accepted |
+| [0024](0024-steer-a-running-turn.md) | Steer a running turn with a visible message | Accepted |
 
 Template:
 
