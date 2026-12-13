@@ -36,7 +36,7 @@ func (t *Translator) FeedSession(s *crushevent.Session) []Update {
 // and returns an update for each kind that has a value, whatever was reported
 // before. It leaves out the kinds the editor has from the session list. since is
 // what Records gave before s was read from Crush: a record that came after that
-// is newer than s, and is used in its place.
+// is used in place of s.
 func (t *Translator) AttachSession(s *crushevent.Session, since int) []Update {
 	st := t.state(s.ID)
 	if st.records > since {

@@ -57,7 +57,8 @@ func (a *Agent) loadSessionWithModels(ctx context.Context, req acp.LoadSessionRe
 // directory's live translator also records them, so when a turn still in progress
 // sends a later snapshot of a replayed message, or the session's unchanged todo
 // list, the editor receives only what is new. The live stream waits while the
-// replay runs, and shows the session's conversation again once it has.
+// replay runs, and shows the session's conversation again once no other load of it
+// has still to replay.
 func (a *Agent) replay(ctx context.Context, w *workspace, stored storedSession, mode modeRecord, messages []jsontext.Value) {
 	sid := stored.ID
 	w.trMu.Lock()
@@ -123,7 +124,8 @@ func (a *Agent) replayToolCall(ctx context.Context, s *session, sid acp.SessionI
 }
 
 // storedSession is a session as Crush listed it. records is how many records of
-// it the directory's translator had read before that, so a later one is newer.
+// it the directory's translator had read when the listing began. One read since is
+// taken for newer; when it is not, the event of the newer one is on its way.
 type storedSession struct {
 	crush.Session
 	records int
