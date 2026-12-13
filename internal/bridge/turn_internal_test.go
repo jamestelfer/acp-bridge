@@ -319,7 +319,7 @@ func TestAnsweringAPromptLeavesAClosedSessionClosed(t *testing.T) {
 	t.Parallel()
 	a, s := turnAgent(), &session{}
 	p := begin(t, a, s, "hello", "run-1")
-	s.close("test")
+	s.close("test", nil)
 
 	s.answering(p)
 

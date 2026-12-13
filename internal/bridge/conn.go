@@ -155,6 +155,8 @@ func (a *Agent) handleACP(ctx context.Context, method string, params acp.ExtRequ
 		return dispatchRequest(ctx, params, a.resumeSessionWithModels)
 	case acp.AgentMethodSessionList:
 		return dispatchRequest(ctx, params, a.ListSessions)
+	case acp.AgentMethodSessionDelete:
+		return dispatchRequest(ctx, params, a.DeleteSession)
 	case acp.AgentMethodSessionPrompt:
 		key := messageKey(params)
 		req, reqErr := decodeParams[acp.PromptRequest](params)

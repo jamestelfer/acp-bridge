@@ -78,16 +78,17 @@ func (a *Agent) catchUpSessions(ctx context.Context, b Backend, cwd string, w *w
 	if len(viewed) == 0 {
 		return true
 	}
-	sessions, err := b.Sessions(ctx)
+	sessions, err := a.listStored(ctx, w, b)
 	if err != nil {
 		a.log.WarnContext(ctx, "sessions not caught up after the event stream closed", "cwd", cwd, "error", err)
 		return false
 	}
+	a.dropMissing(ctx, b, w, viewed, sessions)
 	w.trMu.Lock()
 	defer w.trMu.Unlock()
 	for i := range sessions {
 		stored := &sessions[i]
-		if _, ok := viewed[stored.ID]; !ok {
+		if _, ok := viewed[stored.ID]; !ok || a.isDeleted(w, stored.ID) {
 			continue
 		}
 		a.forwardAll(w, w.tr.FeedSession(recordOf(stored)))

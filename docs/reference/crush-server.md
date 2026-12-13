@@ -11,7 +11,7 @@ All paths are under `/v1`. Workspace paths are under `/v1/workspaces/{id}`, wher
 | Method and path | Body or query | Use |
 | --- | --- | --- |
 | `GET /v1/health` | — | Liveness check with empty body. Pinged at start-up and polled while starting a server. |
-| `POST /v1/workspaces` | `path`, `client_id`, `env` (`[]string` of `KEY=value`) | Opens a project directory. Returns workspace `id` and server `version` (such as `v0.105.0`). `client_id` must be a version 4 UUID. |
+| `POST /v1/workspaces` | `path`, `client_id`, `env` (`[]string` of `KEY=value`) | Opens a project directory. Returns workspace `id`, server `version` (such as `v0.105.0`), and `data_dir`, the directory that holds its sessions. Workspaces in one git repository can share a `data_dir`, each with its own runs and events. `client_id` must be a version 4 UUID. |
 | `DELETE /v1/workspaces/{id}` | `?client_id=` | Releases this client's hold on the workspace while keeping other clients' holds. Called when refusing an unsupported server version. |
 | `POST …/agent/init` | `interactive` | Builds the workspace's coder agent when absent (interactive or headless), or refreshes the existing agent's models. Returns `200` with empty body. Called with `interactive: true` after every open and reopen. |
 | `GET …/events` | `?client_id=` | Workspace SSE event stream. |
@@ -19,7 +19,7 @@ All paths are under `/v1`. Workspace paths are under `/v1/workspaces/{id}`, wher
 | `POST …/sessions` | `title` | Creates a session and returns `id`. |
 | `GET …/sessions` | — | Lists stored top-level sessions. Every session with a `parent_session_id` is left out, including finished `agent_dispatch` children. `GET …/sessions/{sid}` and `GET …/sessions/{sid}/messages` still serve such a session by its ID. |
 | `GET …/sessions/{sid}` | — | Returns one stored session, including `parent_session_id`. Used for subagent sessions encountered before a `session` event names their parent. |
-| `DELETE …/sessions/{sid}` | — | Deletes a session and its messages. |
+| `DELETE …/sessions/{sid}` | — | Deletes a session, its subagents' sessions, and their messages. Publishes one `session` event, `deleted`, for `sid` only. Does not stop a run in the session; the run fails when it next stores a message. |
 | `GET …/sessions/{sid}/messages` | — | Returns a session's messages in order, matching the event stream's `message` payload shape. |
 | `POST …/agent` | `session_id`, `prompt`, `attachments`, `run_id`, `hidden_user_message` | Starts a turn asynchronously, or adds to a running one (see [Messages sent during a turn](#messages-sent-during-a-turn)). Prompts sent while busy queue: a prompt without `run_id` folds into the running turn at its next step, while one with `run_id` runs as its own turn and echoes `run_id` on `run_complete`. Attachments carry `file_path`, `file_name`, `mime_type`, and base64 `content`. Crush inlines `text/*`, forwards `audio/*` to models with `capabilities.audio` and any other type to models with `capabilities.vision`, and silently drops the rest. There is no capability for PDFs. The provider layer (`fantasy` `v0.48.3`) then matches `application/pdf` exactly on every provider but Google, and drops other spellings and other binary types with only a warning in the server log. The server puts no limit on the body. Requires prompt text or a `text/*` attachment. |
 | `POST …/agent/sessions/{sid}/cancel` | — | Cancels the running turn. Leaves dispatched subagents running; each subagent must be cancelled by its own session ID. A cancelled subagent still emits a `Stopped:` report without starting a parent turn. |
@@ -48,7 +48,8 @@ Error responses return JSON `{"message": "…"}`. The Crush client maps key stat
 | Status | Condition | Client error |
 | --- | --- | --- |
 | `400` | `agent coordinator not initialized` on prompt (no provider credentials, or `agent/init` not called after `v0.104.0`) | `crush.ErrNoProvider` |
-| `404` | Unknown workspace, session, or resource | `crush.ErrNotFound` |
+| `404` | Unknown workspace or resource | `crush.ErrNotFound` |
+| `500` with the message `sql: no rows in result set` | Unknown session ([#188](https://github.com/jamestelfer/acp-bridge/issues/188)) | `crush.ErrNoSession`, which is also a `crush.ErrNotFound` |
 | `409` | Session busy on prompt, or main agent change during a turn | `*crush.BusyError`, which matches `crush.ErrBusy` and keeps Crush's `message` |
 | `500` | `coder agent configuration is missing` on `POST …/agent/init` | `crush.ErrNoProvider` |
 | `500` | `failed to connect to database: data directory already in use by another crush process` | Data-directory lock conflict |
@@ -101,7 +102,7 @@ Read in Crush v0.105.0 (`internal/agent/agent.go`) and checked by `just live -ru
 - A run that ends with an error does not start the next queued prompt. The prompt stays queued in an idle session until the session's next run ends, or a cancel drops it.
 - The message with a run's `finish` is not always its last. The results of the tool calls it ended on, and the summary of an automatic compaction, are stored after it.
 - Each main agent (`coder`, `plan`) has its own queue. `POST …/agent/sessions/{sid}/cancel` clears only the current agent's.
-- For a deleted session, `GET …/agent/sessions/{sid}` answers `500`.
+- For a deleted session, `GET …/agent/sessions/{sid}` answers `500`, as do `GET` and `DELETE …/sessions/{sid}`.
 
 ### Messages sent during a turn
 

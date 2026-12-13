@@ -29,6 +29,7 @@ Each record states one decision, its context and its consequences. Records are n
 | [0023](0023-check-the-managed-server-owns-its-port.md) | Check that the managed server owns its port | Accepted |
 | [0024](0024-steer-a-running-turn.md) | Steer a running turn with a visible message | Accepted |
 | [0025](0025-fail-a-prompt-whose-run-was-lost.md) | Fail a prompt whose run was lost in a stream gap | Accepted |
+| [0026](0026-delete-sessions.md) | Delete sessions, and drop the ones another client deletes | Accepted |
 
 Template:
 

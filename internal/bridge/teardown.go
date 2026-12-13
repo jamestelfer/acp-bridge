@@ -33,11 +33,17 @@ func (a *Agent) reportableSession(id string) *session { return a.session(id) }
 // finishes with its session still tracked and its updates queued in order, and
 // one that comes later finds no session to send for.
 func (a *Agent) dropSession(id, reason string) *session {
+	return a.closeSession(id, reason, nil)
+}
+
+// closeSession is dropSession with the error that the prompt in the session, and
+// one that comes later, fails with. Without one, the prompt settles as it stands.
+func (a *Agent) closeSession(id, reason string, failed error) *session {
 	s := a.session(id)
 	if s == nil {
 		return nil
 	}
-	p, ok := a.forget(s, id, reason)
+	p, ok := a.forget(s, id, reason, failed)
 	if !ok {
 		return nil
 	}
@@ -47,11 +53,11 @@ func (a *Agent) dropSession(id, reason string) *session {
 	return s
 }
 
-// forget is dropSession's work under the directory's trMu. It returns the
+// forget is closeSession's work under the directory's trMu. It returns the
 // prompt in the session, for the caller to wake, and whether the bridge still
 // tracked s as id: another drop may have had the lock first, and the session may
 // have been loaded again since.
-func (a *Agent) forget(s *session, id, reason string) (p *prompt, ok bool) {
+func (a *Agent) forget(s *session, id, reason string, failed error) (p *prompt, ok bool) {
 	w := a.dir(s.cwd)
 	if w != nil {
 		w.trMu.Lock()
@@ -61,7 +67,7 @@ func (a *Agent) forget(s *session, id, reason string) (p *prompt, ok bool) {
 		return nil, false
 	}
 	ids := a.tree.Subtree(id, a.owned)
-	p = s.close(reason)
+	p = s.close(reason, failed)
 	a.spans.abandonSession(s, reason)
 	a.mu.Lock()
 	for _, i := range ids {
@@ -93,10 +99,11 @@ func (a *Agent) dropAll(reason string) map[string]*session {
 
 // close ends the session for good: no prompt can begin, every ask, settled or
 // not, is withdrawn and its handler's context ended (which also ends a Grant
-// that hangs). It returns the prompt in the session, for the caller to wake.
-func (s *session) close(cause string) *prompt {
+// that hangs). It returns the prompt in the session, for the caller to wake, which
+// failed, when set, ends.
+func (s *session) close(cause string, failed error) *prompt {
 	s.mu.Lock()
-	s.phase = phaseClosed
+	s.phase, s.closed = phaseClosed, failed
 	var cancels []context.CancelFunc
 	for run, k := range s.asks {
 		delete(s.asks, run)
@@ -107,6 +114,9 @@ func (s *session) close(cause string) *prompt {
 	}
 	clear(s.failedGrants)
 	p := s.prompt
+	if p != nil && failed != nil {
+		sendEnd(p, turnEnd{err: failed})
+	}
 	s.mu.Unlock()
 	for _, cancel := range cancels {
 		cancel()

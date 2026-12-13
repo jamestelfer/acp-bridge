@@ -71,7 +71,8 @@ func (w *Workspace) Sessions(ctx context.Context) ([]Session, error) {
 	return out, nil
 }
 
-// Session returns one stored session, its parent included. Crush's
+// Session returns one stored session, its parent included, or ErrNoSession when
+// the workspace has no such session. Crush's
 // GET /agent/sessions/{id} cannot serve for the parent: it fills in only the
 // ID, title and is_busy.
 func (w *Workspace) Session(ctx context.Context, sessionID string) (Session, error) {
@@ -106,7 +107,9 @@ func (w *Workspace) Messages(ctx context.Context, sessionID string) ([]jsontext.
 	return out, nil
 }
 
-// DeleteSession removes a session and its messages from Crush.
+// DeleteSession removes a session from Crush with its descendants, their messages
+// and their file history. Crush does not stop a run in the session first. It
+// returns ErrNoSession when the workspace has no such session.
 func (w *Workspace) DeleteSession(ctx context.Context, sessionID string) error {
 	if err := w.c.do(ctx, http.MethodDelete, w.path("/sessions/"+url.PathEscape(sessionID)), nil, nil); err != nil {
 		return fmt.Errorf("delete session: %w", err)

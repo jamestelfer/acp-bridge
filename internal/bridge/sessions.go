@@ -42,7 +42,9 @@ func (a *Agent) loadSessionWithModels(ctx context.Context, req acp.LoadSessionRe
 		return loadSessionResponse{}, err
 	}
 
-	a.replay(ctx, w, reopened.stored, reopened.mode, messages)
+	if err := a.replay(ctx, w, reopened.stored, reopened.mode, messages); err != nil {
+		return loadSessionResponse{}, err
+	}
 	a.flush(ctx, req.Cwd) // the history reaches the editor before the response
 	a.followUp(ctx, sid, req.Cwd, answerSeqs{mode: reopened.mode.seq, options: reopened.seq})
 	a.log.InfoContext(ctx, "session loaded", "session_id", sid, "cwd", req.Cwd, "messages", len(messages))
@@ -60,8 +62,9 @@ func (a *Agent) loadSessionWithModels(ctx context.Context, req acp.LoadSessionRe
 // the stream, so what a running turn's state needs, such as the turn's end, still
 // comes from the stream or a catch-up (translate.Translator.Replay). The live
 // stream waits while the replay runs, and shows the session's conversation again
-// once no other load of it has still to replay.
-func (a *Agent) replay(ctx context.Context, w *workspace, stored storedSession, mode modeRecord, messages []jsontext.Value) {
+// once no other load of it has still to replay. It fails when the session has been
+// dropped since it was attached.
+func (a *Agent) replay(ctx context.Context, w *workspace, stored storedSession, mode modeRecord, messages []jsontext.Value) error {
 	sid := stored.ID
 	w.trMu.Lock()
 	defer w.trMu.Unlock()
@@ -69,13 +72,14 @@ func (a *Agent) replay(ctx context.Context, w *workspace, stored storedSession, 
 	win, _ := w.leaveWindow(sid)
 	win.held = nil
 	s := a.visibleSession(sid)
-	inTurn := false // a prompt waits, or the stream has yet to end what it showed
-	if s != nil {
-		st := a.status(sid, s)
-		inTurn = st.Phase != phaseIdle || st.RootBusy || len(st.Asks) > 0
-		s.resetAnnounced()
-		s.resetLiveOutput()
+	if s == nil {
+		return a.untracked(sid)
 	}
+	st := a.status(sid, s)
+	// A prompt waits, or the stream has yet to end what it showed.
+	inTurn := st.Phase != phaseIdle || st.RootBusy || len(st.Asks) > 0
+	s.resetAnnounced()
+	s.resetLiveOutput()
 	// A fresh translator emits everything, even messages this bridge has
 	// already shown in another load or a live run.
 	full := translate.New()
@@ -102,6 +106,7 @@ func (a *Agent) replay(ctx context.Context, w *workspace, stored storedSession, 
 	a.showWindowOutput(w, win)
 	a.attachRecord(w, &stored)
 	a.showDirectory(ctx, w, sid, mode)
+	return nil
 }
 
 // renderHistory shows a replayed update in the editor. It reads no turn state
@@ -151,7 +156,7 @@ func (a *Agent) stored(ctx context.Context, cwd, sid string) (Backend, storedSes
 	w.trMu.Lock()
 	records := w.tr.Records(sid)
 	w.trMu.Unlock()
-	sessions, err := backend.Sessions(ctx)
+	sessions, err := a.listStored(ctx, w, backend)
 	if err != nil {
 		return nil, storedSession{}, err
 	}
@@ -220,6 +225,10 @@ func (a *Agent) resumeSessionWithModels(ctx context.Context, req acp.ResumeSessi
 	}
 	w := a.dir(req.Cwd)
 	w.trMu.Lock()
+	if a.visibleSession(string(req.SessionId)) == nil { // dropped since it was attached
+		w.trMu.Unlock()
+		return resumeSessionResponse{}, a.untracked(string(req.SessionId))
+	}
 	a.attachRecord(w, &reopened.stored)
 	a.showDirectory(ctx, w, string(req.SessionId), reopened.mode)
 	w.trMu.Unlock()
@@ -293,7 +302,8 @@ func (a *Agent) ListSessions(ctx context.Context, req acp.ListSessionsRequest) (
 	}
 	var all []listed
 	for cwd, backend := range dirs {
-		sessions, err := backend.Sessions(ctx)
+		w := a.dir(cwd)
+		sessions, err := a.listStored(ctx, w, backend)
 		if err != nil {
 			return acp.ListSessionsResponse{}, err
 		}
@@ -311,6 +321,9 @@ func (a *Agent) ListSessions(ctx context.Context, req acp.ListSessionsRequest) (
 				info.UpdatedAt = &updated
 			}
 			all = append(all, listed{info, s.UpdatedAt})
+			a.mu.Lock()
+			w.noteListedLocked(s.ID)
+			a.mu.Unlock()
 		}
 	}
 	slices.SortStableFunc(all, func(x, y listed) int {

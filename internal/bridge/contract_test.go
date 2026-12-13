@@ -16,9 +16,7 @@ import (
 // scripted from recorded traces, and crush.Workspace over fakecrush, which the
 // start-up and lifecycle tests use. They must answer alike, or a test that
 // passes on one says nothing of the other. These scenarios are the answers the
-// two share, as Crush v0.105.0 gives them. They do not cover a session Crush
-// does not know: real Crush answers 500 there, not 404 (#188), and neither
-// fake does.
+// two share, as Crush v0.105.0 gives them.
 
 // contractFake is one stand-in, opened on a project.
 type contractFake struct {
@@ -126,6 +124,9 @@ func TestCrushStandInsAnswerAlike(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, listed, 1)
 			assert.Equal(t, second, listed[0].ID)
+			_, err = c.backend.Session(t.Context(), first)
+			require.ErrorIs(t, err, crush.ErrNoSession)
+			require.ErrorIs(t, c.backend.DeleteSession(t.Context(), first), crush.ErrNoSession)
 		},
 		"a model pinned to a session is the session's model": func(t *testing.T, c *contractFake) {
 			id, err := c.backend.NewSession(t.Context(), "title")
