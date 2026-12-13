@@ -202,7 +202,7 @@ The order alone does not prevent every stall. These rules also apply:
 - No goroutine holds the same lock of two sessions or two directories.
 - Of these locks, only `selMu` is held across Crush calls.
 - `configMu` and the writer locks (rows 5 and 6) are held while the editor is written to. Code that holds `trMu` never takes them, because a slow editor would then stall the event stream and `dropSession`, which waits for `trMu` without a time limit. Every session update goes through the directory's queue, so no session update is written by its sender.
-- `Agent.send` and `Agent.sendBuilt` are called with no lock held, with `trMu`, or with `selMu` and `trMu`. The function given to `sendBuilt` may run under any of rows 2 to 4, so it takes only leaves and sends nothing.
+- `Agent.send` and `Agent.sendBuilt` are called with no lock held, with `trMu`, or with `selMu` and `trMu`. The function given to `sendBuilt` runs later, on the queue's goroutine, and may run under `configMu`, so it takes only leaves and sends nothing.
 - `Agent.flush` and a mode turn are never waited for with a lock held.
 - Under `session.mu`, nothing is sent to the editor, and a cancel function runs after it is released.
 - The functions given to `acpTap.beforeReply`, and `acpTap.answered`, can run under the writer locks. They take only leaves and send nothing.

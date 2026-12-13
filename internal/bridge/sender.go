@@ -120,8 +120,8 @@ func (a *Agent) send(ctx context.Context, sid acp.SessionId, update acp.SessionU
 // update until it is written.
 //
 // An update for a session the bridge does not track is discarded: the session
-// was dropped after the caller looked it up, and the editor is sent nothing more
-// for it. sendBuilt never writes to the editor itself, so it is safe under trMu.
+// was dropped after the caller looked it up, and the editor is sent no more
+// updates for it. sendBuilt never writes to the editor itself, so it is safe under trMu.
 func (a *Agent) sendBuilt(ctx context.Context, sid acp.SessionId, guard sync.Locker, build func() acp.SessionUpdate) {
 	// The write may run after the request that queued it has returned, which
 	// ends ctx; the update is still owed to the editor.

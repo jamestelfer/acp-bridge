@@ -130,6 +130,7 @@ func TestShutdownMidEventWritesTheWholeEvent(t *testing.T) {
 	time.AfterFunc(50*time.Millisecond, release)
 	<-m.served
 
+	assert.Zero(t, m.agent.QueuedWrites("/work/proj"), "nothing is left to write when the bridge exits")
 	assert.Eventually(t, func() bool {
 		return slices.ContainsFunc(m.editor.snapshot(), func(u acp.SessionUpdate) bool { return u.ToolCallUpdate != nil })
 	}, 3*time.Second, time.Millisecond, "the tool call's input, the last update of the event, reached the editor")

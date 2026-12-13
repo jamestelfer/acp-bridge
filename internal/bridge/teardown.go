@@ -37,22 +37,31 @@ func (a *Agent) dropSession(id, reason string) *session {
 	if s == nil {
 		return nil
 	}
-	if p := a.forget(s, id, reason); p != nil {
+	p, ok := a.forget(s, id, reason)
+	if !ok {
+		return nil
+	}
+	if p != nil {
 		p.poke() // after Forget settled the hold, or a waiting prompt sees the report still owed
 	}
 	return s
 }
 
 // forget is dropSession's work under the directory's trMu. It returns the
-// prompt in the session, for the caller to wake.
-func (a *Agent) forget(s *session, id, reason string) *prompt {
+// prompt in the session, for the caller to wake, and whether the bridge still
+// tracked s as id: another drop may have had the lock first, and the session may
+// have been loaded again since.
+func (a *Agent) forget(s *session, id, reason string) (p *prompt, ok bool) {
 	w := a.dir(s.cwd)
 	if w != nil {
 		w.trMu.Lock()
 		defer w.trMu.Unlock()
 	}
+	if a.session(id) != s {
+		return nil, false
+	}
 	ids := a.tree.Subtree(id, a.owned)
-	p := s.close(reason)
+	p = s.close(reason)
 	a.spans.abandonSession(s, reason)
 	a.mu.Lock()
 	for _, i := range ids {
@@ -64,7 +73,7 @@ func (a *Agent) forget(s *session, id, reason string) *prompt {
 	if w != nil {
 		w.tr.Forget(ids...)
 	}
-	return p
+	return p, true
 }
 
 // dropAll drops every session the bridge tracks, for a shutdown, and returns

@@ -170,8 +170,8 @@ func TestDropSessionLeavesOtherSessionsAlone(t *testing.T) {
 	assert.NotEqual(t, phaseClosed, other.status().Phase)
 }
 
-// Once a session is dropped the editor is sent nothing more for it, whoever
-// looked it up before: an update is not written past the queue.
+// Once a session is dropped the editor is sent no more updates for it,
+// whoever looked it up before: none is written past the queue.
 func TestUpdateForADroppedSessionIsNotSent(t *testing.T) {
 	t.Parallel()
 	d := newDroppable(t)
