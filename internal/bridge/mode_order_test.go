@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -329,7 +330,8 @@ func TestAnOlderModePublishedAfterASessionsOwnChangeDoesNotReplaceIt(t *testing.
 			publish := map[uint64]chan struct{}{1: make(chan struct{}), 2: make(chan struct{})}
 			published := make(chan uint64, 2)
 			var events eventCounter
-			conn := connect(t, backend, ed, events.option(), bridge.WithModePublishing(func(seq uint64, done bool) {
+			var agent atomic.Pointer[bridge.Agent]
+			conn := connect(t, backend, ed, events.option(), bridge.WithAgent(func(a *bridge.Agent) { agent.Store(a) }), bridge.WithModePublishing(func(seq uint64, done bool) {
 				if done {
 					published <- seq
 					return
@@ -339,6 +341,9 @@ func TestAnOlderModePublishedAfterASessionsOwnChangeDoesNotReplaceIt(t *testing.
 			older := openSession(t, conn).SessionId
 			newer := newSession(t, conn, "/work/proj")
 			watcher := newSession(t, conn, "/work/proj")
+			for _, sid := range []acp.SessionId{older, newer, watcher} { // one shown later is sent the mode after the updates checked below
+				require.Eventually(t, func() bool { return agent.Load().SessionShown(string(sid)) }, 5*time.Second, time.Millisecond)
+			}
 
 			require.NoError(t, setMode(t, conn, older, "plan"))
 			require.NoError(t, change(t, conn, newer, "coder"))
@@ -393,6 +398,37 @@ func TestASessionSentAnotherModeIsSentTheOneItSets(t *testing.T) {
 	r.sendSetMode(101, "sess-1", "coder")
 	r.lineTo(101)
 	r.awaitMode("sess-1", "coder")
+}
+
+// A session/resume or session/load response names a mode as an update does, and
+// may reach the editor after it asked for another. The session is sent the one it
+// set.
+func TestAModeSetWhileASessionIsReopenedIsSentAfterItsResponse(t *testing.T) {
+	t.Parallel()
+	backend := withModels(newFakeCrush("", nil))
+	r := startRawSessions(t, backend, []string{"/work/proj"})
+	var reading atomic.Bool // the mode is read before the change is sent, and the response written after
+	entered, release := make(chan struct{}), make(chan struct{})
+	letGo := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(letGo)
+	backend.mu.Lock()
+	backend.onModels = func() {
+		if reading.CompareAndSwap(false, true) {
+			close(entered)
+			<-release
+		}
+	}
+	backend.mu.Unlock()
+	r.send(`{"jsonrpc":"2.0","id":100,"method":"session/resume","params":{"sessionId":"sess-1","cwd":"/work/proj","mcpServers":[]}}`)
+	receive(t, entered, "the resume never read the models")
+	held := backend.holdNextAgent()
+	r.sendSetMode(101, "sess-1", "plan")
+	held.awaitApplied(t)
+	letGo()
+	require.Contains(t, r.lineTo(100), `"currentModeId":"coder"`)
+	close(held.release)
+	r.lineTo(101)
+	r.awaitMode("sess-1", "plan")
 }
 
 // awaitMode reads lines until a current_mode_update sends session mode. It

@@ -357,8 +357,9 @@ type session struct {
 	carried   uint64
 	overtaken uint64
 	configDue bool
-	// sentMode is the mode in the last current_mode_update built for the session,
-	// empty before the first. Agent.mu guards it.
+	// sentMode is the mode the last current_mode_update built for the session, or
+	// the last session/load or session/resume response, names. It is empty before
+	// the first. Agent.mu guards it.
 	sentMode acp.SessionModeId
 
 	// announced holds the ACP tool call IDs this bridge has sent a tool_call

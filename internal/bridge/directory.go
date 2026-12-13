@@ -291,5 +291,8 @@ func (a *Agent) showDirectory(ctx context.Context, w *workspace, id string, mode
 		return // the session belongs to another directory's lock
 	}
 	s.carried = max(s.carried, mode.seq)
+	a.mu.Lock()
+	s.sentMode = mode.mode
+	a.mu.Unlock()
 	a.show(ctx, w, id, s)
 }
