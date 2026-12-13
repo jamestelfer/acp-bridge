@@ -1,8 +1,9 @@
 // Package crushserver runs `crush server` as a child process.
 //
-// Crush's server exits when it has been idle for 60 seconds. A bridge that
-// owns the server decides how long it lives, so Start raises that limit
-// unless the caller chose one.
+// Crush's server honours its detach grace (10 seconds) and idle timeout (60
+// seconds) only when marked with CRUSH_SPAWNED_SERVER. Start sets that marker
+// so if the bridge dies without stopping the child, Crush closes its
+// workspaces and exits on its own.
 //
 // Crush keeps each server's log in a cache directory named after its
 // address. A server on a port Start picked never runs at that address again,
@@ -67,13 +68,9 @@ const (
 	// child to be taken to be. One such failure proves nothing: on Linux it is
 	// also what a child that is exiting looks like. It comes to about half a
 	// second, and a child that cannot bind usually exits sooner.
-	maxUnsure      = 10
-	stopGrace      = 5 * time.Second
-	idleTimeoutVar = "CRUSH_SERVER_IDLE_TIMEOUT"
-	// idleTimeoutSeconds keeps the server up for a day. Zero would shut it
-	// down immediately, not disable the limit.
-	idleTimeoutSeconds = "86400"
-	outputTailLines    = 20
+	maxUnsure       = 10
+	stopGrace       = 5 * time.Second
+	outputTailLines = 20
 )
 
 // Server is a child `crush server`, and the means to replace it with another at
@@ -447,16 +444,12 @@ func (c *child) outputTail() string {
 	return strings.Join(c.tail, "; ")
 }
 
-// childEnv returns this process's environment plus extra, with the idle
-// timeout raised unless either already sets it.
+// childEnv returns this process's environment with CRUSH_SPAWNED_SERVER=1 and
+// extra appended. Setting CRUSH_SPAWNED_SERVER after the inherited environment
+// overrides an empty inherited value, which Crush treats as unset.
 func childEnv(extra []string) []string {
-	env := append(os.Environ(), extra...)
-	for _, kv := range env {
-		if strings.HasPrefix(kv, idleTimeoutVar+"=") {
-			return env
-		}
-	}
-	return append(env, idleTimeoutVar+"="+idleTimeoutSeconds)
+	env := append(os.Environ(), spawnedServerVar+"=1")
+	return append(env, extra...)
 }
 
 // freeAddr returns a loopback address with a currently unused port, which

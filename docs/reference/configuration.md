@@ -34,7 +34,7 @@ acp-bridge --shared --crush-socket /tmp/my-crush.sock
 
 _(env: `CRUSH_ACP_MANAGED`, type: bool, default: `false`)_
 
-Starts `crush server` as a supervised child process and stops it when the editor disconnects. Raises `CRUSH_SERVER_IDLE_TIMEOUT` to `86400` seconds (24 hours) unless already set in the environment. Crush locks `.crush/` to one server per project directory, so a second `--managed` bridge in the same directory fails to open it. Conflicts with `--shared` and an explicit `--crush-url`.
+Starts `crush server` as a supervised child process with `CRUSH_SPAWNED_SERVER=1` and stops it when the editor disconnects. If the bridge dies without stopping it, Crush closes its workspaces after its detach grace and exits on its idle timeout. Crush locks `.crush/` to one server per project directory, so a second `--managed` bridge in the same directory fails to open it. Conflicts with `--shared` and an explicit `--crush-url`.
 
 ```sh
 acp-bridge --managed
@@ -54,7 +54,7 @@ acp-bridge --managed --listen 127.0.0.1:8484
 
 _(env: `CRUSH_ACP_CRUSH_BIN`, type: string, default: `crush`)_
 
-Path or executable name of the `crush` binary used by `--shared` and `--managed`. With `--managed`, a wrapper script must `exec` the server, or run it as a child and pass `SIGTERM` on. Otherwise the server outlives the bridge. On Windows, any wrapper can leave the server running.
+Path or executable name of the `crush` binary used by `--shared` and `--managed`. With `--managed`, a wrapper script must `exec` the server, or run it as a child and pass `SIGTERM` on. Otherwise the server outlives the bridge until Crush's detach grace and idle timeout expire. On Windows, any wrapper can leave the server running until then.
 
 ```sh
 acp-bridge --shared --crush-bin /path/to/crush
@@ -174,6 +174,6 @@ Crush reads its own environment variables when `acp-bridge` starts or opens a wo
 
 | Variable | Effect |
 | --- | --- |
-| `CRUSH_SERVER_IDLE_TIMEOUT` | Seconds a spawned `crush server` (one with `CRUSH_SPAWNED_SERVER` set, as the `--shared` server has) stays up with no workspace held before exiting (default `60`). A value of `0` exits immediately on idle. Other servers, including `--managed` and `--crush-url` ones, ignore it; `--managed` still sets it to `86400` unless already set. |
+| `CRUSH_SERVER_IDLE_TIMEOUT` | Seconds a spawned `crush server` (one with `CRUSH_SPAWNED_SERVER` set, as `--shared` and `--managed` servers have) stays up with no workspace held before exiting (default `60`). A value of `0` exits immediately on idle. External `--crush-url` servers without `CRUSH_SPAWNED_SERVER` ignore it. |
 | `CRUSH_CLIENT_SERVER` | Set to `1` on the Crush TUI so it attaches to the shared server instead of opening the SQLite database directly. |
 | Provider variables | Provider credentials such as `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, or `VERTEXAI_PROJECT` and `VERTEXAI_LOCATION`. See [provider credentials](../guides/provider-credentials.md). |

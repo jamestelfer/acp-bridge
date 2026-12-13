@@ -46,7 +46,7 @@ Windows `--shared` support is cross-compiled and tested against `fakecrush`, not
 
 ## Managed mode
 
-Managed mode starts `crush server` as a child process on a free loopback port and stops it when the editor disconnects. The bridge raises `CRUSH_SERVER_IDLE_TIMEOUT` to `86400` seconds (24 hours) unless already set, and cleans up the server's temporary cache directory on exit. When another process takes the port before the server does, the bridge tries another, up to three in all.
+Managed mode starts `crush server` as a child process on a free loopback port with `CRUSH_SPAWNED_SERVER=1`. The bridge stops the server and cleans up its temporary cache directory on exit. If the bridge dies without stopping it, Crush closes its workspaces 10 seconds after the event stream drops. The server then exits after Crush's idle timeout, 60 seconds later. When another process takes the port before the server does, the bridge tries another, up to three in all.
 
 1. Configure your editor to launch `acp-bridge` with `--managed`:
 

@@ -98,14 +98,29 @@ func TestManagedServerRecordsAfterStartAreNotPartOfTheOperationThatStartedIt(t *
 	assert.NotEqual(t, span.Context().TraceID, exited.String("trace_id"))
 }
 
-func TestServerIsKeptAliveBeyondCrushsDefaultIdleTimeout(t *testing.T) {
+func TestStartMarksTheServerSpawnedAndLeavesIdleTimeoutUnset(t *testing.T) {
+	t.Setenv("CRUSH_SERVER_IDLE_TIMEOUT", "")
+	require.NoError(t, os.Unsetenv("CRUSH_SERVER_IDLE_TIMEOUT"))
+
 	srv, err := crushserver.Start(t.Context(), fakeOptions("serve"))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = srv.Stop() })
 
-	got := fetchEnv(t, srv.URL(), "CRUSH_SERVER_IDLE_TIMEOUT")
+	assert.Equal(t, "1", fetchEnv(t, srv.URL(), "CRUSH_SPAWNED_SERVER"),
+		"Crush applies its detach grace and idle timeout only when marked as spawned for a client")
+	assert.Empty(t, fetchEnv(t, srv.URL(), "CRUSH_SERVER_IDLE_TIMEOUT"),
+		"the child keeps Crush's idle timeout so a crashed bridge does not strand it for a day")
+}
 
-	assert.Equal(t, "86400", got, "the bridge owns the server's lifetime, so idle exit is pushed out")
+func TestStartMarksTheServerSpawnedOverAnEmptyInheritedValue(t *testing.T) {
+	t.Setenv("CRUSH_SPAWNED_SERVER", "")
+
+	srv, err := crushserver.Start(t.Context(), fakeOptions("serve"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = srv.Stop() })
+
+	assert.Equal(t, "1", fetchEnv(t, srv.URL(), "CRUSH_SPAWNED_SERVER"),
+		"Crush treats an empty value as unset, so the bridge's own value must win")
 }
 
 func TestExplicitIdleTimeoutIsRespected(t *testing.T) {

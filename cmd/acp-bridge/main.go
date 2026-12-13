@@ -122,6 +122,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return finishRun(crushserver.SpawnDetachedCommand(stdout, stderr, exitUsage).Run(ctx, args[1:]), true, stderr)
 	}
 
+	ignoreSIGPIPE()
 	b := build()
 	ranAction := false
 	cmd := newCommand(b, stdin, stdout, stderr, func() { ranAction = true })
