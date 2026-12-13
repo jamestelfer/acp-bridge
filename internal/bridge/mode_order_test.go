@@ -3,6 +3,9 @@ package bridge_test
 import (
 	"context"
 	"fmt"
+	"strconv"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -303,4 +306,140 @@ func TestReconnectRestoresTheModeAChangeInFlightSets(t *testing.T) {
 
 	require.Eventually(t, func() bool { return len(backend.agentsSet()) == 3 }, 5*time.Second, 5*time.Millisecond)
 	assert.Equal(t, []string{"coder", "plan", "plan"}, backend.agentsSet())
+}
+
+// Two sessions change the mode almost together, and the older change is
+// published once the newer one has been answered. Both forms of the mode end on
+// the newer one in every session, the one that set it included: no later update
+// would correct that one.
+func TestAnOlderModePublishedAfterASessionsOwnChangeDoesNotReplaceIt(t *testing.T) {
+	t.Parallel()
+	for name, change := range map[string]func(*testing.T, *acp.ClientSideConnection, acp.SessionId, string) error{
+		"session/set_mode": setMode,
+		"session/set_config_option": func(t *testing.T, conn *acp.ClientSideConnection, sid acp.SessionId, mode string) error {
+			t.Helper()
+			_, err := setModeConfig(t, conn, sid, mode)
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			backend := withModels(newFakeCrush("", nil))
+			backend.ids = []string{"sess-1", "sess-2", "sess-3"}
+			ed := &editor{}
+			publish := map[uint64]chan struct{}{1: make(chan struct{}), 2: make(chan struct{})}
+			published := make(chan uint64, 2)
+			var events eventCounter
+			var agent atomic.Pointer[bridge.Agent]
+			conn := connect(t, backend, ed, events.option(), bridge.WithAgent(func(a *bridge.Agent) { agent.Store(a) }), bridge.WithModePublishing(func(seq uint64, done bool) {
+				if done {
+					published <- seq
+					return
+				}
+				<-publish[seq]
+			}))
+			older := openSession(t, conn).SessionId
+			newer := newSession(t, conn, "/work/proj")
+			watcher := newSession(t, conn, "/work/proj")
+			for _, sid := range []acp.SessionId{older, newer, watcher} { // one shown later is sent the mode after the updates checked below
+				require.Eventually(t, func() bool { return agent.Load().SessionShown(string(sid)) }, 5*time.Second, time.Millisecond)
+			}
+
+			require.NoError(t, setMode(t, conn, older, "plan"))
+			require.NoError(t, change(t, conn, newer, "coder"))
+			for _, seq := range []uint64{1, 2} {
+				close(publish[seq])
+				require.Equal(t, seq, receive(t, published, "the change was never published"))
+			}
+			events.syncEditor(t, backend, ed, string(older))
+
+			// What each session shows before the updates: the first change's own
+			// session shows plan, and the others coder.
+			for sid, mode := range map[acp.SessionId]acp.SessionModeId{older: "plan", newer: "coder", watcher: "coder"} {
+				config := acp.SessionConfigValueId(mode)
+				for _, m := range ed.modeUpdates()[sid] {
+					mode = m
+				}
+				for _, opts := range ed.configOptionUpdates()[sid] {
+					config = modeOption(t, opts).CurrentValue
+				}
+				assert.Equal(t, acp.SessionModeId("coder"), mode, "%s: modes", sid)
+				assert.Equal(t, acp.SessionConfigValueId("coder"), config, "%s: the mode option", sid)
+			}
+		})
+	}
+}
+
+// A session/set_mode response written after that of the session's own later
+// change is followed by the later mode: an editor that shows a mode once it is
+// accepted would stay on the older one.
+func TestASetModeAnsweredAfterALaterOneIsFollowedByTheLaterMode(t *testing.T) {
+	t.Parallel()
+	var answer answerHold
+	r := startRawSessions(t, withModels(newFakeCrush("", nil)), []string{"/work/proj"}, answer.option())
+	entered, letGo := answer.hold(t)
+	r.sendSetMode(100, "sess-1", "coder")
+	receive(t, entered, "the response was never built")
+	r.sendSetMode(101, "sess-1", "plan")
+	r.responseTo(101)
+	letGo()
+	r.lineTo(100)
+	r.awaitMode("sess-1", "plan")
+}
+
+// An editor may show a mode as it asks for it, and an update sent before the
+// change was made may reach it after that. A session that was last sent another
+// mode is sent the one it set.
+func TestASessionSentAnotherModeIsSentTheOneItSets(t *testing.T) {
+	t.Parallel()
+	r := startRawSessions(t, withModels(newFakeCrush("", nil)), []string{"/work/proj", "/work/proj"})
+	r.sendSetMode(100, "sess-2", "plan")
+	r.awaitMode("sess-1", "plan")
+	r.sendSetMode(101, "sess-1", "coder")
+	r.lineTo(101)
+	r.awaitMode("sess-1", "coder")
+}
+
+// A session/resume or session/load response names a mode as an update does, and
+// may reach the editor after it asked for another. The session is sent the one it
+// set.
+func TestAModeSetWhileASessionIsReopenedIsSentAfterItsResponse(t *testing.T) {
+	t.Parallel()
+	backend := withModels(newFakeCrush("", nil))
+	r := startRawSessions(t, backend, []string{"/work/proj"})
+	var reading atomic.Bool // the mode is read before the change is sent, and the response written after
+	entered, release := make(chan struct{}), make(chan struct{})
+	letGo := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(letGo)
+	backend.mu.Lock()
+	backend.onModels = func() {
+		if reading.CompareAndSwap(false, true) {
+			close(entered)
+			<-release
+		}
+	}
+	backend.mu.Unlock()
+	r.send(`{"jsonrpc":"2.0","id":100,"method":"session/resume","params":{"sessionId":"sess-1","cwd":"/work/proj","mcpServers":[]}}`)
+	receive(t, entered, "the resume never read the models")
+	held := backend.holdNextAgent()
+	r.sendSetMode(101, "sess-1", "plan")
+	held.awaitApplied(t)
+	letGo()
+	require.Contains(t, r.lineTo(100), `"currentModeId":"coder"`)
+	close(held.release)
+	r.lineTo(101)
+	r.awaitMode("sess-1", "plan")
+}
+
+// awaitMode reads lines until a current_mode_update sends session mode. It
+// fails the test when none arrives.
+func (r *rawBridge) awaitMode(session, mode string) {
+	r.t.Helper()
+	for {
+		line := r.next()
+		if strings.Contains(line, `"current_mode_update"`) && strings.Contains(line, strconv.Quote(session)) &&
+			strings.Contains(line, `"currentModeId":`+strconv.Quote(mode)) {
+			return
+		}
+	}
 }

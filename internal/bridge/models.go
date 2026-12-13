@@ -465,7 +465,7 @@ func (s *session) recordSelection(sel crush.SelectedModel, nonMode []acp.Session
 // session is then sent its options again after it.
 func (a *Agent) answerOptions(ctx context.Context, sid acp.SessionId, s *session, nonMode sessionOptions) acp.SetSessionConfigOptionResponse {
 	mode := a.currentMode(s.cwd)
-	a.afterAnswer(ctx, s, s.cwd, func(written answerSeqs) {
+	a.afterAnswer(ctx, s, s.cwd, func(written writtenState) {
 		if written.mode > mode.seq || written.options > nonMode.seq {
 			a.sendConfig(ctx, s, string(sid))
 		}
@@ -541,12 +541,7 @@ func (a *Agent) setSessionModel(ctx context.Context, req setSessionModelRequest)
 	if _, err := a.pinSessionModel(ctx, req.SessionID, s, acp.SessionConfigValueId(req.ModelID)); err != nil {
 		return setSessionModelResponse{}, err
 	}
-	a.sendBuilt(ctx, req.SessionID, &s.configMu, func() acp.SessionUpdate {
-		return acp.SessionUpdate{ConfigOptionUpdate: &acp.SessionConfigOptionUpdate{
-			ConfigOptions: s.configWithMode(a.currentMode(s.cwd).mode),
-			SessionUpdate: "config_option_update",
-		}}
-	})
+	a.sendBuilt(ctx, req.SessionID, &s.configMu, func() acp.SessionUpdate { return a.configUpdate(s) })
 	return setSessionModelResponse{}, nil
 }
 
@@ -704,7 +699,7 @@ func (a *Agent) setModeOption(ctx context.Context, sid acp.SessionId, req acp.Se
 		})
 	}
 	mode := acp.SessionModeId(req.ValueId.Value)
-	if err := a.applyMode(ctx, sid, mode, true); err != nil {
+	if _, _, err := a.applyMode(ctx, sid, mode, true); err != nil {
 		return acp.SetSessionConfigOptionResponse{}, err
 	}
 	// The mode has changed, so the response carries it and the session's other

@@ -163,7 +163,7 @@ func (a *Agent) followUp(ctx context.Context, id, cwd string, answer answerSeqs)
 	if s == nil {
 		return
 	}
-	a.afterAnswer(ctx, s, cwd, func(written answerSeqs) {
+	a.afterAnswer(ctx, s, cwd, func(written writtenState) {
 		a.showSession(ctx, id, answer, written)
 		a.refreshCommands(ctx, cwd)
 		if a.advertised != nil {

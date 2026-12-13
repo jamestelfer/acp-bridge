@@ -80,11 +80,23 @@ func (a *Agent) currentMode(cwd string) modeRecord {
 
 // SetSessionMode switches Crush's main agent. Crush keeps one agent per
 // directory, so every session there changes mode, and the others are told.
+//
+// The response does not say which mode it accepts, and the editor may show the
+// mode as it asks for it or once the response arrives. So the session is sent the
+// directory's mode after the response when another change was recorded before it
+// was written, or when the last mode it was sent is another one, which may have
+// reached the editor after it asked.
 func (a *Agent) SetSessionMode(ctx context.Context, req acp.SetSessionModeRequest) (acp.SetSessionModeResponse, error) {
 	ctx = a.adopt(ctx, req.Meta)
-	if err := a.applyMode(ctx, req.SessionId, req.ModeId, false); err != nil {
+	s, set, err := a.applyMode(ctx, req.SessionId, req.ModeId, false)
+	if err != nil {
 		return acp.SetSessionModeResponse{}, err
 	}
+	a.afterAnswer(ctx, s, s.cwd, func(written writtenState) {
+		if written.mode > set.seq || written.sentMode != "" && written.sentMode != set.mode {
+			a.sendState(ctx, s, string(req.SessionId), nil, a.modeUpdate)
+		}
+	})
 	return acp.SetSessionModeResponse{}, nil
 }
 
@@ -152,7 +164,7 @@ func (a *Agent) adoptMode(ctx context.Context, cwd string, mode acp.SessionModeI
 	a.modes[cwd] = now
 	a.mu.Unlock()
 	a.log.InfoContext(ctx, "mode changed outside the bridge", "mode", string(mode), "was", string(was.mode), "cwd", cwd)
-	go a.publishMode(context.WithoutCancel(ctx), cwd, modeCarriers{modes: attaching, config: attaching}, mode, now.seq)
+	go a.publishMode(context.WithoutCancel(ctx), cwd, modeCarriers{modes: attaching, config: attaching}, now.seq)
 	return now
 }
 
@@ -210,21 +222,22 @@ func knownMode(mode acp.SessionModeId) bool { return mode == modeCoder || mode =
 // then notifies sessions in that directory so legacy modes and configOptions
 // stay synchronized. The changes of one directory run one at a time, in the
 // order they arrived (modeTurns), so the mode recorded is the one Crush applied
-// last. A change that fails leaves the recorded mode as it was.
-func (a *Agent) applyMode(ctx context.Context, sid acp.SessionId, mode acp.SessionModeId, viaConfig bool) error {
+// last. A change that fails leaves the recorded mode as it was. It returns the
+// session and the record of the change.
+func (a *Agent) applyMode(ctx context.Context, sid acp.SessionId, mode acp.SessionModeId, viaConfig bool) (*session, modeRecord, error) {
 	if !knownMode(mode) {
-		return acp.NewInvalidParams(map[string]string{
+		return nil, modeRecord{}, acp.NewInvalidParams(map[string]string{
 			"error": fmt.Sprintf("crush has no %q mode", mode),
 		})
 	}
 	s, err := a.lookup(sid)
 	if err != nil {
-		return err
+		return nil, modeRecord{}, err
 	}
 
 	finish, err := a.modeTurns.take(ctx, spanKey(ctx), s.cwd)
 	if err != nil {
-		return err // Crush was not asked
+		return nil, modeRecord{}, err // Crush was not asked
 	}
 	defer finish()
 	// From here the change is seen through even if the editor cancels it:
@@ -235,15 +248,15 @@ func (a *Agent) applyMode(ctx context.Context, sid acp.SessionId, mode acp.Sessi
 	if err := a.backend(s.cwd).SetMainAgent(ctx, string(mode)); err != nil {
 		a.log.WarnContext(ctx, "mode change failed", "session_id", string(sid), "mode", string(mode), "error", err)
 		if errors.Is(err, crush.ErrBusy) {
-			return internalError("crush is busy; change mode when the turn ends")
+			return nil, modeRecord{}, internalError("crush is busy; change mode when the turn ends")
 		}
-		return err
+		return nil, modeRecord{}, err
 	}
 
 	a.mu.Lock()
 	a.modeSeq++
-	seq := a.modeSeq
-	a.modes[s.cwd] = modeRecord{mode: mode, own: true, seq: seq}
+	now := modeRecord{mode: mode, own: true, seq: a.modeSeq}
+	a.modes[s.cwd] = now
 	a.mu.Unlock()
 	a.log.InfoContext(ctx, "mode changed", "session_id", string(sid), "mode", string(mode), "cwd", s.cwd)
 
@@ -251,6 +264,6 @@ func (a *Agent) applyMode(ctx context.Context, sid acp.SessionId, mode acp.Sessi
 	if viaConfig {
 		carriers = modeCarriers{config: string(sid)}
 	}
-	go a.publishMode(ctx, s.cwd, carriers, mode, seq)
-	return nil
+	go a.publishMode(ctx, s.cwd, carriers, now.seq)
+	return s, now, nil
 }
