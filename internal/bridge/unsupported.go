@@ -21,7 +21,3 @@ func (unsupported) Logout(context.Context, acp.LogoutRequest) (acp.LogoutRespons
 func (unsupported) CloseSession(context.Context, acp.CloseSessionRequest) (acp.CloseSessionResponse, error) {
 	return acp.CloseSessionResponse{}, acp.NewMethodNotFound("session/close")
 }
-
-func (unsupported) DeleteSession(context.Context, acp.DeleteSessionRequest) (acp.DeleteSessionResponse, error) {
-	return acp.DeleteSessionResponse{}, acp.NewMethodNotFound("session/delete")
-}

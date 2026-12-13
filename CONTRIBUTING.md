@@ -174,6 +174,10 @@ Every check also asserts ACP protocol invariants (no turn content or permissions
 - `SMOKE_MODELS`: comma- or whitespace-separated `provider/model` IDs. When unset, tests Crush's default model. The first two models act as each other's switch target. Run a single model by replacing `/` with `:` in `-run`, for example `just live -run 'TestSmoke/models/bedrock:us.anthropic.claude-haiku-5-5'`.
 - `SMOKE_CRUSH_CONFIG_DIR`: directory whose `crush.json` and `crushrc` are copied into each test project (`testdata/smoke/local/` is gitignored; start from `testdata/smoke/crush.example.json` and `testdata/smoke/crushrc.example`). Both `.envrc.private` and `testdata/smoke/local/` are listed in `.worktreeinclude`.
 
+### `TestDelete`
+
+`TestDelete` checks that a session is stopped and gone once it is deleted: from the editor, through one of two directories that share a store, by another client, and by another client while the event stream is down. It starts its own Crush servers as `TestLostRun` does, and deletes only sessions it created there. It takes a few seconds.
+
 ### `TestLostRun`
 
 `TestLostRun` checks how a prompt ends when its run ends while the event stream is down, and that a prompt Crush still has queued is not ended. It starts its own Crush servers with a scripted local model, so it needs no credentials and uses no tokens. It takes about 2.5 minutes.

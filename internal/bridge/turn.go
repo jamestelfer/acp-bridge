@@ -159,8 +159,11 @@ func (p *prompt) ownRunEnded() bool {
 func (s *session) beginPrompt(p *prompt, rootBusy bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.phase == phaseClosed {
-		return errClosing
+	switch {
+	case s.phase == phaseClosed:
+		return cmpOrErr(s.closed, errClosing)
+	case s.deleting:
+		return errDeleting
 	}
 	s.gens++
 	p.gen, p.before = s.gens, s.lastUser

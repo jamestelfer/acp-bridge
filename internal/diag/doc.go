@@ -149,7 +149,7 @@
 // sent with the prompt, which Crush echoes on the run's run_complete event.
 // When the event stream dropped and resumed while a prompt waited for its own
 // run, its span.end also carries lost_run_outcome (ended, stored, gave_up,
-// disconnected, handed_off or cancelled), and ordinary log records on the span
+// deleted, disconnected, handed_off or cancelled), and ordinary log records on the span
 // record when the lost-run check started, when Crush first reported the session
 // idle, why the idle count reset (reason and idle_for), and whether stored
 // messages settled the prompt or the bridge gave up and cancelled.

@@ -613,7 +613,7 @@ func openVersion(t *testing.T, v string) (*crush.Workspace, *fakeServer, error) 
 
 	srv := newFakeServer(t, map[string]http.HandlerFunc{
 		"POST /v1/workspaces": func(w http.ResponseWriter, _ *http.Request) {
-			writeJSON(w, map[string]any{"id": "ws-1", "version": v})
+			writeJSON(w, map[string]any{"id": "ws-1", "version": v, "data_dir": "/work/.crush"})
 		},
 		"POST /v1/workspaces/ws-1/agent/init": func(http.ResponseWriter, *http.Request) {},
 		"DELETE /v1/workspaces/ws-1":          func(http.ResponseWriter, *http.Request) {},
@@ -634,6 +634,7 @@ func TestOpenWorkspaceAcceptsSupportedOrUnknownVersions(t *testing.T) {
 			ws, srv, err := openVersion(t, v)
 			require.NoError(t, err)
 			assert.Equal(t, v, ws.CrushVersion())
+			assert.Equal(t, "/work/.crush", ws.DataDir())
 			assert.Equal(t, []string{"POST /v1/workspaces", "POST /v1/workspaces/ws-1/agent/init"}, calls(srv.all()))
 		})
 	}

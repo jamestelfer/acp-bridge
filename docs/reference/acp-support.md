@@ -19,7 +19,7 @@ In `initialize`, `acp-bridge` returns `agentInfo` (`name: "acp-bridge"`, `versio
 | `sessionCapabilities.list` | `{}` | Enables `session/list` |
 | `sessionCapabilities.resume` | `{}` | Enables `session/resume` without history replay |
 | `sessionCapabilities.close` | omitted | Not advertised; see [ADR 5](../adr/0005-session-close-not-advertised.md) |
-| `sessionCapabilities.delete` | omitted | Not advertised |
+| `sessionCapabilities.delete` | `{}` | Enables [`session/delete`](#deleting-sessions) |
 | `sessionCapabilities.fork` | omitted | Not advertised |
 | `mcpCapabilities` | omitted | Client-supplied `mcpServers` are ignored; Crush uses its own MCP config |
 | `_meta.steering.supported` (beside `agentCapabilities`) | `true` | Enables `_session/steering`; see [Steering](#steering) |
@@ -50,6 +50,7 @@ Methods the editor sends to `acp-bridge`.
 | `session/load` | Attaches to a stored Crush session in `cwd`, replays stored user messages, reasoning, tool calls, and assistant replies, sends stored usage and plan, and returns `configOptions`, `models` (when Crush lists models), and `modes` ([ADR 6](../adr/0006-session-load-and-list.md), [ADR 20](../adr/0020-models-and-per-model-reasoning-metadata.md)). |
 | `session/resume` | Attaches to a stored Crush session without replaying message history, sends stored usage and plan, and returns `configOptions`, `models` (when Crush lists models), and `modes` ([ADR 6](../adr/0006-session-load-and-list.md), [ADR 20](../adr/0020-models-and-per-model-reasoning-metadata.md)). |
 | `session/list` | Lists non-empty, top-level Crush sessions newest first. With `cwd`, lists that directory; without `cwd`, lists directories already open in this bridge. Returns all matching sessions on one page without cursor pagination ([ADR 6](../adr/0006-session-load-and-list.md)). |
+| `session/delete` | Stops a session and deletes it from Crush for good; see [Deleting sessions](#deleting-sessions). |
 | `session/set_mode` | Switches the workspace's main agent in Crush (`coder` or `plan`). Sends `config_option_update` to the requesting session, with `current_mode_update` when the session may show another mode, and both `current_mode_update` and `config_option_update` to other sessions open in that directory on the same bridge. Fails while a turn is running in that directory. Mode changes in one directory, through this method or the `mode` config option, reach Crush one at a time in the order the editor sent them. Cancelling a change that has reached Crush does not undo it: the response reports its result. See `current_mode_update` for changes made by another bridge or Crush client ([ADR 22](../adr/0022-read-mode-from-crush.md)). |
 | `session/set_model` | Pins the requesting session's model in Crush (`provider/model`) using the same per-session pinning logic as `session/set_config_option` for `model`. Resets reasoning to the target model's default when the model differs from the session's current one (re-selecting the current model keeps its reasoning settings), ignores any `_meta.reasoningEffort`, returns `{}`, and sends `config_option_update` to the requesting session ([ADR 20](../adr/0020-models-and-per-model-reasoning-metadata.md)). |
 | `session/set_config_option` | Supports `model` (`provider/model`), `thought_level` (effort level or thinking toggle for the active model), and `mode` (`coder` or `plan`). Model and `thought_level` changes pin only the requesting session in Crush from its next turn on without modifying `.crush/crush.json` ([ADR 17](../adr/0017-models-per-session.md)). Mode changes switch the workspace's main agent, return the updated `configOptions`, send `current_mode_update` to the requesting session, and send both `current_mode_update` and `config_option_update` to other sessions in that directory. |
@@ -96,6 +97,20 @@ Further behaviour:
 
 An `idleBehavior` other than `promptRequired` is refused with invalid-params. The method is a subset of the one in `codex-acp`: without an `idleBehavior`, the bridge answers `promptRequired` where `codex-acp` starts a turn, and it never returns `startedNewTurn` or `failed`.
 
+### Deleting sessions
+
+`session/delete` deletes a session, its subagents' sessions, and their messages from Crush for good ([ADR 26](../adr/0026-delete-sessions.md)). The bridge stops the session first, so a running prompt answers `cancelled`.
+
+| Result | Meaning |
+| --- | --- |
+| `{}` | Crush no longer has the session. A session that was already deleted gives the same result. |
+| `-32602` | The ID is a subagent's, the bridge has not shown the session to the editor since it started, or more than one directory has a session with the ID. For a session that was not shown, list the sessions of its directory first. |
+| `-32603` | Crush did not stop or delete the session, or did not answer. The message says whether the session still exists. |
+
+After an error, the session can still be used. Background shell jobs are not stopped.
+
+When another Crush client deletes a session, a prompt running in it fails with `-32603` and a message that says so. ACP has no notification for a deleted session, so an idle one fails at its next request.
+
 ### Unsupported methods
 
 | Method | Status | Reason |
@@ -103,7 +118,6 @@ An `idleBehavior` other than `promptRequired` is refused with invalid-params. Th
 | `authenticate` | Returns `-32601` (method not found) | Crush resolves provider credentials from environment variables and local auth. |
 | `logout` | Returns `-32601` (method not found) | Same as `authenticate`. |
 | `session/close` | Not advertised; returns `-32601` | The bridge holds no per-session resources that process exit does not release ([ADR 5](../adr/0005-session-close-not-advertised.md)). |
-| `session/delete` | Not advertised; returns `-32601` | Not implemented. |
 | `session/fork` | Not advertised | Not supported by Crush server API. |
 | `session/archive`, `session/unarchive` | Not advertised | Not supported by Crush server API. |
 | `session/set_title` | Not advertised | Not implemented. |

@@ -408,7 +408,18 @@ func (s *Server) sessionRoutes(mux *http.ServeMux, hooks Hooks) {
 		s.mu.Unlock()
 		_ = json.MarshalWrite(w, list)
 	})
-	mux.HandleFunc("DELETE /v1/workspaces/ws-1/sessions/{sid}", func(_ http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /v1/workspaces/ws-1/sessions/{sid}", func(w http.ResponseWriter, r *http.Request) {
+		if hooks.Stateful && !s.stores(r.PathValue("sid")) {
+			noSession(w)
+			return
+		}
+		_ = json.MarshalWrite(w, map[string]any{"id": r.PathValue("sid"), "message_count": 0})
+	})
+	mux.HandleFunc("DELETE /v1/workspaces/ws-1/sessions/{sid}", func(w http.ResponseWriter, r *http.Request) {
+		if hooks.Stateful && !s.stores(r.PathValue("sid")) {
+			noSession(w)
+			return
+		}
 		s.mu.Lock()
 		s.sessions = slices.DeleteFunc(s.sessions, func(id string) bool { return id == r.PathValue("sid") })
 		s.mu.Unlock()
@@ -416,6 +427,20 @@ func (s *Server) sessionRoutes(mux *http.ServeMux, hooks Hooks) {
 			hooks.OnDelete(r.PathValue("sid"))
 		}
 	})
+}
+
+// stores reports whether a stateful server has the session.
+func (s *Server) stores(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Contains(s.sessions, id)
+}
+
+// noSession answers a request about an unknown session as Crush v0.105.0 does.
+func noSession(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusInternalServerError)
+	_, _ = w.Write([]byte(`{"message":"sql: no rows in result set"}`))
 }
 
 // promptRoute answers a prompt at once, with its run's run_complete on the

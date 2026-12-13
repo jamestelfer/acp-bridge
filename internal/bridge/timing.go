@@ -79,6 +79,10 @@ type timing struct {
 	// long a cancel, or the end of the prompt, waits for one on its way. It is
 	// shorter than ReplyWait, so a disconnect still has time to cancel the run.
 	SteerWait time.Duration
+	// DeleteWait bounds how long session/delete waits for Crush to stop what the
+	// session runs, and DeletePoll is the time between its checks. It covers
+	// SteerWait, CancelGrace and the flush before the cancelled prompt answers.
+	DeleteWait, DeletePoll time.Duration
 }
 
 func defaultTiming() timing {
@@ -103,5 +107,7 @@ func defaultTiming() timing {
 		ModeTurnWait:    5 * time.Second,
 		ModeReadWait:    2 * time.Second,
 		SteerWait:       3 * time.Second,
+		DeleteWait:      15 * time.Second,
+		DeletePoll:      100 * time.Millisecond,
 	}
 }

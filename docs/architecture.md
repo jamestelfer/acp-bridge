@@ -46,6 +46,8 @@ Opening a workspace fails when Crush reports a release older than v0.105.0, the 
 
 Before `Serve` returns, the bridge deletes the sessions it created and the editor never prompted, when Crush still lists them as idle with no messages. Editors such as Paseo open such sessions to probe the agent. See [ADR 9](adr/0009-delete-empty-sessions-on-exit.md).
 
+`session/delete` names no directory, so the bridge deletes only a session that it has shown the editor, and that no other open directory has a copy of. Directories that share a Crush data directory count as one. It cancels the session and its subagents, waits until Crush reports them idle, and then deletes. A session that another client deletes is dropped on Crush's `deleted` event, and its late events are ignored. See [ADR 26](adr/0026-delete-sessions.md).
+
 ## Event flow
 
 ```mermaid
@@ -148,7 +150,7 @@ Catch-up does not end two kinds of run. One left no stored `finish` that ends a 
 - The exception is the hooks that end a turn or precede a compaction. Crush reports the session idle while they run, with the next prompt still queued. The bridge therefore acts only after 2 minutes of idle answers (`LostRunQuiet`). An event of the session, a busy answer, a second gap, or a check Crush does not answer starts the 2 minutes again.
 - The bridge then reads the stored messages once more and checks `is_busy` again. When the messages hold a `finish` that ends the run, even with tool results or a summary after it, the prompt ends normally. Otherwise the bridge cancels the session and fails the prompt with an error.
 
-This leaves seven limits:
+This leaves six limits:
 
 - Hooks configured to run for more than 2 minutes between two turns outlast the wait. The prompt queued behind them then fails, and the cancel drops every prompt in the session's queue.
 - A failed run strands the prompts queued behind it in an idle session. A report from that run's subagent would start them, but the bridge fails the prompt first when the report takes longer than 2 minutes.
@@ -156,7 +158,8 @@ This leaves seven limits:
 - When the prompt's echo is lost in the gap and another turn is stored after the prompt's own, the bridge does not recognise the prompt's message. The turn can be another client's, or the prompt's own run continuing after a compaction. The prompt fails, although Crush may have stored its answer.
 - When several turns with tool results last are stored after the prompt's message, the bridge takes the first `finish` that ends a turn. The prompt can then report the result of a turn that was not its last, or that another client started.
 - A message from before the attach that another client deletes during a gap, by undoing a compaction, is still counted as stored. When the prompt's echo is lost in a gap too, the bridge may not recognise the prompt's message, and the prompt fails although Crush may have stored its answer.
-- A session deleted during the gap has no busy state to read, so its prompt waits until the editor cancels it.
+
+A session that another client deleted during the gap is missing from Crush's listing. The bridge confirms that Crush no longer has it, then fails its prompt ([ADR 26](adr/0026-delete-sessions.md)). When Crush does not answer these reads, the lost-run check finds the deletion. A prompt held for its subagents has no such check, so it waits until the editor cancels it.
 
 ## Locking and ownership
 
@@ -195,7 +198,7 @@ Locks are taken from the top of this table down: a goroutine that holds one take
 | 6 | `tapWriter.mu` | Leaves: `acpTap.mu`, `promptCancels.mu`, the `mu` of `modeTurns` and of `steerTurns`, `Agent.mu` |
 | 7 | `subagent.Tracker.mu` | `Tree.mu` |
 | 8 | `subagent.Tree.mu` | `Agent.mu`, because `Tree.Subtree` runs its callback under the lock (`dropSession`) |
-| 9 | Leaves: `Agent.mu`, `session.mu`, the session's `trace.mu`, `viewsMu`, `announcedMu` and `liveOutputMu`, `sender.mu`, `acpTap.mu`, `promptCancels.mu`, the `mu` of `modeTurns` and of `steerTurns`, `settleRecorder.mu` | Nothing in this table, another leaf included. The one exception is `Agent.mu`, which takes `sender.mu` (`Agent.enqueue`) |
+| 9 | Leaves: `Agent.mu`, `session.mu`, the session's `trace.mu`, `viewsMu`, `announcedMu` and `liveOutputMu`, `sender.mu`, `acpTap.mu`, `promptCancels.mu`, the `mu` of `modeTurns` and of `steerTurns`, `settleRecorder.mu` | Nothing in this table, another leaf included. The one exception is `Agent.mu`, which takes `sender.mu` (`Agent.enqueue`) and `session.mu` (`beginDelete`, `endDelete`) |
 
 The order alone does not prevent every stall. These rules also apply:
 

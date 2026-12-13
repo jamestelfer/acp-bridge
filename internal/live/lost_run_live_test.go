@@ -103,6 +103,7 @@ type lostRun struct {
 	proxy  *gapProxy
 	bridge *smokeBridge
 	other  *crush.Workspace // another client of the same session
+	cwd    string
 	sid    string
 }
 
@@ -122,6 +123,7 @@ func startLostRun(t *testing.T, extra string) *lostRun {
 	for _, d := range []string{filepath.Join(cfgDir, "crush"), dataDir, cacheDir, cwd} {
 		require.NoError(t, os.MkdirAll(d, 0o755))
 	}
+	l.cwd = cwd
 	registerProject(cwd)
 	cfg := fmt.Sprintf(`{"models":{"large":{"provider":"script","model":"script"},"small":{"provider":"script","model":"script"}},
 		"providers":{"script":{"type":"openai-compat","base_url":%q,"api_key":"none",

@@ -105,7 +105,7 @@ When opening a workspace on a local server (Unix socket, named pipe, or loopback
 - **Workspace-wide mode.** Crush keeps one main agent (`coder` or `plan`) per project directory. Switching mode in one session changes it for every Crush client in that directory and is refused while a turn is running. Crush does not announce a change, so another editor can still display `plan` after the workspace switches to `coder`, until it sends a prompt or opens a session there ([ADR 22](adr/0022-read-mode-from-crush.md)).
 - **Minimum Crush version.** `acp-bridge` requires Crush `v0.105.0` or later and refuses older servers when opening a workspace.
 - **Windows `--shared` verification.** Windows binaries are cross-compiled and tested against `fakecrush` in CI, not verified live on Windows. Use `--managed` as the fallback if `--shared` misbehaves on Windows.
-- **Unadvertised ACP features.** Audio prompts, binary attachments other than images and PDFs, client-supplied MCP servers, `authenticate`, `session/close`, `session/delete`, and `session/fork` are not implemented. See [ACP support](reference/acp-support.md) for the full matrix.
+- **Unadvertised ACP features.** Audio prompts, binary attachments other than images and PDFs, client-supplied MCP servers, `authenticate`, `session/close`, and `session/fork` are not implemented. See [ACP support](reference/acp-support.md) for the full matrix.
 
 ## Next steps
 

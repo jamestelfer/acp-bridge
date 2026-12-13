@@ -100,6 +100,7 @@ func Serve(ctx context.Context, open Opener, in io.Reader, out io.Writer, opts .
 		reconnects: map[string]chan struct{}{},
 		modes:      map[string]modeRecord{},
 		sessions:   map[string]*session{},
+		deleting:   map[string]*deletion{},
 		tree:       tree,
 		work:       subagent.NewTracker(tree),
 		serveCtx:   ctx,
@@ -240,8 +241,9 @@ type Agent struct {
 	modes      map[string]modeRecord    // Crush's active agent as last set or read, by directory
 	modeSeq    uint64                   // changes of modes so far, guarded by mu
 	sessions   map[string]*session
-	tree       *subagent.Tree    // which session each subagent's session descends from
-	work       *subagent.Tracker // the subagent work held prompts wait for
+	deleting   map[string]*deletion // the session/delete calls under way, by session
+	tree       *subagent.Tree       // which session each subagent's session descends from
+	work       *subagent.Tracker    // the subagent work held prompts wait for
 	// questions, when set (by WithQuestionHandler), settles every question
 	// batch; otherwise the strategy follows the client's capabilities.
 	questions questionHandler
@@ -304,6 +306,11 @@ type workspace struct {
 	// session/prompt, session/new, session/load and session/resume for the
 	// directory fails with it. Agent.mu guards it.
 	unsupported error
+
+	// listed are the sessions the editor has been told are in the directory, and
+	// deleted those Crush no longer has. Agent.mu guards both.
+	listed  map[string]bool
+	deleted deletedSessions
 }
 
 // session is an ACP session this bridge has attached: created, loaded or
@@ -319,8 +326,8 @@ type session struct {
 	// trace holds the spans of the turn the session is in.
 	trace sessionTrace
 
-	// mu guards the turn state: the phase, stale, the prompt, the asks with
-	// their spans, and the failed grants. Turns
+	// mu guards the turn state: the phase, stale, the prompt, deleting, closed,
+	// the asks with their spans, and the failed grants. Turns
 	// started by other clients (the Crush TUI) also end in this session; their
 	// ends must not complete a later prompt, which is why the prompt is its own
 	// value. mu is a leaf: nothing is sent, no call is made and no channel
@@ -333,6 +340,8 @@ type session struct {
 	history  int             // how many of the messages Crush had stored when the bridge attached it still has
 	gens     uint64          // prompts begun in the session
 	prompt   *prompt         // the prompt of this editor in the session; nil in phaseIdle and phaseExternal
+	deleting bool            // session/delete is under way, so no prompt begins
+	closed   error           // why the session was closed, for a prompt that comes later
 	asks     map[uint64]*ask // the pending permission requests and question batches, by registration number
 	askSpans map[uint64]*ask // those of them whose span is open
 	askRuns  uint64
@@ -583,6 +592,7 @@ func (a *Agent) Initialize(ctx context.Context, req acp.InitializeRequest) (acp.
 			LoadSession:        true,
 			PromptCapabilities: promptCapabilities,
 			SessionCapabilities: acp.SessionCapabilities{
+				Delete: &acp.SessionDeleteCapabilities{},
 				List:   &acp.SessionListCapabilities{},
 				Resume: &acp.SessionResumeCapabilities{},
 			},
@@ -659,12 +669,29 @@ func (a *Agent) attach(ctx context.Context, backend Backend, id, cwd string, cre
 	if err := backend.SetCurrentSession(ctx, id); err != nil {
 		return modeRecord{}, err
 	}
+	if err := a.track(id, cwd, created, history); err != nil {
+		return modeRecord{}, err
+	}
+	return a.syncMode(ctx, backend, cwd, id), nil
+}
+
+// track starts tracking the session, unless it has been deleted since the caller
+// read it from Crush, or is being deleted.
+func (a *Agent) track(id, cwd string, created bool, history int) error {
 	a.mu.Lock()
+	defer a.mu.Unlock()
+	w := a.workspaces[cwd]
+	switch {
+	case a.deleting[id] != nil:
+		return errDeleting
+	case w.deleted.has(id):
+		return errDeleted
+	}
 	if _, ok := a.sessions[id]; !ok {
 		a.sessions[id] = &session{cwd: cwd, created: created, history: history}
 	}
-	a.mu.Unlock()
-	return a.syncMode(ctx, backend, cwd, id), nil
+	w.noteListedLocked(id)
+	return nil
 }
 
 // Prompt runs one turn and returns when Crush reports it finished.
@@ -816,6 +843,12 @@ func (a *Agent) Cancel(ctx context.Context, n acp.CancelNotification) error {
 		return err
 	}
 	a.log.InfoContext(ctx, "cancel requested", "session_id", string(n.SessionId))
+	return a.cancelSession(ctx, s, string(n.SessionId))
+}
+
+// cancelSession stops what the session runs, and settles what waits on the editor
+// in it.
+func (a *Agent) cancelSession(ctx context.Context, s *session, id string) error {
 	// Steers stop before the permissions below are withdrawn: the turn would take
 	// one again once nothing waits on the editor.
 	var steersSent <-chan struct{}
@@ -823,7 +856,7 @@ func (a *Agent) Cancel(ctx context.Context, n acp.CancelNotification) error {
 	if p := st.prompt; p != nil {
 		steersSent = s.stopSteers(p)
 	}
-	s.withdrawQuestions(func(k *ask) bool { return k.origin == string(n.SessionId) })
+	s.withdrawQuestions(func(k *ask) bool { return k.origin == id })
 	// The editor's dialogs close now. Crush is told the requests were denied once
 	// it has been told to cancel, so it finds them cancelled rather than waiting.
 	withdrawn := s.withdrawPermissions(causeCancelled, func(*ask) bool { return true })
@@ -831,7 +864,7 @@ func (a *Agent) Cancel(ctx context.Context, n acp.CancelNotification) error {
 		a.awaitSteersSent(ctx, steersSent) // a steer Crush takes after the cancel would start a run
 	}
 	backend := a.backend(s.cwd)
-	err = backend.Cancel(ctx, string(n.SessionId))
+	err := backend.Cancel(ctx, id)
 	if err == nil {
 		s.steersDropped(st.prompt, st.gen)
 	}
@@ -858,7 +891,7 @@ func (a *Agent) startPrompt(id acp.SessionId) (*session, error) {
 	}
 	s := a.sessions[string(id)]
 	if s == nil {
-		return nil, fmt.Errorf("unknown session %q", id)
+		return nil, a.untrackedLocked(string(id))
 	}
 	s.prompted.Store(true) // before anything can fail: Crush may have the prompt
 	return s, nil
@@ -868,12 +901,26 @@ func (a *Agent) lookup(id acp.SessionId) (*session, error) {
 	if s := a.visibleSession(string(id)); s != nil {
 		return s, nil
 	}
+	return nil, a.untracked(string(id))
+}
+
+// untracked is the error for a session the bridge does not track.
+func (a *Agent) untracked(id string) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	return a.untrackedLocked(id)
+}
+
+func (a *Agent) untrackedLocked(id string) error {
 	if a.closing {
-		return nil, errClosing // the shutdown dropped it
+		return errClosing // the shutdown dropped it
 	}
-	return nil, fmt.Errorf("unknown session %q", id)
+	for _, w := range a.workspaces {
+		if w.deleted.has(id) {
+			return errDeleted
+		}
+	}
+	return fmt.Errorf("unknown session %q", id)
 }
 
 // dir returns the workspace for cwd, or nil when the bridge has not opened it.
@@ -1096,7 +1143,7 @@ func (a *Agent) processEvent(cwd string, w *workspace, parser *crushevent.Parser
 	var keys crushevent.Keys
 	if keysErr == nil {
 		keys = ev.Keys()
-		if a.park(cwd, w, &ev, keys) {
+		if !a.ignores(w, keys) && a.park(cwd, w, &ev, keys) {
 			return
 		}
 	}
@@ -1106,10 +1153,21 @@ func (a *Agent) processEvent(cwd string, w *workspace, parser *crushevent.Parser
 // dispatch translates one Crush event and forwards it, under the directory's
 // lock, and then runs afterEvent.
 func (a *Agent) dispatch(w *workspace, ev *crushevent.Event, keys crushevent.Keys, keysErr error) {
-	data := ev.Data
 	defer a.eventHandled(w) // after the unlock: an event counts once it is handled, parked or not
+	if keysErr == nil && deletesSession(ev, keys) {
+		w.trMu.Lock()
+		a.recordOnly(w, ev, keys)
+		w.trMu.Unlock()
+		a.sessionDeleted(w, keys.SessionID)
+		return
+	}
+	data := ev.Data
 	w.trMu.Lock()
 	defer w.trMu.Unlock()
+	if keysErr == nil && a.ignores(w, keys) {
+		a.recordOnly(w, ev, keys)
+		return
+	}
 	var updates []translate.Update
 	err := keysErr
 	if keysErr == nil {
@@ -1286,6 +1344,9 @@ func (a *Agent) catchUpTurn(ctx context.Context, w *workspace, s *session, id st
 	stored := storedMessages(turn)
 	w.trMu.Lock()
 	defer w.trMu.Unlock()
+	if a.isDeleted(w, id) {
+		return
+	}
 	ended := false
 	for i, m := range turn {
 		a.work.ObserveStored(m)
@@ -1319,6 +1380,9 @@ func (a *Agent) rebuildHold(ctx context.Context, b Backend, w *workspace, h *pro
 		}
 		parsed := a.parseStored(ctx, child, messages)
 		w.trMu.Lock()
+		if a.isDeleted(w, child) {
+			parsed = nil
+		}
 		for _, m := range parsed {
 			a.work.ObserveStored(m)
 			updates, err := w.tr.FeedMessage(m)
@@ -1879,6 +1943,7 @@ const (
 	causeSettled      = "settled by Crush"
 	causeCancelled    = "cancelled by session/cancel"
 	causeDisconnected = "the editor disconnected"
+	causeDeleted      = "the session was deleted"
 )
 
 // editorGone reports whether the editor's connection has closed.

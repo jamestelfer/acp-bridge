@@ -2,8 +2,11 @@ package bridge
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"time"
+
+	"github.com/jamestelfer/acp-bridge/internal/crush"
 )
 
 // A run's run_complete is sent once and never stored, so one sent while the
@@ -39,8 +42,9 @@ type lostRunState struct {
 }
 
 type idleCheck struct {
-	idle   bool
-	reason string
+	idle    bool
+	deleted bool
+	reason  string
 }
 
 type confirmOutcome uint8
@@ -83,7 +87,10 @@ func (a *Agent) awaitRun(ctx context.Context, s *session, p *prompt, sid string)
 		select {
 		case end := <-p.ended:
 			outcome := "ended"
-			if end.err != nil && !p.ownRunEnded() {
+			switch {
+			case errors.Is(end.err, errDeleted):
+				outcome = "deleted"
+			case end.err != nil && !p.ownRunEnded():
 				outcome = "disconnected"
 			}
 			a.recordLostRunOutcome(ctx, &state, outcome)
@@ -124,6 +131,9 @@ func (a *Agent) handleStreamResumed(ctx context.Context, p *prompt, ticker *time
 
 func (a *Agent) checkLostRunTick(ctx context.Context, s *session, p *prompt, sid string, state *lostRunState) (turnEnd, bool) {
 	check := a.checkIdle(ctx, s, p, sid, state)
+	if check.deleted {
+		return turnEnd{}, false
+	}
 	if !check.idle {
 		if state.idle > 0 {
 			a.resetLostRunIdle(ctx, state, check.reason)
@@ -166,6 +176,10 @@ func (a *Agent) checkIdle(ctx context.Context, s *session, p *prompt, sid string
 	rctx, cancel := context.WithTimeout(ctx, a.timing.RestCheckWait)
 	defer cancel()
 	busy, err := backend.SessionBusy(rctx, sid)
+	if errors.Is(err, crush.ErrNoSession) {
+		a.sessionDeleted(a.dir(s.cwd), sid) // which ends the prompt
+		return idleCheck{deleted: true}
+	}
 	if err != nil {
 		if !state.busyFailed && ctx.Err() == nil {
 			state.busyFailed = true

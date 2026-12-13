@@ -48,6 +48,8 @@ func shortTiming(tm *bridge.Timing) {
 	tm.LearnTreeWait = time.Second
 	tm.FinishGrace = 100 * time.Millisecond
 	tm.SteerWait = time.Second
+	tm.DeleteWait = 2 * time.Second
+	tm.DeletePoll = 5 * time.Millisecond
 }
 
 // eventCounter counts the Crush events the bridge has processed, which gives a
@@ -218,6 +220,7 @@ func withRunID(tr trace, sid, runID string) trace {
 // fakeCrush is a scripted Crush backend: a prompt replays recorded events.
 type fakeCrush struct {
 	sessionID string
+	dataDir   string   // where Crush says the workspace's sessions are stored
 	ids       []string // handed out in order by NewSession when set
 	// onModels runs at the start of every Models call, with no lock held; a
 	// test uses it to do something while a session attaches.
@@ -253,7 +256,7 @@ type fakeCrush struct {
 	grantBlocked    atomic.Int32      // Grant calls that waited for their context
 	grantRelease    chan struct{}     // closed to let the blocked Grant calls through; nil never lets them
 	grantAttempts   []crush.Action    // the answer of each Grant call, in order
-	callOrder       []string          // Cancel and landed Grant calls, in order
+	callOrder       []string          // Cancel, DeleteSession and landed Grant calls, in order
 	settledNotices  trace             // permission_notifications held until an answer arrives
 	parents         map[string]string // subagent sessions' parents, for Session
 	sessionReads    []string          // Session calls, in order
@@ -604,7 +607,11 @@ func (f *fakeCrush) DeleteSession(_ context.Context, id string) error {
 	if f.deleteErr != nil {
 		return f.deleteErr
 	}
+	if !slices.ContainsFunc(f.stored, func(s crush.Session) bool { return s.ID == id }) {
+		return fmt.Errorf("delete session: %w", crush.ErrNoSession)
+	}
 	f.deleted = append(f.deleted, id)
+	f.callOrder = append(f.callOrder, "delete")
 	f.stored = slices.DeleteFunc(f.stored, func(s crush.Session) bool { return s.ID == id })
 	return nil
 }
@@ -647,6 +654,8 @@ func (f *fakeCrush) current() chan []byte {
 
 // ID is the workspace's ID. Reopening it after a restart changes it, as Crush
 // gives a workspace it opens afresh a new one.
+func (f *fakeCrush) DataDir() string { return f.dataDir }
+
 func (f *fakeCrush) ID() string { return fmt.Sprintf("ws-%d", f.workspace.Load()) }
 
 // restart ends the event stream as a server restart does: the server answers
@@ -915,7 +924,7 @@ func (f *fakeCrush) Session(_ context.Context, id string) (crush.Session, error)
 	if parent, ok := f.parents[id]; ok {
 		return crush.Session{ID: id, ParentID: parent}, nil
 	}
-	return crush.Session{}, fmt.Errorf("get session: %w", crush.ErrNotFound)
+	return crush.Session{}, fmt.Errorf("get session: %w", crush.ErrNoSession)
 }
 
 // answered is one question batch the bridge answered.

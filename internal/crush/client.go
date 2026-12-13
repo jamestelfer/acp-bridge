@@ -143,6 +143,7 @@ type Workspace struct {
 	id           string
 	clientID     string
 	crushVersion string
+	dataDir      string
 	stream       atomic.Pointer[diag.SpanContext]
 }
 
@@ -162,6 +163,10 @@ func (w *Workspace) ID() string { return w.id }
 // or "" when its response did not carry one.
 func (w *Workspace) CrushVersion() string { return w.crushVersion }
 
+// DataDir is the directory on the server that holds the workspace's sessions, or ""
+// when Crush did not name one. Workspaces can share it.
+func (w *Workspace) DataDir() string { return w.dataDir }
+
 // OpenWorkspace registers the project at path and returns a handle to it.
 func (c *Client) OpenWorkspace(ctx context.Context, path string) (*Workspace, error) {
 	clientID, err := newUUID()
@@ -172,6 +177,7 @@ func (c *Client) OpenWorkspace(ctx context.Context, path string) (*Workspace, er
 	var out struct {
 		ID      string `json:"id"`
 		Version string `json:"version"`
+		DataDir string `json:"data_dir"`
 	}
 	// Crush clients send their environment: the server resolves provider
 	// credentials from it, and may have been started by another client. It
@@ -187,7 +193,7 @@ func (c *Client) OpenWorkspace(ctx context.Context, path string) (*Workspace, er
 	if err := c.do(ctx, http.MethodPost, "/workspaces", body, &out); err != nil {
 		return nil, fmt.Errorf("open workspace: %w", err)
 	}
-	ws := &Workspace{c: c, id: out.ID, clientID: clientID, crushVersion: out.Version}
+	ws := &Workspace{c: c, id: out.ID, clientID: clientID, crushVersion: out.Version, dataDir: out.DataDir}
 	if err := checkVersion(out.Version); err != nil {
 		ws.release(ctx)
 		return nil, fmt.Errorf("open workspace: %w", err)
@@ -328,6 +334,10 @@ const noAgentMessage = "agent coordinator not initialized"
 // on POST /agent/init when no provider has credentials.
 const noAgentConfigMessage = "coder agent configuration is missing"
 
+// noSessionMessage is how Crush v0.105.0 answers, with a 500, a request about a
+// session the workspace does not have: the database's own error (#188).
+const noSessionMessage = "sql: no rows in result set"
+
 // responseError describes a failed response, with the message Crush puts in
 // its JSON error body.
 func responseError(method, path string, resp *http.Response) error {
@@ -341,6 +351,9 @@ func responseError(method, path string, resp *http.Response) error {
 	if resp.StatusCode == http.StatusBadRequest && body.Message == noAgentMessage ||
 		resp.StatusCode == http.StatusInternalServerError && body.Message == noAgentConfigMessage {
 		return fmt.Errorf("%s %s: %s: %w", method, path, body.Message, ErrNoProvider)
+	}
+	if resp.StatusCode == http.StatusInternalServerError && body.Message == noSessionMessage {
+		return fmt.Errorf("%s %s: %w", method, path, ErrNoSession)
 	}
 	return fmt.Errorf("%s %s: %s: %s", method, path, resp.Status, body.Message)
 }
@@ -416,6 +429,10 @@ var ErrNoProvider = errors.New("crush has no usable provider")
 // ErrNotFound is returned when the server has no such workspace, session or
 // resource.
 var ErrNotFound = errors.New("not found")
+
+// ErrNoSession is returned when the workspace has no such session, as opposed to
+// the server having no such workspace. It matches ErrNotFound with errors.Is.
+var ErrNoSession = fmt.Errorf("no such session: %w", ErrNotFound)
 
 // Prompt is what a user sends to start a turn: text and the files attached to
 // it.
