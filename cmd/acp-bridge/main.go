@@ -490,13 +490,17 @@ func (l serverLister) ListWorkspaces(ctx context.Context) ([]crush.WorkspaceInfo
 	if err != nil || l.forceCwd == "" {
 		return all, err
 	}
-	want, err := filepath.Abs(l.forceCwd)
-	if err != nil {
-		want = filepath.Clean(l.forceCwd)
-	}
+	want := resolvePath(l.forceCwd)
 	return slices.DeleteFunc(all, func(w crush.WorkspaceInfo) bool {
-		return filepath.Clean(w.Path) != want
+		return resolvePath(w.Path) != want
 	}), nil
+}
+
+func resolvePath(p string) string {
+	if abs, err := filepath.Abs(p); err == nil {
+		return abs
+	}
+	return filepath.Clean(p)
 }
 
 func (l serverLister) WorkspaceSessions(ctx context.Context, workspaceID string) ([]crush.Session, error) {

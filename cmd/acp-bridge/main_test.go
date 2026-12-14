@@ -1291,6 +1291,9 @@ func TestTurnInFlightWhenTheManagedChildDiesFailsAsLostAndTheNextPromptWorks(t *
 
 func TestRunListWithoutCwdUsesServerWorkspacesAndRespectsForceCwd(t *testing.T) {
 	t.Parallel()
+	root := t.TempDir()
+	dirA := filepath.Join(root, "a")
+	dirB := filepath.Join(root, "b")
 	var opened []string
 	var openMu sync.Mutex
 	srv := httptest.NewServer(fakecrush.Handler(fakecrush.Hooks{
@@ -1302,14 +1305,14 @@ func TestRunListWithoutCwdUsesServerWorkspacesAndRespectsForceCwd(t *testing.T) 
 		Workspaces: []fakecrush.Workspace{
 			{
 				ID:   "ws-a",
-				Path: "/work/a",
+				Path: dirA,
 				Sessions: []fakecrush.Session{
 					{ID: "sess-a", Title: "Alpha", MessageCount: 2, UpdatedAt: 1795400200},
 				},
 			},
 			{
 				ID:   "ws-b",
-				Path: "/work/b",
+				Path: dirB,
 				Sessions: []fakecrush.Session{
 					{ID: "sess-b", Title: "Beta", MessageCount: 3, UpdatedAt: 1795400300},
 				},
@@ -1362,8 +1365,9 @@ func TestRunListWithoutCwdUsesServerWorkspacesAndRespectsForceCwd(t *testing.T) 
 		return out
 	}
 
-	assert.Equal(t, []string{"sess-b@/work/b", "sess-a@/work/a"}, listOnce())
-	assert.Equal(t, []string{"sess-a@/work/a"}, listOnce("--cwd", "/work/a"))
+	assert.Equal(t, []string{"sess-b@" + dirB, "sess-a@" + dirA}, listOnce())
+	assert.Equal(t, []string{"sess-a@" + dirA}, listOnce("--cwd", dirA))
+	assert.Equal(t, []string{"sess-a@" + dirA}, listOnce("--cwd", filepath.Join(root, "b", "..", "a")))
 
 	openMu.Lock()
 	defer openMu.Unlock()
