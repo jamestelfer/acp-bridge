@@ -497,10 +497,14 @@ func (l serverLister) ListWorkspaces(ctx context.Context) ([]crush.WorkspaceInfo
 }
 
 func resolvePath(p string) string {
-	if abs, err := filepath.Abs(p); err == nil {
-		return abs
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		return filepath.Clean(p)
 	}
-	return filepath.Clean(p)
+	if realPath, err := filepath.EvalSymlinks(abs); err == nil {
+		return realPath
+	}
+	return abs
 }
 
 func (l serverLister) WorkspaceSessions(ctx context.Context, workspaceID string) ([]crush.Session, error) {

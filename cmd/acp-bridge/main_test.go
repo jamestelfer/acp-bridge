@@ -1369,6 +1369,12 @@ func TestRunListWithoutCwdUsesServerWorkspacesAndRespectsForceCwd(t *testing.T) 
 	assert.Equal(t, []string{"sess-a@" + dirA}, listOnce("--cwd", dirA))
 	assert.Equal(t, []string{"sess-a@" + dirA}, listOnce("--cwd", filepath.Join(root, "b", "..", "a")))
 
+	require.NoError(t, os.MkdirAll(dirA, 0o755))
+	aliasA := filepath.Join(root, "alias-a")
+	if err := os.Symlink(dirA, aliasA); err == nil {
+		assert.Equal(t, []string{"sess-a@" + dirA}, listOnce("--cwd", aliasA))
+	}
+
 	openMu.Lock()
 	defer openMu.Unlock()
 	assert.Empty(t, opened, "session/list without cwd opens no workspace")

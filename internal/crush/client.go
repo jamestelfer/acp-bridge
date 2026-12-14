@@ -170,8 +170,9 @@ func (w *Workspace) DataDir() string { return w.dataDir }
 // WorkspaceInfo is a workspace currently open in the Crush server's memory,
 // as GET /v1/workspaces returns it.
 type WorkspaceInfo struct {
-	ID   string `json:"id"`
-	Path string `json:"path"`
+	ID      string `json:"id"`
+	Path    string `json:"path"`
+	DataDir string `json:"data_dir,omitzero"`
 }
 
 // ListWorkspaces returns the workspaces currently open in the server's memory.

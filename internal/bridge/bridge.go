@@ -116,6 +116,7 @@ func Serve(ctx context.Context, open Opener, in io.Reader, out io.Writer, opts .
 		modes:        map[string]modeRecord{},
 		sessions:     map[string]*session{},
 		deleting:     map[string]*deletion{},
+		serverListed: map[string]map[string]string{},
 		tree:         tree,
 		work:         subagent.NewTracker(tree),
 		serveCtx:     ctx,
@@ -253,15 +254,16 @@ type Agent struct {
 	// accepts a mode, is ready, before it is written; only tests set it.
 	answering func()
 
-	mu         sync.Mutex
-	workspaces map[string]*workspace    // by directory
-	reconnects map[string]chan struct{} // closed when a directory reconnects
-	modes      map[string]modeRecord    // Crush's active agent as last set or read, by directory
-	modeSeq    uint64                   // changes of modes so far, guarded by mu
-	sessions   map[string]*session
-	deleting   map[string]*deletion // the session/delete calls under way, by session
-	tree       *subagent.Tree       // which session each subagent's session descends from
-	work       *subagent.Tracker    // the subagent work held prompts wait for
+	mu           sync.Mutex
+	workspaces   map[string]*workspace    // by directory
+	reconnects   map[string]chan struct{} // closed when a directory reconnects
+	modes        map[string]modeRecord    // Crush's active agent as last set or read, by directory
+	modeSeq      uint64                   // changes of modes so far, guarded by mu
+	sessions     map[string]*session
+	deleting     map[string]*deletion         // the session/delete calls under way, by session
+	serverListed map[string]map[string]string // session ID -> cwd -> store key, for server-only listed sessions
+	tree         *subagent.Tree               // which session each subagent's session descends from
+	work         *subagent.Tracker            // the subagent work held prompts wait for
 	// questions, when set (by WithQuestionHandler), settles every question
 	// batch; otherwise the strategy follows the client's capabilities.
 	questions questionHandler

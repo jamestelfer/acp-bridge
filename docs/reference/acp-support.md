@@ -104,7 +104,7 @@ An `idleBehavior` other than `promptRequired` is refused with invalid-params. Th
 | Result | Meaning |
 | --- | --- |
 | `{}` | Crush no longer has the session. A session that was already deleted gives the same result. |
-| `-32602` | The ID is a subagent's, the bridge has not shown the session to the editor since it started, or more than one directory has a session with the ID. For a session that was not shown, list the sessions of its directory first. |
+| `-32602` | The ID is a subagent's, the bridge has not shown the session to the editor in an open workspace since it started (including a session shown only by a `session/list` without `cwd` from a workspace the bridge has not opened), or more than one directory has a session with the ID. For a session not yet in an open workspace, list the sessions of its directory with `cwd` first. |
 | `-32603` | Crush did not stop or delete the session, or did not answer. The message says whether the session still exists. |
 
 After an error, the session can still be used. Background shell jobs are not stopped.

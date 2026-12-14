@@ -294,4 +294,55 @@ func TestListWithoutCwdDeduplicatesOpenWorkspacesAndFallsBack(t *testing.T) {
 	fallback, err := conn.ListSessions(t.Context(), acp.ListSessionsRequest{})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"from-open-a"}, sessionIDs(fallback.Sessions))
+
+	// A transient ListWorkspaces failure returns an error instead of silently
+	// truncating server-only sessions across pages.
+	lister.mu.Lock()
+	lister.listErr = errors.New("server temporarily unavailable")
+	lister.mu.Unlock()
+
+	_, err = conn.ListSessions(t.Context(), acp.ListSessionsRequest{})
+	require.Error(t, err)
+}
+
+func TestDeleteRefusesSessionAmbiguousWithServerListedWorkspace(t *testing.T) {
+	t.Parallel()
+	beA := newFakeCrush("s-a", nil)
+	beA.stored = []crush.Session{
+		{ID: "shared-id", Title: "In A", MessageCount: 2, UpdatedAt: time.Unix(1795400200, 0)},
+	}
+	open := func(_ context.Context, cwd string) (bridge.Backend, error) {
+		if cwd == "/work/a" {
+			return beA, nil
+		}
+		return newFakeCrush("s-other", nil), nil
+	}
+	lister := &fakeWorkspaceLister{
+		workspaces: []crush.WorkspaceInfo{
+			{ID: "ws-b", Path: "/work/b"},
+		},
+		sessions: map[string][]crush.Session{
+			"ws-b": {
+				{ID: "shared-id", Title: "In B", MessageCount: 2, UpdatedAt: time.Unix(1795400200, 0)},
+			},
+		},
+	}
+	conn := connectWith(t, open, &editor{}, bridge.WithWorkspaceLister(lister))
+	initialize(t, conn)
+	newSession(t, conn, "/work/a")
+
+	resp, err := conn.ListSessions(t.Context(), acp.ListSessionsRequest{})
+	require.NoError(t, err)
+	require.Len(t, resp.Sessions, 2)
+
+	_, err = conn.DeleteSession(t.Context(), acp.DeleteSessionRequest{SessionId: "shared-id"})
+	reqErr, ok := errors.AsType[*acp.RequestError](err)
+	require.True(t, ok, "expected RequestError, got %v", err)
+	assert.Equal(t, -32602, reqErr.Code)
+	assert.Contains(t, reqErr.Message, "/work/a")
+	assert.Contains(t, reqErr.Message, "/work/b")
+
+	// The session in /work/a was not deleted.
+	_, err = beA.Session(t.Context(), "shared-id")
+	require.NoError(t, err)
 }

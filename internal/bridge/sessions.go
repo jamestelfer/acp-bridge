@@ -299,9 +299,10 @@ type listCursor struct {
 }
 
 type listedSession struct {
-	info    acp.SessionInfo
-	updated time.Time
-	w       *workspace // non-nil for workspaces open in this bridge
+	info        acp.SessionInfo
+	updated     time.Time
+	w           *workspace // non-nil for workspaces open in this bridge
+	serverStore string     // store key (data_dir or workspace ID) for server-only workspaces
 }
 
 func compareListed(x, y listedSession) int {
@@ -347,7 +348,7 @@ func invalidCursor() error {
 	return acp.NewInvalidParams(map[string]string{"error": "invalid session/list cursor"})
 }
 
-func appendListed(all []listedSession, cwd string, w *workspace, sessions []crush.Session) []listedSession {
+func appendListed(all []listedSession, cwd string, w *workspace, serverStore string, sessions []crush.Session) []listedSession {
 	for i := range sessions {
 		s := &sessions[i]
 		if s.ParentID != "" || s.MessageCount == 0 {
@@ -361,7 +362,7 @@ func appendListed(all []listedSession, cwd string, w *workspace, sessions []crus
 			updated := timestamp(s.UpdatedAt)
 			info.UpdatedAt = &updated
 		}
-		all = append(all, listedSession{info: info, updated: s.UpdatedAt, w: w})
+		all = append(all, listedSession{info: info, updated: s.UpdatedAt, w: w, serverStore: serverStore})
 	}
 	return all
 }
@@ -414,16 +415,25 @@ func (a *Agent) ListSessions(ctx context.Context, req acp.ListSessionsRequest) (
 	}
 
 	a.mu.Lock()
-	for _, item := range page {
+	for i := range page {
+		item := &page[i]
+		id := string(item.info.SessionId)
 		if item.w != nil {
-			item.w.noteListedLocked(string(item.info.SessionId))
+			item.w.noteListedLocked(id)
+			continue
 		}
+		byCwd := a.serverListed[id]
+		if byCwd == nil {
+			byCwd = map[string]string{}
+			a.serverListed[id] = byCwd
+		}
+		byCwd[item.info.Cwd] = item.serverStore
 	}
 	a.mu.Unlock()
 
 	out := make([]acp.SessionInfo, len(page))
-	for i, item := range page {
-		out[i] = item.info
+	for i := range page {
+		out[i] = page[i].info
 	}
 	return acp.ListSessionsResponse{Sessions: out, NextCursor: nextCursor}, nil
 }
@@ -439,7 +449,7 @@ func (a *Agent) collectListed(ctx context.Context, reqCwd *string) ([]listedSess
 		if err != nil {
 			return nil, err
 		}
-		return appendListed(nil, *reqCwd, w, sessions), nil
+		return appendListed(nil, *reqCwd, w, "", sessions), nil
 	}
 
 	type openDir struct {
@@ -470,7 +480,7 @@ func (a *Agent) collectListed(ctx context.Context, reqCwd *string) ([]listedSess
 		if err != nil {
 			return nil, err
 		}
-		all = appendListed(all, d.cwd, d.w, sessions)
+		all = appendListed(all, d.cwd, d.w, "", sessions)
 	}
 	return a.collectServerListed(ctx, all, seenCwd, seenID)
 }
@@ -481,11 +491,11 @@ func (a *Agent) collectServerListed(ctx context.Context, all []listedSession, se
 	}
 	serverWorkspaces, err := a.lister.ListWorkspaces(ctx)
 	if err != nil {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
+		if errors.Is(err, crush.ErrNotFound) {
+			a.log.WarnContext(ctx, "server does not support workspace listing; falling back to open directories", "error", err)
+			return all, nil
 		}
-		a.log.WarnContext(ctx, "server workspaces not listed; falling back to open directories", "error", err)
-		return all, nil
+		return nil, err
 	}
 	for _, sw := range serverWorkspaces {
 		if sw.ID == "" || sw.Path == "" || seenCwd[sw.Path] || seenID[sw.ID] {
@@ -504,7 +514,7 @@ func (a *Agent) collectServerListed(ctx context.Context, all []listedSession, se
 		if err != nil {
 			return nil, err
 		}
-		all = appendListed(all, sw.Path, nil, sessions)
+		all = appendListed(all, sw.Path, nil, cmp.Or(sw.DataDir, sw.ID), sessions)
 	}
 	return all, nil
 }
