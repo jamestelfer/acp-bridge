@@ -3,8 +3,12 @@ package bridge
 import (
 	"cmp"
 	"context"
+	"encoding/base64"
 	"encoding/json/jsontext"
+	"encoding/json/v2"
+	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"time"
 
@@ -281,66 +285,226 @@ func (a *Agent) reopen(ctx context.Context, cwd, sid string, before func(Backend
 	return reopened{config: cfg.options, seq: cfg.seq, models: cfg.models, mode: mode, stored: stored}, nil
 }
 
+// defaultListPageSize is the maximum number of sessions returned per
+// session/list page.
+const defaultListPageSize = 50
+
+// listCursor is the stateless keyset cursor encoded into session/list's opaque
+// nextCursor token.
+type listCursor struct {
+	V         int       `json:"v"`
+	UpdatedAt time.Time `json:"u,omitzero"`
+	SessionID string    `json:"s"`
+	Cwd       string    `json:"c,omitzero"`
+}
+
+type listedSession struct {
+	info    acp.SessionInfo
+	updated time.Time
+	w       *workspace // non-nil for workspaces open in this bridge
+}
+
+func compareListed(x, y listedSession) int {
+	return cmp.Or(
+		y.updated.Compare(x.updated),
+		cmp.Compare(x.info.SessionId, y.info.SessionId),
+		cmp.Compare(x.info.Cwd, y.info.Cwd),
+	)
+}
+
+func encodeListCursor(item listedSession) (string, error) {
+	raw, err := json.Marshal(listCursor{
+		V:         1,
+		UpdatedAt: item.updated.UTC(),
+		SessionID: string(item.info.SessionId),
+		Cwd:       item.info.Cwd,
+	})
+	if err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(raw), nil
+}
+
+func decodeListCursor(token string) (listCursor, error) {
+	if token == "" {
+		return listCursor{}, invalidCursor()
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(token)
+	if err != nil {
+		return listCursor{}, invalidCursor()
+	}
+	var cur listCursor
+	if err := json.Unmarshal(raw, &cur, json.RejectUnknownMembers(true)); err != nil {
+		return listCursor{}, invalidCursor()
+	}
+	if cur.V != 1 || cur.SessionID == "" {
+		return listCursor{}, invalidCursor()
+	}
+	return cur, nil
+}
+
+func invalidCursor() error {
+	return acp.NewInvalidParams(map[string]string{"error": "invalid session/list cursor"})
+}
+
+func appendListed(all []listedSession, cwd string, w *workspace, sessions []crush.Session) []listedSession {
+	for i := range sessions {
+		s := &sessions[i]
+		if s.ParentID != "" || s.MessageCount == 0 {
+			continue
+		}
+		info := acp.SessionInfo{SessionId: acp.SessionId(s.ID), Cwd: cwd}
+		if s.Title != "" {
+			info.Title = &s.Title
+		}
+		if !s.UpdatedAt.IsZero() {
+			updated := timestamp(s.UpdatedAt)
+			info.UpdatedAt = &updated
+		}
+		all = append(all, listedSession{info: info, updated: s.UpdatedAt, w: w})
+	}
+	return all
+}
+
 // ListSessions lists the conversations Crush holds for a directory, newest
-// first. Without a directory it covers the directories this bridge has open,
-// rather than open a new one. Sub-agent sessions and sessions with no
-// messages are left out. Every session is returned on one page.
+// first, paginated by a stateless keyset cursor. Without a directory it covers
+// the directories open in this bridge and any other workspaces currently open
+// in the Crush server's memory, without opening new workspaces. Sub-agent
+// sessions and sessions with no messages are left out.
 func (a *Agent) ListSessions(ctx context.Context, req acp.ListSessionsRequest) (acp.ListSessionsResponse, error) {
 	ctx = a.adopt(ctx, req.Meta)
-	dirs := map[string]Backend{}
-	if req.Cwd != nil {
-		backend, err := a.workspace(ctx, *req.Cwd)
+
+	var after listedSession
+	hasCursor := req.Cursor != nil
+	if hasCursor {
+		cur, err := decodeListCursor(*req.Cursor)
 		if err != nil {
 			return acp.ListSessionsResponse{}, err
 		}
-		dirs[*req.Cwd] = backend
-	} else {
-		a.mu.Lock()
-		for cwd, w := range a.workspaces {
-			if w.be != nil {
-				dirs[cwd] = w.be
-			}
+		after = listedSession{
+			info:    acp.SessionInfo{SessionId: acp.SessionId(cur.SessionID), Cwd: cur.Cwd},
+			updated: cur.UpdatedAt,
 		}
-		a.mu.Unlock()
 	}
 
-	type listed struct {
-		info    acp.SessionInfo
-		updated time.Time
+	all, err := a.collectListed(ctx, req.Cwd)
+	if err != nil {
+		return acp.ListSessionsResponse{}, err
 	}
-	var all []listed
-	for cwd, backend := range dirs {
-		w := a.dir(cwd)
+	slices.SortFunc(all, compareListed)
+	if hasCursor {
+		all = slices.DeleteFunc(all, func(item listedSession) bool {
+			return compareListed(item, after) <= 0
+		})
+	}
+
+	pageSize := a.listPageSize
+	if pageSize <= 0 {
+		pageSize = defaultListPageSize
+	}
+	var nextCursor *string
+	page := all
+	if len(all) > pageSize {
+		page = all[:pageSize]
+		token, err := encodeListCursor(page[len(page)-1])
+		if err != nil {
+			return acp.ListSessionsResponse{}, internalError("encode session/list cursor: " + err.Error())
+		}
+		nextCursor = &token
+	}
+
+	a.mu.Lock()
+	for _, item := range page {
+		if item.w != nil {
+			item.w.noteListedLocked(string(item.info.SessionId))
+		}
+	}
+	a.mu.Unlock()
+
+	out := make([]acp.SessionInfo, len(page))
+	for i, item := range page {
+		out[i] = item.info
+	}
+	return acp.ListSessionsResponse{Sessions: out, NextCursor: nextCursor}, nil
+}
+
+func (a *Agent) collectListed(ctx context.Context, reqCwd *string) ([]listedSession, error) {
+	if reqCwd != nil {
+		backend, err := a.workspace(ctx, *reqCwd)
+		if err != nil {
+			return nil, err
+		}
+		w := a.dir(*reqCwd)
 		sessions, err := a.listStored(ctx, w, backend)
 		if err != nil {
-			return acp.ListSessionsResponse{}, err
+			return nil, err
 		}
-		for i := range sessions {
-			s := &sessions[i]
-			if s.ParentID != "" || s.MessageCount == 0 {
-				continue
-			}
-			info := acp.SessionInfo{SessionId: acp.SessionId(s.ID), Cwd: cwd}
-			if s.Title != "" {
-				info.Title = &s.Title
-			}
-			if !s.UpdatedAt.IsZero() {
-				updated := timestamp(s.UpdatedAt)
-				info.UpdatedAt = &updated
-			}
-			all = append(all, listed{info, s.UpdatedAt})
-			a.mu.Lock()
-			w.noteListedLocked(s.ID)
-			a.mu.Unlock()
-		}
+		return appendListed(nil, *reqCwd, w, sessions), nil
 	}
-	slices.SortStableFunc(all, func(x, y listed) int {
-		return cmp.Or(y.updated.Compare(x.updated), cmp.Compare(x.info.SessionId, y.info.SessionId))
-	})
 
-	out := make([]acp.SessionInfo, len(all))
-	for i, l := range all {
-		out[i] = l.info
+	type openDir struct {
+		cwd string
+		w   *workspace
+		be  Backend
 	}
-	return acp.ListSessionsResponse{Sessions: out}, nil
+	var open []openDir
+	seenCwd := map[string]bool{}
+	seenID := map[string]bool{}
+	a.mu.Lock()
+	for _, cwd := range slices.Sorted(maps.Keys(a.workspaces)) {
+		w := a.workspaces[cwd]
+		if w.be == nil {
+			continue
+		}
+		open = append(open, openDir{cwd: cwd, w: w, be: w.be})
+		seenCwd[cwd] = true
+		if id := workspaceID(w.be); id != "" {
+			seenID[id] = true
+		}
+	}
+	a.mu.Unlock()
+
+	var all []listedSession
+	for _, d := range open {
+		sessions, err := a.listStored(ctx, d.w, d.be)
+		if err != nil {
+			return nil, err
+		}
+		all = appendListed(all, d.cwd, d.w, sessions)
+	}
+	return a.collectServerListed(ctx, all, seenCwd, seenID)
+}
+
+func (a *Agent) collectServerListed(ctx context.Context, all []listedSession, seenCwd, seenID map[string]bool) ([]listedSession, error) {
+	if a.lister == nil {
+		return all, nil
+	}
+	serverWorkspaces, err := a.lister.ListWorkspaces(ctx)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		a.log.WarnContext(ctx, "server workspaces not listed; falling back to open directories", "error", err)
+		return all, nil
+	}
+	for _, sw := range serverWorkspaces {
+		if sw.ID == "" || sw.Path == "" || seenCwd[sw.Path] || seenID[sw.ID] {
+			continue
+		}
+		seenCwd[sw.Path] = true
+		seenID[sw.ID] = true
+		w := a.dir(sw.Path)
+		sessions, err := a.reconcileList(ctx, w, func(ctx context.Context) ([]crush.Session, error) {
+			return a.lister.WorkspaceSessions(ctx, sw.ID)
+		})
+		if errors.Is(err, crush.ErrNotFound) {
+			a.log.WarnContext(ctx, "server workspace closed while listing sessions", "workspace_id", sw.ID, "cwd", sw.Path)
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		all = appendListed(all, sw.Path, nil, sessions)
+	}
+	return all, nil
 }

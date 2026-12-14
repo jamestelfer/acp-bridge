@@ -9,7 +9,7 @@ Each record states one decision, its context and its consequences. Records are n
 | [0003](0003-bridge-tracks-mode.md) | The bridge tracks the mode it set | Superseded by [0022](0022-read-mode-from-crush.md); model decision by [0017](0017-models-per-session.md) |
 | [0004](0004-models-as-config-option.md) | Offer models as a session config option | Superseded by [0017](0017-models-per-session.md) |
 | [0005](0005-session-close-not-advertised.md) | Do not advertise `session/close` | Accepted |
-| [0006](0006-session-load-and-list.md) | Session load, resume and list semantics | Accepted |
+| [0006](0006-session-load-and-list.md) | Session load, resume and list semantics | Superseded by [0027](0027-session-load-resume-and-paginated-list.md) |
 | [0007](0007-diff-content-sources.md) | Diff content sources for edit tools | Accepted |
 | [0008](0008-turn-failure-on-event-stream-loss.md) | Fail the turn when the event stream drops | Superseded by [0010](0010-resubscribe-on-event-stream-loss.md) |
 | [0009](0009-delete-empty-sessions-on-exit.md) | Delete empty sessions when the bridge exits | Accepted |
@@ -30,6 +30,7 @@ Each record states one decision, its context and its consequences. Records are n
 | [0024](0024-steer-a-running-turn.md) | Steer a running turn with a visible message | Accepted |
 | [0025](0025-fail-a-prompt-whose-run-was-lost.md) | Fail a prompt whose run was lost in a stream gap | Accepted |
 | [0026](0026-delete-sessions.md) | Delete sessions, and drop the ones another client deletes | Accepted |
+| [0027](0027-session-load-resume-and-paginated-list.md) | Session load, resume, and paginated cross-directory list semantics | Accepted |
 
 Template:
 

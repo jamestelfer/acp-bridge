@@ -61,6 +61,15 @@ type Backend interface {
 
 var _ Backend = (*crush.Workspace)(nil)
 
+// WorkspaceLister lists workspaces currently open on the Crush server and their
+// sessions, without opening new workspaces. *crush.Client satisfies it.
+type WorkspaceLister interface {
+	ListWorkspaces(ctx context.Context) ([]crush.WorkspaceInfo, error)
+	WorkspaceSessions(ctx context.Context, workspaceID string) ([]crush.Session, error)
+}
+
+var _ WorkspaceLister = (*crush.Client)(nil)
+
 // Opener returns the Backend for the project in cwd. The bridge calls it once
 // per directory and reuses the result, and again to reconnect after the
 // directory's event stream ends and the server no longer serves the
@@ -89,26 +98,33 @@ func WithBuild(b buildinfo.Info) Option {
 	return func(a *Agent) { a.build = b }
 }
 
+// WithWorkspaceLister configures a server-level workspace lister for
+// session/list calls that omit cwd.
+func WithWorkspaceLister(l WorkspaceLister) Option {
+	return func(a *Agent) { a.lister = l }
+}
+
 // Serve runs the ACP agent over in and out until the peer disconnects or ctx
 // ends. Each ACP session opens Crush in the directory the editor sends. Before
 // it returns, Serve deletes the sessions it created that are still empty.
 func Serve(ctx context.Context, open Opener, in io.Reader, out io.Writer, opts ...Option) error {
 	tree := subagent.NewTree()
 	a := &Agent{
-		open:       open,
-		workspaces: map[string]*workspace{},
-		reconnects: map[string]chan struct{}{},
-		modes:      map[string]modeRecord{},
-		sessions:   map[string]*session{},
-		deleting:   map[string]*deletion{},
-		tree:       tree,
-		work:       subagent.NewTracker(tree),
-		serveCtx:   ctx,
-		log:        slog.New(slog.DiscardHandler),
-		build:      buildinfo.Info{Version: "(devel)"},
-		timing:     defaultTiming(),
-		newRunID:   crush.NewRunID,
-		publishing: func(uint64, bool) {},
+		open:         open,
+		workspaces:   map[string]*workspace{},
+		reconnects:   map[string]chan struct{}{},
+		modes:        map[string]modeRecord{},
+		sessions:     map[string]*session{},
+		deleting:     map[string]*deletion{},
+		tree:         tree,
+		work:         subagent.NewTracker(tree),
+		serveCtx:     ctx,
+		log:          slog.New(slog.DiscardHandler),
+		build:        buildinfo.Info{Version: "(devel)"},
+		timing:       defaultTiming(),
+		newRunID:     crush.NewRunID,
+		listPageSize: defaultListPageSize,
+		publishing:   func(uint64, bool) {},
 	}
 	for _, opt := range opts {
 		opt(a)
@@ -209,10 +225,12 @@ func (g gatedReader) Read(p []byte) (int, error) {
 type Agent struct {
 	unsupported
 
-	open     Opener
-	editor   editorConn // conn, with the sender's trace context stamped on what it sends
-	tap      *acpTap
-	serveCtx context.Context
+	open         Opener
+	lister       WorkspaceLister
+	listPageSize int
+	editor       editorConn // conn, with the sender's trace context stamped on what it sends
+	tap          *acpTap
+	serveCtx     context.Context
 	// spans records turns, tool calls and asks as diag spans.
 	spans  turnTrace
 	log    *slog.Logger

@@ -15,7 +15,7 @@ Decisions behind this design are in [adr/](adr/README.md). The Crush API it reli
 
 | Package | Role |
 |---|---|
-| `cmd/acp-bridge` | The `acp-bridge` binary. Parses flags with urfave/cli v3, picks the server (`--crush-url`, `--managed` or `--shared`), builds the `Opener`, and calls `bridge.Serve`. |
+| `cmd/acp-bridge` | The `acp-bridge` binary. Parses flags with urfave/cli v3, picks the server (`--crush-url`, `--managed` or `--shared`), builds the `Opener` and `WorkspaceLister`, and calls `bridge.Serve`. |
 | `internal/bridge` | The ACP agent. Implements the ACP methods, tracks directories and sessions, forwards translated updates, relays permission requests, settles question batches through a strategy, and reconnects. |
 | `internal/translate` | Converts Crush SSE events and stored messages into ACP-shaped `Update` values. No ACP or HTTP dependency. |
 | `internal/subagent` | Follows the Crush sessions subagents run in: which session each descends from, which runs are in flight and which reports a held prompt is owed. No ACP or HTTP dependency. |
@@ -47,6 +47,8 @@ Opening a workspace fails when Crush reports a release older than v0.105.0, the 
 Before `Serve` returns, the bridge deletes the sessions it created and the editor never prompted, when Crush still lists them as idle with no messages. Editors such as Paseo open such sessions to probe the agent. See [ADR 9](adr/0009-delete-empty-sessions-on-exit.md).
 
 `session/delete` names no directory, so the bridge deletes only a session that it has shown the editor, and that no other open directory has a copy of. Directories that share a Crush data directory count as one. It cancels the session and its subagents, waits until Crush reports them idle, and then deletes. A session that another client deletes is dropped on Crush's `deleted` event, and its late events are ignored. See [ADR 26](adr/0026-delete-sessions.md).
+
+`session/list` paginates results with a stateless keyset cursor (`50` sessions per page, ordered by `(updatedAt DESC, sessionId ASC, cwd ASC)`) and records only the sessions returned on a page as shown to the editor. When `cwd` is omitted, it lists directories open in this bridge alongside other workspaces currently open in the Crush server's memory (`GET /v1/workspaces` and `GET /v1/workspaces/{id}/sessions`, filtered to `--cwd` when set) without opening new workspaces. See [ADR 27](adr/0027-session-load-resume-and-paginated-list.md).
 
 ## Event flow
 

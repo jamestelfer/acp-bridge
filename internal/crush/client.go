@@ -167,6 +167,23 @@ func (w *Workspace) CrushVersion() string { return w.crushVersion }
 // when Crush did not name one. Workspaces can share it.
 func (w *Workspace) DataDir() string { return w.dataDir }
 
+// WorkspaceInfo is a workspace currently open in the Crush server's memory,
+// as GET /v1/workspaces returns it.
+type WorkspaceInfo struct {
+	ID   string `json:"id"`
+	Path string `json:"path"`
+}
+
+// ListWorkspaces returns the workspaces currently open in the server's memory.
+// It opens no new workspace.
+func (c *Client) ListWorkspaces(ctx context.Context) ([]WorkspaceInfo, error) {
+	var out []WorkspaceInfo
+	if err := c.do(ctx, http.MethodGet, "/workspaces", nil, &out); err != nil {
+		return nil, fmt.Errorf("list workspaces: %w", err)
+	}
+	return out, nil
+}
+
 // OpenWorkspace registers the project at path and returns a handle to it.
 func (c *Client) OpenWorkspace(ctx context.Context, path string) (*Workspace, error) {
 	clientID, err := newUUID()

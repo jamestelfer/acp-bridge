@@ -501,12 +501,22 @@ func (w *workspace) noteListedLocked(id string) {
 // deleted while it answered. One it lists that was deleted before the call is there
 // again, so its events count again.
 func (a *Agent) listStored(ctx context.Context, w *workspace, b Backend) ([]crush.Session, error) {
-	a.mu.Lock()
-	asOf := w.deleted.seq
-	a.mu.Unlock()
-	sessions, err := b.Sessions(ctx)
+	return a.reconcileList(ctx, w, b.Sessions)
+}
+
+func (a *Agent) reconcileList(ctx context.Context, w *workspace, fetch func(context.Context) ([]crush.Session, error)) ([]crush.Session, error) {
+	var asOf uint64
+	if w != nil {
+		a.mu.Lock()
+		asOf = w.deleted.seq
+		a.mu.Unlock()
+	}
+	sessions, err := fetch(ctx)
 	if err != nil {
 		return nil, err
+	}
+	if w == nil {
+		return sessions, nil
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
