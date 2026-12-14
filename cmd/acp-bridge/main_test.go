@@ -564,9 +564,19 @@ func TestTestMainDirectsDiagnosticsToATemporaryDirectory(t *testing.T) {
 	assert.NotEqual(t, defaultLogDir(), dir, "tests must not default to the user's real diagnostics directory")
 }
 
-// TestMain lets the test binary stand in for `acp-bridge spawn-detached` and
-// for the `crush` executable in managed and shared modes.
+// envRunBridgeSubprocess makes TestMain invoke the bridge entrypoint instead
+// of running the Go test suite, so subprocess tests can exercise real process
+// signal and stdio behaviour.
+const envRunBridgeSubprocess = "ACP_BRIDGE_TEST_BRIDGE"
+
+// TestMain lets the test binary stand in for `acp-bridge`,
+// `acp-bridge spawn-detached`, and the `crush` executable in managed and
+// shared modes.
 func TestMain(m *testing.M) {
+	if os.Getenv(envRunBridgeSubprocess) == "1" {
+		_ = os.Unsetenv(envRunBridgeSubprocess)
+		os.Exit(run(os.Args, os.Stdin, os.Stdout, os.Stderr))
+	}
 	if len(os.Args) > 1 && os.Args[1] == "spawn-detached" {
 		os.Exit(run(os.Args, os.Stdin, os.Stdout, os.Stderr))
 	}
