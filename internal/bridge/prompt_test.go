@@ -18,11 +18,12 @@ import (
 	"github.com/jamestelfer/acp-bridge/internal/crush"
 )
 
-// visionModels has a current model that accepts images.
+// visionModels has a current model that accepts images and audio.
 var visionModels = crush.Models{
 	Current: crush.SelectedModel{Provider: "vertexai", Model: "gemini"},
 	Available: []crush.Model{
-		{Provider: "vertexai", ID: "gemini", Name: "Gemini", Vision: true},
+		{Provider: "vertexai", ID: "gemini", Name: "Gemini", Vision: true, Audio: true},
+		{Provider: "vertexai", ID: "vision-only", Name: "Vision Only", Vision: true},
 		{Provider: "vertexai", ID: "text-only", Name: "Text Only"},
 	},
 }
@@ -64,7 +65,7 @@ func TestInitializeAdvertisesTheContentTheBridgeForwards(t *testing.T) {
 
 	assert.True(t, caps.Image, "images are sent to Crush as attachments")
 	assert.True(t, caps.EmbeddedContext, "embedded resources are sent to Crush as attachments")
-	assert.False(t, caps.Audio, "audio is not forwarded")
+	assert.True(t, caps.Audio, "audio is sent to Crush as attachments")
 }
 
 func TestImagePromptReachesCrushAsAnAttachment(t *testing.T) {
@@ -160,6 +161,7 @@ func TestEmbeddedBlobResourceIsSentByType(t *testing.T) {
 
 	png := "image/png"
 	md := "text/markdown"
+	ogg := "audio/ogg; codecs=opus"
 	_, err := promptBlocks(t, conn, sid,
 		acp.TextBlock(tcpPrompt),
 		acp.ResourceBlock(acp.EmbeddedResourceResource{BlobResourceContents: &acp.BlobResourceContents{
@@ -168,6 +170,9 @@ func TestEmbeddedBlobResourceIsSentByType(t *testing.T) {
 		acp.ResourceBlock(acp.EmbeddedResourceResource{BlobResourceContents: &acp.BlobResourceContents{
 			Uri: "file:///work/proj/README.md", MimeType: &md, Blob: b64("# hi"),
 		}}),
+		acp.ResourceBlock(acp.EmbeddedResourceResource{BlobResourceContents: &acp.BlobResourceContents{
+			Uri: "file:///work/proj/note.ogg", MimeType: &ogg, Blob: b64("OggS"),
+		}}),
 	)
 	require.NoError(t, err)
 
@@ -175,7 +180,35 @@ func TestEmbeddedBlobResourceIsSentByType(t *testing.T) {
 	assert.Equal(t, []crush.Attachment{
 		{FilePath: filepath.FromSlash("/work/proj/shot.png"), FileName: "shot.png", MimeType: "image/png", Content: []byte("PNG")},
 		{FilePath: filepath.FromSlash("/work/proj/README.md"), FileName: "README.md", MimeType: "text/markdown", Content: []byte("# hi")},
+		{FilePath: filepath.FromSlash("/work/proj/note.ogg"), FileName: "note.ogg", MimeType: "audio/ogg", Content: []byte("OggS")},
 	}, backend.attachments[0])
+}
+
+func TestAudioPromptReachesCrushAsAnAttachment(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct{ in, want string }{
+		"exact":         {"audio/wav", "audio/wav"},
+		"other case":    {"Audio/WAV", "audio/wav"},
+		"parameterised": {"audio/ogg; codecs=opus", "audio/ogg"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			backend := attachmentBackend(t)
+			conn := connect(t, backend, &editor{})
+			sid := start(t, conn)
+
+			resp, err := promptBlocks(t, conn, sid, acp.TextBlock(tcpPrompt), acp.AudioBlock(b64("RIFF"), tc.in))
+			require.NoError(t, err)
+
+			assert.Equal(t, acp.StopReasonEndTurn, resp.StopReason)
+			assert.Equal(t, []string{tcpPrompt}, backend.prompts)
+			assert.Equal(t, [][]crush.Attachment{{{
+				FileName: "audio",
+				MimeType: tc.want,
+				Content:  []byte("RIFF"),
+			}}}, backend.attachments)
+		})
+	}
 }
 
 // pdfData starts as every PDF does.
@@ -363,7 +396,7 @@ func TestResourceLinkIsMentionedInThePromptText(t *testing.T) {
 
 func TestUnsupportedPromptContentIsRefused(t *testing.T) {
 	t.Parallel()
-	pdf, zip, generic := "application/pdf", "application/zip", "application/octet-stream"
+	pdf, zip, generic, wav := "application/pdf", "application/zip", "application/octet-stream", "audio/wav"
 	blob := func(uri string, mime *string, data string) acp.ContentBlock {
 		return acp.ResourceBlock(acp.EmbeddedResourceResource{
 			BlobResourceContents: &acp.BlobResourceContents{Uri: uri, MimeType: mime, Blob: b64(data)},
@@ -373,9 +406,37 @@ func TestUnsupportedPromptContentIsRefused(t *testing.T) {
 		blocks []acp.ContentBlock
 		want   string
 	}{
-		"audio": {
-			blocks: []acp.ContentBlock{acp.TextBlock("hi"), acp.AudioBlock(b64("RIFF"), "audio/wav")},
-			want:   "audio",
+		"audio that is not base64": {
+			blocks: []acp.ContentBlock{acp.TextBlock("hi"), acp.AudioBlock("not base64!", "audio/wav")},
+			want:   "base64",
+		},
+		"audio block of another type": {
+			blocks: []acp.ContentBlock{acp.TextBlock("hi"), acp.AudioBlock(b64("x"), "text/plain")},
+			want:   "text/plain",
+		},
+		"audio block with empty subtype": {
+			blocks: []acp.ContentBlock{acp.TextBlock("hi"), acp.AudioBlock(b64("x"), "audio/")},
+			want:   "audio/",
+		},
+		"audio block with malformed subtype": {
+			blocks: []acp.ContentBlock{acp.TextBlock("hi"), acp.AudioBlock(b64("x"), "audio/wav extra")},
+			want:   "audio/wav extra",
+		},
+		"audio block with extra slash": {
+			blocks: []acp.ContentBlock{acp.TextBlock("hi"), acp.AudioBlock(b64("x"), "audio/a/b")},
+			want:   "audio/a/b",
+		},
+		"empty prompt": {
+			blocks: []acp.ContentBlock{acp.TextBlock("   ")},
+			want:   "a prompt needs text; Crush refuses an empty prompt",
+		},
+		"audio without text": {
+			blocks: []acp.ContentBlock{acp.AudioBlock(b64("RIFF"), "audio/wav")},
+			want:   "a prompt needs text; Crush requires a text message to be included with an attachment (image, audio, or PDF)",
+		},
+		"audio resource without text": {
+			blocks: []acp.ContentBlock{blob("file:///work/clip.wav", &wav, "RIFF")},
+			want:   "a prompt needs text; Crush requires a text message to be included with an attachment (image, audio, or PDF)",
 		},
 		"binary resource of another type": {
 			blocks: []acp.ContentBlock{acp.TextBlock("hi"), blob("file:///work/src.zip", &zip, "PK")},
@@ -403,7 +464,7 @@ func TestUnsupportedPromptContentIsRefused(t *testing.T) {
 		},
 		"PDF without text": {
 			blocks: []acp.ContentBlock{blob("file:///work/spec.pdf", &pdf, pdfData)},
-			want:   "needs text",
+			want:   "a prompt needs text; Crush requires a text message to be included with an attachment (image, audio, or PDF)",
 		},
 		"image that is not base64": {
 			blocks: []acp.ContentBlock{acp.TextBlock("hi"), acp.ImageBlock("not base64!", "image/png")},
@@ -415,7 +476,7 @@ func TestUnsupportedPromptContentIsRefused(t *testing.T) {
 		},
 		"image without text": {
 			blocks: []acp.ContentBlock{acp.ImageBlock(b64("PNG"), "image/png")},
-			want:   "text",
+			want:   "a prompt needs text; Crush requires a text message to be included with an attachment (image, audio, or PDF)",
 		},
 	}
 	for name, tc := range cases {
@@ -494,6 +555,61 @@ func TestImageIsCheckedAgainstTheSessionsOwnModel(t *testing.T) {
 
 	requireInvalidParams(t, err, "Text Only")
 	assert.Empty(t, backend.prompts, "the directory's default sees images, but this session's model does not")
+}
+
+func TestAudioIsRefusedWhenTheModelCannotHearIt(t *testing.T) {
+	t.Parallel()
+	wav := "audio/wav"
+	cases := map[string]acp.ContentBlock{
+		"audio block": acp.AudioBlock(b64("RIFF"), wav),
+		"audio blob": acp.ResourceBlock(acp.EmbeddedResourceResource{
+			BlobResourceContents: &acp.BlobResourceContents{Uri: "file:///work/clip.wav", MimeType: &wav, Blob: b64("RIFF")},
+		}),
+	}
+	for name, block := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			backend := attachmentBackend(t)
+			backend.models.Current = crush.SelectedModel{Provider: "vertexai", Model: "vision-only"}
+			logs := &logCapture{}
+			conn := connect(t, backend, &editor{}, bridge.WithLogger(logs.logger()))
+			sid := start(t, conn)
+
+			_, err := promptBlocks(t, conn, sid, acp.TextBlock("hi"), block)
+
+			requireInvalidParams(t, err, "the current model, Vision Only, does not accept audio attachments; switch to a model with audio, or send the prompt without them")
+			assert.Empty(t, backend.prompts, "Crush would drop the audio without telling the model")
+			rec := logs.find(t, "prompt content refused")
+			require.NotNil(t, rec, "the refusal is logged")
+			assert.Contains(t, rec["error"], "Vision Only")
+		})
+	}
+}
+
+func TestAudioIsSentWhenTheModelIsUnknown(t *testing.T) {
+	t.Parallel()
+	backend := attachmentBackend(t)
+	backend.models = crush.Models{Current: crush.SelectedModel{Provider: "custom", Model: "unlisted"}}
+	conn := connect(t, backend, &editor{})
+	sid := start(t, conn)
+
+	_, err := promptBlocks(t, conn, sid, acp.TextBlock(tcpPrompt), acp.AudioBlock(b64("RIFF"), "audio/wav"))
+
+	require.NoError(t, err, "Crush decides when the bridge cannot tell")
+	assert.Len(t, backend.attachments, 1)
+}
+
+func TestAudioIsCheckedAgainstTheSessionsOwnModel(t *testing.T) {
+	t.Parallel()
+	backend := attachmentBackend(t)
+	backend.pins = map[string]crush.SelectedModel{backend.sessionID: {Provider: "vertexai", Model: "vision-only"}}
+	conn := connect(t, backend, &editor{})
+	sid := start(t, conn)
+
+	_, err := promptBlocks(t, conn, sid, acp.TextBlock("hi"), acp.AudioBlock(b64("RIFF"), "audio/wav"))
+
+	requireInvalidParams(t, err, "Vision Only")
+	assert.Empty(t, backend.prompts, "the directory's default accepts audio, but this session's model does not")
 }
 
 // A prompt Crush refuses with a 409 reaches the editor as an internal error

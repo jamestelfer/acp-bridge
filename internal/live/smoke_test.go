@@ -8,6 +8,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 	"image/color"
 	"image/png"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -71,6 +73,7 @@ func TestSmoke(t *testing.T) {
 		assert.True(t, caps.LoadSession, "bridge should advertise session/load")
 		require.NotNil(t, caps.SessionCapabilities.List)
 		assert.True(t, caps.PromptCapabilities.Image, "bridge should advertise image prompts")
+		assert.True(t, caps.PromptCapabilities.Audio, "bridge should advertise audio prompts")
 		assert.True(t, caps.PromptCapabilities.EmbeddedContext, "bridge should advertise embedded resources")
 
 		// Create a probe session and leave it unprompted; it should be cleaned up on exit.
@@ -777,10 +780,17 @@ var modelChecks = []struct {
 		ed := newSmokeEditor(acp.ClientCapabilities{})
 		b, sid, cwd := r.start(t, ctx, ed)
 
-		// Unsupported audio blocks should be refused cleanly without breaking the session.
-		_, err := b.turn(ctx, sid, acp.TextBlock("listen"), acp.AudioBlock(base64.StdEncoding.EncodeToString([]byte("ogg")), "audio/ogg"))
+		// Unsupported binary resources should be refused cleanly without breaking the session.
+		zipMime := "application/zip"
+		_, err := b.turn(ctx, sid, acp.TextBlock("inspect"), acp.ResourceBlock(acp.EmbeddedResourceResource{
+			BlobResourceContents: &acp.BlobResourceContents{
+				Uri:      "file://" + filepath.ToSlash(filepath.Join(cwd, "archive.zip")),
+				MimeType: &zipMime,
+				Blob:     base64.StdEncoding.EncodeToString([]byte("PK")),
+			},
+		}))
 		reqErr, ok := errors.AsType[*acp.RequestError](err)
-		require.True(t, ok, "audio block should return an ACP RequestError, got %v", err)
+		require.True(t, ok, "unsupported binary resource should return an ACP RequestError, got %v", err)
 		assert.Equal(t, acp.NewInvalidParams(nil).Code, reqErr.Code)
 
 		img := acp.ImageBlock(tinyRedPNG(t), "image/png")
@@ -832,6 +842,22 @@ var modelChecks = []struct {
 		require.NoError(t, err)
 		assert.Equal(t, acp.StopReasonEndTurn, resp.StopReason)
 		assert.Contains(t, strings.ToLower(ed.resetText()), "violet kestrel 5820", "the model should read the PDF")
+	}},
+	{"audio_attachment", func(t *testing.T, ctx context.Context, r *modelRun) {
+		ed := newSmokeEditor(acp.ClientCapabilities{})
+		b, sid, _ := r.start(t, ctx, ed)
+		clip := acp.AudioBlock(tinyToneWAV(), "audio/wav")
+		resp, err := b.turn(ctx, sid, acp.TextBlock("Listen to the attached audio clip. Reply with AUDIO_OK and describe in one short sentence what you hear. Do not use any tools."), clip)
+		if reqErr, ok := errors.AsType[*acp.RequestError](err); ok && strings.Contains(string(reqErr.Data), "does not accept audio") {
+			assert.Equal(t, acp.NewInvalidParams(nil).Code, reqErr.Code, "audio for a model without audio capability is refused as invalid params")
+			resp = prompt(t, ctx, b, sid, acp.TextBlock("Reply with exactly AUDIO_REFUSED and nothing else."))
+			assert.Equal(t, acp.StopReasonEndTurn, resp.StopReason, "the refusal leaves the session usable")
+			assert.Contains(t, ed.resetText(), "AUDIO_REFUSED")
+			return
+		}
+		require.NoError(t, err)
+		assert.Equal(t, acp.StopReasonEndTurn, resp.StopReason)
+		assert.Contains(t, ed.resetText(), "AUDIO_OK")
 	}},
 	{"questions_chat_fallback", func(t *testing.T, ctx context.Context, r *modelRun) {
 		ed := newSmokeEditor(acp.ClientCapabilities{})
@@ -2516,6 +2542,34 @@ func tinyRedPNG(t *testing.T) string {
 	}
 	var buf bytes.Buffer
 	require.NoError(t, png.Encode(&buf, img))
+	return base64.StdEncoding.EncodeToString(buf.Bytes())
+}
+
+// tinyToneWAV returns a base64-encoded 0.5-second 440 Hz mono 16-bit PCM WAV.
+func tinyToneWAV() string {
+	const (
+		sampleRate = 8000
+		numSamples = sampleRate / 2
+		dataSize   = numSamples * 2
+	)
+	var buf bytes.Buffer
+	buf.Grow(44 + dataSize)
+	buf.WriteString("RIFF")
+	_ = binary.Write(&buf, binary.LittleEndian, uint32(36+dataSize))
+	buf.WriteString("WAVEfmt ")
+	_ = binary.Write(&buf, binary.LittleEndian, uint32(16))           // PCM chunk size
+	_ = binary.Write(&buf, binary.LittleEndian, uint16(1))            // PCM format
+	_ = binary.Write(&buf, binary.LittleEndian, uint16(1))            // mono
+	_ = binary.Write(&buf, binary.LittleEndian, uint32(sampleRate))   // sample rate
+	_ = binary.Write(&buf, binary.LittleEndian, uint32(sampleRate*2)) // byte rate
+	_ = binary.Write(&buf, binary.LittleEndian, uint16(2))            // block align
+	_ = binary.Write(&buf, binary.LittleEndian, uint16(16))           // bits per sample
+	buf.WriteString("data")
+	_ = binary.Write(&buf, binary.LittleEndian, uint32(dataSize))
+	for i := range numSamples {
+		sample := int16(16000 * math.Sin(2*math.Pi*440*float64(i)/sampleRate))
+		_ = binary.Write(&buf, binary.LittleEndian, sample)
+	}
 	return base64.StdEncoding.EncodeToString(buf.Bytes())
 }
 

@@ -22,9 +22,9 @@ import (
 
 // promptCapabilities is the content the bridge forwards beyond text and
 // resource links, which every agent accepts. Crush's POST /agent takes
-// attachments: it inlines text/* content into the prompt and passes images and
-// PDFs to a model with vision. Audio is not forwarded.
-var promptCapabilities = acp.PromptCapabilities{Image: true, EmbeddedContext: true}
+// attachments: it inlines text/* content into the prompt, passes audio/* to a
+// model with audio, and passes images and PDFs to a model with vision.
+var promptCapabilities = acp.PromptCapabilities{Image: true, Audio: true, EmbeddedContext: true}
 
 // errContent marks prompt content the bridge cannot send to Crush.
 var errContent = errors.New("unsupported prompt content")
@@ -37,7 +37,7 @@ func (a *Agent) refuseContent(ctx context.Context, id acp.SessionId, err error) 
 }
 
 // crushPrompt maps ACP content blocks onto a Crush prompt. Text and resource
-// links become the prompt text; images and embedded resources become
+// links become the prompt text; images, audio, and embedded resources become
 // attachments. It fails on content Crush would drop, rather than drop it.
 func crushPrompt(blocks []acp.ContentBlock) (crush.Prompt, error) {
 	var text strings.Builder
@@ -62,7 +62,11 @@ func crushPrompt(blocks []acp.ContentBlock) (crush.Prompt, error) {
 			}
 			p.Attachments = append(p.Attachments, a)
 		case b.Audio != nil:
-			return crush.Prompt{}, fmt.Errorf("%w: crush does not accept audio", errContent)
+			a, err := audioAttachment(b.Audio)
+			if err != nil {
+				return crush.Prompt{}, err
+			}
+			p.Attachments = append(p.Attachments, a)
 		default:
 			return crush.Prompt{}, fmt.Errorf("%w: unknown content block", errContent)
 		}
@@ -70,7 +74,10 @@ func crushPrompt(blocks []acp.ContentBlock) (crush.Prompt, error) {
 	p.Text = text.String()
 	// Crush refuses a prompt with neither text nor a text attachment.
 	if strings.TrimSpace(p.Text) == "" && !hasContent(p, isText) {
-		return crush.Prompt{}, fmt.Errorf("%w: a prompt needs text; Crush refuses an empty prompt or one with only image or PDF attachments", errContent)
+		if len(p.Attachments) > 0 {
+			return crush.Prompt{}, fmt.Errorf("%w: a prompt needs text; Crush requires a text message to be included with an attachment (image, audio, or PDF)", errContent)
+		}
+		return crush.Prompt{}, fmt.Errorf("%w: a prompt needs text; Crush refuses an empty prompt", errContent)
 	}
 	return p, nil
 }
@@ -88,6 +95,18 @@ func imageAttachment(img *acp.ContentBlockImage) (crush.Attachment, error) {
 		a.FilePath, a.FileName = uriFile(*img.Uri)
 	}
 	return a, nil
+}
+
+func audioAttachment(aud *acp.ContentBlockAudio) (crush.Attachment, error) {
+	mime := audioType(aud.MimeType)
+	if !isAudio(mime) {
+		return crush.Attachment{}, fmt.Errorf("%w: audio block of type %q", errContent, aud.MimeType)
+	}
+	data, err := base64.StdEncoding.DecodeString(aud.Data)
+	if err != nil {
+		return crush.Attachment{}, fmt.Errorf("%w: audio data is not base64: %w", errContent, err)
+	}
+	return crush.Attachment{FileName: "audio", MimeType: mime, Content: data}, nil
 }
 
 func resourceAttachment(r acp.EmbeddedResourceResource) (crush.Attachment, error) {
@@ -116,7 +135,7 @@ func resourceAttachment(r acp.EmbeddedResourceResource) (crush.Attachment, error
 		a := crush.Attachment{MimeType: mime, Content: data}
 		a.FilePath, a.FileName = uriFile(res.Uri)
 		switch {
-		case isText(mime), isImage(mime):
+		case isText(mime), isImage(mime), isAudio(mime):
 		case isPDF(mime):
 			// Crush stores the prompt before a provider reads it, and sends it
 			// again with every later turn. A file no provider accepts would
@@ -139,22 +158,34 @@ const pdfType = "application/pdf"
 
 func isText(mime string) bool  { return strings.HasPrefix(mime, "text/") }
 func isImage(mime string) bool { return strings.HasPrefix(mime, "image/") }
-func isPDF(mime string) bool   { return mime == pdfType }
+func isAudio(mime string) bool {
+	subtype, ok := strings.CutPrefix(mime, "audio/")
+	return ok && subtype != "" && !strings.ContainsAny(subtype, "/ \t")
+}
+func isPDF(mime string) bool { return mime == pdfType }
+
+func audioType(declared string) string {
+	essence, _, _ := strings.Cut(declared, ";")
+	return strings.ToLower(strings.TrimSpace(essence))
+}
 
 // blobType is the type to send a binary resource to Crush as: the declared one,
-// except that a PDF is always pdfType. Crush's providers match that string
+// except that PDFs and audio types are normalised to lowercase without
+// parameters. Crush's providers match application/pdf and OpenAI audio types
 // exactly, and drop a file whose type has parameters or another case. Content
 // with no type, or the generic one, is a PDF when it starts as one; a .pdf name
 // alone does not make it one.
 func blobType(declared string, data []byte) string {
 	essence, _, _ := strings.Cut(declared, ";")
-	switch strings.ToLower(strings.TrimSpace(essence)) {
-	case pdfType:
+	switch norm := strings.ToLower(strings.TrimSpace(essence)); {
+	case norm == pdfType:
 		return pdfType
-	case "", "application/octet-stream":
+	case norm == "", norm == "application/octet-stream":
 		if http.DetectContentType(data) == pdfType {
 			return pdfType
 		}
+	case isAudio(norm):
+		return norm
 	}
 	return declared
 }
@@ -180,6 +211,7 @@ type contentGate struct {
 
 var contentGates = []contentGate{
 	{plural: "images", needs: "vision", is: isImage, accepts: func(m crush.Model) bool { return m.Vision }},
+	{plural: "audio attachments", needs: "audio", is: isAudio, accepts: func(m crush.Model) bool { return m.Audio }},
 	// Crush has no capability for PDFs and goes by vision.
 	{plural: "PDFs", needs: "vision", is: isPDF, accepts: func(m crush.Model) bool { return m.Vision }, confirm: true},
 }
@@ -254,7 +286,7 @@ func (a *Agent) checkCapabilities(ctx context.Context, backend Backend, sid stri
 		a.log.WarnContext(ctx, "model capabilities not read", "session_id", sid, "error", err)
 	}
 	// Crush names no model for a session it could not build one for. The
-	// directory's default then stands in for images, and confirms nothing.
+	// directory's default then stands in for images and audio, and confirms nothing.
 	known := running.Selected.Model != ""
 	if known {
 		models.Current = running.Selected
