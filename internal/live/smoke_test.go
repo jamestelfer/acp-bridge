@@ -846,8 +846,8 @@ var modelChecks = []struct {
 	{"audio_attachment", func(t *testing.T, ctx context.Context, r *modelRun) {
 		ed := newSmokeEditor(acp.ClientCapabilities{})
 		b, sid, _ := r.start(t, ctx, ed)
-		clip := acp.AudioBlock(tinyToneWAV(), "audio/wav")
-		resp, err := b.turn(ctx, sid, acp.TextBlock("Listen to the attached audio clip. Reply with AUDIO_OK and describe in one short sentence what you hear. Do not use any tools."), clip)
+		clip := acp.AudioBlock(ascendingToneWAV(), "audio/wav")
+		resp, err := b.turn(ctx, sid, acp.TextBlock("Listen to the attached audio clip. Is the pitch going UP, going DOWN, or SILENT? Reply with one word only: UP, DOWN, or SILENT. Do not use any tools."), clip)
 		if reqErr, ok := errors.AsType[*acp.RequestError](err); ok && strings.Contains(string(reqErr.Data), "does not accept audio") {
 			assert.Equal(t, acp.NewInvalidParams(nil).Code, reqErr.Code, "audio for a model without audio capability is refused as invalid params")
 			resp = prompt(t, ctx, b, sid, acp.TextBlock("Reply with exactly AUDIO_REFUSED and nothing else."))
@@ -857,7 +857,7 @@ var modelChecks = []struct {
 		}
 		require.NoError(t, err)
 		assert.Equal(t, acp.StopReasonEndTurn, resp.StopReason)
-		assert.Contains(t, ed.resetText(), "AUDIO_OK")
+		assert.Equal(t, "UP", strings.Trim(strings.TrimSpace(strings.ToUpper(ed.resetText())), ".!"), "the model should hear the ascending pitch in the audio clip")
 	}},
 	{"questions_chat_fallback", func(t *testing.T, ctx context.Context, r *modelRun) {
 		ed := newSmokeEditor(acp.ClientCapabilities{})
@@ -2545,13 +2545,18 @@ func tinyRedPNG(t *testing.T) string {
 	return base64.StdEncoding.EncodeToString(buf.Bytes())
 }
 
-// tinyToneWAV returns a base64-encoded 0.5-second 440 Hz mono 16-bit PCM WAV.
-func tinyToneWAV() string {
+// ascendingToneWAV returns a base64-encoded mono 16-bit PCM WAV playing four
+// ascending notes (C4, E4, G4, C5) so a model must process the audio to tell
+// the pitch direction.
+func ascendingToneWAV() string {
 	const (
 		sampleRate = 8000
-		numSamples = sampleRate / 2
-		dataSize   = numSamples * 2
+		noteLen    = sampleRate * 4 / 10 // 0.4s per note
+		fadeLen    = sampleRate / 50     // 20ms fade to avoid click transients
 	)
+	freqs := []float64{261.63, 329.63, 392.00, 523.25}
+	numSamples := len(freqs) * noteLen
+	dataSize := numSamples * 2
 	var buf bytes.Buffer
 	buf.Grow(44 + dataSize)
 	buf.WriteString("RIFF")
@@ -2566,9 +2571,17 @@ func tinyToneWAV() string {
 	_ = binary.Write(&buf, binary.LittleEndian, uint16(16))           // bits per sample
 	buf.WriteString("data")
 	_ = binary.Write(&buf, binary.LittleEndian, uint32(dataSize))
-	for i := range numSamples {
-		sample := int16(16000 * math.Sin(2*math.Pi*440*float64(i)/sampleRate))
-		_ = binary.Write(&buf, binary.LittleEndian, sample)
+	for _, freq := range freqs {
+		for i := range noteLen {
+			env := 1.0
+			if i < fadeLen {
+				env = float64(i) / fadeLen
+			} else if i >= noteLen-fadeLen {
+				env = float64(noteLen-1-i) / fadeLen
+			}
+			sample := int16(16000 * env * math.Sin(2*math.Pi*freq*float64(i)/sampleRate))
+			_ = binary.Write(&buf, binary.LittleEndian, sample)
+		}
 	}
 	return base64.StdEncoding.EncodeToString(buf.Bytes())
 }
