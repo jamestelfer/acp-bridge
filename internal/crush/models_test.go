@@ -65,7 +65,7 @@ func TestModelsListsConfiguredProvidersAndTheCurrentModel(t *testing.T) {
 	require.Equal(t, crush.SelectedModel{Provider: "vertexai", Model: "gemini-4-hydrogen", MaxTokens: 64000}, models.Current)
 	require.Equal(t, []crush.Model{
 		{Provider: "anthropic", ProviderName: "Anthropic", ID: "claude-sonnet-4-6", Name: "Claude Sonnet 4.6"},
-		{Provider: "vertexai", ProviderName: "Google Vertex AI", ID: "gemini-4-hydrogen", Name: "Gemini 4 Hydrogen", Vision: true, Window: 1_000_000},
+		{Provider: "vertexai", ProviderName: "Google Vertex AI", ID: "gemini-4-hydrogen", Name: "Gemini 4 Hydrogen", Vision: true, Audio: true, Window: 1_000_000},
 		{Provider: "vertexai", ProviderName: "Google Vertex AI", ID: "gemini-3-flash-preview", Name: "Gemini 3 Flash"},
 	}, models.Available, "providers sorted by ID, disabled ones left out, model order kept")
 
@@ -110,7 +110,7 @@ func TestSessionModelReadsTheAgentSession(t *testing.T) {
 				"id": r.PathValue("sid"), "is_busy": false,
 				"model": map[string]any{
 					"id": "claude-sonnet-4-6", "name": "Claude Sonnet 4.6", "context_window": 200000,
-					"capabilities": map[string]any{"vision": true},
+					"capabilities": map[string]any{"vision": true, "audio": true},
 				},
 				"model_cfg": map[string]any{"provider": "anthropic", "model": "claude-sonnet-4-6", "max_tokens": 64000},
 			})
@@ -121,7 +121,7 @@ func TestSessionModelReadsTheAgentSession(t *testing.T) {
 	require.NoError(t, err)
 
 	require.Equal(t, crush.ActiveModel{
-		Model:    crush.Model{Provider: "anthropic", ID: "claude-sonnet-4-6", Name: "Claude Sonnet 4.6", Vision: true, Window: 200_000},
+		Model:    crush.Model{Provider: "anthropic", ID: "claude-sonnet-4-6", Name: "Claude Sonnet 4.6", Vision: true, Audio: true, Window: 200_000},
 		Selected: crush.SelectedModel{Provider: "anthropic", Model: "claude-sonnet-4-6", MaxTokens: 64000},
 	}, m)
 }

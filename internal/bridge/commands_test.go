@@ -457,15 +457,26 @@ func compactionStatuses(ed *editor) []acp.CompactionStatus {
 
 func TestCompactRefusesAnAttachmentItWouldDrop(t *testing.T) {
 	t.Parallel()
-	backend := newFakeCrush("sess-1", nil)
-	backend.models = visionModels
-	compacting(backend, summaryEvents("sess-1", endFinish))
-	conn := connect(t, backend, &editor{})
-	sid := start(t, conn)
+	for name, tc := range map[string]struct {
+		block acp.ContentBlock
+		want  string
+	}{
+		"PDF":   {pdfBlock("file:///work/proj/spec.pdf", "application/pdf"), "/compact does not take PDFs"},
+		"audio": {acp.AudioBlock(b64("RIFF"), "audio/wav"), "/compact does not take audio attachments"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			backend := newFakeCrush("sess-1", nil)
+			backend.models = visionModels
+			compacting(backend, summaryEvents("sess-1", endFinish))
+			conn := connect(t, backend, &editor{})
+			sid := start(t, conn)
 
-	_, err := promptBlocks(t, conn, sid, acp.TextBlock("/compact"), pdfBlock("file:///work/proj/spec.pdf", "application/pdf"))
+			_, err := promptBlocks(t, conn, sid, acp.TextBlock("/compact"), tc.block)
 
-	requireInvalidParams(t, err, "/compact does not take PDFs")
+			requireInvalidParams(t, err, tc.want)
+		})
+	}
 }
 
 func TestPDFIsCheckedAgainstTheModelChosenWhileAnMCPPromptAskedForArguments(t *testing.T) {

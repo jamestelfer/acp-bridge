@@ -14,8 +14,8 @@ In `initialize`, `acp-bridge` returns `agentInfo` (`name: "acp-bridge"`, `versio
 | --- | --- | --- |
 | `loadSession` | `true` | Enables `session/load` with full history replay |
 | `promptCapabilities.image` | `true` | Base64 `image/*` blocks forwarded to vision-capable models |
-| `promptCapabilities.embeddedContext` | `true` | Embedded text, image, and PDF resources forwarded as attachments |
-| `promptCapabilities.audio` | `false` | Audio blocks are refused with invalid-params |
+| `promptCapabilities.embeddedContext` | `true` | Embedded text, image, audio, and PDF resources forwarded as attachments |
+| `promptCapabilities.audio` | `true` | Base64 `audio/*` blocks forwarded to audio-capable models |
 | `sessionCapabilities.list` | `{}` | Enables `session/list` |
 | `sessionCapabilities.resume` | `{}` | Enables `session/resume` without history replay |
 | `sessionCapabilities.close` | omitted | Not advertised; see [ADR 5](../adr/0005-session-close-not-advertised.md) |
@@ -44,7 +44,7 @@ Methods the editor sends to `acp-bridge`.
 | --- | --- |
 | `initialize` | Negotiates protocol version and capabilities, selects the question strategy (`elicitation.form` or chat fallback), and records client info in diagnostics. |
 | `session/new` | Opens or reuses the Crush workspace for `cwd` (or `--cwd`), creates a Crush session titled `ACP`, marks it as this client's current session, and returns `sessionId`, `configOptions` (`model`, `thought_level` when configurable, and `mode`), `models` (when Crush lists models, with per-model reasoning `_meta`), and `modes` (`coder`, `plan`). Empty sessions that never receive a prompt are deleted on bridge exit ([ADR 9](../adr/0009-delete-empty-sessions-on-exit.md), [ADR 20](../adr/0020-models-and-per-model-reasoning-metadata.md)). |
-| `session/prompt` | Translates prompt blocks, checks that the model has vision when the prompt carries images or PDFs, sends `POST /v1/workspaces/{id}/agent` with a fresh `run_id`, streams updates, and holds the prompt open until the prompt's own run and any subagent work it started have finished ([ADR 15](../adr/0015-hold-prompt-until-dispatched-subagents-report.md)). |
+| `session/prompt` | Translates prompt blocks, checks that the model has vision for images and PDFs and audio for audio attachments, sends `POST /v1/workspaces/{id}/agent` with a fresh `run_id`, streams updates, and holds the prompt open until the prompt's own run and any subagent work it started have finished ([ADR 15](../adr/0015-hold-prompt-until-dispatched-subagents-report.md)). |
 | `session/cancel` | Notification (returns no response). Cancels the root session and every held subagent with a run in flight and cancels active question batches; the pending `session/prompt` request returns `stopReason: "cancelled"`. |
 | `_session/steering` | Extension method. Adds a message to the running turn without cancelling it; see [Steering](#steering). |
 | `session/load` | Attaches to a stored Crush session in `cwd`, replays stored user messages, reasoning, tool calls, and assistant replies merged with content arriving on the live stream during the load, sends stored usage and plan, and returns `configOptions`, `models` (when Crush lists models), and `modes` ([ADR 27](../adr/0027-session-load-resume-and-paginated-list.md), [ADR 20](../adr/0020-models-and-per-model-reasoning-metadata.md)). |
@@ -89,7 +89,7 @@ The result is `promptRequired` when:
 Further behaviour:
 
 - **Order:** A session's steers reach Crush in the order the editor sent them. Crush can still swap two sent within moments of each other.
-- **Content:** Images, PDFs, and other blocks follow the rules in [Prompt content blocks](#prompt-content-blocks).
+- **Content:** Images, audio, PDFs, and other blocks follow the rules in [Prompt content blocks](#prompt-content-blocks).
 - **Display:** The editor that sent a steer shows it: the bridge sends that editor no `user_message_chunk` for it. Other clients of the session receive it as a user message, and `session/load` replays it where the model read it.
 - **Note to the model:** Crush tells the model that the user sent the message while it was working. No client receives that note.
 - **Cancel:** A `session/cancel` drops a steer that the model has not read.
@@ -181,9 +181,9 @@ The bridge advertises session config options in this order:
 | `resource_link` | Yes | Inlined into prompt text as `[@<name>](<uri>)` so Crush can read the file with its own tools. |
 | `image` | Yes | Base64-decoded `image/*` sent as a Crush attachment. Refused with invalid-params if the session's model is known to lack vision (`capabilities.vision: false`). |
 | `resource` (`TextResourceContents`) | Yes | Sent as a `text/*` attachment (defaulting to `text/plain`), which Crush inlines into the prompt. |
-| `resource` (`BlobResourceContents`) | Partial | Accepted for `text/*`, `image/*`, and `application/pdf` (see [PDF documents](#pdf-documents)). Other binary MIME types (such as `application/zip`) are refused with invalid-params. |
-| `audio` | No | Refused with invalid-params. |
-| Image-only, PDF-only, or empty prompt | No | Refused with invalid-params. Crush requires prompt text or at least one `text/*` attachment. |
+| `resource` (`BlobResourceContents`) | Partial | Accepted for `text/*`, `image/*`, `audio/*`, and `application/pdf` (see [PDF documents](#pdf-documents)). Other binary MIME types (such as `application/zip`) are refused with invalid-params. |
+| `audio` | Yes | Base64-decoded `audio/*` sent as a Crush attachment (normalised to lowercase without MIME parameters and named `audio`). Refused with invalid-params if the session's model is known to lack audio (`capabilities.audio: false`). |
+| Image-only, audio-only, PDF-only, or empty prompt | No | Refused with invalid-params. Crush requires prompt text or at least one `text/*` attachment; for attachment-only prompts, the error instructs the user to include a text message with the attachment. |
 
 A `session/prompt` message must be just under 10 MiB, including its base64-encoded attachments: the trace context the bridge adds to it counts towards the ACP library's 10 MiB limit. That holds about 7 MiB of attached files. The bridge refuses a larger request of any method with invalid-params and keeps the connection open.
 
@@ -205,7 +205,7 @@ The bridge advertises the commands Crush's TUI offers, in the same order ([ADR 1
 
 | Command | Behaviour |
 | --- | --- |
-| `compact` | Calls `POST …/summarize`. Refused with invalid-params when the prompt carries images or PDFs. The prompt ends `end_turn` once the summary is stored, or `cancelled` on `session/cancel`. |
+| `compact` | Calls `POST …/summarize`. Refused with invalid-params when the prompt carries images, audio, or PDFs. The prompt ends `end_turn` once the summary is stored, or `cancelled` on `session/cancel`. |
 | Skill (`label`, or `user:<name>`) | Only user-invocable skills. Sends the text after the command as the prompt, with the skill's `SKILL.md` attached as `text/markdown`. |
 | MCP prompt (`<client_id>:<prompt_id>`) | Expands the prompt through `POST …/mcp/get-prompt` and sends the result. Arguments follow the command as `name=value` pairs, or as the whole text for a prompt with one argument. |
 

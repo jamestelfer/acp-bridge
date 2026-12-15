@@ -75,6 +75,7 @@ type Model struct {
 	ID               string
 	Name             string
 	Vision           bool      // the model accepts images, and Crush sends it PDFs
+	Audio            bool      // the model accepts audio
 	Window           int64     // context window in tokens; 0 when Crush does not know it
 	DefaultMaxTokens int64     // default max tokens; 0 when Crush does not report it
 	Reasoning        Reasoning // reasoning capabilities
@@ -119,6 +120,7 @@ type catwalkModel struct {
 	DefaultMaxTokens int64  `json:"default_max_tokens"`
 	Capabilities     struct {
 		Vision bool `json:"vision"`
+		Audio  bool `json:"audio"`
 	} `json:"capabilities"`
 	Reasoning Reasoning `json:"reasoning"`
 }
@@ -130,6 +132,7 @@ func (m catwalkModel) toModel(provider, providerName string) Model {
 		ID:               m.ID,
 		Name:             m.Name,
 		Vision:           m.Capabilities.Vision,
+		Audio:            m.Capabilities.Audio,
 		Window:           m.ContextWindow,
 		DefaultMaxTokens: m.DefaultMaxTokens,
 		Reasoning:        m.Reasoning,

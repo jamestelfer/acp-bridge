@@ -243,7 +243,8 @@ func TestInvalidSteerIsRefusedWithoutTouchingTheTurn(t *testing.T) {
 		"steering of another type":      {text + `,"_meta":{"steering":true}`, "_meta.steering"},
 		"no content":                    {`"prompt":[]`, "needs text"},
 		"blank text":                    {`"prompt":[{"type":"text","text":" "}]`, "needs text"},
-		"audio":                         {`"prompt":[{"type":"audio","data":"AAAA","mimeType":"audio/wav"}]`, "audio"},
+		"audio without text":            {`"prompt":[{"type":"audio","data":"AAAA","mimeType":"audio/wav"}]`, "needs text"},
+		"audio of another type":         {`"prompt":[{"type":"text","text":"x"},{"type":"audio","data":"AAAA","mimeType":"text/plain"}]`, "text/plain"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -400,7 +401,10 @@ func TestSteerJoinsTheRunOfASkill(t *testing.T) {
 
 func TestSteerCarriesTheContentAPromptMay(t *testing.T) {
 	t.Parallel()
-	const image = `"prompt":[{"type":"text","text":"like this"},{"type":"image","data":"UE5H","mimeType":"image/png"}]`
+	const (
+		image = `"prompt":[{"type":"text","text":"like this"},{"type":"image","data":"UE5H","mimeType":"image/png"}]`
+		audio = `"prompt":[{"type":"text","text":"listen"},{"type":"audio","data":"UklGRg==","mimeType":"audio/wav"}]`
+	)
 	for _, vision := range []bool{true, false} {
 		t.Run(fmt.Sprintf("vision %t", vision), func(t *testing.T) {
 			t.Parallel()
@@ -420,6 +424,27 @@ func TestSteerCarriesTheContentAPromptMay(t *testing.T) {
 			}
 			assert.JSONEq(t, injected, got)
 			assert.Equal(t, [][]crush.Attachment{{{FileName: "image", MimeType: "image/png", Content: []byte("PNG")}}}, backend.steerFiles)
+		})
+	}
+	for _, supportsAudio := range []bool{true, false} {
+		t.Run(fmt.Sprintf("audio %t", supportsAudio), func(t *testing.T) {
+			t.Parallel()
+			backend := newFakeCrush(steerSession, nil)
+			backend.models = crush.Models{
+				Current: contractLarge, Available: []crush.Model{{Provider: "prov", ID: "large-1", Audio: supportsAudio}},
+			}
+			s := startSteeringOn(t, backend).running()
+
+			s.steerWith(10, audio)
+
+			got, _ := s.response(10)
+			if !supportsAudio {
+				assert.Contains(t, got, "does not accept audio attachments")
+				assert.Empty(t, backend.steered())
+				return
+			}
+			assert.JSONEq(t, injected, got)
+			assert.Equal(t, [][]crush.Attachment{{{FileName: "audio", MimeType: "audio/wav", Content: []byte("RIFF")}}}, backend.steerFiles)
 		})
 	}
 }
