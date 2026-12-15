@@ -60,8 +60,18 @@ func (s storedSession) session() Session {
 
 // Sessions lists the workspace's sessions, including sub-agent sessions.
 func (w *Workspace) Sessions(ctx context.Context) ([]Session, error) {
+	return w.c.sessionsAt(ctx, w.path("/sessions"))
+}
+
+// WorkspaceSessions lists the sessions of an already-open workspace by ID,
+// without opening it or registering this client on it.
+func (c *Client) WorkspaceSessions(ctx context.Context, workspaceID string) ([]Session, error) {
+	return c.sessionsAt(ctx, "/workspaces/"+url.PathEscape(workspaceID)+"/sessions")
+}
+
+func (c *Client) sessionsAt(ctx context.Context, path string) ([]Session, error) {
 	var raw []storedSession
-	if err := w.c.do(ctx, http.MethodGet, w.path("/sessions"), nil, &raw); err != nil {
+	if err := c.do(ctx, http.MethodGet, path, nil, &raw); err != nil {
 		return nil, fmt.Errorf("list sessions: %w", err)
 	}
 	out := make([]Session, len(raw))

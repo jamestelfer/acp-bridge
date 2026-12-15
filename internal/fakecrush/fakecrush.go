@@ -90,6 +90,26 @@ type Hooks struct {
 	MCPExpanded map[string]string
 	// OnSummarize is called with each session a client compacts.
 	OnSummarize func(sessionID string)
+	// Workspaces are workspaces already open on the server, returned by
+	// GET /v1/workspaces. Each carries the sessions GET …/{id}/sessions serves.
+	Workspaces []Workspace
+}
+
+// Workspace is an open workspace on the fake server, as GET /v1/workspaces
+// returns it, with the sessions GET /v1/workspaces/{id}/sessions serves.
+type Workspace struct {
+	ID       string    `json:"id"`
+	Path     string    `json:"path"`
+	Sessions []Session `json:"-"`
+}
+
+// Session is a stored session as GET /v1/workspaces/{id}/sessions returns it.
+type Session struct {
+	ID           string `json:"id"`
+	ParentID     string `json:"parent_session_id,omitzero"`
+	Title        string `json:"title,omitzero"`
+	MessageCount int64  `json:"message_count"`
+	UpdatedAt    int64  `json:"updated_at,omitzero"`
 }
 
 // Skill is one entry of a skill catalog, as GET …/skills lists it.
@@ -266,6 +286,9 @@ func (s *Server) workspaceRoutes(mux *http.ServeMux, hooks Hooks) {
 		w.Header().Set("Content-Type", "text/plain")
 		_, _ = fmt.Fprint(w, os.Getenv(r.URL.Query().Get("name"))) //nolint:gosec // test fake; plain text, not HTML
 	})
+	mux.HandleFunc("GET /v1/workspaces", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.MarshalWrite(w, append([]Workspace{}, hooks.Workspaces...))
+	})
 	mux.HandleFunc("POST /v1/workspaces", func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			Path string `json:"path"`
@@ -395,7 +418,18 @@ func (s *Server) sessionRoutes(mux *http.ServeMux, hooks Hooks) {
 	})
 	mux.HandleFunc("POST /v1/workspaces/ws-1/current-session", func(http.ResponseWriter, *http.Request) {})
 	// sess-1 never holds messages, so a bridge deletes it when it exits.
-	mux.HandleFunc("GET /v1/workspaces/ws-1/sessions", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("GET /v1/workspaces/{wid}/sessions", func(w http.ResponseWriter, r *http.Request) {
+		wid := r.PathValue("wid")
+		for _, ws := range hooks.Workspaces {
+			if ws.ID == wid {
+				_ = json.MarshalWrite(w, append([]Session{}, ws.Sessions...))
+				return
+			}
+		}
+		if wid != "ws-1" {
+			http.Error(w, `{"message":"workspace not found"}`, http.StatusNotFound)
+			return
+		}
 		if !hooks.Stateful {
 			_, _ = w.Write([]byte(`[{"id":"sess-1","message_count":0}]`))
 			return

@@ -1,6 +1,6 @@
 # 6. Session load, resume and list semantics
 
-- **Status**: Accepted
+- **Status**: Superseded by [ADR 27](0027-session-load-resume-and-paginated-list.md)
 - **Date**: 2026-11-24
 
 ## Context

@@ -162,7 +162,9 @@ func (a *Agent) findSession(ctx context.Context, id string, s *session) (w *work
 	}
 	var dirs []string
 	stores := map[string]bool{} // directories can share one store
+	openCwds := map[string]bool{}
 	for _, at := range open {
+		openCwds[at.cwd] = true
 		if err := a.awaitConnected(ctx, at.cwd); err != nil {
 			if len(open) == 1 || s != nil && at.cwd == s.cwd {
 				return nil, false, internalError(fmt.Sprintf("the session was not deleted: crush did not open %s: %v", at.cwd, err))
@@ -181,11 +183,38 @@ func (a *Agent) findSession(ctx context.Context, id string, s *session) (w *work
 		stores[storeID(backend, at.cwd)] = true
 		w, gone, dirs = at, missing, append(dirs, at.cwd)
 	}
+	for _, cand := range a.serverCandidates(id) {
+		key := cmp.Or(cand.store, cand.cwd)
+		if openCwds[cand.cwd] || stores[key] {
+			continue
+		}
+		stores[key] = true
+		dirs = append(dirs, cand.cwd)
+	}
 	if len(dirs) > 1 {
 		return nil, false, notDeleted(fmt.Sprintf("session %q was not deleted: more than one directory has, or had, a session with this ID (%s); delete it in Crush",
 			id, strings.Join(dirs, ", ")))
 	}
 	return w, gone, nil
+}
+
+type serverCandidate struct {
+	cwd   string
+	store string
+}
+
+func (a *Agent) serverCandidates(id string) []serverCandidate {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	byCwd := a.serverListed[id]
+	if len(byCwd) == 0 {
+		return nil
+	}
+	out := make([]serverCandidate, 0, len(byCwd))
+	for _, cwd := range slices.Sorted(maps.Keys(byCwd)) {
+		out = append(out, serverCandidate{cwd: cwd, store: byCwd[cwd]})
+	}
+	return out
 }
 
 // storeID names the store that holds the sessions of a directory. Crush keeps them
@@ -501,12 +530,22 @@ func (w *workspace) noteListedLocked(id string) {
 // deleted while it answered. One it lists that was deleted before the call is there
 // again, so its events count again.
 func (a *Agent) listStored(ctx context.Context, w *workspace, b Backend) ([]crush.Session, error) {
-	a.mu.Lock()
-	asOf := w.deleted.seq
-	a.mu.Unlock()
-	sessions, err := b.Sessions(ctx)
+	return a.reconcileList(ctx, w, b.Sessions)
+}
+
+func (a *Agent) reconcileList(ctx context.Context, w *workspace, fetch func(context.Context) ([]crush.Session, error)) ([]crush.Session, error) {
+	var asOf uint64
+	if w != nil {
+		a.mu.Lock()
+		asOf = w.deleted.seq
+		a.mu.Unlock()
+	}
+	sessions, err := fetch(ctx)
 	if err != nil {
 		return nil, err
+	}
+	if w == nil {
+		return sessions, nil
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()

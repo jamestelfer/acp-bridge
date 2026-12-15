@@ -175,3 +175,39 @@ func TestDeleteSessionReportsAMissingSession(t *testing.T) {
 
 	require.ErrorIs(t, err, crush.ErrNotFound)
 }
+
+func TestListWorkspacesAndWorkspaceSessions(t *testing.T) {
+	srv := newFakeServer(t, map[string]http.HandlerFunc{
+		"GET /v1/workspaces": func(w http.ResponseWriter, _ *http.Request) {
+			writeJSON(w, []map[string]any{
+				{"id": "ws-a", "path": "/work/a", "extra": true},
+				{"id": "ws-b", "path": "/work/b"},
+			})
+		},
+		"GET /v1/workspaces/ws-a/sessions": func(w http.ResponseWriter, _ *http.Request) {
+			writeJSON(w, []map[string]any{
+				{"id": "s1", "title": "Alpha", "message_count": 2, "updated_at": 1795436863},
+			})
+		},
+		"GET /v1/workspaces/ws-gone/sessions": func(w http.ResponseWriter, _ *http.Request) {
+			http.Error(w, `{"message":"workspace not found"}`, http.StatusNotFound)
+		},
+	})
+	client := crush.New(srv.URL)
+
+	workspaces, err := client.ListWorkspaces(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, []crush.WorkspaceInfo{
+		{ID: "ws-a", Path: "/work/a"},
+		{ID: "ws-b", Path: "/work/b"},
+	}, workspaces)
+
+	sessions, err := client.WorkspaceSessions(t.Context(), "ws-a")
+	require.NoError(t, err)
+	assert.Equal(t, []crush.Session{
+		{ID: "s1", Title: "Alpha", MessageCount: 2, UpdatedAt: time.Unix(1795436863, 0)},
+	}, sessions)
+
+	_, err = client.WorkspaceSessions(t.Context(), "ws-gone")
+	require.ErrorIs(t, err, crush.ErrNotFound)
+}

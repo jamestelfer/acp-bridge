@@ -11,6 +11,7 @@ All paths are under `/v1`. Workspace paths are under `/v1/workspaces/{id}`, wher
 | Method and path | Body or query | Use |
 | --- | --- | --- |
 | `GET /v1/health` | — | Liveness check with empty body. Pinged at start-up and polled while starting a server. |
+| `GET /v1/workspaces` | — | Lists workspaces currently open in the server's memory (`id` and `path`). Opens no new workspace and does not cover historical projects on disk. Used by `session/list` when `cwd` is omitted. |
 | `POST /v1/workspaces` | `path`, `client_id`, `env` (`[]string` of `KEY=value`) | Opens a project directory. Returns workspace `id`, server `version` (such as `v0.105.0`), and `data_dir`, the directory that holds its sessions. Workspaces in one git repository can share a `data_dir`, each with its own runs and events. `client_id` must be a version 4 UUID. |
 | `DELETE /v1/workspaces/{id}` | `?client_id=` | Releases this client's hold on the workspace while keeping other clients' holds. Called when refusing an unsupported server version. |
 | `POST …/agent/init` | `interactive` | Builds the workspace's coder agent when absent (interactive or headless), or refreshes the existing agent's models. Returns `200` with empty body. Called with `interactive: true` after every open and reopen. |

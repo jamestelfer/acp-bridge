@@ -1289,6 +1289,97 @@ func TestTurnInFlightWhenTheManagedChildDiesFailsAsLostAndTheNextPromptWorks(t *
 	e.finish()
 }
 
+func TestRunListWithoutCwdUsesServerWorkspacesAndRespectsForceCwd(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	dirA := filepath.Join(root, "a")
+	dirB := filepath.Join(root, "b")
+	var opened []string
+	var openMu sync.Mutex
+	srv := httptest.NewServer(fakecrush.Handler(fakecrush.Hooks{
+		OnOpen: func(path string) {
+			openMu.Lock()
+			defer openMu.Unlock()
+			opened = append(opened, path)
+		},
+		Workspaces: []fakecrush.Workspace{
+			{
+				ID:   "ws-a",
+				Path: dirA,
+				Sessions: []fakecrush.Session{
+					{ID: "sess-a", Title: "Alpha", MessageCount: 2, UpdatedAt: 1795400200},
+				},
+			},
+			{
+				ID:   "ws-b",
+				Path: dirB,
+				Sessions: []fakecrush.Session{
+					{ID: "sess-b", Title: "Beta", MessageCount: 3, UpdatedAt: 1795400300},
+				},
+			},
+		},
+	}))
+	t.Cleanup(srv.Close)
+
+	listOnce := func(extraArgs ...string) []string {
+		stdinR, stdinW := io.Pipe()
+		stdoutR, stdoutW := io.Pipe()
+		var stderr bytes.Buffer
+		done := make(chan int, 1)
+		args := append([]string{"acp-bridge", "--crush-url", srv.URL}, extraArgs...)
+		go func() {
+			done <- run(args, stdinR, stdoutW, &stderr)
+			_ = stdoutW.Close()
+		}()
+		_, err := fmt.Fprintln(stdinW, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}`)
+		require.NoError(t, err)
+		_, err = fmt.Fprintln(stdinW, `{"jsonrpc":"2.0","id":2,"method":"session/list","params":{}}`)
+		require.NoError(t, err)
+
+		var line string
+		sc := bufio.NewScanner(stdoutR)
+		for sc.Scan() {
+			if strings.Contains(sc.Text(), `"id":2`) {
+				line = sc.Text()
+				break
+			}
+		}
+		require.NoError(t, stdinW.Close())
+		for sc.Scan() {
+		}
+		require.Equal(t, exitOK, <-done, "stderr: %s", stderr.String())
+
+		var resp struct {
+			Result struct {
+				Sessions []struct {
+					SessionID string `json:"sessionId"`
+					Cwd       string `json:"cwd"`
+				} `json:"sessions"`
+			} `json:"result"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(line), &resp))
+		out := make([]string, len(resp.Result.Sessions))
+		for i, s := range resp.Result.Sessions {
+			out[i] = s.SessionID + "@" + s.Cwd
+		}
+		return out
+	}
+
+	assert.Equal(t, []string{"sess-b@" + dirB, "sess-a@" + dirA}, listOnce())
+	assert.Equal(t, []string{"sess-a@" + dirA}, listOnce("--cwd", dirA))
+	assert.Equal(t, []string{"sess-a@" + dirA}, listOnce("--cwd", filepath.Join(root, "b", "..", "a")))
+
+	require.NoError(t, os.MkdirAll(dirA, 0o755))
+	aliasA := filepath.Join(root, "alias-a")
+	if err := os.Symlink(dirA, aliasA); err == nil {
+		assert.Equal(t, []string{"sess-a@" + dirA}, listOnce("--cwd", aliasA))
+	}
+
+	openMu.Lock()
+	defer openMu.Unlock()
+	assert.Empty(t, opened, "session/list without cwd opens no workspace")
+}
+
 // crushURLsFrom returns the URL of each server the bridge started, from the
 // log records that say so.
 func crushURLsFrom(t *testing.T, logs *syncBuffer) []string {

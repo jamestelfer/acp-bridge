@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -465,11 +466,49 @@ func serve(ctx context.Context, log *slog.Logger, opts serveOptions, stdin io.Re
 	// unknown here; the "workspace opened" record carries it once known.
 	start.End(slog.String("crush.url", crushURL), slog.String("crush.version", "unknown"))
 	serving = true
+	lister := serverLister{client: client, ensure: ensure, forceCwd: opts.forceCwd}
 	if err := bridge.Serve(serveCtx, open, stdin, stdout, bridge.WithLogger(log), bridge.WithBuild(opts.build),
-		bridge.WithHoldLimit(opts.holdMax)); err != nil && !errors.Is(err, context.Canceled) {
+		bridge.WithHoldLimit(opts.holdMax), bridge.WithWorkspaceLister(lister)); err != nil && !errors.Is(err, context.Canceled) {
 		return err
 	}
 	return nil
+}
+
+// serverLister lists workspaces currently open on the Crush server for
+// session/list calls without a directory, respecting --cwd when set.
+type serverLister struct {
+	client   *crush.Client
+	ensure   func(context.Context) error
+	forceCwd string
+}
+
+func (l serverLister) ListWorkspaces(ctx context.Context) ([]crush.WorkspaceInfo, error) {
+	if err := l.ensure(ctx); err != nil {
+		return nil, err
+	}
+	all, err := l.client.ListWorkspaces(ctx)
+	if err != nil || l.forceCwd == "" {
+		return all, err
+	}
+	want := resolvePath(l.forceCwd)
+	return slices.DeleteFunc(all, func(w crush.WorkspaceInfo) bool {
+		return resolvePath(w.Path) != want
+	}), nil
+}
+
+func resolvePath(p string) string {
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		return filepath.Clean(p)
+	}
+	if realPath, err := filepath.EvalSymlinks(abs); err == nil {
+		return realPath
+	}
+	return abs
+}
+
+func (l serverLister) WorkspaceSessions(ctx context.Context, workspaceID string) ([]crush.Session, error) {
+	return l.client.WorkspaceSessions(ctx, workspaceID)
 }
 
 // startManaged starts the child `crush server` the --managed mode owns. A

@@ -51,6 +51,12 @@ func WithRunIDs(next func() string) Option {
 	return func(a *Agent) { a.newRunID = next }
 }
 
+// WithListPageSize sets the maximum number of sessions returned per
+// session/list page.
+func WithListPageSize(n int) Option {
+	return func(a *Agent) { a.listPageSize = n }
+}
+
 // NewACPTap makes a tap whose handlers adopt nothing.
 func NewACPTap(ctx context.Context) *ACPTap {
 	return newACPTap(ctx, func(string, string) []diag.SpanContext { return nil })
