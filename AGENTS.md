@@ -5,6 +5,7 @@ A Go command line project, shipped as a single static executable.
 ## Design, status and knowledge
 
 - Design: `docs/architecture.md`; decisions: `docs/adr/` (numbered, never renumbered; a changed decision gets a new record that supersedes the old one, and `docs/adr/README.md` lists them all).
+- Guiding principle: surface Crush's underlying capabilities and limits clearly to the user (with actionable errors) rather than hiding them; explicit workarounds remain valid when useful, so this is a default rather than an absolute rule.
 - Requirements and status live in GitHub Issues on `jamestelfer/acp-bridge`. When a team of agents (OpenRig `sdlc-v1`) works here, its missions and slices track execution of those issues, and each slice's PR closes or references its issue. `plans/next-steps.md` is the historical spike tracker; don't add new work to it.
 - Knowledge graduates into the repository: decisions to `docs/adr/`, Crush API findings to `docs/reference/crush-server.md`, editor findings to `docs/guides/harnesses/`, testing notes to `CONTRIBUTING.md`, and user-facing behaviour to `docs/guides/`, `docs/reference/`, or `README.md`.
 - Documentation: read `.agents/skills/docs/SKILL.md` before writing or editing `README.md`, `CONTRIBUTING.md`, or anything in `docs/`.
