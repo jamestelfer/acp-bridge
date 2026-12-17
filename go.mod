@@ -7,7 +7,7 @@ require (
 	github.com/coder/acp-go-sdk v0.20.0
 	github.com/gkampitakis/go-snaps v0.5.26
 	github.com/stretchr/testify v1.12.1
-	github.com/urfave/cli/v3 v3.14.0
+	github.com/urfave/cli/v3 v3.15.0
 	golang.org/x/sys v0.51.0
 )
 
