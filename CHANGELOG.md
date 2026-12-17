@@ -1,5 +1,46 @@
 # Changelog
 
+## [0.8.0](https://github.com/jamestelfer/acp-bridge/compare/v0.7.0...v0.8.0) (2026-12-17)
+
+
+### Features
+
+* accept PDF attachments in prompts ([#267](https://github.com/jamestelfer/acp-bridge/issues/267)) ([6b4319c](https://github.com/jamestelfer/acp-bridge/commit/6b4319cab7fb5574225b129f91eb19ab4366955b))
+* delete sessions from the editor ([#279](https://github.com/jamestelfer/acp-bridge/issues/279)) ([34835b9](https://github.com/jamestelfer/acp-bridge/commit/34835b9ceb1fcab4278b00f28af2d6ec73cd74a8))
+* name background shells in their tool calls and stream command output ([#268](https://github.com/jamestelfer/acp-bridge/issues/268)) ([ccf30f0](https://github.com/jamestelfer/acp-bridge/commit/ccf30f07565d2aa98115a4c562e5b7db9164e526))
+* paginate session/list and list server-open workspaces ([#281](https://github.com/jamestelfer/acp-bridge/issues/281)) ([5a64cbb](https://github.com/jamestelfer/acp-bridge/commit/5a64cbbaae072f0a9d593622422f336cdd2e9e89))
+* read the current mode from Crush so the editor shows changes made elsewhere ([#256](https://github.com/jamestelfer/acp-bridge/issues/256)) ([cab4bf6](https://github.com/jamestelfer/acp-bridge/commit/cab4bf6d41ed50ff7828871d8b6c3e2370ce19cd))
+* steer a running turn with _session/steering ([#271](https://github.com/jamestelfer/acp-bridge/issues/271)) ([a09553f](https://github.com/jamestelfer/acp-bridge/commit/a09553f7ef6d28a989dac76be8e886ec094022cc))
+* support audio prompts and audio attachments ([#283](https://github.com/jamestelfer/acp-bridge/issues/283)) ([2ade434](https://github.com/jamestelfer/acp-bridge/commit/2ade434a79a9c286735922e5076ef004b5af8511))
+
+
+### Bug Fixes
+
+* **deps:** update dependency crush to v1 ([#286](https://github.com/jamestelfer/acp-bridge/issues/286)) ([c702ecc](https://github.com/jamestelfer/acp-bridge/commit/c702eccfbfd61d2f966883efda31fa85f413ae61))
+* **deps:** update dependency goreleaser to v2.20.5 ([#243](https://github.com/jamestelfer/acp-bridge/issues/243)) ([9a52e71](https://github.com/jamestelfer/acp-bridge/commit/9a52e7156997735fd34b5c2c35d17070a579785c))
+* **deps:** update go dependencies ([#288](https://github.com/jamestelfer/acp-bridge/issues/288)) ([895062b](https://github.com/jamestelfer/acp-bridge/commit/895062b1a19324c758e5d97c319a863dca38e634))
+* **deps:** update jdx/mise-action action to v5.6.0 ([#272](https://github.com/jamestelfer/acp-bridge/issues/272)) ([23698f9](https://github.com/jamestelfer/acp-bridge/commit/23698f938626a612a7b4d9c2747a05ba247f4ad6))
+* **deps:** update jdx/mise-action action to v5.6.2 ([#289](https://github.com/jamestelfer/acp-bridge/issues/289)) ([2624449](https://github.com/jamestelfer/acp-bridge/commit/2624449771928ca82ee4215fdc2a96004357bc01))
+* **deps:** update mise packages ([#282](https://github.com/jamestelfer/acp-bridge/issues/282)) ([08508ee](https://github.com/jamestelfer/acp-bridge/commit/08508ee3c75d850a6c65aae2ce0db56c876227e8))
+* **deps:** update module github.com/tidwall/gjson to v1.21.3 ([#249](https://github.com/jamestelfer/acp-bridge/issues/249)) ([8c35cfb](https://github.com/jamestelfer/acp-bridge/commit/8c35cfbf68eff944eb7bc456df964aa38812f4e9))
+* **deps:** update module github.com/urfave/cli/v3 to v3.15.0 ([#287](https://github.com/jamestelfer/acp-bridge/issues/287)) ([ef127bc](https://github.com/jamestelfer/acp-bridge/commit/ef127bca37056949989f7a79bb1f5e2769c1d3f9))
+* **deps:** update node.js to v26.15.0 ([#252](https://github.com/jamestelfer/acp-bridge/issues/252)) ([fc7897e](https://github.com/jamestelfer/acp-bridge/commit/fc7897e9c9c2c8e3b4c011a44b4bcd572efc635c))
+* end a prompt with its error when its turn fails during a session load ([#277](https://github.com/jamestelfer/acp-bridge/issues/277)) ([3010b2a](https://github.com/jamestelfer/acp-bridge/commit/3010b2aeafa7e87ab0e7fa51d5d4bd34f2dc8f66))
+* exit when the editor stops reading during shutdown ([#276](https://github.com/jamestelfer/acp-bridge/issues/276)) ([560d813](https://github.com/jamestelfer/acp-bridge/commit/560d813995da46bf23caa680031a01bee4d07278))
+* explain lost-run checks in diagnostics and record ADR 25 ([#278](https://github.com/jamestelfer/acp-bridge/issues/278)) ([1bee15b](https://github.com/jamestelfer/acp-bridge/commit/1bee15b65d3fb68428fb74f1b2556a6195d06911))
+* fail a prompt whose run ended unseen while the event stream was down ([#263](https://github.com/jamestelfer/acp-bridge/issues/263)) ([8ac439e](https://github.com/jamestelfer/acp-bridge/commit/8ac439e67513f1bc5ed942bbce87c30e4d15351c))
+* hide Crush 1.0.0's compaction footer from editors ([#250](https://github.com/jamestelfer/acp-bridge/issues/250)) ([acd245d](https://github.com/jamestelfer/acp-bridge/commit/acd245dcd2138eb3b0149aad988465427aaf622a))
+* let a --shared Crush server exit once its clients leave ([#241](https://github.com/jamestelfer/acp-bridge/issues/241)) ([45d2559](https://github.com/jamestelfer/acp-bridge/commit/45d255991b1479e4d93ab874e55fafca5e27b659))
+* let managed Crush servers self-exit and ignore SIGPIPE ([#280](https://github.com/jamestelfer/acp-bridge/issues/280)) ([347154b](https://github.com/jamestelfer/acp-bridge/commit/347154b0cad68877d7dbf0c9f09bb174cfec4978))
+* re-apply session model pins after a Crush server restart ([#242](https://github.com/jamestelfer/acp-bridge/issues/242)) ([8beaef8](https://github.com/jamestelfer/acp-bridge/commit/8beaef877656031a03d1aad837795f609188ae6e))
+* serialise mode changes per directory so the bridge records the mode Crush applied last ([#255](https://github.com/jamestelfer/acp-bridge/issues/255)) ([3f4321e](https://github.com/jamestelfer/acp-bridge/commit/3f4321e741cdca7372b6ef711c32ccb561f9c8fa))
+* show a loaded session as new as the event stream has it ([#275](https://github.com/jamestelfer/acp-bridge/issues/275)) ([4c3cbf5](https://github.com/jamestelfer/acp-bridge/commit/4c3cbf53973c8d90be772472d701216767016867))
+* show a new session's current model when the mode changes straight after it opens ([#259](https://github.com/jamestelfer/acp-bridge/issues/259)) ([cf6fc43](https://github.com/jamestelfer/acp-bridge/commit/cf6fc43e7abdaedafdba95982ff72776c947dada))
+* show every session the mode Crush is in after overlapping changes ([#273](https://github.com/jamestelfer/acp-bridge/issues/273)) ([bea2535](https://github.com/jamestelfer/acp-bridge/commit/bea2535d0e6bf41c3188c2d788f3bf3a58933df9))
+* show the model Crush will use when it changes while a session is answered ([#264](https://github.com/jamestelfer/acp-bridge/issues/264)) ([2a4c3cf](https://github.com/jamestelfer/acp-bridge/commit/2a4c3cf017def426f4ea0bbb0fb6dc34924b5275))
+* start the managed server when another process takes its port ([#266](https://github.com/jamestelfer/acp-bridge/issues/266)) ([d4f6a3a](https://github.com/jamestelfer/acp-bridge/commit/d4f6a3a2a725b93c776cc9b8b68ceb21c005e774))
+* stop showing subagent reports after their prompt has been answered ([#260](https://github.com/jamestelfer/acp-bridge/issues/260)) ([87e0d0d](https://github.com/jamestelfer/acp-bridge/commit/87e0d0df5aae78be65df1f0c20ebabe0a31b1217))
+
 ## [0.7.0](https://github.com/jamestelfer/acp-bridge/compare/v0.6.0...v0.7.0) (2026-12-10)
 
 
