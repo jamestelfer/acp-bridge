@@ -203,6 +203,7 @@ type Snapshot struct {
 	Stale        bool
 	Deleting     bool
 	HasPrompt    bool
+	LastUser     string
 	End          End
 }
 
@@ -576,6 +577,14 @@ type EffectCancelLostRun struct {
 }
 
 func (EffectCancelLostRun) turnEffect() {}
+
+// EffectRebuildLostRunHold asks drivePrompt to clear the root busy flag and
+// rebuild the hold after lost-run confirmation recovered a stored finish.
+type EffectRebuildLostRunHold struct {
+	Fence Fence
+}
+
+func (EffectRebuildLostRunHold) turnEffect() {}
 
 // EffectForgetSteers reports unread steer IDs forgotten by the machine so the
 // coordinator can drop their timestamps.

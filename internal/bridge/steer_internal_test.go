@@ -3,7 +3,6 @@ package bridge
 import (
 	"testing"
 	"testing/synctest"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -53,18 +52,38 @@ func TestASteerDoesNotJoinALaterPrompt(t *testing.T) {
 func TestClosingSteersWaitsForAtMostSteerWait(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		a, s := turnAgent(), &session{}
+		a, s := turnAgent(), &session{cwd: "/w"}
+		a.streams.workspaces["/w"] = &workspace{ready: make(chan struct{})}
+		a.reg.sessions["root"] = s
 		p := steerablePrompt(t, a, s)
 		steerID, ok := s.beginSteer(p, "use tabs", true)
 		require.True(t, ok)
 
-		began := time.Now()
-		a.awaitSteersSent(t.Context(), s.steerIdleChan())
-		assert.Equal(t, a.timing.SteerWait, time.Since(began))
+		// Cancel while steer POST is in flight: machine enters PhaseCancelling
+		// and schedules TimerSteerWait instead of immediately cancelling Crush.
+		out := a.stepTurn(t.Context(), s, "root", turn.EventCancel{Gen: p.gen, RootBusy: true}, stepOpts{expectedPrompt: p})
+		var waitFence turn.Fence
+		for _, eff := range out.Effects {
+			if st, ok := eff.(turn.EffectScheduleTimer); ok && st.Kind == turn.TimerSteerWait {
+				waitFence = st.Fence
+			}
+			_, isCancel := eff.(turn.EffectCancelCrush)
+			assert.False(t, isCancel, "must wait for admitted steer before cancelling Crush")
+		}
+		require.NotZero(t, waitFence.Attempt)
 
+		// Once TimerSteerWait fires, machine emits EffectCancelCrush without waiting further.
+		out = a.stepTurn(t.Context(), s, "root", turn.EventTimerFired{Kind: turn.TimerSteerWait, Fence: waitFence}, stepOpts{expectedPrompt: p})
+		hasCancel := false
+		for _, eff := range out.Effects {
+			if _, ok := eff.(turn.EffectCancelCrush); ok {
+				hasCancel = true
+			}
+		}
+		assert.True(t, hasCancel, "EffectCancelCrush must fire once SteerWait expires")
+
+		// Late steer completion is harmless.
 		a.steerSent(t.Context(), s, "root", p, steerID, true)
-		a.awaitSteersSent(t.Context(), s.steerIdleChan())
-		assert.Equal(t, a.timing.SteerWait, time.Since(began), "Crush has answered, so there is nothing to wait for")
 	})
 }
 

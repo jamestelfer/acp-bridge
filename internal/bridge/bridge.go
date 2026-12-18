@@ -310,20 +310,17 @@ type session struct {
 	// mu guards the turn state machine, the active prompt, the asks with their
 	// spans, and the failed grants. mu is a leaf: nothing is sent, no call is
 	// made and no channel operation can block under it.
-	mu           sync.Mutex
-	turn         *turn.Machine
-	lastUser     string // the last user message the bridge read for a turn, by ID
-	history      int    // how many of the messages Crush had stored when the bridge attached it still has
-	prompt       *prompt
-	closed       error           // why the session was closed, for a prompt that comes later
-	asks         map[uint64]*ask // the pending permission requests and question batches, by registration number
-	askSpans     map[uint64]*ask // those of them whose span is open
-	askRuns      uint64
-	steerSeq     uint64               // monotonic steer ID for turn.Machine
-	steerSentAt  map[uint64]time.Time // when each admitted steer was sent, for logs
-	steeredIDs   map[string]bool      // user message IDs matched to steers, for takeSent
-	steerPosting int                  // steers currently in flight to Crush
-	steerIdle    chan struct{}        // closed when steerPosting returns to zero
+	mu          sync.Mutex
+	turn        *turn.Machine
+	history     int // how many of the messages Crush had stored when the bridge attached it still has
+	prompt      *prompt
+	closed      error           // why the session was closed, for a prompt that comes later
+	asks        map[uint64]*ask // the pending permission requests and question batches, by registration number
+	askSpans    map[uint64]*ask // those of them whose span is open
+	askRuns     uint64
+	steerSeq    uint64               // monotonic steer ID for turn.Machine
+	steerSentAt map[uint64]time.Time // when each admitted steer was sent, for logs
+	steeredIDs  map[string]bool      // user message IDs matched to steers, for takeSent
 	// failedGrants are the permission IDs, with their tool calls, whose answer
 	// did not reach Crush; a request that comes again is explained once.
 	failedGrants map[string]string
@@ -790,29 +787,45 @@ func (a *Agent) Cancel(ctx context.Context, n acp.CancelNotification) error {
 }
 
 // cancelSession stops what the session runs, and settles what waits on the editor
-// in it.
+// in it. When an active posted prompt is driven by drivePrompt, cancellation
+// flows through turn.Machine (EventCancel -> EffectWaitSteersSent ->
+// EffectCancelCrush) so steer waiting and Crush cancellation stay effect-driven.
 func (a *Agent) cancelSession(ctx context.Context, s *session, id string) error {
-	// Steers stop before the permissions below are withdrawn: the turn would take
-	// one again once nothing waits on the editor.
 	st := s.status()
-	var steersSent <-chan struct{}
+	backend := a.backend(s.cwd)
+	// Active posted/local prompt: feed EventCancel into turn.Machine before
+	// withdrawing permissions so steer admission closes atomically, then let
+	// drivePrompt drain admitted steers and execute EffectCancelCrush.
+	if st.prompt != nil && st.active() && (st.Posted || st.Local) {
+		children := a.work.BusyChildren(st.prompt.work)
+		out := a.stepTurn(ctx, s, id, turn.EventCancel{
+			Gen:          st.gen,
+			BusyChildren: children,
+			RootBusy:     a.work.Busy(id),
+		}, stepOpts{expectedPrompt: st.prompt})
+		s.withdrawQuestions(func(k *ask) bool { return k.origin == id })
+		withdrawn := s.withdrawPermissions(causeCancelled, func(*ask) bool { return true })
+		var err error
+		if out.Reason == "" {
+			select {
+			case <-st.prompt.cancelDone:
+				err = st.prompt.cancelErr
+			case <-ctx.Done():
+				err = ctx.Err()
+			}
+		}
+		a.denyWithdrawn(ctx, backend, withdrawn)
+		return err
+	}
 	if st.prompt != nil && st.active() {
 		a.stepTurn(ctx, s, id, turn.EventContextCancelled{Gen: st.gen}, stepOpts{expectedPrompt: st.prompt})
-		steersSent = s.steerIdleChan()
 	}
 	s.withdrawQuestions(func(k *ask) bool { return k.origin == id })
-	// The editor's dialogs close now. Crush is told the requests were denied once
-	// it has been told to cancel, so it finds them cancelled rather than waiting.
 	withdrawn := s.withdrawPermissions(causeCancelled, func(*ask) bool { return true })
-	if steersSent != nil {
-		a.awaitSteersSent(ctx, steersSent) // a steer Crush takes after the cancel would start a run
-	}
-	backend := a.backend(s.cwd)
 	err := backend.Cancel(ctx, id)
 	if err == nil {
 		s.steersDropped(st.gen)
 	}
-	a.cancelHeld(ctx, s, id, backend)
 	a.denyWithdrawn(ctx, backend, withdrawn)
 	return err
 }

@@ -40,25 +40,6 @@ func (m *Machine) Steerable(rootBusy, hasAsks bool) bool {
 	return false
 }
 
-func (m *Machine) stepSteer(ev Event) (Outcome, bool) {
-	switch e := ev.(type) {
-	case EventSteerBegin:
-		return m.stepSteerBegin(e), true
-	case EventSteerSent:
-		return m.stepSteerSent(e), true
-	case EventSteerDropped:
-		return m.stepSteerDropped(e), true
-	case EventUserMessage:
-		return m.stepUserMessage(e), true
-	case EventCompactionChanged:
-		return m.stepCompactionChanged(e), true
-	case EventMissedTurnEnd:
-		return m.stepMissedTurnEnd(e), true
-	default:
-		return Outcome{}, false
-	}
-}
-
 func (m *Machine) stepSteerBegin(ev EventSteerBegin) Outcome {
 	if m.prompt == nil {
 		return Outcome{

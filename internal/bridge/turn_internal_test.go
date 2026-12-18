@@ -255,7 +255,7 @@ func TestFinishingACancellingPromptReturnsTheSessionToIdle(t *testing.T) {
 	t.Parallel()
 	a, s := turnAgent(), &session{}
 	p := begin(t, a, s, "hello", "run-1")
-	a.stepTurn(t.Context(), s, "root", turn.EventCancel{RootBusy: true}, stepOpts{skipCancelCrush: true})
+	a.stepTurn(t.Context(), s, "root", turn.EventCancel{RootBusy: true}, stepOpts{})
 	require.Equal(t, phaseCancelling, s.status().Phase)
 
 	s.finishPrompt(p)
@@ -274,7 +274,7 @@ func TestAnsweringAPromptEndsWhatItShows(t *testing.T) {
 	assert.Equal(t, phaseAnswering, s.status().Phase)
 	assert.False(t, s.status().active())
 	a.stepTurn(t.Context(), s, "root", turn.EventContextCancelled{}, stepOpts{})
-	a.stepTurn(t.Context(), s, "root", turn.EventCancel{}, stepOpts{skipCancelCrush: true})
+	a.stepTurn(t.Context(), s, "root", turn.EventCancel{}, stepOpts{})
 	assert.Equal(t, phaseAnswering, s.status().Phase, "a late cancel does not show the prompt's work again")
 	_, external := s.externalWork()
 	assert.False(t, external, "the prompt has not returned")
@@ -320,7 +320,7 @@ func TestCancelledPromptIsNotHandedOff(t *testing.T) {
 	a.timing.HandOffWait = 10 * time.Millisecond
 	p := begin(t, a, s, "hello", "run-1")
 
-	a.stepTurn(t.Context(), s, "root", turn.EventCancel{RootBusy: true}, stepOpts{skipCancelCrush: true})
+	a.stepTurn(t.Context(), s, "root", turn.EventCancel{RootBusy: true}, stepOpts{})
 	select {
 	case <-p.notify:
 	default:

@@ -74,26 +74,3 @@ func (a *Agent) handOff(ctx context.Context, s *session) {
 		a.log.WarnContext(ctx, "held prompt did not answer before the new prompt")
 	}
 }
-
-// cancelHeld stops, on session/cancel, the held children of the prompt held in
-// s that have a run in flight, and feeds EventCancel into the turn state
-// machine. Crush leaves children running when the parent alone is cancelled.
-func (a *Agent) cancelHeld(ctx context.Context, s *session, sid string, backend Backend) {
-	p := s.currentPrompt()
-	if p == nil {
-		return
-	}
-	children := a.work.BusyChildren(p.work)
-	for _, child := range children {
-		a.log.InfoContext(ctx, "cancelling held subagent", "child_session_id", child)
-		if err := backend.Cancel(ctx, child); err != nil {
-			// The prompt answers at the cancel grace instead.
-			a.log.WarnContext(ctx, "held subagent not cancelled", "child_session_id", child, "error", err)
-		}
-	}
-	a.stepTurn(ctx, s, sid, turn.EventCancel{
-		Gen:          p.gen,
-		BusyChildren: children,
-		RootBusy:     a.work.Busy(sid),
-	}, stepOpts{skipCancelCrush: true, expectedPrompt: p})
-}

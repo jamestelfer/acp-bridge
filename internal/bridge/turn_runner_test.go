@@ -129,6 +129,12 @@ func (b *stubTurnBackend) CancelLostRun(ctx context.Context, stored bool) bool {
 	return true
 }
 
+func (b *stubTurnBackend) RebuildLostRunHold(context.Context) {}
+
+func (b *stubTurnBackend) FinishCancel(error) {}
+
+func (b *stubTurnBackend) OnRootCancelled() {}
+
 func (b *stubTurnBackend) OnSessionDeleted() {
 	b.mu.Lock()
 	b.deletedCalls++
@@ -222,6 +228,7 @@ func TestDrivePromptTimersExpireOnVirtualClock(t *testing.T) {
 						t.Context(),
 						slog.New(slog.DiscardHandler),
 						"root-sid",
+						1,
 						nil,
 						tm,
 						coord,
@@ -277,6 +284,7 @@ func TestDrivePromptCancelTimerPreventsFiring(t *testing.T) {
 				t.Context(),
 				slog.New(slog.DiscardHandler),
 				"root-sid",
+				1,
 				nil,
 				tm,
 				coord,
@@ -347,6 +355,7 @@ func TestDrivePromptBusyCheckTimeoutAndLateReturn(t *testing.T) {
 					t.Context(),
 					slog.New(slog.DiscardHandler),
 					"root-sid",
+					1,
 					nil,
 					tm,
 					coord,
@@ -404,6 +413,7 @@ func TestDrivePromptBusyCheckTimeoutAndLateReturn(t *testing.T) {
 					t.Context(),
 					slog.New(slog.DiscardHandler),
 					"root-sid",
+					1,
 					nil,
 					tm,
 					coord,
@@ -462,6 +472,7 @@ func TestDrivePromptBusyCheckTimeoutAndLateReturn(t *testing.T) {
 					ctx,
 					slog.New(slog.DiscardHandler),
 					"root-sid",
+					1,
 					nil,
 					tm,
 					coord,
@@ -517,6 +528,7 @@ func TestDrivePromptLostRunEffects(t *testing.T) {
 				t.Context(),
 				slog.New(slog.DiscardHandler),
 				"root-sid",
+				1,
 				nil,
 				tm,
 				coord,
@@ -561,6 +573,7 @@ func TestDrivePromptLostRunEffects(t *testing.T) {
 				t.Context(),
 				slog.New(slog.DiscardHandler),
 				"root-sid",
+				1,
 				nil,
 				tm,
 				coord,
@@ -642,6 +655,7 @@ func TestDrivePromptCancelGraceStartsAfterSteerWait(t *testing.T) {
 					ctx,
 					slog.New(slog.DiscardHandler),
 					"root-sid",
+					1,
 					nil,
 					tm,
 					coord,
@@ -730,6 +744,7 @@ func TestDrivePromptCancelGraceStartsAfterSteerWait(t *testing.T) {
 					ctx,
 					slog.New(slog.DiscardHandler),
 					"root-sid",
+					1,
 					nil,
 					tm,
 					coord,
@@ -818,6 +833,7 @@ func TestDrivePromptDisconnectCancel(t *testing.T) {
 					t.Context(),
 					slog.New(slog.DiscardHandler),
 					"root-sid",
+					1,
 					connDone,
 					tm,
 					coord,
@@ -881,6 +897,7 @@ func TestDrivePromptDisconnectCancel(t *testing.T) {
 					t.Context(),
 					slog.New(slog.DiscardHandler),
 					"root-sid",
+					1,
 					connDone,
 					tm,
 					coord,
@@ -957,6 +974,7 @@ func TestDrivePromptFlushAndAnswerRunsOutsideLocksEvenWhenCancelled(t *testing.T
 				ctx,
 				slog.New(slog.DiscardHandler),
 				"root-sid",
+				1,
 				nil,
 				tm,
 				coord,

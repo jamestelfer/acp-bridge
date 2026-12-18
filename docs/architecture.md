@@ -193,9 +193,9 @@ Locks are taken from the top of this table down: a goroutine that holds one take
 
 | Order | Lock | Takes while held |
 | ----- | ---- | ---------------- |
-| 1 | A workspace's `park.mu` | `Tree.mu`, `Agent.mu` |
-| 2 | `session.selMu` | `trMu` (`resendUsage`) and what it takes, `configMu`, leaves |
-| 3 | A workspace's `trMu` | `Tracker.mu`, `Tree.mu`, leaves |
+| 1 | `session.selMu` | `trMu` (`resendUsage`) and what it takes, `configMu`, leaves |
+| 2 | A workspace's `trMu` | `park.mu` (new lookup admission), `Tracker.mu`, `Tree.mu`, leaves |
+| 3 | A workspace's `park.mu` | `Tree.mu`, `Agent.mu` |
 | 4 | `session.configMu` | `Agent.mu`, the writer locks |
 | 5 | The ACP library's write lock | `tapWriter.mu` and what it takes |
 | 6 | `tapWriter.mu` | Leaves: `acpTap.mu`, `promptCancels.mu`, the `mu` of `modeTurns` and of `steerTurns`, `Agent.mu` |
@@ -205,7 +205,7 @@ Locks are taken from the top of this table down: a goroutine that holds one take
 
 The order alone does not prevent every stall. These rules also apply:
 
-- `park.mu` and `trMu` are never held together. Turn quiescence checks read `parking.activeLookups` atomically so `stepTurn` can verify no parent lookup is in flight while holding `trMu`.
+- `park` acquires `trMu` → `park.mu` on its slow path to serialise new parent-lookup admission and `WorkRev` advancement with idle-answer commits; `park.mu` never takes `trMu`. Quiescence checks read `parking.activeLookups` atomically without taking `park.mu`.
 - Turn transitions that can commit an answer run through `stepTurn` under `trMu` → `session.mu`. `drivePrompt` executes all returned effects, timers, Crush REST checks, and `Agent.flush` outside every lock.
 - No goroutine holds the same lock of two sessions or two directories.
 - Of these locks, only `selMu` is held across Crush calls.

@@ -246,7 +246,7 @@ func (s *session) viewOf(id acp.ToolCallId) toolView {
 func (s *session) openChildCall(id acp.ToolCallId) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.machineLocked(turn.Config{}).Step(turn.EventChildCallOpened{ToolCallID: string(id)})
+	s.stepLocked(turn.Config{}, turn.EventChildCallOpened{ToolCallID: string(id)})
 }
 
 // childCallOpen reports whether s shows the subagent's tool call id as
@@ -267,7 +267,7 @@ func (s *session) closeChildCall(id acp.ToolCallId) bool {
 	defer s.mu.Unlock()
 	m := s.machineLocked(turn.Config{})
 	open := m.HasOpenChildCall(string(id))
-	m.Step(turn.EventChildCallClosed{ToolCallID: string(id)})
+	s.stepLocked(turn.Config{}, turn.EventChildCallClosed{ToolCallID: string(id)})
 	return open
 }
 

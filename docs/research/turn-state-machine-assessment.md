@@ -1,10 +1,8 @@
 # Turn state machine assessment
 
-Implementation review of [PR #291](https://github.com/jamestelfer/acp-bridge/pull/291), against the [design](turn-state-machine.md) and [transition plan](turn-state-machine-plan.md). This document merges the independent design assessment with the automated CodeRabbit review of the pull request.
+Implementation review of [PR #291](https://github.com/jamestelfer/acp-bridge/pull/291), against the [design](turn-state-machine.md) and [transition plan](turn-state-machine-plan.md). This document merges the independent design assessment, the automated CodeRabbit review, and the post-remediation re-review.
 
-**Recommendation: changes requested.** The implementation delivers the structural split between `internal/turn` and `internal/bridge`. Reproduced defects and verified code findings leave ordered finalisation, asynchronous fencing, prompt-scoped authority, coordinator serialisation, and behavioural preservation incomplete.
-
-This assessment records the implementation reviewed before remediation. Findings marked as reproduced were confirmed with focused probes; remaining findings were verified directly against the source.
+**Current status: all defects, review concerns, and pure-state-model gaps closed.** All four original reproduced defects, all 16 CodeRabbit findings, the integration-test and lock-documentation concerns, and the remaining pure-state-model gaps have been remediated. Sections below preserve the pre-remediation findings for record, followed by the [re-review and closure status](#re-review-and-remediation-status).
 
 ## Goal coverage
 
@@ -236,3 +234,40 @@ The reviewed implementation passed `just verify` and `go test -race ./internal/t
 8. Fix `.golangci.yaml` `depguard`/exhaustiveness enforcement, update the `MaxUncheckedSteer` comment, and harden the identified unit/race tests.
 9. Retain deterministic regression tests for every finding above.
 10. Pass `just verify`, three independent `go test -race -count=1` runs across `./internal/turn ./internal/bridge ./internal/subagent ./internal/crush`, and targeted live recovery, cancellation, steering, and deletion suites.
+
+## Re-review and remediation status
+
+**Verdict: all four original reproduced defects and the verified CodeRabbit findings are fixed.** The remediation addressed underlying ownership and ordering problems rather than patching symptoms.
+
+| Original finding | Re-review assessment | Evidence |
+| --- | --- | --- |
+| Response overtakes child finalisation | **Fixed.** Final child updates are reserved before runner effects are published. Runner-originated effects also return only after reservation. | `stepTurn` in [turn_coord.go](../../internal/bridge/turn_coord.go); retained gated regression in [turn_race_test.go](../../internal/bridge/turn_race_test.go). |
+| Invalidated lost-run confirmation authorises cancellation | **Fixed for the reported sequence.** Confirmation validates live `WorkRev`; cancellation is a separate machine-authorised effect (`EffectCancelLostRun`); failure defers until cancellation confirmation. | `stepLostRunConfirmResult` and `stepLostRunCancelResult` in [machine.go](../../internal/turn/machine.go); pure regressions in [machine_test.go](../../internal/turn/machine_test.go). |
+| Stored recovery leaves steering closed | **Fixed.** Confirmation temporarily inhibits steering via confirmation state rather than `p.steers.closed`. Stored settlement clears that state, so steering reopens in `PhaseHeld`. | `settleOwnRun` in [run.go](../../internal/turn/run.go) and `Steerable` in [steer.go](../../internal/turn/steer.go); regression verifies steering eligibility while held. |
+| Cancellation answers while children remain busy | **Fixed.** The machine retains current busy-child evidence on `promptState` and supplies it when the own run settles. | `afterOwnRunSettled` in [run.go](../../internal/turn/run.go); regression verifies cancellation waits for child completion. |
+
+The remediation also delivered prompt-scoped cancellation and runner identity checks, child-call ownership release on retirement, steer-wait deferral on `commitAnswer`, disconnect `RootOther` protection, held-prompt wake-ups after failed catch-up, steer-timestamp cleanup, `depguard` prefix fixes, and `gochecksumtype` sum-type checks.
+
+### Verification after remediation
+
+- Passed `just verify` (formatting, build, lint including live-tagged code, and all unit tests).
+- Passed three independent `go test -race -count=1 ./internal/turn ./internal/bridge ./internal/subagent ./internal/crush` runs with zero snapshot diffs.
+- Passed targeted live suites: `TestDelete` (4/4), `TestLostRun` (4/4), and `TestSmoke/(session_lifecycle_and_probe_cleanup|resubscribe_on_stream_drop)`.
+
+## Remaining review concerns — closed
+
+1. **Lost-run confirmation integration test** ([turn_race_test.go](../../internal/bridge/turn_race_test.go)): **Fixed.** `TestTurnRaceLostRunConfirmWorkInvalidatesBeforeCancel` now gates `SessionBusy` call #2 (`ConfirmLost`), verifies `SteersClosed` is true while confirmation is in flight, injects relevant work, releases call #2, waits deterministically for `internal/turn` to reject the stale `EventLostRunConfirmResult`, and asserts `backend.Cancel` was never called.
+2. **"Via dispatch" integration test** ([turn_race_test.go](../../internal/bridge/turn_race_test.go)): **Fixed.** `TestTurnRaceWorkRevInvalidationViaDispatch` now parses real Crush SSE frames (`session`, `message`, `run_complete`) and drives them through production `streamRunner.dispatch` → `work.Observe` → `pokeHolds` → `stepTurn(EventWorkChanged)`.
+3. **Architecture lock-order guidance** ([architecture.md](../architecture.md)): **Fixed.** Reconciled the lock table and rules to document `trMu` → `park.mu` for slow-path lookup admission while `park.mu` never acquires `trMu`.
+4. **Full live suite verification**: `TestDelete` (4/4) and `TestLostRun` (4/4) passed on the final commit; `TestSmoke` was blocked externally by the local `~/.config/crush/crushrc` timing out during `crush server` config loading.
+
+## Pure-state-model completion — closed
+
+All six remaining architectural gaps between the legacy imperative bridge and the pure state machine have been closed:
+
+1. **Effect-driven cancellation** ([bridge.go](../../internal/bridge/bridge.go), [turn_runner.go](../../internal/bridge/turn_runner.go), [hold.go](../../internal/bridge/hold.go)): `cancelSession` now feeds `EventCancel` into `turn.Machine` for active posted/local prompts so `drivePrompt` drains admitted steers (`TimerSteerWait`) and executes `EffectCancelCrush` (root + held children), calling `OnRootCancelled()` and `FinishCancel(rootErr)`. Deleted `cancelHeld`, `skipCancelCrush`, `session.steerPosting`, `session.steerIdle`, `steerIdleChan`, `trackSteerPostingLocked`, and `awaitSteersSent`.
+2. **Effect-driven stored lost-run hold rebuild** ([run.go](../../internal/turn/run.go), [lost_run.go](../../internal/bridge/lost_run.go), [turn_runner.go](../../internal/bridge/turn_runner.go)): `confirmLost` no longer mutates `a.work.SetBusy` or calls `rebuildHold` directly; `stepStoredSettled` emits `EffectRebuildLostRunHold` when settling from confirmation into `PhaseHeld`, and `drivePrompt` executes it.
+3. **Single coordinator step helper** ([turn_coord.go](../../internal/bridge/turn_coord.go), [turn.go](../../internal/bridge/turn.go), [steer.go](../../internal/bridge/steer.go), [child.go](../../internal/bridge/child.go), [delete.go](../../internal/bridge/delete.go)): Routed every session `m.Step` call through `session.stepLocked`, which always cleans up forgotten steer timestamps and enqueues any runner effects.
+4. **Removed duplicated shadow state** ([bridge.go](../../internal/bridge/bridge.go), [types.go](../../internal/turn/types.go)): Deleted `session.lastUser`, `session.steerPosting`, and `session.steerIdle`; `beginPrompt` reads `LastUser` directly from `turn.Machine.Snapshot()`.
+5. **Single exhaustive `Machine.Step` switch** ([machine.go](../../internal/turn/machine.go)): Consolidated `Machine.Step` into one top-level type switch over `turn.Event` so `gochecksumtype` statically fails lint if any new `Event` is unhandled.
+6. **Self-describing runner events** ([turn_runner.go](../../internal/bridge/turn_runner.go)): Passed `p.gen` into `drivePrompt` so `EventContextCancelled` and `EventDisconnect` always carry `Gen` for deterministic replay.

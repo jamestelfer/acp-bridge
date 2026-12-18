@@ -183,6 +183,7 @@ func (m *Machine) Snapshot() Snapshot {
 		Stale:     m.stale,
 		Deleting:  m.deleting,
 		HasPrompt: m.prompt != nil,
+		LastUser:  m.lastUser,
 	}
 	if p := m.prompt; p != nil {
 		snap.WorkRev = p.workRev
@@ -206,95 +207,85 @@ func (m *Machine) HasOpenChildCall(toolCallID string) bool {
 }
 
 // Step processes a single typed Event and returns the pure Outcome.
+//
+//nolint:gocyclo // exhaustive sum-type dispatch for turn.Event (enforced by gochecksumtype)
 func (m *Machine) Step(ev Event) Outcome {
-	if out, ok := m.stepLifecycle(ev); ok {
-		return out
-	}
-	if out, ok := m.stepRun(ev); ok {
-		return out
-	}
-	if out, ok := m.stepSteer(ev); ok {
-		return out
-	}
-	if out, ok := m.stepEnding(ev); ok {
-		return out
-	}
-	if out, ok := m.stepLostRun(ev); ok {
-		return out
-	}
-	return Outcome{Reason: reasonUnknownEvent}
-}
-
-func (m *Machine) stepLifecycle(ev Event) (Outcome, bool) {
 	switch e := ev.(type) {
 	case EventPromptBegin:
-		return m.stepPromptBegin(e), true
+		return m.stepPromptBegin(e)
 	case EventPromptPosted:
-		return m.stepPromptPosted(e), true
+		return m.stepPromptPosted(e)
 	case EventPromptLocal:
-		return m.stepPromptLocal(e), true
+		return m.stepPromptLocal(e)
 	case EventPromptFinished:
-		return m.stepPromptFinished(e), true
+		return m.stepPromptFinished(e)
+	case EventFinishRecorded:
+		return m.stepFinishRecorded(e)
+	case EventRunCompleted:
+		return m.stepRunCompleted(e)
+	case EventStoredSettled:
+		return m.stepStoredSettled(e)
+	case EventLocalSettled:
+		return m.stepLocalSettled(e)
+	case EventRootTurnEnded:
+		return m.stepRootTurnEnded(e)
 	case EventWorkChanged:
-		return m.stepWorkChanged(e), true
+		return m.stepWorkChanged(e)
 	case EventBusyCheckResult:
-		return m.stepBusyCheckResult(e), true
+		return m.stepBusyCheckResult(e)
+	case EventSteerBegin:
+		return m.stepSteerBegin(e)
+	case EventSteerSent:
+		return m.stepSteerSent(e)
+	case EventSteerDropped:
+		return m.stepSteerDropped(e)
+	case EventUserMessage:
+		return m.stepUserMessage(e)
+	case EventCompactionChanged:
+		return m.stepCompactionChanged(e)
+	case EventMissedTurnEnd:
+		return m.stepMissedTurnEnd(e)
 	case EventChildCallOpened:
-		return m.stepChildCallOpened(e), true
+		return m.stepChildCallOpened(e)
 	case EventChildCallClosed:
-		return m.stepChildCallClosed(e), true
+		return m.stepChildCallClosed(e)
 	case EventTimerFired:
-		return m.stepTimerFired(e), true
-	default:
-		return Outcome{}, false
-	}
-}
-
-func (m *Machine) stepEnding(ev Event) (Outcome, bool) {
-	switch e := ev.(type) {
+		return m.stepTimerFired(e)
 	case EventHandOff:
-		return m.stepHandOff(e), true
+		return m.stepHandOff(e)
 	case EventCancel:
-		return m.stepCancel(e), true
+		return m.stepCancel(e)
 	case EventContextCancelled:
-		return m.stepContextCancelled(e), true
+		return m.stepContextCancelled(e)
 	case EventDisconnect:
-		return m.stepDisconnect(e), true
+		return m.stepDisconnect(e)
 	case EventStreamEnded:
-		return m.stepStreamEnded(e), true
+		return m.stepStreamEnded(e)
+	case EventStreamResumed:
+		return m.stepStreamResumed()
 	case EventCaughtUp:
 		m.stale = false
-		return Outcome{}, true
+		return Outcome{}
 	case EventSessionDeleting:
 		m.deleting = true
-		return Outcome{}, true
+		return Outcome{}
 	case EventSessionDeleteAborted:
 		m.deleting = false
-		return Outcome{}, true
+		return Outcome{}
 	case EventSessionClosed:
-		return m.stepSessionClosed(e), true
+		return m.stepSessionClosed(e)
 	case EventExternalWork:
-		return m.stepExternalWork(), true
+		return m.stepExternalWork()
 	case EventExternalEnded:
-		return m.stepExternalEnded(), true
-	default:
-		return Outcome{}, false
-	}
-}
-
-func (m *Machine) stepLostRun(ev Event) (Outcome, bool) {
-	switch e := ev.(type) {
-	case EventStreamResumed:
-		return m.stepStreamResumed(), true
+		return m.stepExternalEnded()
 	case EventLostRunCheckResult:
-		return m.stepLostRunCheckResult(e), true
+		return m.stepLostRunCheckResult(e)
 	case EventLostRunConfirmResult:
-		return m.stepLostRunConfirmResult(e), true
+		return m.stepLostRunConfirmResult(e)
 	case EventLostRunCancelResult:
-		return m.stepLostRunCancelResult(e), true
-	default:
-		return Outcome{}, false
+		return m.stepLostRunCancelResult(e)
 	}
+	return Outcome{Reason: reasonUnknownEvent}
 }
 
 func (m *Machine) stepPromptBegin(ev EventPromptBegin) Outcome {

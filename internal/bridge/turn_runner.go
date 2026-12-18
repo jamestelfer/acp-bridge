@@ -38,6 +38,9 @@ type turnBackend interface {
 	BusySessions() []string
 	ConfirmLost(ctx context.Context) lostConfirmOutcome
 	CancelLostRun(ctx context.Context, stored bool) bool
+	RebuildLostRunHold(ctx context.Context)
+	FinishCancel(err error)
+	OnRootCancelled()
 	OnSessionDeleted()
 }
 
@@ -54,6 +57,7 @@ func drivePrompt(
 	ctx context.Context,
 	log *slog.Logger,
 	sid string,
+	gen uint64,
 	connDone <-chan struct{},
 	timing timing,
 	coord turnCoordinator,
@@ -70,6 +74,7 @@ func drivePrompt(
 		cancelWorkers: cancelWorkers,
 		log:           log,
 		sid:           sid,
+		gen:           gen,
 		connDone:      connDone,
 		timing:        timing,
 		coord:         coord,
@@ -86,6 +91,7 @@ type turnRunner struct {
 	cancelWorkers context.CancelFunc
 	log           *slog.Logger
 	sid           string
+	gen           uint64
 	connDone      <-chan struct{}
 	timing        timing
 	coord         turnCoordinator
@@ -100,6 +106,7 @@ type turnRunner struct {
 	steerWait         turnTimer
 	lostRunCheck      turnTimer
 	lostRunBusyFailed atomic.Bool
+	cancelStarted     bool
 }
 
 type turnTimer struct {
@@ -138,8 +145,13 @@ func (t *turnTimer) fired() turn.Fence {
 }
 
 func (r *turnRunner) run() turn.End {
-	defer r.stopAllTimers()
-	defer r.cancelWorkers()
+	defer func() {
+		r.stopAllTimers()
+		r.cancelWorkers()
+		if !r.cancelStarted && r.be != nil {
+			r.be.FinishCancel(nil)
+		}
+	}()
 
 	if end, done := r.drain(); done {
 		return end
@@ -170,10 +182,10 @@ func (r *turnRunner) run() turn.End {
 func (r *turnRunner) nextEvent(ctxDone, connDone <-chan struct{}) (turn.Event, bool) {
 	select {
 	case <-ctxDone:
-		return turn.EventContextCancelled{}, false
+		return turn.EventContextCancelled{Gen: r.gen}, false
 	case <-connDone:
 		_, _, rootBusy, _, busyChildren := r.coord.WorkSnapshot()
-		return turn.EventDisconnect{RootBusy: rootBusy, BusyChildren: busyChildren}, false
+		return turn.EventDisconnect{Gen: r.gen, RootBusy: rootBusy, BusyChildren: busyChildren}, false
 	case <-r.coord.Notify():
 		return nil, true
 	case <-r.finishGrace.ch():
@@ -238,6 +250,8 @@ func (r *turnRunner) exec(eff turn.Effect) (turn.End, bool) {
 		r.startConfirmLostRun(e.Fence)
 	case turn.EffectCancelLostRun:
 		r.startCancelLostRun(e.Fence, e.Stored)
+	case turn.EffectRebuildLostRunHold:
+		r.startRebuildLostRunHold()
 	case turn.EffectCancelCrush:
 		r.cancelCrush(e)
 	case turn.EffectFlushAndAnswer:
@@ -419,19 +433,26 @@ func (r *turnRunner) startCancelLostRun(fence turn.Fence, stored bool) {
 	}()
 }
 
+func (r *turnRunner) startRebuildLostRunHold() {
+	if r.be == nil {
+		return
+	}
+	go r.be.RebuildLostRunHold(r.workerCtx)
+}
+
 func (r *turnRunner) cancelCrush(eff turn.EffectCancelCrush) {
 	if r.be == nil {
 		return
 	}
-	targets := make([]string, 0, 1+len(eff.ChildTargets))
-	if eff.CancelRoot {
-		targets = append(targets, r.sid)
-	}
-	targets = append(targets, eff.ChildTargets...)
-	if len(targets) == 0 {
-		return
-	}
 	if eff.Disconnect {
+		targets := make([]string, 0, 1+len(eff.ChildTargets))
+		if eff.CancelRoot {
+			targets = append(targets, r.sid)
+		}
+		targets = append(targets, eff.ChildTargets...)
+		if len(targets) == 0 {
+			return
+		}
 		cctx, cancel := context.WithTimeout(r.workerCtx, r.timing.CleanupWait)
 		defer cancel()
 		for _, id := range targets {
@@ -442,14 +463,24 @@ func (r *turnRunner) cancelCrush(eff turn.EffectCancelCrush) {
 		}
 		return
 	}
+	r.cancelStarted = true
 	go func() {
-		for _, id := range targets {
-			if r.workerCtx.Err() != nil {
-				return
+		cctx, cancel := context.WithTimeout(context.WithoutCancel(r.ctx), r.timing.RestCheckWait)
+		defer cancel()
+		var rootErr error
+		defer func() { r.be.FinishCancel(rootErr) }()
+		if eff.CancelRoot {
+			rootErr = r.be.Cancel(cctx, r.sid)
+			if rootErr == nil {
+				r.be.OnRootCancelled()
+			} else if r.workerCtx.Err() == nil {
+				r.log.WarnContext(cctx, "crush session not cancelled", "session_id", r.sid, "error", rootErr)
 			}
-			r.log.InfoContext(r.workerCtx, "cancelling crush session", "session_id", id)
-			if err := r.be.Cancel(r.workerCtx, id); err != nil && r.workerCtx.Err() == nil {
-				r.log.WarnContext(r.workerCtx, "crush session not cancelled", "session_id", id, "error", err)
+		}
+		for _, child := range eff.ChildTargets {
+			r.log.InfoContext(cctx, "cancelling held subagent", "child_session_id", child)
+			if err := r.be.Cancel(cctx, child); err != nil {
+				r.log.WarnContext(cctx, "held subagent not cancelled", "child_session_id", child, "error", err)
 			}
 		}
 	}()

@@ -132,11 +132,10 @@ func (a *Agent) workSnapshot(s *session, sid string, p *prompt) (idle bool, wait
 }
 
 type stepOpts struct {
-	holdingTrMu     bool
-	fromRunner      bool
-	skipCancelCrush bool
-	refreshWork     bool
-	expectedPrompt  *prompt
+	holdingTrMu    bool
+	fromRunner     bool
+	refreshWork    bool
+	expectedPrompt *prompt
 }
 
 // stepTurn serializes one Event into s.turn under the repository lock order
@@ -209,16 +208,26 @@ func (a *Agent) stepTurnLocked(ctx context.Context, s *session, cfg turn.Config,
 	prevPhase := m.Phase()
 	p := s.prompt
 	out := m.Step(ev)
-	if um, ok := ev.(turn.EventUserMessage); ok && (um.Prompted || um.Report) {
-		s.lastUser = um.MessageID
-	}
-	s.trackSteerPostingLocked(ev, out.Effects)
 	s.forgetSteerTimestampsLocked(out.Effects)
-	commit, runnerEffects := partitionEffects(out.Effects, opts.skipCancelCrush)
+	commit, runnerEffects := partitionEffects(out.Effects)
 	enteredHold := out.Transition != nil && out.Transition.To == turn.PhaseHeld
 	activePrompt := s.prompt
 	a.observeLostRunLocked(ctx, p, prevPhase, ev, out, commit)
 	return out, p, activePrompt, commit, runnerEffects, enteredHold
+}
+
+// stepLocked is the single coordinator helper for session methods that already
+// hold s.mu and feed non-committing events into s.turn. It always cleans up
+// forgotten steer timestamps and enqueues any runner effects onto s.prompt so
+// no effect emitted by internal/turn can be silently dropped.
+func (s *session) stepLocked(cfg turn.Config, ev turn.Event) turn.Outcome {
+	out := s.machineLocked(cfg).Step(ev)
+	s.forgetSteerTimestampsLocked(out.Effects)
+	_, runnerEffects := partitionEffects(out.Effects)
+	if s.prompt != nil && len(runnerEffects) > 0 {
+		s.prompt.enqueueLocked(runnerEffects...)
+	}
+	return out
 }
 
 func (s *session) forgetSteerTimestampsLocked(effects []turn.Effect) {
@@ -231,7 +240,7 @@ func (s *session) forgetSteerTimestampsLocked(effects []turn.Effect) {
 	}
 }
 
-func partitionEffects(effects []turn.Effect, skipCancelCrush bool) (*turn.EffectCommitAnswer, []turn.Effect) {
+func partitionEffects(effects []turn.Effect) (*turn.EffectCommitAnswer, []turn.Effect) {
 	var commit *turn.EffectCommitAnswer
 	runnerEffects := make([]turn.Effect, 0, len(effects))
 	for _, eff := range effects {
@@ -240,10 +249,6 @@ func partitionEffects(effects []turn.Effect, skipCancelCrush bool) (*turn.Effect
 			c := e
 			commit = &c
 		case turn.EffectSteerDecision, turn.EffectUserMessageMatched, turn.EffectBeginRejected, turn.EffectForgetSteers:
-		case turn.EffectCancelCrush:
-			if !skipCancelCrush {
-				runnerEffects = append(runnerEffects, eff)
-			}
 		default:
 			runnerEffects = append(runnerEffects, eff)
 		}
@@ -266,7 +271,7 @@ func (a *Agent) seedHoldWork(s *session, sid string, cfg turn.Config, activeProm
 		BusyChildren:  busyChildren,
 		Relevant:      false,
 	})
-	_, extra := partitionEffects(holdOut.Effects, false)
+	_, extra := partitionEffects(holdOut.Effects)
 	if len(extra) == 0 {
 		return runnerEffects
 	}
@@ -283,29 +288,6 @@ func (a *Agent) afterStepTurn(ctx context.Context, s *session, sid string, p *pr
 	if commit != nil {
 		a.failChildCalls(s, acp.SessionId(sid), toToolCallIDs(commit.ClaimedChildCalls))
 		a.logCommit(ctx, p, commit)
-	}
-}
-
-func (s *session) trackSteerPostingLocked(ev turn.Event, effects []turn.Effect) {
-	switch ev.(type) {
-	case turn.EventSteerBegin:
-		for _, eff := range effects {
-			if d, ok := eff.(turn.EffectSteerDecision); ok && d.Admitted {
-				if s.steerPosting == 0 {
-					s.steerIdle = make(chan struct{})
-				}
-				s.steerPosting++
-			}
-		}
-	case turn.EventSteerSent:
-		if s.steerPosting > 0 {
-			s.steerPosting--
-			if s.steerPosting == 0 && s.steerIdle != nil {
-				close(s.steerIdle)
-				s.steerIdle = nil
-			}
-		}
-	default:
 	}
 }
 
@@ -348,7 +330,7 @@ func (a *Agent) drivePrompt(ctx context.Context, s *session, p *prompt, sid stri
 	coord := &promptCoord{a: a, ctx: ctx, s: s, p: p, sid: sid}
 	be := &promptBackend{a: a, s: s, p: p, sid: sid}
 	flusher := &promptFlusher{a: a, cwd: s.cwd}
-	return drivePrompt(ctx, a.log, sid, connDone, a.timing, coord, be, flusher)
+	return drivePrompt(ctx, a.log, sid, p.gen, connDone, a.timing, coord, be, flusher)
 }
 
 type promptCoord struct {
@@ -421,6 +403,18 @@ func (b *promptBackend) ConfirmLost(ctx context.Context) lostConfirmOutcome {
 
 func (b *promptBackend) CancelLostRun(ctx context.Context, stored bool) bool {
 	return b.a.cancelConfirmedLostRun(ctx, b.s, b.p, b.sid, stored)
+}
+
+func (b *promptBackend) RebuildLostRunHold(ctx context.Context) {
+	b.a.finishLostRunFromStored(ctx, b.s, b.p, b.sid)
+}
+
+func (b *promptBackend) FinishCancel(err error) {
+	b.p.finishCancel(err)
+}
+
+func (b *promptBackend) OnRootCancelled() {
+	b.s.steersDropped(b.p.gen)
 }
 
 func (b *promptBackend) OnSessionDeleted() {

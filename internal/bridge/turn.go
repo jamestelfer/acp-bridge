@@ -4,6 +4,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/jamestelfer/acp-bridge/internal/subagent"
 	"github.com/jamestelfer/acp-bridge/internal/translate"
@@ -47,21 +48,32 @@ type prompt struct {
 	// Guarded by s.mu.
 	lost lostRunDiag
 
-	notify  chan struct{} // wakes drivePrompt when pending has effects; capacity 1
-	done    chan struct{} // closed when the Prompt call has returned
-	closing bool          // guards close(done) under s.mu
+	notify     chan struct{} // wakes drivePrompt when pending has effects; capacity 1
+	done       chan struct{} // closed when the Prompt call has returned
+	closing    bool          // guards close(done) under s.mu
+	cancelDone chan struct{} // closed once drivePrompt finishes EffectCancelCrush
+	cancelOnce sync.Once
+	cancelErr  error
 }
 
 func (a *Agent) newPrompt(s *session, sid, text string, work *subagent.Hold, runID string) *prompt {
 	return &prompt{
-		s:      s,
-		sid:    sid,
-		runID:  runID,
-		text:   text,
-		work:   work,
-		notify: make(chan struct{}, 1),
-		done:   make(chan struct{}),
+		s:          s,
+		sid:        sid,
+		runID:      runID,
+		text:       text,
+		work:       work,
+		notify:     make(chan struct{}, 1),
+		done:       make(chan struct{}),
+		cancelDone: make(chan struct{}),
 	}
+}
+
+func (p *prompt) finishCancel(err error) {
+	p.cancelOnce.Do(func() {
+		p.cancelErr = err
+		close(p.cancelDone)
+	})
 }
 
 func (p *prompt) enqueueLocked(effects ...turn.Effect) {
@@ -105,8 +117,8 @@ func (s *session) beginPrompt(p *prompt, cfg turn.Config, rootBusy bool) error {
 	defer s.mu.Unlock()
 	m := s.machineLocked(cfg)
 	m.SetConfig(cfg)
-	before := s.lastUser
-	out := m.Step(turn.EventPromptBegin{
+	before := m.Snapshot().LastUser
+	out := s.stepLocked(cfg, turn.EventPromptBegin{
 		RunID:    p.runID,
 		Text:     p.text,
 		RootBusy: rootBusy,
@@ -133,14 +145,14 @@ func (s *session) beginPrompt(p *prompt, cfg turn.Config, rootBusy bool) error {
 func (s *session) promptPosted(p *prompt) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.machineLocked(turn.Config{}).Step(turn.EventPromptPosted{Gen: p.gen})
+	s.stepLocked(turn.Config{}, turn.EventPromptPosted{Gen: p.gen})
 }
 
 // runsLocally records that the bridge runs p's turn with a call of its own.
 func (s *session) runsLocally(p *prompt) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.machineLocked(turn.Config{}).Step(turn.EventPromptLocal{Gen: p.gen})
+	s.stepLocked(turn.Config{}, turn.EventPromptLocal{Gen: p.gen})
 }
 
 // finishPrompt ends p's hold on the session, once its Prompt call is about to
@@ -149,8 +161,7 @@ func (s *session) finishPrompt(p *prompt) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.prompt == p {
-		out := s.machineLocked(turn.Config{}).Step(turn.EventPromptFinished{Gen: p.gen})
-		s.forgetSteerTimestampsLocked(out.Effects)
+		s.stepLocked(turn.Config{}, turn.EventPromptFinished{Gen: p.gen})
 		s.prompt = nil
 	}
 }
@@ -188,7 +199,7 @@ func (s *session) takeSent(text, messageID string) bool {
 	if snap.Echo != "" {
 		return snap.Echo == messageID
 	}
-	out := m.Step(turn.EventUserMessage{
+	out := s.stepLocked(turn.Config{}, turn.EventUserMessage{
 		MessageID: messageID,
 		Text:      text,
 		Prompted:  true,
@@ -230,7 +241,7 @@ const (
 func (s *session) externalWork() (transition, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	out := s.machineLocked(turn.Config{}).Step(turn.EventExternalWork{})
+	out := s.stepLocked(turn.Config{}, turn.EventExternalWork{})
 	if out.Transition == nil {
 		return transition{}, false
 	}
@@ -242,7 +253,7 @@ func (s *session) externalWork() (transition, bool) {
 func (s *session) externalEnded(u *translate.Update) (transition, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	out := s.machineLocked(turn.Config{}).Step(turn.EventExternalEnded{})
+	out := s.stepLocked(turn.Config{}, turn.EventExternalEnded{})
 	if out.Transition == nil {
 		return transition{}, false
 	}
@@ -255,10 +266,7 @@ func (s *session) externalEnded(u *translate.Update) (transition, bool) {
 func (s *session) streamEnded() (transition, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	out := s.machineLocked(turn.Config{}).Step(turn.EventStreamEnded{})
-	if p := s.prompt; p != nil && len(out.Effects) > 0 {
-		p.enqueueLocked(out.Effects...)
-	}
+	out := s.stepLocked(turn.Config{}, turn.EventStreamEnded{})
 	if out.Transition == nil {
 		return transition{}, false
 	}
@@ -270,7 +278,7 @@ func (s *session) streamEnded() (transition, bool) {
 func (s *session) caughtUp() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.machineLocked(turn.Config{}).Step(turn.EventCaughtUp{})
+	s.stepLocked(turn.Config{}, turn.EventCaughtUp{})
 }
 
 // turnStatus is a snapshot of where a session's turn is, read under one lock.

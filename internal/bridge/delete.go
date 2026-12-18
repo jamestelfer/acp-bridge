@@ -114,9 +114,9 @@ func (s *session) setDeleting(deleting bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if deleting {
-		s.machineLocked(turn.Config{}).Step(turn.EventSessionDeleting{})
+		s.stepLocked(turn.Config{}, turn.EventSessionDeleting{})
 	} else {
-		s.machineLocked(turn.Config{}).Step(turn.EventSessionDeleteAborted{})
+		s.stepLocked(turn.Config{}, turn.EventSessionDeleteAborted{})
 	}
 }
 

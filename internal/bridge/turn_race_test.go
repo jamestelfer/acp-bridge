@@ -17,6 +17,7 @@ import (
 
 	"github.com/jamestelfer/acp-bridge/internal/crushevent"
 	"github.com/jamestelfer/acp-bridge/internal/subagent"
+	"github.com/jamestelfer/acp-bridge/internal/translate"
 	"github.com/jamestelfer/acp-bridge/internal/turn"
 )
 
@@ -26,6 +27,7 @@ type busyGateBackend struct {
 	Backend
 	entered   chan struct{}
 	release   chan struct{}
+	gateCall  int32 // 1-based SessionBusy call to pause (defaults to 1 when <= 0)
 	calls     atomic.Int32
 	cancelCnt atomic.Int32
 	msgsErr   error
@@ -33,12 +35,18 @@ type busyGateBackend struct {
 
 func (b *busyGateBackend) SessionBusy(context.Context, string) (bool, error) {
 	n := b.calls.Add(1)
-	select {
-	case b.entered <- struct{}{}:
-	default:
+	gate := b.gateCall
+	if gate <= 0 {
+		gate = 1
 	}
-	if n == 1 && b.release != nil {
-		<-b.release
+	if n == gate {
+		select {
+		case b.entered <- struct{}{}:
+		default:
+		}
+		if b.release != nil {
+			<-b.release
+		}
 	}
 	return false, nil
 }
@@ -204,7 +212,16 @@ func TestTurnRaceWorkRevInvalidationViaDispatch(t *testing.T) {
 	a.streams.init(a, nil)
 	a.config.init(a)
 	a.reg.init(a)
-	w := &workspace{ready: make(chan struct{}), be: be}
+	a.spans = turnTrace{serve: t.Context(), lookup: func(id string) (*session, string) {
+		if s := a.session(id); s != nil {
+			return s, ""
+		}
+		if _, s := a.rootOf(id); s != nil {
+			return s, id
+		}
+		return nil, ""
+	}}
+	w := &workspace{cwd: "/w", ready: make(chan struct{}), be: be, tr: translate.New()}
 	a.streams.workspaces["/w"] = w
 	a.timing.HoldQuiet = 5 * time.Millisecond
 	a.timing.RestCheckWait = 2 * time.Second
@@ -229,13 +246,20 @@ func TestTurnRaceWorkRevInvalidationViaDispatch(t *testing.T) {
 		require.FailNow(t, "first busy check did not enter SessionBusy")
 	}
 
-	// Dispatch a relevant work event through production stream dispatch that
-	// advances WorkRev while leaving the tracker idle again.
-	a.stepTurn(t.Context(), s, "root", turn.EventWorkChanged{
-		Idle:     true,
-		RootBusy: false,
-		Relevant: true,
-	}, stepOpts{})
+	// Drive real Crush SSE frames through production streamRunner.dispatch so
+	// a.work.Observe -> pokeHolds -> stepTurn(EventWorkChanged) advances WorkRev
+	// while leaving the tracker idle again before the stale SessionBusy returns.
+	var parser crushevent.Parser
+	child := subagent.ChildID("msg-dispatch", "call_dispatch")
+	for _, raw := range []string{
+		sessionEvent("created", child, "root"),
+		messageEvent(child, "cm-1", "user", `{"type":"text","data":{"text":"child work"}}`),
+		fmt.Sprintf(`{"type":"run_complete","payload":{"type":"updated","payload":{"session_id":%q,"run_id":"child-run-1","message_id":"cm-2"}}}`, child),
+	} {
+		ev, err := parser.Parse([]byte(raw))
+		require.NoError(t, err)
+		a.streams.dispatch(w, &ev, ev.Keys(), nil)
+	}
 
 	idle, _ := a.work.Idle(p1.work)
 	require.True(t, idle, "tracker is idle again before stale reply returns")
@@ -302,14 +326,17 @@ func TestTurnRaceChildFailureReservedBeforeFlushAndAnswer(t *testing.T) {
 }
 
 // TestTurnRaceLostRunConfirmWorkInvalidatesBeforeCancel proves that relevant
-// work arriving during ConfirmLost invalidates the confirmation fence inside
-// internal/turn so backend.Cancel is never called.
+// work arriving while ConfirmLost is actually in flight invalidates the
+// confirmation fence inside internal/turn so backend.Cancel is never called.
 func TestTurnRaceLostRunConfirmWorkInvalidatesBeforeCancel(t *testing.T) {
 	t.Parallel()
 	tree := subagent.NewTree()
+	// Call #1 is the periodic EffectCheckLostRun (returns idle immediately);
+	// Call #2 is EffectConfirmLostRun's confirmLostStillIdle SessionBusy check.
 	be := &busyGateBackend{
-		entered: make(chan struct{}, 4),
-		release: make(chan struct{}),
+		entered:  make(chan struct{}, 4),
+		release:  make(chan struct{}),
+		gateCall: 2,
 	}
 	var releaseOnce sync.Once
 	release := func() { releaseOnce.Do(func() { close(be.release) }) }
@@ -334,11 +361,6 @@ func TestTurnRaceLostRunConfirmWorkInvalidatesBeforeCancel(t *testing.T) {
 	p1 := begin(t, a, s, "first", "run-1")
 	s.promptPosted(p1)
 
-	// Trigger lost-run confirmation directly by stepping EventStreamResumed and
-	// letting drivePrompt run the first check (which blocks on be.release) ->
-	// wait: we want the confirmation's SessionBusy (call #2) to be gated!
-	// Even cleaner: drive one lost-run check through EventLostRunCheckResult so
-	// the machine emits EffectConfirmLostRun, which calls be.SessionBusy (call #1).
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	answered := make(chan turn.End, 1)
@@ -350,19 +372,36 @@ func TestTurnRaceLostRunConfirmWorkInvalidatesBeforeCancel(t *testing.T) {
 	select {
 	case <-be.entered:
 	case <-time.After(2 * time.Second):
-		require.FailNow(t, "lost-run check did not enter SessionBusy")
+		require.FailNow(t, "ConfirmLost did not enter its SessionBusy check (call #2)")
 	}
 
-	// Wait until confirmation is in flight (second SessionBusy call) by releasing
-	// call #1 and injecting relevant work while confirmation is active, OR inject
-	// relevant work while call #1 is gated and confirm Cancel is never called.
+	// Prove ConfirmLost is genuinely in flight (call #2 reached, steers inhibited).
+	require.Equal(t, int32(2), be.calls.Load())
+	s.mu.Lock()
+	require.True(t, s.turn.Snapshot().SteersClosed, "ConfirmLost must be active before injecting work")
+	s.mu.Unlock()
+
+	// Inject relevant work while ConfirmLost is paused, advancing WorkRev.
 	a.stepTurn(t.Context(), s, "root", turn.EventWorkChanged{Relevant: true, RootBusy: true}, stepOpts{})
+
+	// Release ConfirmLost's SessionBusy reply so EventLostRunConfirmResult{Confirmed:true}
+	// reaches internal/turn and is rejected by WorkRev.
 	release()
 
-	// Hand off cleanly and verify backend.Cancel was never called.
+	// Wait deterministically for internal/turn to process and reject the stale
+	// confirmation (SteersClosed returns to false when lost-run checks restart).
+	require.Eventually(t, func() bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return !s.turn.Snapshot().SteersClosed
+	}, 2*time.Second, time.Millisecond, "stale ConfirmLost result was not processed and rejected")
+
+	assert.Zero(t, be.cancelCnt.Load(), "backend.Cancel must not be called when work invalidates ConfirmLost")
+
+	// Hand off cleanly to exit drivePrompt.
 	a.stepTurn(t.Context(), s, "root", turn.EventHandOff{Gen: p1.gen}, stepOpts{expectedPrompt: p1})
 	<-answered
-	assert.Zero(t, be.cancelCnt.Load(), "backend.Cancel must not be called when work invalidates lost-run confirmation")
+	assert.Zero(t, be.cancelCnt.Load())
 }
 
 // TestTurnRaceLostRunReplacedPromptDoesNotClearNewBusyFlag proves that a stale

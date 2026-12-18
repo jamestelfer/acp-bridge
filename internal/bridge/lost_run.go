@@ -216,10 +216,6 @@ func (a *Agent) confirmLost(ctx context.Context, s *session, p *prompt, sid stri
 		return lostConfirmOutcome{}
 	}
 	if ended || a.settleStoredTurn(ctx, s, sid, turnMsgs) {
-		if s.currentPrompt() != p {
-			return lostConfirmOutcome{}
-		}
-		a.finishLostRunFromStored(ctx, backend, w, s, p, sid)
 		return lostConfirmOutcome{settled: true}
 	}
 	return lostConfirmOutcome{confirmed: true, stored: len(turnMsgs) > 0}
@@ -267,7 +263,11 @@ func (a *Agent) confirmLostStillIdle(ctx context.Context, backend Backend, w *wo
 	}
 }
 
-func (a *Agent) finishLostRunFromStored(ctx context.Context, backend Backend, w *workspace, s *session, p *prompt, sid string) {
+func (a *Agent) finishLostRunFromStored(ctx context.Context, s *session, p *prompt, sid string) {
+	backend, w := a.backend(s.cwd), a.dir(s.cwd)
+	if backend == nil || w == nil || s.currentPrompt() != p {
+		return
+	}
 	s.mu.Lock()
 	idleFor := time.Since(p.lost.idleSince)
 	a.recordLostRunOutcomeLocked(ctx, p, "stored")

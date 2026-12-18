@@ -25,23 +25,6 @@ func (m *Machine) HasFinish(messageID string) bool {
 	return ok
 }
 
-func (m *Machine) stepRun(ev Event) (Outcome, bool) {
-	switch e := ev.(type) {
-	case EventFinishRecorded:
-		return m.stepFinishRecorded(e), true
-	case EventRunCompleted:
-		return m.stepRunCompleted(e), true
-	case EventStoredSettled:
-		return m.stepStoredSettled(e), true
-	case EventLocalSettled:
-		return m.stepLocalSettled(e), true
-	case EventRootTurnEnded:
-		return m.stepRootTurnEnded(e), true
-	default:
-		return Outcome{}, false
-	}
-}
-
 func (m *Machine) stepFinishRecorded(ev EventFinishRecorded) Outcome {
 	if m.prompt == nil {
 		return Outcome{Reason: reasonNoPrompt}
@@ -124,7 +107,12 @@ func (m *Machine) stepStoredSettled(ev EventStoredSettled) Outcome {
 	if p.run.complete == nil {
 		p.run.complete = &completedRun{messageID: ev.MessageID}
 	}
-	return m.settleOwnRun(p, &fin)
+	wasConfirming := p.lostRunConfirming
+	out := m.settleOwnRun(p, &fin)
+	if wasConfirming && m.phase == PhaseHeld {
+		out.Effects = append(out.Effects, EffectRebuildLostRunHold{Fence: p.nextFence()})
+	}
+	return out
 }
 
 func (m *Machine) stepLocalSettled(ev EventLocalSettled) Outcome {

@@ -171,7 +171,6 @@ func (s *session) beginSteer(target *prompt, text string, rootBusy bool) (uint64
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	m := s.machineLocked(turn.Config{})
 	steerID := s.steerSeq + 1
 	ev := turn.EventSteerBegin{
 		TargetGen: target.gen,
@@ -180,16 +179,11 @@ func (s *session) beginSteer(target *prompt, text string, rootBusy bool) (uint64
 		RootBusy:  rootBusy,
 		HasAsks:   len(s.asks) > 0,
 	}
-	out := m.Step(ev)
+	out := s.stepLocked(turn.Config{}, ev)
 	admitted := false
-	var runnerEffects []turn.Effect
 	for _, eff := range out.Effects {
-		switch e := eff.(type) {
-		case turn.EffectSteerDecision:
-			admitted = e.Admitted
-		case turn.EffectCommitAnswer, turn.EffectUserMessageMatched, turn.EffectBeginRejected:
-		default:
-			runnerEffects = append(runnerEffects, eff)
+		if dec, ok := eff.(turn.EffectSteerDecision); ok {
+			admitted = dec.Admitted
 		}
 	}
 	if !admitted {
@@ -200,10 +194,6 @@ func (s *session) beginSteer(target *prompt, text string, rootBusy bool) (uint64
 		s.steerSentAt = map[uint64]time.Time{}
 	}
 	s.steerSentAt[steerID] = time.Now()
-	s.trackSteerPostingLocked(ev, out.Effects)
-	if s.prompt != nil && len(runnerEffects) > 0 {
-		s.prompt.enqueueLocked(runnerEffects...)
-	}
 	return steerID, true
 }
 
@@ -228,31 +218,7 @@ func (a *Agent) steerSent(ctx context.Context, s *session, sid string, p *prompt
 func (s *session) steersDropped(gen uint64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	out := s.machineLocked(turn.Config{}).Step(turn.EventSteerDropped{Gen: gen})
-	s.forgetSteerTimestampsLocked(out.Effects)
-}
-
-// steerIdleChan returns a channel closed when all in-flight steer POSTs for s
-// have returned.
-func (s *session) steerIdleChan() <-chan struct{} {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.steerPosting == 0 || s.steerIdle == nil {
-		none := make(chan struct{})
-		close(none)
-		return none
-	}
-	return s.steerIdle
-}
-
-func (a *Agent) awaitSteersSent(ctx context.Context, sent <-chan struct{}) {
-	wait := time.NewTimer(a.timing.SteerWait)
-	defer wait.Stop()
-	select {
-	case <-sent:
-	case <-wait.C:
-		a.log.WarnContext(ctx, "a steered message is still on its way to crush", "waited", a.timing.SteerWait)
-	}
+	s.stepLocked(turn.Config{}, turn.EventSteerDropped{Gen: gen})
 }
 
 // noteUserMessage records what a user message says of the turn that the session
@@ -316,7 +282,7 @@ func readUserMessage(m *crushevent.Message) (text string, prompted, hidden, repo
 func (s *session) noteCompaction(running bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.machineLocked(turn.Config{}).Step(turn.EventCompactionChanged{Running: running})
+	s.stepLocked(turn.Config{}, turn.EventCompactionChanged{Running: running})
 }
 
 // noteRootTurnEnded records that the turn the session ran ended.
@@ -337,7 +303,7 @@ func (s *session) missedTurnEnd(turnMsgs []*crushevent.Message) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.machineLocked(turn.Config{}).Step(turn.EventMissedTurnEnd{FirstMessageID: turnMsgs[0].ID})
+	s.stepLocked(turn.Config{}, turn.EventMissedTurnEnd{FirstMessageID: turnMsgs[0].ID})
 }
 
 // endsTurn reports whether the last reply in messages, as Crush stored them, ended
