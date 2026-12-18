@@ -170,6 +170,12 @@
 // subagent session/cancel stops. busy_session_id names a held session Crush
 // reported busy or whose state could not be read.
 //
+// "turn step" records a turn state machine transition in internal/turn (ADR 28).
+// Phase transitions, rejected events and answer commits are recorded at INFO;
+// all other steps are recorded at DEBUG. Fields are strictly structural (never
+// prompt or message text): event, from, to, gen, work_rev, and when present
+// cause, reason, effects, and (at DEBUG) fence_gen, fence_rev and fence_attempt.
+//
 // A crush.turn starts at the first event that shows another client's turn under
 // way, with session_id, and ends at the turn's finish, when a prompt starts, or
 // when the stream ends. A prompt's acp.in span links to the event stream when it

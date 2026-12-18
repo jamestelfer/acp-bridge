@@ -3,6 +3,7 @@ package bridge
 import (
 	"context"
 	"errors"
+	"log/slog"
 
 	"github.com/coder/acp-go-sdk"
 
@@ -154,9 +155,10 @@ func (a *Agent) stepTurn(ctx context.Context, s *session, sid string, ev turn.Ev
 	cfg := a.turnConfig()
 
 	s.mu.Lock()
-	out, p, activePrompt, commit, runnerEffects, enteredHold := a.stepTurnLocked(ctx, s, cfg, ev, opts)
+	out, p, activePrompt, commit, runnerEffects, enteredHold, logRec := a.stepTurnLocked(ctx, s, cfg, ev, opts)
 	s.mu.Unlock()
 
+	a.logTurnStep(ctx, ev, out, commit, logRec)
 	a.afterStepTurn(ctx, s, sid, p, ev, out.Reason, commit)
 	if enteredHold && activePrompt != nil {
 		runnerEffects = a.seedHoldWork(s, sid, cfg, activePrompt, runnerEffects)
@@ -200,20 +202,97 @@ func (a *Agent) refreshTurnSnapshot(s *session, sid string, ev turn.Event, refre
 	}
 }
 
-func (a *Agent) stepTurnLocked(ctx context.Context, s *session, cfg turn.Config, ev turn.Event, opts stepOpts) (turn.Outcome, *prompt, *prompt, *turn.EffectCommitAnswer, []turn.Effect, bool) {
-	if opts.expectedPrompt != nil && s.prompt != opts.expectedPrompt {
-		return turn.Outcome{Reason: "stale_prompt_gen"}, s.prompt, nil, nil, nil, false
-	}
+type turnStepLog struct {
+	from    turn.Phase
+	to      turn.Phase
+	gen     uint64
+	workRev uint64
+}
+
+func (a *Agent) stepTurnLocked(ctx context.Context, s *session, cfg turn.Config, ev turn.Event, opts stepOpts) (turn.Outcome, *prompt, *prompt, *turn.EffectCommitAnswer, []turn.Effect, bool, turnStepLog) {
 	m := s.machineLocked(cfg)
 	prevPhase := m.Phase()
+	if opts.expectedPrompt != nil && s.prompt != opts.expectedPrompt {
+		snap := m.Snapshot()
+		return turn.Outcome{Reason: "stale_prompt_gen"}, s.prompt, nil, nil, nil, false, turnStepLog{
+			from: prevPhase, to: prevPhase, gen: snap.Gen, workRev: snap.WorkRev,
+		}
+	}
 	p := s.prompt
 	out := m.Step(ev)
 	s.forgetSteerTimestampsLocked(out.Effects)
 	commit, runnerEffects := partitionEffects(out.Effects)
 	enteredHold := out.Transition != nil && out.Transition.To == turn.PhaseHeld
 	activePrompt := s.prompt
+	snap := m.Snapshot()
 	a.observeLostRunLocked(ctx, p, prevPhase, ev, out, commit)
-	return out, p, activePrompt, commit, runnerEffects, enteredHold
+	return out, p, activePrompt, commit, runnerEffects, enteredHold, turnStepLog{
+		from: prevPhase, to: snap.Phase, gen: snap.Gen, workRev: snap.WorkRev,
+	}
+}
+
+func (a *Agent) logTurnStep(ctx context.Context, ev turn.Event, out turn.Outcome, commit *turn.EffectCommitAnswer, rec turnStepLog) {
+	if a.log == nil {
+		return
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	level := slog.LevelDebug
+	if out.Transition != nil || out.Reason != "" || commit != nil {
+		level = slog.LevelInfo
+	}
+	if !a.log.Enabled(ctx, level) {
+		return
+	}
+	attrs := make([]slog.Attr, 0, 11)
+	attrs = append(attrs,
+		slog.String("event", ev.Name()),
+		slog.String("from", rec.from.String()),
+		slog.String("to", rec.to.String()),
+		slog.Uint64("gen", rec.gen),
+		slog.Uint64("work_rev", rec.workRev),
+	)
+	if out.Transition != nil && out.Transition.Cause != "" {
+		attrs = append(attrs, slog.String("cause", out.Transition.Cause))
+	}
+	if out.Reason != "" {
+		attrs = append(attrs, slog.String("reason", out.Reason))
+	}
+	if len(out.Effects) > 0 {
+		names := make([]string, len(out.Effects))
+		for i, eff := range out.Effects {
+			names[i] = eff.Name()
+		}
+		attrs = append(attrs, slog.Any("effects", names))
+	}
+	if level == slog.LevelDebug {
+		if fence, ok := eventFence(ev); ok {
+			attrs = append(attrs,
+				slog.Uint64("fence_gen", fence.PromptGen),
+				slog.Uint64("fence_rev", fence.WorkRev),
+				slog.Uint64("fence_attempt", fence.Attempt),
+			)
+		}
+	}
+	a.log.LogAttrs(ctx, level, "turn step", attrs...)
+}
+
+func eventFence(ev turn.Event) (turn.Fence, bool) {
+	switch e := ev.(type) {
+	case turn.EventTimerFired:
+		return e.Fence, true
+	case turn.EventBusyCheckResult:
+		return e.Fence, true
+	case turn.EventLostRunCheckResult:
+		return e.Fence, true
+	case turn.EventLostRunConfirmResult:
+		return e.Fence, true
+	case turn.EventLostRunCancelResult:
+		return e.Fence, true
+	default:
+		return turn.Fence{}, false
+	}
 }
 
 // stepLocked is the single coordinator helper for session methods that already

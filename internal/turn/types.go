@@ -212,6 +212,7 @@ type Snapshot struct {
 //sumtype:decl
 type Event interface {
 	turnEvent()
+	Name() string
 }
 
 // Effect is a typed action requested by Machine.Step for the coordinator or
@@ -220,6 +221,7 @@ type Event interface {
 //sumtype:decl
 type Effect interface {
 	turnEffect()
+	Name() string
 }
 
 // --- Prompt lifecycle events ---
@@ -232,28 +234,32 @@ type EventPromptBegin struct {
 	Local    bool
 }
 
-func (EventPromptBegin) turnEvent() {}
+func (EventPromptBegin) turnEvent()   {}
+func (EventPromptBegin) Name() string { return "prompt_begin" }
 
 // EventPromptPosted records that Crush accepted the prompt's POST.
 type EventPromptPosted struct {
 	Gen uint64
 }
 
-func (EventPromptPosted) turnEvent() {}
+func (EventPromptPosted) turnEvent()   {}
+func (EventPromptPosted) Name() string { return "prompt_posted" }
 
 // EventPromptLocal records that the bridge runs the prompt locally (e.g. /compact).
 type EventPromptLocal struct {
 	Gen uint64
 }
 
-func (EventPromptLocal) turnEvent() {}
+func (EventPromptLocal) turnEvent()   {}
+func (EventPromptLocal) Name() string { return "prompt_local" }
 
 // EventPromptFinished records that the prompt handler is returning.
 type EventPromptFinished struct {
 	Gen uint64
 }
 
-func (EventPromptFinished) turnEvent() {}
+func (EventPromptFinished) turnEvent()   {}
+func (EventPromptFinished) Name() string { return "prompt_finished" }
 
 // --- Run matching events ---
 
@@ -263,7 +269,8 @@ type EventFinishRecorded struct {
 	End       End
 }
 
-func (EventFinishRecorded) turnEvent() {}
+func (EventFinishRecorded) turnEvent()   {}
+func (EventFinishRecorded) Name() string { return "finish_recorded" }
 
 // EventRunCompleted records a run_complete SSE event.
 type EventRunCompleted struct {
@@ -273,7 +280,8 @@ type EventRunCompleted struct {
 	RunError  string
 }
 
-func (EventRunCompleted) turnEvent() {}
+func (EventRunCompleted) turnEvent()   {}
+func (EventRunCompleted) Name() string { return "run_completed" }
 
 // EventStoredSettled settles the prompt's run from a stored message finish
 // discovered during resubscribe catch-up.
@@ -281,7 +289,8 @@ type EventStoredSettled struct {
 	MessageID string
 }
 
-func (EventStoredSettled) turnEvent() {}
+func (EventStoredSettled) turnEvent()   {}
+func (EventStoredSettled) Name() string { return "stored_settled" }
 
 // EventLocalSettled ends a locally executed prompt (e.g. /compact).
 type EventLocalSettled struct {
@@ -289,7 +298,8 @@ type EventLocalSettled struct {
 	End End
 }
 
-func (EventLocalSettled) turnEvent() {}
+func (EventLocalSettled) turnEvent()   {}
+func (EventLocalSettled) Name() string { return "local_settled" }
 
 // EventRootTurnEnded records that the turn running in the root session ended.
 type EventRootTurnEnded struct {
@@ -297,7 +307,8 @@ type EventRootTurnEnded struct {
 	End       End
 }
 
-func (EventRootTurnEnded) turnEvent() {}
+func (EventRootTurnEnded) turnEvent()   {}
+func (EventRootTurnEnded) Name() string { return "root_turn_ended" }
 
 // --- Work and quiescence events ---
 
@@ -314,7 +325,8 @@ type EventWorkChanged struct {
 	Relevant bool
 }
 
-func (EventWorkChanged) turnEvent() {}
+func (EventWorkChanged) turnEvent()   {}
+func (EventWorkChanged) Name() string { return "work_changed" }
 
 // EventBusyCheckResult delivers the outcome of an EffectRunBusyCheck along
 // with the current local work snapshot read at the coordinator boundary.
@@ -328,7 +340,8 @@ type EventBusyCheckResult struct {
 	ActiveLookups int
 }
 
-func (EventBusyCheckResult) turnEvent() {}
+func (EventBusyCheckResult) turnEvent()   {}
+func (EventBusyCheckResult) Name() string { return "busy_check_result" }
 
 // --- Steering events ---
 
@@ -341,7 +354,8 @@ type EventSteerBegin struct {
 	HasAsks   bool
 }
 
-func (EventSteerBegin) turnEvent() {}
+func (EventSteerBegin) turnEvent()   {}
+func (EventSteerBegin) Name() string { return "steer_begin" }
 
 // EventSteerSent reports that the steer POST to Crush returned.
 type EventSteerSent struct {
@@ -350,14 +364,16 @@ type EventSteerSent struct {
 	Taken   bool
 }
 
-func (EventSteerSent) turnEvent() {}
+func (EventSteerSent) turnEvent()   {}
+func (EventSteerSent) Name() string { return "steer_sent" }
 
 // EventSteerDropped records that Crush accepted a cancel and dropped queued steers.
 type EventSteerDropped struct {
 	Gen uint64
 }
 
-func (EventSteerDropped) turnEvent() {}
+func (EventSteerDropped) turnEvent()   {}
+func (EventSteerDropped) Name() string { return "steer_dropped" }
 
 // EventUserMessage records a user message observed on the event stream.
 type EventUserMessage struct {
@@ -368,14 +384,16 @@ type EventUserMessage struct {
 	Report    bool
 }
 
-func (EventUserMessage) turnEvent() {}
+func (EventUserMessage) turnEvent()   {}
+func (EventUserMessage) Name() string { return "user_message" }
 
 // EventCompactionChanged records that automatic compaction started or ended.
 type EventCompactionChanged struct {
 	Running bool
 }
 
-func (EventCompactionChanged) turnEvent() {}
+func (EventCompactionChanged) turnEvent()   {}
+func (EventCompactionChanged) Name() string { return "compaction_changed" }
 
 // EventMissedTurnEnd records that catch-up observed a newer turn whose first
 // message differs from the last user message seen before the stream dropped.
@@ -383,7 +401,8 @@ type EventMissedTurnEnd struct {
 	FirstMessageID string
 }
 
-func (EventMissedTurnEnd) turnEvent() {}
+func (EventMissedTurnEnd) turnEvent()   {}
+func (EventMissedTurnEnd) Name() string { return "missed_turn_end" }
 
 // --- Child call ownership events ---
 
@@ -394,14 +413,16 @@ type EventChildCallOpened struct {
 	ToolCallID string
 }
 
-func (EventChildCallOpened) turnEvent() {}
+func (EventChildCallOpened) turnEvent()   {}
+func (EventChildCallOpened) Name() string { return "child_call_opened" }
 
 // EventChildCallClosed records that a subagent tool call finished normally.
 type EventChildCallClosed struct {
 	ToolCallID string
 }
 
-func (EventChildCallClosed) turnEvent() {}
+func (EventChildCallClosed) turnEvent()   {}
+func (EventChildCallClosed) Name() string { return "child_call_closed" }
 
 // --- Timer events ---
 
@@ -411,7 +432,8 @@ type EventTimerFired struct {
 	Fence Fence
 }
 
-func (EventTimerFired) turnEvent() {}
+func (EventTimerFired) turnEvent()     {}
+func (e EventTimerFired) Name() string { return "timer_fired:" + e.Kind.String() }
 
 // --- Competing ending and lifecycle events ---
 
@@ -420,7 +442,8 @@ type EventHandOff struct {
 	Gen uint64
 }
 
-func (EventHandOff) turnEvent() {}
+func (EventHandOff) turnEvent()   {}
+func (EventHandOff) Name() string { return "hand_off" }
 
 // EventCancel signals that session/cancel arrived for the session.
 type EventCancel struct {
@@ -429,14 +452,16 @@ type EventCancel struct {
 	RootBusy     bool
 }
 
-func (EventCancel) turnEvent() {}
+func (EventCancel) turnEvent()   {}
+func (EventCancel) Name() string { return "cancel" }
 
 // EventContextCancelled signals that the ACP SDK cancelled the prompt's context.
 type EventContextCancelled struct {
 	Gen uint64
 }
 
-func (EventContextCancelled) turnEvent() {}
+func (EventContextCancelled) turnEvent()   {}
+func (EventContextCancelled) Name() string { return "context_cancelled" }
 
 // EventDisconnect signals that the editor connection closed (conn.Done()).
 type EventDisconnect struct {
@@ -445,54 +470,63 @@ type EventDisconnect struct {
 	BusyChildren []string
 }
 
-func (EventDisconnect) turnEvent() {}
+func (EventDisconnect) turnEvent()   {}
+func (EventDisconnect) Name() string { return "disconnect" }
 
 // EventStreamEnded signals that the directory's event stream dropped.
 type EventStreamEnded struct {
 	Err error
 }
 
-func (EventStreamEnded) turnEvent() {}
+func (EventStreamEnded) turnEvent()   {}
+func (EventStreamEnded) Name() string { return "stream_ended" }
 
 // EventStreamResumed signals that the directory's event stream reconnected.
 type EventStreamResumed struct{}
 
-func (EventStreamResumed) turnEvent() {}
+func (EventStreamResumed) turnEvent()   {}
+func (EventStreamResumed) Name() string { return "stream_resumed" }
 
 // EventCaughtUp signals that session state was re-read from Crush after a drop.
 type EventCaughtUp struct{}
 
-func (EventCaughtUp) turnEvent() {}
+func (EventCaughtUp) turnEvent()   {}
+func (EventCaughtUp) Name() string { return "caught_up" }
 
 // EventSessionDeleting marks the session as being deleted.
 type EventSessionDeleting struct{}
 
-func (EventSessionDeleting) turnEvent() {}
+func (EventSessionDeleting) turnEvent()   {}
+func (EventSessionDeleting) Name() string { return "session_deleting" }
 
 // EventSessionDeleteAborted clears the deleting flag when a deletion did not
 // complete.
 type EventSessionDeleteAborted struct{}
 
-func (EventSessionDeleteAborted) turnEvent() {}
+func (EventSessionDeleteAborted) turnEvent()   {}
+func (EventSessionDeleteAborted) Name() string { return "session_delete_aborted" }
 
 // EventSessionClosed permanently closes the session.
 type EventSessionClosed struct {
 	Err error
 }
 
-func (EventSessionClosed) turnEvent() {}
+func (EventSessionClosed) turnEvent()   {}
+func (EventSessionClosed) Name() string { return "session_closed" }
 
 // --- External turn events ---
 
 // EventExternalWork records that another client's turn started while idle.
 type EventExternalWork struct{}
 
-func (EventExternalWork) turnEvent() {}
+func (EventExternalWork) turnEvent()   {}
+func (EventExternalWork) Name() string { return "external_work" }
 
 // EventExternalEnded records that another client's turn ended.
 type EventExternalEnded struct{}
 
-func (EventExternalEnded) turnEvent() {}
+func (EventExternalEnded) turnEvent()   {}
+func (EventExternalEnded) Name() string { return "external_ended" }
 
 // --- Lost run events ---
 
@@ -504,7 +538,8 @@ type EventLostRunCheckResult struct {
 	Deleted bool
 }
 
-func (EventLostRunCheckResult) turnEvent() {}
+func (EventLostRunCheckResult) turnEvent()   {}
+func (EventLostRunCheckResult) Name() string { return "lost_run_check_result" }
 
 // EventLostRunConfirmResult delivers the read-only observation outcome of
 // EffectConfirmLostRun.
@@ -516,7 +551,8 @@ type EventLostRunConfirmResult struct {
 	Deleted   bool
 }
 
-func (EventLostRunConfirmResult) turnEvent() {}
+func (EventLostRunConfirmResult) turnEvent()   {}
+func (EventLostRunConfirmResult) Name() string { return "lost_run_confirm_result" }
 
 // EventLostRunCancelResult delivers the outcome of a machine-authorised
 // EffectCancelLostRun call to Crush.
@@ -525,7 +561,8 @@ type EventLostRunCancelResult struct {
 	Cancelled bool
 }
 
-func (EventLostRunCancelResult) turnEvent() {}
+func (EventLostRunCancelResult) turnEvent()   {}
+func (EventLostRunCancelResult) Name() string { return "lost_run_cancel_result" }
 
 // --- Effects ---
 
@@ -535,14 +572,16 @@ type EffectScheduleTimer struct {
 	Fence Fence
 }
 
-func (EffectScheduleTimer) turnEffect() {}
+func (EffectScheduleTimer) turnEffect()    {}
+func (e EffectScheduleTimer) Name() string { return "schedule_timer:" + e.Kind.String() }
 
 // EffectCancelTimer asks drivePrompt to stop timer Kind.
 type EffectCancelTimer struct {
 	Kind TimerKind
 }
 
-func (EffectCancelTimer) turnEffect() {}
+func (EffectCancelTimer) turnEffect()    {}
+func (e EffectCancelTimer) Name() string { return "cancel_timer:" + e.Kind.String() }
 
 // EffectRunBusyCheck asks drivePrompt to query Crush's REST busy state for the
 // prompt's sessions and feed EventBusyCheckResult back with Fence.
@@ -550,7 +589,8 @@ type EffectRunBusyCheck struct {
 	Fence Fence
 }
 
-func (EffectRunBusyCheck) turnEffect() {}
+func (EffectRunBusyCheck) turnEffect()  {}
+func (EffectRunBusyCheck) Name() string { return "run_busy_check" }
 
 // EffectCheckLostRun asks drivePrompt to perform one REST busy check for the
 // root session and feed EventLostRunCheckResult back with Fence.
@@ -558,7 +598,8 @@ type EffectCheckLostRun struct {
 	Fence Fence
 }
 
-func (EffectCheckLostRun) turnEffect() {}
+func (EffectCheckLostRun) turnEffect()  {}
+func (EffectCheckLostRun) Name() string { return "check_lost_run" }
 
 // EffectConfirmLostRun asks drivePrompt to run read-only stored catch-up and
 // idle confirmation, feeding EventLostRunConfirmResult back without cancelling.
@@ -566,7 +607,8 @@ type EffectConfirmLostRun struct {
 	Fence Fence
 }
 
-func (EffectConfirmLostRun) turnEffect() {}
+func (EffectConfirmLostRun) turnEffect()  {}
+func (EffectConfirmLostRun) Name() string { return "confirm_lost_run" }
 
 // EffectCancelLostRun asks drivePrompt to cancel the session in Crush after
 // the machine validated the live WorkRev and generation, feeding
@@ -576,7 +618,8 @@ type EffectCancelLostRun struct {
 	Stored bool
 }
 
-func (EffectCancelLostRun) turnEffect() {}
+func (EffectCancelLostRun) turnEffect()  {}
+func (EffectCancelLostRun) Name() string { return "cancel_lost_run" }
 
 // EffectRebuildLostRunHold asks drivePrompt to clear the root busy flag and
 // rebuild the hold after lost-run confirmation recovered a stored finish.
@@ -584,7 +627,8 @@ type EffectRebuildLostRunHold struct {
 	Fence Fence
 }
 
-func (EffectRebuildLostRunHold) turnEffect() {}
+func (EffectRebuildLostRunHold) turnEffect()  {}
+func (EffectRebuildLostRunHold) Name() string { return "rebuild_lost_run_hold" }
 
 // EffectForgetSteers reports unread steer IDs forgotten by the machine so the
 // coordinator can drop their timestamps.
@@ -592,7 +636,8 @@ type EffectForgetSteers struct {
 	SteerIDs []uint64
 }
 
-func (EffectForgetSteers) turnEffect() {}
+func (EffectForgetSteers) turnEffect()  {}
+func (EffectForgetSteers) Name() string { return "forget_steers" }
 
 // EffectWaitSteersSent asks drivePrompt to wait for in-flight steer POSTs
 // (bounded by SteerWait) before proceeding with cancellation or disconnect.
@@ -600,7 +645,8 @@ type EffectWaitSteersSent struct {
 	Fence Fence
 }
 
-func (EffectWaitSteersSent) turnEffect() {}
+func (EffectWaitSteersSent) turnEffect()  {}
+func (EffectWaitSteersSent) Name() string { return "wait_steers_sent" }
 
 // EffectCancelCrush asks drivePrompt to cancel runs in Crush. When CancelRoot
 // is true, the root session is included alongside ChildTargets. When Disconnect
@@ -613,7 +659,8 @@ type EffectCancelCrush struct {
 	Disconnect   bool
 }
 
-func (EffectCancelCrush) turnEffect() {}
+func (EffectCancelCrush) turnEffect()  {}
+func (EffectCancelCrush) Name() string { return "cancel_crush" }
 
 // EffectCommitAnswer is handled synchronously by the coordinator under trMu:
 // it enqueues fail updates for ClaimedChildCalls onto the ordered sender before
@@ -625,7 +672,8 @@ type EffectCommitAnswer struct {
 	Reason            string
 }
 
-func (EffectCommitAnswer) turnEffect() {}
+func (EffectCommitAnswer) turnEffect()  {}
+func (EffectCommitAnswer) Name() string { return "commit_answer" }
 
 // EffectFlushAndAnswer asks drivePrompt to wait for sender.flush outside locks
 // and then return End as the prompt's answer.
@@ -634,7 +682,8 @@ type EffectFlushAndAnswer struct {
 	End End
 }
 
-func (EffectFlushAndAnswer) turnEffect() {}
+func (EffectFlushAndAnswer) turnEffect()  {}
+func (EffectFlushAndAnswer) Name() string { return "flush_and_answer" }
 
 // EffectSteerDecision reports whether EventSteerBegin was admitted.
 type EffectSteerDecision struct {
@@ -643,7 +692,8 @@ type EffectSteerDecision struct {
 	Reason   string
 }
 
-func (EffectSteerDecision) turnEffect() {}
+func (EffectSteerDecision) turnEffect()  {}
+func (EffectSteerDecision) Name() string { return "steer_decision" }
 
 // EffectUserMessageMatched reports how EventUserMessage was classified.
 type EffectUserMessageMatched struct {
@@ -652,7 +702,8 @@ type EffectUserMessageMatched struct {
 	IsEcho         bool
 }
 
-func (EffectUserMessageMatched) turnEffect() {}
+func (EffectUserMessageMatched) turnEffect()  {}
+func (EffectUserMessageMatched) Name() string { return "user_message_matched" }
 
 // EffectBeginRejected reports that EventPromptBegin was rejected.
 type EffectBeginRejected struct {
@@ -660,4 +711,5 @@ type EffectBeginRejected struct {
 	Reason string
 }
 
-func (EffectBeginRejected) turnEffect() {}
+func (EffectBeginRejected) turnEffect()  {}
+func (EffectBeginRejected) Name() string { return "begin_rejected" }

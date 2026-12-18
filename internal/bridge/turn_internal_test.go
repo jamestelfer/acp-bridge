@@ -603,3 +603,57 @@ func TestBeginPromptAppliesTurnConfigAfterExternalWork(t *testing.T) {
 	}
 	assert.True(t, confirmed, "4th idle check should emit EffectConfirmLostRun")
 }
+
+func TestTurnStepLoggingInfoDebugSplit(t *testing.T) {
+	t.Parallel()
+
+	t.Run("INFO logs transitions, rejections, and commits without message text", func(t *testing.T) {
+		t.Parallel()
+		var buf bytes.Buffer
+		a, s := turnAgent(), &session{}
+		a.log = diag.NewLogger(&buf, slog.LevelInfo)
+
+		p := begin(t, a, s, "secret prompt text", "run-1")
+		s.promptPosted(p)
+
+		// Ordinary non-transitioning EventUserMessage and EventWorkChanged must stay silent at INFO.
+		a.stepTurn(t.Context(), s, "root", turn.EventUserMessage{
+			MessageID: "u1",
+			Text:      "secret prompt text",
+			Prompted:  true,
+		}, stepOpts{})
+		a.stepTurn(t.Context(), s, "root", turn.EventWorkChanged{Idle: false, RootBusy: true, Relevant: true}, stepOpts{})
+		assert.Empty(t, buf.String(), "non-transition steps must not log at INFO")
+
+		// Rejected event (stale gen) logs at INFO with reason.
+		a.stepTurn(t.Context(), s, "root", turn.EventCancel{Gen: 999}, stepOpts{})
+		assert.Contains(t, buf.String(), `"msg":"turn step"`)
+		assert.Contains(t, buf.String(), `"reason":"stale_prompt_gen"`)
+
+		// Transition + commit logs at INFO without leaking prompt text.
+		a.stepTurn(t.Context(), s, "root", turn.EventHandOff{Gen: p.gen}, stepOpts{expectedPrompt: p})
+		got := buf.String()
+		assert.Contains(t, got, `"event":"hand_off"`)
+		assert.Contains(t, got, `"from":"running"`)
+		assert.Contains(t, got, `"to":"answering"`)
+		assert.Contains(t, got, `"commit_answer"`)
+		assert.NotContains(t, got, "secret prompt text")
+	})
+
+	t.Run("DEBUG logs every step including fence metadata", func(t *testing.T) {
+		t.Parallel()
+		var buf bytes.Buffer
+		a, s := turnAgent(), &session{}
+		a.log = diag.NewLogger(&buf, slog.LevelDebug)
+
+		p := begin(t, a, s, "secret prompt text", "run-1")
+		s.promptPosted(p)
+
+		a.stepTurn(t.Context(), s, "root", turn.EventWorkChanged{Idle: false, RootBusy: true, Relevant: true}, stepOpts{})
+		got := buf.String()
+		assert.Contains(t, got, `"level":"DEBUG"`)
+		assert.Contains(t, got, `"msg":"turn step"`)
+		assert.Contains(t, got, `"event":"work_changed"`)
+		assert.NotContains(t, got, "secret prompt text")
+	})
+}
