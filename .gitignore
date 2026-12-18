@@ -11,6 +11,7 @@ CLAUDE.local.md
 
 # OpenRig
 .openrig/
+.claude/plugins/shared:openrig-core/
 
 # Personal TestSmoke provider config (see docs/testing.md)
 testdata/smoke/local/
