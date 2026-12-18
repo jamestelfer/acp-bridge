@@ -1,0 +1,608 @@
+// Package turn implements the pure, single-threaded turn lifecycle state machine.
+//
+// All I/O, timers, locking, and ACP/Crush protocol translation stay in
+// internal/bridge. Callers feed typed Event values into Machine.Step and execute
+// the returned Effect values outside locks.
+package turn
+
+import "errors"
+
+// Sentinel errors returned by the turn state machine. internal/bridge maps
+// these to ACP request errors at the boundary.
+var (
+	ErrClosed   = errors.New("session closed")
+	ErrDeleting = errors.New("session is being deleted")
+	ErrRunLost  = errors.New("prompt run was lost while the event stream was down")
+)
+
+// Phase is where a session's turn is.
+type Phase uint8
+
+const (
+	PhaseIdle Phase = iota
+	PhaseExternal
+	PhaseRunning
+	PhaseHeld
+	PhaseCancelling
+	PhaseAnswering
+	PhaseClosed
+)
+
+// String returns the diagnostic name of p.
+func (p Phase) String() string {
+	//exhaustive:enforce
+	switch p {
+	case PhaseIdle:
+		return "idle"
+	case PhaseExternal:
+		return "external"
+	case PhaseRunning:
+		return "running"
+	case PhaseHeld:
+		return "held"
+	case PhaseCancelling:
+		return "cancelling"
+	case PhaseAnswering:
+		return "answering"
+	case PhaseClosed:
+		return "closed"
+	}
+	return "unknown"
+}
+
+// PromptPhase reports whether p is a phase in which a prompt of this editor is
+// active in the session and its end is not yet decided.
+func (p Phase) PromptPhase() bool {
+	return p == PhaseRunning || p == PhaseHeld || p == PhaseCancelling
+}
+
+// RootTurn is whose turn the session itself runs, as the stream shows it.
+type RootTurn uint8
+
+const (
+	RootNone RootTurn = iota
+	RootOwn
+	RootReport
+	RootSteered
+	RootOther
+)
+
+// String returns the diagnostic name of r.
+func (r RootTurn) String() string {
+	//exhaustive:enforce
+	switch r {
+	case RootNone:
+		return "none"
+	case RootOwn:
+		return "own"
+	case RootReport:
+		return "report"
+	case RootSteered:
+		return "steered"
+	case RootOther:
+		return "other"
+	}
+	return "unknown"
+}
+
+// TakesSteers reports whether a steer may join the turn.
+func (r RootTurn) TakesSteers() bool {
+	return r == RootOwn || r == RootReport || r == RootSteered
+}
+
+// Or returns the turn that runs once a message that would start started has
+// joined r, or has started a turn because none ran.
+func (r RootTurn) Or(started RootTurn) RootTurn {
+	if r == RootNone {
+		return started
+	}
+	return r
+}
+
+// StopReason is the ACP-agnostic reason a turn ended.
+type StopReason string
+
+const (
+	StopEndTurn         StopReason = "end_turn"
+	StopMaxTokens       StopReason = "max_tokens"
+	StopMaxTurnRequests StopReason = "max_turn_requests"
+	StopRefusal         StopReason = "refusal"
+	StopCancelled       StopReason = "cancelled"
+)
+
+// End describes how a turn finished: a stop reason, or an error when the turn
+// failed or the bridge lost track of it.
+type End struct {
+	Reason   StopReason
+	Err      error
+	RunError string
+	Provider string
+	Model    string
+}
+
+// Fence identifies the prompt generation, work revision, and attempt for an
+// asynchronous effect so stale completions can be rejected deterministically.
+type Fence struct {
+	PromptGen uint64
+	WorkRev   uint64
+	Attempt   uint64
+}
+
+// TimerKind names each timer that internal/turn can ask drivePrompt to run.
+type TimerKind uint8
+
+const (
+	TimerFinishGrace TimerKind = iota + 1
+	TimerHoldQuiet
+	TimerHoldLimit
+	TimerCancelGrace
+	TimerSteerWait
+	TimerLostRunCheck
+)
+
+// String returns the diagnostic name of k.
+func (k TimerKind) String() string {
+	//exhaustive:enforce
+	switch k {
+	case TimerFinishGrace:
+		return "finish_grace"
+	case TimerHoldQuiet:
+		return "hold_quiet"
+	case TimerHoldLimit:
+		return "hold_limit"
+	case TimerCancelGrace:
+		return "cancel_grace"
+	case TimerSteerWait:
+		return "steer_wait"
+	case TimerLostRunCheck:
+		return "lost_run_check"
+	}
+	return "unknown"
+}
+
+// Config configures pure policy thresholds for Machine.
+type Config struct {
+	// HoldLimitEnabled reports whether a hold limit timer should be scheduled
+	// when a prompt enters PhaseHeld.
+	HoldLimitEnabled bool
+	// MaxUncheckedSteer is how many consecutive failed busy checks are retried
+	// while an unread steer exists (defaults to 5 when <= 0).
+	MaxUncheckedSteer int
+	// LostRunQuietChecks is how many consecutive idle LostRunCheck results are
+	// required before emitting EffectConfirmLostRun (defaults to 1 when <= 0).
+	LostRunQuietChecks int
+}
+
+// Transition records a phase change for diagnostic spans.
+type Transition struct {
+	From  Phase
+	To    Phase
+	Cause string
+}
+
+// Outcome is the pure result of a single Machine.Step call.
+type Outcome struct {
+	Effects    []Effect
+	Reason     string
+	Transition *Transition
+}
+
+// Snapshot is a read-only view of Machine state for status queries and tests.
+type Snapshot struct {
+	Phase        Phase
+	Gen          uint64
+	WorkRev      uint64
+	Posted       bool
+	Local        bool
+	OwnEnded     bool
+	Echo         string
+	Pending      string
+	Compacting   bool
+	Root         RootTurn
+	SteersClosed bool
+	Stale        bool
+	Deleting     bool
+	HasPrompt    bool
+	End          End
+}
+
+// Event is a typed input to Machine.Step.
+type Event interface {
+	turnEvent()
+}
+
+// Effect is a typed action requested by Machine.Step for the coordinator or
+// runner to perform.
+type Effect interface {
+	turnEffect()
+}
+
+// --- Prompt lifecycle events ---
+
+// EventPromptBegin starts a new prompt in the session.
+type EventPromptBegin struct {
+	RunID    string
+	Text     string
+	RootBusy bool
+	Local    bool
+}
+
+func (EventPromptBegin) turnEvent() {}
+
+// EventPromptPosted records that Crush accepted the prompt's POST.
+type EventPromptPosted struct {
+	Gen uint64
+}
+
+func (EventPromptPosted) turnEvent() {}
+
+// EventPromptLocal records that the bridge runs the prompt locally (e.g. /compact).
+type EventPromptLocal struct {
+	Gen uint64
+}
+
+func (EventPromptLocal) turnEvent() {}
+
+// EventPromptFinished records that the prompt handler is returning.
+type EventPromptFinished struct {
+	Gen uint64
+}
+
+func (EventPromptFinished) turnEvent() {}
+
+// --- Run matching events ---
+
+// EventFinishRecorded records an assistant message's turn-ending finish.
+type EventFinishRecorded struct {
+	MessageID string
+	End       End
+}
+
+func (EventFinishRecorded) turnEvent() {}
+
+// EventRunCompleted records a run_complete SSE event.
+type EventRunCompleted struct {
+	RunID     string
+	MessageID string
+	Cancelled bool
+	RunError  string
+}
+
+func (EventRunCompleted) turnEvent() {}
+
+// EventStoredSettled settles the prompt's run from a stored message finish
+// discovered during resubscribe catch-up.
+type EventStoredSettled struct {
+	MessageID string
+}
+
+func (EventStoredSettled) turnEvent() {}
+
+// EventLocalSettled ends a locally executed prompt (e.g. /compact).
+type EventLocalSettled struct {
+	Gen uint64
+	End End
+}
+
+func (EventLocalSettled) turnEvent() {}
+
+// EventRootTurnEnded records that the turn running in the root session ended.
+type EventRootTurnEnded struct {
+	MessageID string
+	End       End
+}
+
+func (EventRootTurnEnded) turnEvent() {}
+
+// --- Work and quiescence events ---
+
+// EventWorkChanged reports a change in subagent/root work or unresolved
+// parent lookups, along with the current work snapshot.
+type EventWorkChanged struct {
+	Idle          bool
+	WaitingOn     string
+	RootBusy      bool
+	ActiveLookups int
+	BusyChildren  []string
+	// Relevant indicates whether the change invalidates an in-flight quiet
+	// period or busy check (and should therefore advance WorkRev).
+	Relevant bool
+}
+
+func (EventWorkChanged) turnEvent() {}
+
+// EventBusyCheckResult delivers the outcome of an EffectRunBusyCheck along
+// with the current local work snapshot read at the coordinator boundary.
+type EventBusyCheckResult struct {
+	Fence         Fence
+	BusyID        string
+	Failed        bool
+	Idle          bool
+	WaitingOn     string
+	RootBusy      bool
+	ActiveLookups int
+}
+
+func (EventBusyCheckResult) turnEvent() {}
+
+// --- Steering events ---
+
+// EventSteerBegin requests admission of a new steered message into TargetGen.
+type EventSteerBegin struct {
+	TargetGen uint64
+	SteerID   uint64
+	Text      string
+	RootBusy  bool
+	HasAsks   bool
+}
+
+func (EventSteerBegin) turnEvent() {}
+
+// EventSteerSent reports that the steer POST to Crush returned.
+type EventSteerSent struct {
+	Gen     uint64
+	SteerID uint64
+	Taken   bool
+}
+
+func (EventSteerSent) turnEvent() {}
+
+// EventSteerDropped records that Crush accepted a cancel and dropped queued steers.
+type EventSteerDropped struct {
+	Gen uint64
+}
+
+func (EventSteerDropped) turnEvent() {}
+
+// EventUserMessage records a user message observed on the event stream.
+type EventUserMessage struct {
+	MessageID string
+	Text      string
+	Prompted  bool
+	Hidden    bool
+	Report    bool
+}
+
+func (EventUserMessage) turnEvent() {}
+
+// EventCompactionChanged records that automatic compaction started or ended.
+type EventCompactionChanged struct {
+	Running bool
+}
+
+func (EventCompactionChanged) turnEvent() {}
+
+// EventMissedTurnEnd records that catch-up observed a newer turn whose first
+// message differs from the last user message seen before the stream dropped.
+type EventMissedTurnEnd struct {
+	FirstMessageID string
+}
+
+func (EventMissedTurnEnd) turnEvent() {}
+
+// --- Child call ownership events ---
+
+// EventChildCallOpened records a subagent tool call shown under Gen (or the
+// active prompt's Gen when Gen is 0).
+type EventChildCallOpened struct {
+	Gen        uint64
+	ToolCallID string
+}
+
+func (EventChildCallOpened) turnEvent() {}
+
+// EventChildCallClosed records that a subagent tool call finished normally.
+type EventChildCallClosed struct {
+	ToolCallID string
+}
+
+func (EventChildCallClosed) turnEvent() {}
+
+// --- Timer events ---
+
+// EventTimerFired reports that a timer scheduled by EffectScheduleTimer expired.
+type EventTimerFired struct {
+	Kind  TimerKind
+	Fence Fence
+}
+
+func (EventTimerFired) turnEvent() {}
+
+// --- Competing ending and lifecycle events ---
+
+// EventHandOff signals that a newer prompt is taking over the session.
+type EventHandOff struct{}
+
+func (EventHandOff) turnEvent() {}
+
+// EventCancel signals that session/cancel arrived for the session.
+type EventCancel struct {
+	BusyChildren []string
+	RootBusy     bool
+}
+
+func (EventCancel) turnEvent() {}
+
+// EventContextCancelled signals that the ACP SDK cancelled the prompt's context.
+type EventContextCancelled struct{}
+
+func (EventContextCancelled) turnEvent() {}
+
+// EventDisconnect signals that the editor connection closed (conn.Done()).
+type EventDisconnect struct {
+	RootBusy     bool
+	BusyChildren []string
+}
+
+func (EventDisconnect) turnEvent() {}
+
+// EventStreamEnded signals that the directory's event stream dropped.
+type EventStreamEnded struct {
+	Err error
+}
+
+func (EventStreamEnded) turnEvent() {}
+
+// EventStreamResumed signals that the directory's event stream reconnected.
+type EventStreamResumed struct{}
+
+func (EventStreamResumed) turnEvent() {}
+
+// EventCaughtUp signals that session state was re-read from Crush after a drop.
+type EventCaughtUp struct{}
+
+func (EventCaughtUp) turnEvent() {}
+
+// EventSessionDeleting marks the session as being deleted.
+type EventSessionDeleting struct{}
+
+func (EventSessionDeleting) turnEvent() {}
+
+// EventSessionClosed permanently closes the session.
+type EventSessionClosed struct {
+	Err error
+}
+
+func (EventSessionClosed) turnEvent() {}
+
+// --- External turn events ---
+
+// EventExternalWork records that another client's turn started while idle.
+type EventExternalWork struct{}
+
+func (EventExternalWork) turnEvent() {}
+
+// EventExternalEnded records that another client's turn ended.
+type EventExternalEnded struct{}
+
+func (EventExternalEnded) turnEvent() {}
+
+// --- Lost run events ---
+
+// EventLostRunCheckResult delivers the outcome of an EffectCheckLostRun poll.
+type EventLostRunCheckResult struct {
+	Fence   Fence
+	Busy    bool
+	Failed  bool
+	Deleted bool
+}
+
+func (EventLostRunCheckResult) turnEvent() {}
+
+// EventLostRunConfirmResult delivers the outcome of EffectConfirmLostRun.
+type EventLostRunConfirmResult struct {
+	Fence     Fence
+	Confirmed bool
+	Settled   bool
+}
+
+func (EventLostRunConfirmResult) turnEvent() {}
+
+// --- Effects ---
+
+// EffectScheduleTimer asks drivePrompt to start or reset timer Kind with Fence.
+type EffectScheduleTimer struct {
+	Kind  TimerKind
+	Fence Fence
+}
+
+func (EffectScheduleTimer) turnEffect() {}
+
+// EffectCancelTimer asks drivePrompt to stop timer Kind.
+type EffectCancelTimer struct {
+	Kind TimerKind
+}
+
+func (EffectCancelTimer) turnEffect() {}
+
+// EffectRunBusyCheck asks drivePrompt to query Crush's REST busy state for the
+// prompt's sessions and feed EventBusyCheckResult back with Fence.
+type EffectRunBusyCheck struct {
+	Fence Fence
+}
+
+func (EffectRunBusyCheck) turnEffect() {}
+
+// EffectCheckLostRun asks drivePrompt to perform one REST busy check for the
+// root session and feed EventLostRunCheckResult back with Fence.
+type EffectCheckLostRun struct {
+	Fence Fence
+}
+
+func (EffectCheckLostRun) turnEffect() {}
+
+// EffectConfirmLostRun asks drivePrompt to run catch-up, recheck idle, close
+// steers, and cancel the session in Crush, feeding EventLostRunConfirmResult back.
+type EffectConfirmLostRun struct {
+	Fence Fence
+}
+
+func (EffectConfirmLostRun) turnEffect() {}
+
+// EffectWaitSteersSent asks drivePrompt to wait for in-flight steer POSTs
+// (bounded by SteerWait) before proceeding with cancellation or disconnect.
+type EffectWaitSteersSent struct {
+	Fence Fence
+}
+
+func (EffectWaitSteersSent) turnEffect() {}
+
+// EffectCancelCrush asks drivePrompt to cancel runs in Crush. When CancelRoot
+// is true, the root session is included alongside ChildTargets. When Disconnect
+// is true, the cancel is bounded by CleanupWait and does not wait for Crush
+// confirmation.
+type EffectCancelCrush struct {
+	Fence        Fence
+	CancelRoot   bool
+	ChildTargets []string
+	Disconnect   bool
+}
+
+func (EffectCancelCrush) turnEffect() {}
+
+// EffectCommitAnswer is handled synchronously by the coordinator under trMu:
+// it enqueues fail updates for ClaimedChildCalls onto the ordered sender before
+// releasing locks.
+type EffectCommitAnswer struct {
+	Gen               uint64
+	End               End
+	ClaimedChildCalls []string
+	Reason            string
+}
+
+func (EffectCommitAnswer) turnEffect() {}
+
+// EffectFlushAndAnswer asks drivePrompt to wait for sender.flush outside locks
+// and then return End as the prompt's answer.
+type EffectFlushAndAnswer struct {
+	Gen uint64
+	End End
+}
+
+func (EffectFlushAndAnswer) turnEffect() {}
+
+// EffectSteerDecision reports whether EventSteerBegin was admitted.
+type EffectSteerDecision struct {
+	SteerID  uint64
+	Admitted bool
+	Reason   string
+}
+
+func (EffectSteerDecision) turnEffect() {}
+
+// EffectUserMessageMatched reports how EventUserMessage was classified.
+type EffectUserMessageMatched struct {
+	MessageID      string
+	MatchedSteerID uint64
+	IsEcho         bool
+}
+
+func (EffectUserMessageMatched) turnEffect() {}
+
+// EffectBeginRejected reports that EventPromptBegin was rejected.
+type EffectBeginRejected struct {
+	Err    error
+	Reason string
+}
+
+func (EffectBeginRejected) turnEffect() {}

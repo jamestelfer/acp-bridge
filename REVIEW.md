@@ -14,3 +14,12 @@ Rules for reviewing changes that lint cannot check. The rules lint does check ar
 - **No redaction is added**. The diagnostic file is local and private; do not filter, truncate or mask what is recorded.
 - **Stderr carries only three things:** CLI usage errors, the one warning when the diagnostic file cannot be created, and one line when the bridge exits on a fatal error. Everything else is a diagnostic record. Stdout carries ACP only while serving (the hidden `spawn-detached` helper writes only the started child's PID to stdout for its caller).
 - **A new record kind, op or domain identifier is documented** in `internal/diag/doc.go`, which the diagnosis skill reads.
+
+## Turn state machine
+
+- **The runner is dumb.** Reject any `if` in `drivePrompt` that inspects `phase`, `ownEnded`, `steers`, or `Idle` before calling `Step`. Move that condition into `internal/turn`.
+- **Every effect carries its fence.** Async effects carry `(promptGen, workRev)` or an attempt token, and completion events echo it untouched.
+- **No dropped outcomes.** A transition may discard a stale event, never overwrite an unconsumed higher-precedence ending. Every new ending requires tests racing against hand-off, cancel, stream loss, and close.
+- **Rejections carry a reason.** When `Step` ignores an event, it returns a constant reason string for diagnostic logging.
+- **Keep straight-line code straight-line.** Do not move ordinary request/response paths (`preparePrompt`, `ListSessions`, `Initialize`) into `internal/turn`.
+- **Commit and enqueue stay atomic.** Entering `phaseAnswering`, claiming `childOpen`, and queueing their fail updates onto `sender` happen together before releasing `trMu`; `sender.flush` runs outside all locks.

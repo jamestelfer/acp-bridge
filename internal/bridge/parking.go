@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jamestelfer/acp-bridge/internal/crush"
@@ -29,6 +30,10 @@ type parking struct {
 	// failed is when a lookup for the session last failed in a way that may
 	// pass, so the session is not asked about again at once.
 	failed map[string]time.Time
+	// active counts sessions with a parent lookup or parked-event drain in
+	// flight. It is atomic so callers holding trMu can read it without
+	// acquiring park.mu.
+	active atomic.Int64
 }
 
 // park reports whether ev waits for a parent lookup rather than being handled
@@ -56,6 +61,7 @@ func (a *Agent) park(cwd string, w *workspace, ev *crushevent.Event, keys crushe
 		w.park.queues = map[string][]parkedEvent{}
 	}
 	w.park.queues[id] = []parkedEvent{pe}
+	w.park.active.Add(1)
 	go a.lookupThenDrain(cwd, w, id)
 	return true
 }
@@ -71,6 +77,16 @@ func (a *Agent) needsParents(k crushevent.Keys) bool {
 // events in order, until none is left. Events that arrive during the drain
 // join the queue, so the drain is the only one handling the session's events.
 func (a *Agent) lookupThenDrain(cwd string, w *workspace, id string) {
+	retired := false
+	defer func() {
+		if !retired {
+			w.park.mu.Lock()
+			delete(w.park.queues, id)
+			w.park.active.Add(-1)
+			w.park.mu.Unlock()
+			a.pokeParkedHolds(cwd)
+		}
+	}()
 	ctx, cancel := context.WithTimeout(a.spans.streamCtx(w), a.timing.LearnTreeWait)
 	failed := !a.learnParents(ctx, a.backend(cwd), id)
 	cancel()
@@ -89,6 +105,8 @@ func (a *Agent) lookupThenDrain(cwd string, w *workspace, id string) {
 		q := w.park.queues[id]
 		if len(q) == 0 {
 			delete(w.park.queues, id)
+			w.park.active.Add(-1)
+			retired = true
 			w.park.mu.Unlock()
 			a.pokeParkedHolds(cwd) // held prompts waited for these events
 			return
@@ -105,19 +123,30 @@ func (a *Agent) lookupThenDrain(cwd string, w *workspace, id string) {
 // retrying will not change.
 func notFound(err error) bool { return errors.Is(err, crush.ErrNotFound) }
 
+// activeLookups reports how many sessions in the directory have a parent lookup
+// or parked-event drain in flight. It is lock-free so callers holding trMu can
+// read it without acquiring park.mu.
+func (p *parking) activeLookups() int {
+	return int(p.active.Load())
+}
+
+// activeLookups reports how many sessions in cwd have a parent lookup or
+// parked-event drain in flight.
+func (a *Agent) activeLookups(cwd string) int {
+	w := a.dir(cwd)
+	if w == nil {
+		return 0
+	}
+	return w.park.activeLookups()
+}
+
 // hasParked reports whether any session of the directory has events waiting
 // for a parent lookup. A held prompt is not finished while it does: the events
 // may belong to its work, and a lookup ends within LearnTreeWait. It is
 // directory-wide, so a lookup for any session extends every held prompt in the
 // directory: wider than needed, but safe and bounded.
 func (a *Agent) hasParked(cwd string) bool {
-	w := a.dir(cwd)
-	if w == nil {
-		return false
-	}
-	w.park.mu.Lock()
-	defer w.park.mu.Unlock()
-	return len(w.park.queues) > 0
+	return a.activeLookups(cwd) > 0
 }
 
 // pokeParkedHolds wakes the prompts held in the directory to look at their

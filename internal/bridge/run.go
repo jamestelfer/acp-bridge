@@ -65,7 +65,7 @@ func (s *session) runCompleted(u *translate.Update) {
 		s.settleLocked(p, &end)
 		return
 	}
-	p.run.timer = time.AfterFunc(p.run.grace, func() {
+	p.run.timer = time.AfterFunc(p.run.grace, func() { //nolint:forbidigo // legacy FinishGrace timer; removed in Gate 1
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		if !p.run.ended {
