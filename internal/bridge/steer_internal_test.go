@@ -24,10 +24,7 @@ func userMessageOf(id, text string, hidden bool) *crushevent.Message {
 // steerablePrompt is a prompt whose own run is under way.
 func steerablePrompt(t *testing.T, a *Agent, s *session) *prompt {
 	t.Helper()
-	if a.sessions == nil {
-		a.sessions = map[string]*session{}
-	}
-	a.sessions["root"] = s
+	a.reg.sessions["root"] = s
 	p := begin(t, a, s, "hello", "run-1")
 	s.promptPosted(p)
 	a.noteUserMessage(t.Context(), userMessageOf("u1", "hello", false))

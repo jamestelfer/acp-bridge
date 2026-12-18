@@ -20,12 +20,16 @@ import (
 )
 
 func turnAgent() *Agent {
-	return &Agent{
+	a := &Agent{
 		work:   subagent.NewTracker(subagent.NewTree()),
 		timing: defaultTiming(),
 		log:    slog.New(slog.DiscardHandler),
 		spans:  turnTrace{serve: context.Background()},
 	}
+	a.streams.init(a, nil)
+	a.config.init(a)
+	a.reg.init(a)
+	return a
 }
 
 // begin starts a prompt in s the way Prompt does, and returns it.
@@ -46,7 +50,7 @@ func completeOf(runID, messageID string) *translate.Update {
 
 func closedSession(a *Agent) *session {
 	s := &session{}
-	a.closeSessionState(s, "root", "test", nil)
+	a.reg.closeSessionState(s, "root", "test", nil)
 	return s
 }
 
@@ -192,7 +196,7 @@ func TestHeldWorkChangingWakesThePrompt(t *testing.T) {
 	default:
 	}
 
-	a.sessions = map[string]*session{"root": s}
+	a.reg.sessions["root"] = s
 
 	a.pokeHolds(t.Context(), []string{"root", "unknown"})
 
@@ -283,7 +287,7 @@ func TestAnsweringAPromptLeavesAClosedSessionClosed(t *testing.T) {
 	t.Parallel()
 	a, s := turnAgent(), &session{}
 	begin(t, a, s, "hello", "run-1")
-	a.closeSessionState(s, "root", "test", nil)
+	a.reg.closeSessionState(s, "root", "test", nil)
 
 	a.stepTurn(t.Context(), s, "root", turn.EventHandOff{}, stepOpts{})
 
@@ -388,7 +392,7 @@ func TestStatusIsSteerableOnlyWhileARunIsInFlightAndNothingAsksTheEditor(t *test
 func TestStatusSnapshotsThePromptAndItsAsksTogether(t *testing.T) {
 	t.Parallel()
 	a, s := turnAgent(), &session{}
-	a.sessions = map[string]*session{"root": s}
+	a.reg.sessions["root"] = s
 	p := begin(t, a, s, "hello", "run-1")
 	s.promptPosted(p)
 	a.noteUserMessage(t.Context(), userMessageOf("u1", "hello", false))
@@ -556,4 +560,46 @@ func TestPhaseChangesStartAndEndTheCrushTurnSpan(t *testing.T) {
 	require.Len(t, ends, 1)
 	assert.Equal(t, "abandoned", ends[0].String("status"))
 	assert.Equal(t, "stream ended", ends[0].String("reason"))
+}
+
+func TestBeginPromptAppliesTurnConfigAfterExternalWork(t *testing.T) {
+	t.Parallel()
+	a, s := turnAgent(), &session{}
+	// External work touches s.turn before any prompt begins.
+	_, _ = s.externalWork()
+
+	p := &prompt{s: s, sid: "sess", runID: "run-1", text: "hi", notify: make(chan struct{}, 1), done: make(chan struct{})}
+	require.NoError(t, s.beginPrompt(p, turn.Config{LostRunQuietChecks: 4}, true))
+	s.promptPosted(p)
+
+	out := a.stepTurn(t.Context(), s, "sess", turn.EventStreamResumed{}, stepOpts{})
+	var fence turn.Fence
+	for _, eff := range out.Effects {
+		if sched, ok := eff.(turn.EffectScheduleTimer); ok && sched.Kind == turn.TimerLostRunCheck {
+			fence = sched.Fence
+		}
+	}
+	require.NotZero(t, fence.PromptGen, "stream resume should arm the lost-run check timer")
+
+	// The first 3 idle checks must reschedule instead of confirming lost.
+	for i := range 3 {
+		out = a.stepTurn(t.Context(), s, "sess", turn.EventLostRunCheckResult{Fence: fence, Busy: false}, stepOpts{})
+		for _, eff := range out.Effects {
+			_, confirmed := eff.(turn.EffectConfirmLostRun)
+			assert.False(t, confirmed, "idle check %d should not confirm lost before LostRunQuietChecks", i+1)
+			if sched, ok := eff.(turn.EffectScheduleTimer); ok && sched.Kind == turn.TimerLostRunCheck {
+				fence = sched.Fence
+			}
+		}
+	}
+
+	// The 4th idle check confirms lost.
+	out = a.stepTurn(t.Context(), s, "sess", turn.EventLostRunCheckResult{Fence: fence, Busy: false}, stepOpts{})
+	confirmed := false
+	for _, eff := range out.Effects {
+		if _, ok := eff.(turn.EffectConfirmLostRun); ok {
+			confirmed = true
+		}
+	}
+	assert.True(t, confirmed, "4th idle check should emit EffectConfirmLostRun")
 }

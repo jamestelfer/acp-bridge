@@ -259,7 +259,7 @@ func (a *Agent) finishLostRunFromStored(ctx context.Context, backend Backend, w 
 	hctx, hcancel := context.WithTimeout(ctx, a.timing.RestCheckWait)
 	defer hcancel()
 	a.work.SetBusy(sid, false)
-	a.rebuildHold(hctx, backend, w, p)
+	a.streams.rebuildHold(hctx, backend, w, p)
 }
 
 func (a *Agent) cancelConfirmedLostRun(ctx context.Context, backend Backend, s *session, p *prompt, sid string, stored bool) bool {

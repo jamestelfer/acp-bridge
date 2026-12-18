@@ -43,7 +43,7 @@ func WithTiming(set func(*Timing)) Option {
 // WithEventProcessed calls f after each Crush event has been translated and
 // forwarded, so a test can wait for the bridge to catch up rather than for time.
 func WithEventProcessed(f func()) Option {
-	return func(a *Agent) { a.afterEvent = f }
+	return func(a *Agent) { a.streams.afterEvent = f }
 }
 
 // WithRunIDs replaces how the run ID sent with each prompt is made.
@@ -54,7 +54,7 @@ func WithRunIDs(next func() string) Option {
 // WithListPageSize sets the maximum number of sessions returned per
 // session/list page.
 func WithListPageSize(n int) Option {
-	return func(a *Agent) { a.listPageSize = n }
+	return func(a *Agent) { a.reg.listPageSize = n }
 }
 
 // NewACPTap makes a tap whose handlers adopt nothing.
@@ -78,20 +78,20 @@ func Editor(conn *acp.Connection) interface {
 // WithModePublishing calls f around each publication of a mode change to the
 // directory: before it (done false) and after it (done true).
 func WithModePublishing(f func(seq uint64, done bool)) Option {
-	return func(a *Agent) { a.publishing = f }
+	return func(a *Agent) { a.config.publishing = f }
 }
 
 // WithConfigAnswering calls f when a response that carries a session's options, or
 // accepts its session/set_mode, is ready, before it is written, so a
 // test can let another change go first.
 func WithConfigAnswering(f func()) Option {
-	return func(a *Agent) { a.answering = f }
+	return func(a *Agent) { a.config.answering = f }
 }
 
 // WithCommandsAdvertised calls f with each session once the commands that
 // follow its session/new, session/load or session/resume response are sent.
 func WithCommandsAdvertised(f func(sessionID string)) Option {
-	return func(a *Agent) { a.advertised = f }
+	return func(a *Agent) { a.config.advertised = f }
 }
 
 // WithAgent hands the agent to f as the bridge starts, so a test can ask it

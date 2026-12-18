@@ -100,7 +100,7 @@ func (a *Agent) messageArrived(method string, p rpcParams, key string) {
 	if method == acp.AgentMethodSessionSetMode ||
 		method == acp.AgentMethodSessionSetConfigOption && p.configID() == string(modeConfigID) {
 		if s := a.visibleSession(p.SessionID); s != nil {
-			a.modeTurns.arrived(key, s.cwd)
+			a.config.turns.arrived(key, s.cwd)
 		}
 	}
 	if method == agentMethodSessionSteering {
@@ -112,7 +112,7 @@ func (a *Agent) messageArrived(method string, p rpcParams, key string) {
 // not its handler ran.
 func (a *Agent) messageAnswered(key string) {
 	a.promptCancels.retire(key)
-	a.modeTurns.retire(key)
+	a.config.turns.retire(key)
 	a.steerTurns.retire(key)
 }
 
@@ -178,16 +178,16 @@ func (a *Agent) handleACP(ctx context.Context, method string, params acp.ExtRequ
 	case acp.AgentMethodSessionSetMode:
 		// An invalid request never takes its turn. It is given up here, not only
 		// as the response is written, which a slow editor can hold up.
-		defer a.modeTurns.retire(messageKey(params))
+		defer a.config.turns.retire(messageKey(params))
 		return dispatchRequest(ctx, params, a.SetSessionMode)
 	case acp.AgentMethodSessionSetConfigOption:
-		defer a.modeTurns.retire(messageKey(params)) // as above, for the mode option
+		defer a.config.turns.retire(messageKey(params)) // as above, for the mode option
 		return dispatchRequest(ctx, params, a.SetSessionConfigOption)
 	case agentMethodSessionSteering:
 		defer a.steerTurns.retire(messageKey(params)) // as for a mode change
 		return dispatchRequest(ctx, params, a.steer)
 	case agentMethodSessionSetModel:
-		return dispatchRequest(ctx, params, a.setSessionModel)
+		return dispatchRequest(ctx, params, a.config.setSessionModel)
 	default:
 		return nil, acp.NewMethodNotFound(method)
 	}

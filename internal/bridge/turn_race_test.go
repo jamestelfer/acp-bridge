@@ -39,7 +39,7 @@ func (b *busyGateBackend) SessionBusy(context.Context, string) (bool, error) {
 func TestTurnRaceLateChildCleanup(t *testing.T) {
 	t.Parallel()
 	a := turnAgent()
-	a.workspaces = map[string]*workspace{"/w": {ready: make(chan struct{})}}
+	a.streams.workspaces["/w"] = &workspace{ready: make(chan struct{})}
 	s := &session{cwd: "/w"}
 
 	p1 := begin(t, a, s, "first", "run-1")
@@ -85,18 +85,20 @@ func TestTurnRaceWorkDuringBusyCheck(t *testing.T) {
 		release: make(chan struct{}),
 	}
 	a := &Agent{
-		log:        slog.New(slog.DiscardHandler),
-		timing:     defaultTiming(),
-		sessions:   map[string]*session{},
-		workspaces: map[string]*workspace{"/w": {ready: make(chan struct{}), be: be}},
-		tree:       tree,
-		work:       subagent.NewTracker(tree),
+		log:    slog.New(slog.DiscardHandler),
+		timing: defaultTiming(),
+		tree:   tree,
+		work:   subagent.NewTracker(tree),
 	}
+	a.streams.init(a, nil)
+	a.config.init(a)
+	a.reg.init(a)
+	a.streams.workspaces["/w"] = &workspace{ready: make(chan struct{}), be: be}
 	a.timing.HoldQuiet = 5 * time.Millisecond
 	a.timing.RestCheckWait = 2 * time.Second
 
 	s := &session{cwd: "/w"}
-	a.sessions["root"] = s
+	a.reg.sessions["root"] = s
 	p1 := begin(t, a, s, "first", "run-1")
 	s.promptPosted(p1)
 	a.recordFinish(t.Context(), s, "root", finishOf("m1"))

@@ -15,12 +15,13 @@ import (
 // Crush's count decides, and any doubt keeps the session.
 //
 // dropped are the sessions the shutdown has already dropped. Sessions a
-// session/new still in flight adds after that are found in Agent.sessions.
-func (a *Agent) deleteEmpty(ctx context.Context, dropped map[string]*session) {
+// session/new still in flight adds after that are found in sessionRegistry.sessions.
+func (r *sessionRegistry) deleteEmpty(ctx context.Context, dropped map[string]*session) {
+	a := r.a
 	// A session/new still in flight creates a session the editor never sees.
 	created := make(chan struct{})
 	go func() {
-		a.creating.Wait()
+		r.creating.Wait()
 		close(created)
 	}()
 	select {
@@ -30,7 +31,7 @@ func (a *Agent) deleteEmpty(ctx context.Context, dropped map[string]*session) {
 
 	candidates := map[string][]string{} // session IDs by directory
 	a.mu.Lock()
-	maps.Copy(dropped, a.sessions)
+	maps.Copy(dropped, r.sessions)
 	a.mu.Unlock()
 	for id, s := range dropped {
 		if s.created && !s.prompted.Load() {

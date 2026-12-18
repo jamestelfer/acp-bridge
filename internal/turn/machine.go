@@ -139,20 +139,29 @@ type promptState struct {
 	lostRunConfirming bool
 }
 
-// NewMachine constructs a new turn state machine with the given policy config.
-func NewMachine(cfg Config) *Machine {
+func normalizeConfig(cfg Config) Config {
 	if cfg.MaxUncheckedSteer <= 0 {
 		cfg.MaxUncheckedSteer = defaultMaxUncheckedSteer
 	}
 	if cfg.LostRunQuietChecks <= 0 {
 		cfg.LostRunQuietChecks = defaultLostRunQuietChecks
 	}
+	return cfg
+}
+
+// NewMachine constructs a new turn state machine with the given policy config.
+func NewMachine(cfg Config) *Machine {
 	return &Machine{
-		cfg:       cfg,
+		cfg:       normalizeConfig(cfg),
 		phase:     PhaseIdle,
 		steered:   map[string]bool{},
 		childOpen: map[string]uint64{},
 	}
+}
+
+// SetConfig updates the machine's policy thresholds.
+func (m *Machine) SetConfig(cfg Config) {
+	m.cfg = normalizeConfig(cfg)
 }
 
 // Phase returns the machine's current turn phase.

@@ -108,5 +108,5 @@ func completeRun(a *Agent, ctx context.Context, s *session, sid acp.SessionId, u
 }
 
 func reloadCommands(a *Agent, ctx context.Context, w *workspace, _ *translate.Update) {
-	go a.refreshCommands(ctx, w.cwd) //nolint:contextcheck // detached on the event's span
+	go a.config.refreshCommands(ctx, w.cwd) //nolint:contextcheck // detached on the event's span
 }

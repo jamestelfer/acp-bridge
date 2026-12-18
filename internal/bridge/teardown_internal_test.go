@@ -36,15 +36,17 @@ func newDroppable(t *testing.T) *droppable {
 	tree := subagent.NewTree()
 	a := &Agent{
 		log: diag.NewLogger(new(discard), slog.LevelDebug), timing: defaultTiming(),
-		sessions: map[string]*session{}, workspaces: map[string]*workspace{},
 		tree: tree, work: subagent.NewTracker(tree),
 		spans: turnTrace{serve: t.Context()},
 	}
+	a.streams.init(a, nil)
+	a.config.init(a)
+	a.reg.init(a)
 	a.timing.HoldQuiet = 20 * time.Millisecond
 	w := &workspace{ready: make(chan struct{}), tr: translate.New()}
-	a.workspaces["/p"] = w
+	a.streams.workspaces["/p"] = w
 	root := &session{cwd: "/p"}
-	a.sessions["root"] = root
+	a.reg.sessions["root"] = root
 	d := &droppable{a: a, w: w, root: root, child: subagent.ChildID("msg-1", "call_1")}
 	var parser crushevent.Parser
 	d.observe = func(data string) {
@@ -160,7 +162,7 @@ func TestDropSessionLeavesOtherSessionsAlone(t *testing.T) {
 	t.Parallel()
 	d := newDroppable(t)
 	other := &session{cwd: "/p"}
-	d.a.sessions["other"] = other
+	d.a.reg.sessions["other"] = other
 
 	d.a.dropSession("root", "closed")
 

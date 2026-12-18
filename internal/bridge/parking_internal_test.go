@@ -155,13 +155,14 @@ func newParkingHarness(t *testing.T, be Backend) (*Agent, *workspace, *session, 
 	t.Helper()
 	tree := subagent.NewTree()
 	a := &Agent{
-		log:        slog.New(slog.DiscardHandler),
-		timing:     defaultTiming(),
-		sessions:   map[string]*session{},
-		workspaces: map[string]*workspace{},
-		tree:       tree,
-		work:       subagent.NewTracker(tree),
+		log:    slog.New(slog.DiscardHandler),
+		timing: defaultTiming(),
+		tree:   tree,
+		work:   subagent.NewTracker(tree),
 	}
+	a.streams.init(a, nil)
+	a.config.init(a)
+	a.reg.init(a)
 	a.spans = turnTrace{serve: t.Context(), lookup: func(id string) (*session, string) {
 		if s := a.session(id); s != nil {
 			return s, ""
@@ -172,9 +173,9 @@ func newParkingHarness(t *testing.T, be Backend) (*Agent, *workspace, *session, 
 		return nil, ""
 	}}
 	w := &workspace{cwd: "/work", ready: make(chan struct{}), be: be, tr: translate.New()}
-	a.workspaces["/work"] = w
+	a.streams.workspaces["/work"] = w
 	root := &session{cwd: "/work"}
-	a.sessions["root"] = root
+	a.reg.sessions["root"] = root
 	p := beginHeldPrompt(t, a, root, "root", "run-1")
 	return a, w, root, p
 }
@@ -220,7 +221,7 @@ func TestParkActiveLookupsStaysPositiveUntilFinalDispatch(t *testing.T) {
 	a, w, _, p := newParkingHarness(t, be)
 
 	var dispatched atomic.Int64
-	a.afterEvent = func() { dispatched.Add(1) }
+	a.streams.afterEvent = func() { dispatched.Add(1) }
 
 	assert.Zero(t, a.activeLookups("/work"))
 	assert.False(t, a.hasParked("/work"))
@@ -313,7 +314,7 @@ func TestParkActiveLookupsReturnsToZeroOnSessionDrop(t *testing.T) {
 
 	other := &session{cwd: "/work"}
 	otherPrompt := beginHeldPrompt(t, a, other, "other", "run-2")
-	a.sessions["other"] = other
+	a.reg.sessions["other"] = other
 
 	ev, keys := parseChildMessage(t, child, "msg-1")
 	require.True(t, a.park("/work", w, &ev, keys))

@@ -99,6 +99,7 @@ func (s *session) beginPrompt(p *prompt, cfg turn.Config, rootBusy bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	m := s.machineLocked(cfg)
+	m.SetConfig(cfg)
 	before := s.lastUser
 	out := m.Step(turn.EventPromptBegin{
 		RunID:    p.runID,

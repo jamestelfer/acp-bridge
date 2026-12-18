@@ -24,6 +24,7 @@ func TestHandOffGivesUpOnAHeldPromptThatDoesNotAnswer(t *testing.T) {
 		timing: defaultTiming(),
 		work:   subagent.NewTracker(subagent.NewTree()),
 	}
+	a.streams.init(a, nil)
 	a.timing.HandOffWait = 50 * time.Millisecond
 	s := &session{}
 	h, err := a.beginHold(s, "root", "hello", "run-1")

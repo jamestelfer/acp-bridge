@@ -50,7 +50,7 @@ func (a *Agent) loadSessionWithModels(ctx context.Context, req acp.LoadSessionRe
 		return loadSessionResponse{}, err
 	}
 	a.flush(ctx, req.Cwd) // the history reaches the editor before the response
-	a.followUp(ctx, sid, req.Cwd, answerSeqs{mode: reopened.mode.seq, options: reopened.seq})
+	a.config.followUp(ctx, sid, req.Cwd, answerSeqs{mode: reopened.mode.seq, options: reopened.seq})
 	a.log.InfoContext(ctx, "session loaded", "session_id", sid, "cwd", req.Cwd, "messages", len(messages))
 	return loadSessionResponse{
 		ConfigOptions: reopened.config, Modes: modeState(reopened.mode.mode),
@@ -112,7 +112,7 @@ func (a *Agent) replay(ctx context.Context, w *workspace, stored storedSession, 
 	}
 	a.showWindowOutput(w, win)
 	a.attachRecord(w, &stored)
-	a.showDirectory(ctx, w, sid, mode)
+	a.config.showDirectory(ctx, w, sid, mode)
 	return nil
 }
 
@@ -242,10 +242,10 @@ func (a *Agent) resumeSessionWithModels(ctx context.Context, req acp.ResumeSessi
 		return resumeSessionResponse{}, errDeleting
 	}
 	a.attachRecord(w, &reopened.stored)
-	a.showDirectory(ctx, w, string(req.SessionId), reopened.mode)
+	a.config.showDirectory(ctx, w, string(req.SessionId), reopened.mode)
 	w.trMu.Unlock()
 	a.flush(ctx, req.Cwd)
-	a.followUp(ctx, string(req.SessionId), req.Cwd, answerSeqs{mode: reopened.mode.seq, options: reopened.seq})
+	a.config.followUp(ctx, string(req.SessionId), req.Cwd, answerSeqs{mode: reopened.mode.seq, options: reopened.seq})
 	a.log.InfoContext(ctx, "session resumed", "session_id", string(req.SessionId), "cwd", req.Cwd)
 	return resumeSessionResponse{
 		ConfigOptions: reopened.config, Modes: modeState(reopened.mode.mode),
@@ -281,7 +281,7 @@ func (a *Agent) reopen(ctx context.Context, cwd, sid string, before func(Backend
 		return reopened{}, err
 	}
 	a.showTitleSinceAttach(cwd, sid, stored.Title)
-	cfg := a.sessionConfig(ctx, backend, sid, mode.mode)
+	cfg := a.config.sessionConfig(ctx, backend, sid, mode.mode)
 	return reopened{config: cfg.options, seq: cfg.seq, models: cfg.models, mode: mode, stored: stored}, nil
 }
 
@@ -399,7 +399,7 @@ func (a *Agent) ListSessions(ctx context.Context, req acp.ListSessionsRequest) (
 		})
 	}
 
-	pageSize := a.listPageSize
+	pageSize := a.reg.listPageSize
 	if pageSize <= 0 {
 		pageSize = defaultListPageSize
 	}
@@ -422,10 +422,10 @@ func (a *Agent) ListSessions(ctx context.Context, req acp.ListSessionsRequest) (
 			item.w.noteListedLocked(id)
 			continue
 		}
-		byCwd := a.serverListed[id]
+		byCwd := a.reg.serverListed[id]
 		if byCwd == nil {
 			byCwd = map[string]string{}
-			a.serverListed[id] = byCwd
+			a.reg.serverListed[id] = byCwd
 		}
 		byCwd[item.info.Cwd] = item.serverStore
 	}
@@ -461,8 +461,8 @@ func (a *Agent) collectListed(ctx context.Context, reqCwd *string) ([]listedSess
 	seenCwd := map[string]bool{}
 	seenID := map[string]bool{}
 	a.mu.Lock()
-	for _, cwd := range slices.Sorted(maps.Keys(a.workspaces)) {
-		w := a.workspaces[cwd]
+	for _, cwd := range slices.Sorted(maps.Keys(a.streams.workspaces)) {
+		w := a.streams.workspaces[cwd]
 		if w.be == nil {
 			continue
 		}
@@ -486,10 +486,10 @@ func (a *Agent) collectListed(ctx context.Context, reqCwd *string) ([]listedSess
 }
 
 func (a *Agent) collectServerListed(ctx context.Context, all []listedSession, seenCwd, seenID map[string]bool) ([]listedSession, error) {
-	if a.lister == nil {
+	if a.reg.lister == nil {
 		return all, nil
 	}
-	serverWorkspaces, err := a.lister.ListWorkspaces(ctx)
+	serverWorkspaces, err := a.reg.lister.ListWorkspaces(ctx)
 	if err != nil {
 		if errors.Is(err, crush.ErrNotFound) {
 			a.log.WarnContext(ctx, "server does not support workspace listing; falling back to open directories", "error", err)
@@ -505,7 +505,7 @@ func (a *Agent) collectServerListed(ctx context.Context, all []listedSession, se
 		seenID[sw.ID] = true
 		w := a.dir(sw.Path)
 		sessions, err := a.reconcileList(ctx, w, func(ctx context.Context) ([]crush.Session, error) {
-			return a.lister.WorkspaceSessions(ctx, sw.ID)
+			return a.reg.lister.WorkspaceSessions(ctx, sw.ID)
 		})
 		if errors.Is(err, crush.ErrNotFound) {
 			a.log.WarnContext(ctx, "server workspace closed while listing sessions", "workspace_id", sw.ID, "cwd", sw.Path)

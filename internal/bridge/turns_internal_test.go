@@ -152,7 +152,11 @@ func TestDropSessionAbandonsTheSessionsOpenSpans(t *testing.T) {
 	tt, s, rec := newTurn(t)
 	openAsk(tt, s, "perm-1", "call-1")
 	tree := subagent.NewTree()
-	a := &Agent{sessions: map[string]*session{"root": s}, tree: tree, work: subagent.NewTracker(tree), spans: *tt}
+	a := &Agent{tree: tree, work: subagent.NewTracker(tree), spans: *tt}
+	a.streams.init(a, nil)
+	a.config.init(a)
+	a.reg.init(a)
+	a.reg.sessions["root"] = s
 
 	a.dropSession("root", "the bridge is stopping")
 

@@ -86,14 +86,14 @@ func notDeleted(reason string) error {
 func (a *Agent) beginDelete(id string) (d *deletion, s *session, first bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.closing {
+	if a.reg.closing {
 		return nil, nil, false
 	}
-	if d := a.deleting[id]; d != nil {
+	if d := a.reg.deleting[id]; d != nil {
 		return d, nil, false
 	}
-	d, s = &deletion{done: make(chan struct{})}, a.sessions[id]
-	a.deleting[id] = d
+	d, s = &deletion{done: make(chan struct{})}, a.reg.sessions[id]
+	a.reg.deleting[id] = d
 	if s != nil {
 		s.setDeleting(true)
 	}
@@ -106,7 +106,7 @@ func (a *Agent) endDelete(id string, s *session, d *deletion) {
 	if s != nil {
 		s.setDeleting(false)
 	}
-	delete(a.deleting, id)
+	delete(a.reg.deleting, id)
 	close(d.done)
 }
 
@@ -214,7 +214,7 @@ type serverCandidate struct {
 func (a *Agent) serverCandidates(id string) []serverCandidate {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	byCwd := a.serverListed[id]
+	byCwd := a.reg.serverListed[id]
 	if len(byCwd) == 0 {
 		return nil
 	}
@@ -242,8 +242,8 @@ func (a *Agent) openWorkspaces(s *session) []*workspace {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	var out []*workspace
-	for _, cwd := range slices.Sorted(maps.Keys(a.workspaces)) {
-		switch w := a.workspaces[cwd]; {
+	for _, cwd := range slices.Sorted(maps.Keys(a.streams.workspaces)) {
+		switch w := a.streams.workspaces[cwd]; {
 		case w.be == nil: // still opening, so the editor knows no session there
 		case s != nil && s.cwd == cwd:
 			out = slices.Insert(out, 0, w)
@@ -442,7 +442,7 @@ func (a *Agent) dropDeleted(stores []*workspace, id string) {
 	for _, w := range stores {
 		w.deleted.add(id, ids...)
 	}
-	s := a.sessions[id]
+	s := a.reg.sessions[id]
 	a.mu.Unlock()
 	if s != nil && slices.ContainsFunc(stores, func(w *workspace) bool { return w.cwd == s.cwd }) {
 		a.closeSession(id, causeDeleted, errDeleted)

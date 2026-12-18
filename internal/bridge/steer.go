@@ -89,7 +89,7 @@ func (a *Agent) steerInTurn(ctx context.Context, req acp.PromptRequest) (steerRe
 	if !st.steerable() {
 		return a.notSteered(ctx, "no running turn can take it", "phase", st.Phase.String(), "asks", len(st.Asks), "root_turn", st.Root.String())
 	}
-	if _, _, ok := a.matchCommand(ctx, s.cwd, p.Text); ok {
+	if _, _, ok := a.config.matchCommand(ctx, s.cwd, p.Text); ok {
 		// The model would read the command's name as text.
 		return a.notSteered(ctx, "it is a command, which needs a prompt")
 	}
