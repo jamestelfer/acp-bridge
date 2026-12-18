@@ -17,9 +17,15 @@ Rules for reviewing changes that lint cannot check. The rules lint does check ar
 
 ## Turn state machine
 
+The boundary is defined in [ADR 28](docs/adr/0028-pure-turn-state-machine.md). Lint and AST tests enforce package purity, `time.AfterFunc` prohibition, `turn.Event`/`turn.Effect` sum-type exhaustiveness (`gochecksumtype`), and single-entry-point stepping (`turn_boundary_test.go`). Reviewers check what static analysis cannot:
+
 - **The runner is dumb.** Reject any `if` in `drivePrompt` that inspects `phase`, `ownEnded`, `steers`, or `Idle` before calling `Step`. Move that condition into `internal/turn`.
-- **Every effect carries its fence.** Async effects carry `(promptGen, workRev)` or an attempt token, and completion events echo it untouched.
+- **Never mix observation and mutation in one effect.** Read-only workers (`EffectRunBusyCheck`, `EffectCheckLostRun`, `EffectConfirmLostRun`) return facts only. `internal/turn` validates `PromptGen`, `Attempt`, and live `WorkRev` before authorising mutating effects (`EffectCancelLostRun`, `EffectCancelCrush`, `EffectCommitAnswer`).
+- **Every async effect carries its fence, and every async event carries its prompt `Gen`.** Completion events echo their `Fence` untouched, and asynchronous callers (`Cancel`, `handOff`, `drivePrompt`, catch-up) pass `Gen` and `expectedPrompt` so a superseded prompt can never mutate its replacement.
+- **Reserve updates and drain steers before `EffectFlushAndAnswer`.** Entering `PhaseAnswering`, claiming `childOpen`, and queueing their fail updates onto `sender` happen under `trMu` *before* `EffectFlushAndAnswer` is published to `p.pending`; `commitAnswer` defers `EffectFlushAndAnswer` while `steers.posting > 0` (up to `TimerSteerWait`); `sender.flush` runs outside all locks.
+- **Linearise invalidating state under `trMu`.** Any state that can invalidate an idle commit or change hold quiescence (such as parking lookup admission or drain notifications) must refresh its snapshot and advance `WorkRev` inside `trMu`.
+- **Keep exhaustive switches free of `default:`.** When adding a new `Event` or `Effect`, handle it explicitly in `Machine.Step` and `turnRunner.exec` instead of adding a catch-all `default:` branch that defeats `gochecksumtype`.
 - **No dropped outcomes.** A transition may discard a stale event, never overwrite an unconsumed higher-precedence ending. Every new ending requires tests racing against hand-off, cancel, stream loss, and close.
 - **Rejections carry a reason.** When `Step` ignores an event, it returns a constant reason string for diagnostic logging.
 - **Keep straight-line code straight-line.** Do not move ordinary request/response paths (`preparePrompt`, `ListSessions`, `Initialize`) into `internal/turn`.
-- **Commit and enqueue stay atomic.** Entering `phaseAnswering`, claiming `childOpen`, and queueing their fail updates onto `sender` happen together before releasing `trMu`; `sender.flush` runs outside all locks.
+- **Test at contract boundaries, not only component boundaries.** Pair pure `internal/turn` sequence tests and virtual-time `synctest` runner tests with gated integration tests in `internal/bridge/turn_race_test.go` that pause the real worker call and feed real SSE frames through `streamRunner.dispatch`.
