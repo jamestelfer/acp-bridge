@@ -427,6 +427,12 @@ func (r *streamRunner) catchUp(ctx context.Context, b Backend, cwd string, w *wo
 		if _, err := r.catchUpOwn(ctx, b, w, s, id, st); err != nil {
 			a.log.WarnContext(ctx, "turn not caught up after the event stream closed", "session_id", id, "error", err)
 			behind[id] = true
+			if h != nil {
+				a.stepTurn(ctx, s, id, turn.EventWorkChanged{Relevant: true}, stepOpts{
+					refreshWork:    true,
+					expectedPrompt: h,
+				})
+			}
 			continue
 		}
 		r.rebuildHold(ctx, b, w, h)

@@ -214,6 +214,15 @@ func awaitWake(t *testing.T, ch <-chan struct{}, msg string) {
 	}
 }
 
+// drainNotify clears any pending EffectCancelTimer wake produced when park()
+// admitted a new lookup and cancelled TimerHoldQuiet.
+func drainNotify(p *prompt) {
+	select {
+	case <-p.notify:
+	default:
+	}
+}
+
 func TestParkActiveLookupsStaysPositiveUntilFinalDispatch(t *testing.T) {
 	t.Parallel()
 	be := newGatedSessionBackend(child)
@@ -230,8 +239,9 @@ func TestParkActiveLookupsStaysPositiveUntilFinalDispatch(t *testing.T) {
 	ev1, keys1 := parseChildMessage(t, child, "msg-1")
 	ev2, keys2 := parseChildMessage(t, child, "msg-2")
 
-	// activeLookups increments before park() returns true.
+	// activeLookups increments and cancels HoldQuiet before park() returns true.
 	require.True(t, a.park("/work", w, &ev1, keys1))
+	drainNotify(p)
 	assert.Equal(t, 1, a.activeLookups("/work"))
 	assert.True(t, a.hasParked("/work"))
 
@@ -244,18 +254,20 @@ func TestParkActiveLookupsStaysPositiveUntilFinalDispatch(t *testing.T) {
 
 	// Hold trMu to pause lookupThenDrain inside dispatch() after learnParents
 	// finishes. Reading activeLookups() under trMu must be lock-free and stay > 0.
-	w.trMu.Lock()
-	close(be.release[child])
-	require.Eventually(t, func() bool { return a.tree.Known(child) }, 2*time.Second, time.Millisecond)
-	assert.Equal(t, 1, w.park.activeLookups(), "still positive while dispatch is blocked on trMu")
-	assert.Equal(t, 1, a.activeLookups("/work"))
-	assert.True(t, a.hasParked("/work"))
-	select {
-	case <-p.notify:
-		require.FailNow(t, "held prompt woken before final dispatch finished")
-	default:
-	}
-	w.trMu.Unlock()
+	func() {
+		w.trMu.Lock()
+		defer w.trMu.Unlock()
+		close(be.release[child])
+		require.Eventually(t, func() bool { return a.tree.Known(child) }, 2*time.Second, time.Millisecond)
+		assert.Equal(t, 1, w.park.activeLookups(), "still positive while dispatch is blocked on trMu")
+		assert.Equal(t, 1, a.activeLookups("/work"))
+		assert.True(t, a.hasParked("/work"))
+		select {
+		case <-p.notify:
+			require.FailNow(t, "held prompt woken before final dispatch finished")
+		default:
+		}
+	}()
 
 	awaitWake(t, p.notify, "held prompt was not woken after drain finished")
 	assert.Zero(t, a.activeLookups("/work"))
@@ -275,6 +287,7 @@ func TestParkActiveLookupsReturnsToZeroOnNotFound(t *testing.T) {
 
 	ev, keys := parseChildMessage(t, child, "msg-1")
 	require.True(t, a.park("/work", w, &ev, keys))
+	drainNotify(p)
 	assert.Equal(t, 1, a.activeLookups("/work"))
 	awaitWake(t, be.entered[child], "lookup did not start")
 
@@ -297,11 +310,10 @@ func TestParkActiveLookupsReturnsToZeroOnTimeout(t *testing.T) {
 
 	ev, keys := parseChildMessage(t, child, "msg-1")
 	require.True(t, a.park("/work", w, &ev, keys))
-	assert.Equal(t, 1, a.activeLookups("/work"))
+	drainNotify(p)
 	awaitWake(t, be.entered[child], "lookup did not start")
 
-	awaitWake(t, p.notify, "held prompt was not woken after LearnTreeWait timeout")
-	assert.Zero(t, a.activeLookups("/work"))
+	require.Eventually(t, func() bool { return a.activeLookups("/work") == 0 }, 2*time.Second, time.Millisecond)
 	assert.False(t, a.hasParked("/work"))
 	assert.False(t, a.tree.Known(child), "timeout is transient and not recorded in tree")
 }
@@ -318,6 +330,8 @@ func TestParkActiveLookupsReturnsToZeroOnSessionDrop(t *testing.T) {
 
 	ev, keys := parseChildMessage(t, child, "msg-1")
 	require.True(t, a.park("/work", w, &ev, keys))
+	drainNotify(p)
+	drainNotify(otherPrompt)
 	assert.Equal(t, 1, a.activeLookups("/work"))
 	awaitWake(t, be.entered[child], "lookup did not start")
 

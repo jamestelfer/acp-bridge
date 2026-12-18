@@ -64,11 +64,10 @@ func (a *Agent) handOff(ctx context.Context, s *session) {
 	if p == nil {
 		return
 	}
-	out := a.stepTurn(ctx, s, p.sid, turn.EventHandOff{}, stepOpts{})
-	if out.Reason != "" && out.Reason != "hand_off" {
-		return
+	out := a.stepTurn(ctx, s, p.sid, turn.EventHandOff{Gen: p.gen}, stepOpts{expectedPrompt: p})
+	if out.Reason == "hand_off" {
+		a.log.InfoContext(ctx, "held prompt handed off to a new prompt")
 	}
-	a.log.InfoContext(ctx, "held prompt handed off to a new prompt")
 	select {
 	case <-p.done:
 	case <-time.After(a.timing.HandOffWait):
@@ -93,7 +92,8 @@ func (a *Agent) cancelHeld(ctx context.Context, s *session, sid string, backend 
 		}
 	}
 	a.stepTurn(ctx, s, sid, turn.EventCancel{
+		Gen:          p.gen,
 		BusyChildren: children,
 		RootBusy:     a.work.Busy(sid),
-	}, stepOpts{skipCancelCrush: true})
+	}, stepOpts{skipCancelCrush: true, expectedPrompt: p})
 }

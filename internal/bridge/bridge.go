@@ -712,11 +712,19 @@ func (a *Agent) runPrompt(ctx context.Context, s *session, id acp.SessionId, p c
 	if err != nil {
 		return acp.PromptResponse{}, err
 	}
-	defer a.endHold(s, h) // last: the session is idle again
+	ended := false
+	finishHold := func() {
+		if !ended {
+			ended = true
+			a.endHold(s, h)
+		}
+	}
+	defer finishHold() // last: the session is idle again
 	defer a.spans.trackTurn(ctx, s)()
 	a.tap.addEndAttrs(ctx, slog.String("run_id", p.RunID))
 	a.log.InfoContext(ctx, "prompt started")
 	if err := post(ctx, a.backend(s.cwd), sid, p, h); err != nil {
+		finishHold()
 		a.flush(ctx, s.cwd)
 		return acp.PromptResponse{}, err
 	}
@@ -789,7 +797,7 @@ func (a *Agent) cancelSession(ctx context.Context, s *session, id string) error 
 	st := s.status()
 	var steersSent <-chan struct{}
 	if st.prompt != nil && st.active() {
-		a.stepTurn(ctx, s, id, turn.EventContextCancelled{}, stepOpts{})
+		a.stepTurn(ctx, s, id, turn.EventContextCancelled{Gen: st.gen}, stepOpts{expectedPrompt: st.prompt})
 		steersSent = s.steerIdleChan()
 	}
 	s.withdrawQuestions(func(k *ask) bool { return k.origin == id })

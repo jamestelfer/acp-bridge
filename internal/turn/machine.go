@@ -112,6 +112,7 @@ type promptState struct {
 	waitingOn     string
 	rootBusy      bool
 	activeLookups int
+	busyChildren  []string
 
 	quietRunning         bool
 	quietFence           Fence
@@ -121,22 +122,27 @@ type promptState struct {
 	busyCheckSteersBegun uint64
 	busyChecks           int
 
-	handedOff      bool
-	cancelling     bool
-	cancelByEvent  bool
-	disconnecting  bool
-	awaitingSteers bool
-	steerWaitFence Fence
-	cancelGrace    bool
-	cancelFence    Fence
-	cancelledKids  []string
+	handedOff        bool
+	cancelling       bool
+	cancelByEvent    bool
+	disconnecting    bool
+	awaitingSteers   bool
+	steerWaitExpired bool
+	steerWaitFence   Fence
+	pendingAnswer    *End
+	cancelGrace      bool
+	cancelFence      Fence
+	cancelledKids    []string
 
 	failedOwnEnd *End
 
-	lostRunActive     bool
-	lostRunIdleStreak int
-	lostRunFence      Fence
-	lostRunConfirming bool
+	lostRunActive         bool
+	lostRunIdleStreak     int
+	lostRunFence          Fence
+	lostRunConfirming     bool
+	lostRunCancelling     bool
+	lostRunAwaitingSteers bool
+	lostRunStored         bool
 }
 
 func normalizeConfig(cfg Config) Config {
@@ -187,7 +193,7 @@ func (m *Machine) Snapshot() Snapshot {
 		snap.Pending = p.text
 		snap.Compacting = p.local || p.compacting
 		snap.Root = p.root
-		snap.SteersClosed = p.steers.closed
+		snap.SteersClosed = p.steers.closed || p.lostRunConfirming || p.lostRunCancelling
 		snap.End = p.end
 	}
 	return snap
@@ -247,11 +253,11 @@ func (m *Machine) stepLifecycle(ev Event) (Outcome, bool) {
 func (m *Machine) stepEnding(ev Event) (Outcome, bool) {
 	switch e := ev.(type) {
 	case EventHandOff:
-		return m.stepHandOff(), true
+		return m.stepHandOff(e), true
 	case EventCancel:
 		return m.stepCancel(e), true
 	case EventContextCancelled:
-		return m.stepContextCancelled(), true
+		return m.stepContextCancelled(e), true
 	case EventDisconnect:
 		return m.stepDisconnect(e), true
 	case EventStreamEnded:
@@ -284,6 +290,8 @@ func (m *Machine) stepLostRun(ev Event) (Outcome, bool) {
 		return m.stepLostRunCheckResult(e), true
 	case EventLostRunConfirmResult:
 		return m.stepLostRunConfirmResult(e), true
+	case EventLostRunCancelResult:
+		return m.stepLostRunCancelResult(e), true
 	default:
 		return Outcome{}, false
 	}
@@ -362,7 +370,14 @@ func (m *Machine) stepPromptFinished(ev EventPromptFinished) Outcome {
 	effects := m.cancelAllTimers(p)
 	p.run.ended = true
 	if m.steersOver(p) {
-		m.forgetSteers(p.gen)
+		if ids := m.forgetSteers(p.gen); len(ids) > 0 {
+			effects = append(effects, EffectForgetSteers{SteerIDs: ids})
+		}
+	}
+	for id, ownerGen := range m.childOpen {
+		if ownerGen == p.gen {
+			m.childOpen[id] = 0
+		}
 	}
 	m.prompt = nil
 	prev := m.phase
@@ -380,7 +395,7 @@ func (m *Machine) stepChildCallOpened(ev EventChildCallOpened) Outcome {
 		return Outcome{Reason: reasonEmptyToolCallID}
 	}
 	gen := ev.Gen
-	if gen == 0 && m.prompt != nil {
+	if gen == 0 && m.prompt != nil && m.phase.PromptPhase() {
 		gen = m.prompt.gen
 	}
 	m.childOpen[ev.ToolCallID] = gen
@@ -407,24 +422,31 @@ func (m *Machine) stepWorkChanged(ev EventWorkChanged) Outcome {
 	p.waitingOn = ev.WaitingOn
 	p.rootBusy = ev.RootBusy
 	p.activeLookups = ev.ActiveLookups
+	p.busyChildren = slices.Clone(ev.BusyChildren)
 
+	var preEffects []Effect
 	if ev.Relevant {
 		p.workRev++
 		p.busyCheck = nil
 		if p.lostRunActive {
 			p.lostRunIdleStreak = 0
+			if p.lostRunAwaitingSteers {
+				preEffects = append(preEffects, m.abortLostRunSteerWait(p)...)
+			}
 		}
 	}
 
 	if m.phase == PhaseCancelling {
-		return m.checkCancelComplete(p, ev.BusyChildren)
+		out := m.checkCancelComplete(p, p.busyChildren)
+		out.Effects = append(preEffects, out.Effects...)
+		return out
 	}
 	if m.phase != PhaseHeld {
-		return Outcome{}
+		return Outcome{Effects: preEffects}
 	}
 
 	effectivelyIdle := p.holdIdle && p.activeLookups == 0
-	var effects []Effect
+	effects := preEffects
 	if !effectivelyIdle {
 		if p.quietRunning {
 			p.quietRunning = false
@@ -587,9 +609,12 @@ func (m *Machine) stepHoldLimitFired(fence Fence) Outcome {
 	return m.commitAnswer(p, p.commitEnd(), reasonHoldLimit)
 }
 
-func (m *Machine) stepHandOff() Outcome {
+func (m *Machine) stepHandOff(ev EventHandOff) Outcome {
 	if m.prompt == nil {
 		return Outcome{Reason: reasonNoPrompt}
+	}
+	if ev.Gen != 0 && ev.Gen != m.prompt.gen {
+		return Outcome{Reason: reasonStaleGen}
 	}
 	if !m.phase.PromptPhase() {
 		return Outcome{Reason: reasonNotActive}
@@ -602,9 +627,12 @@ func (m *Machine) stepHandOff() Outcome {
 	return m.commitAnswer(p, p.commitEnd(), reasonHandOff)
 }
 
-func (m *Machine) stepContextCancelled() Outcome {
+func (m *Machine) stepContextCancelled(ev EventContextCancelled) Outcome {
 	if m.prompt == nil {
 		return Outcome{Reason: reasonNoPrompt}
+	}
+	if ev.Gen != 0 && ev.Gen != m.prompt.gen {
+		return Outcome{Reason: reasonStaleGen}
 	}
 	if !m.phase.PromptPhase() {
 		return Outcome{Reason: reasonNotActive}
@@ -634,6 +662,9 @@ func (m *Machine) stepCancel(ev EventCancel) Outcome {
 	if m.prompt == nil {
 		return Outcome{Reason: reasonNoPrompt}
 	}
+	if ev.Gen != 0 && ev.Gen != m.prompt.gen {
+		return Outcome{Reason: reasonStaleGen}
+	}
 	if !m.phase.PromptPhase() {
 		return Outcome{Reason: reasonNotActive}
 	}
@@ -646,6 +677,7 @@ func (m *Machine) stepCancel(ev EventCancel) Outcome {
 	p.cancelByEvent = true
 	p.steers.closed = true
 	p.rootBusy = ev.RootBusy
+	p.busyChildren = slices.Clone(ev.BusyChildren)
 	p.cancelledKids = slices.Clone(ev.BusyChildren)
 	effects := m.cancelHoldAndLostTimers(p)
 	m.phase = PhaseCancelling
@@ -666,6 +698,9 @@ func (m *Machine) stepDisconnect(ev EventDisconnect) Outcome {
 	if m.prompt == nil {
 		return Outcome{Reason: reasonNoPrompt}
 	}
+	if ev.Gen != 0 && ev.Gen != m.prompt.gen {
+		return Outcome{Reason: reasonStaleGen}
+	}
 	if !m.phase.PromptPhase() {
 		return Outcome{Reason: reasonNotActive}
 	}
@@ -675,6 +710,7 @@ func (m *Machine) stepDisconnect(ev EventDisconnect) Outcome {
 	p.disconnecting = true
 	p.steers.closed = true
 	p.rootBusy = ev.RootBusy
+	p.busyChildren = slices.Clone(ev.BusyChildren)
 	p.cancelledKids = slices.Clone(ev.BusyChildren)
 	effects := m.cancelHoldAndLostTimers(p)
 	if p.cancelGrace {
@@ -717,7 +753,7 @@ func (m *Machine) stepSteerWaitFired(fence Fence) Outcome {
 	if m.prompt == nil {
 		return Outcome{Reason: reasonNoPrompt}
 	}
-	if m.phase != PhaseCancelling {
+	if m.phase != PhaseCancelling && m.phase != PhaseAnswering && m.phase != PhaseRunning {
 		return Outcome{Reason: reasonNotCancelling}
 	}
 	p := m.prompt
@@ -728,10 +764,21 @@ func (m *Machine) stepSteerWaitFired(fence Fence) Outcome {
 		return Outcome{Reason: reasonStaleFence}
 	}
 	p.awaitingSteers = false
+	p.steerWaitExpired = true
 	return m.proceedAfterSteerWait(p, nil)
 }
 
 func (m *Machine) proceedAfterSteerWait(p *promptState, effects []Effect) Outcome {
+	if p.pendingAnswer != nil {
+		end := *p.pendingAnswer
+		p.pendingAnswer = nil
+		effects = append(effects, EffectFlushAndAnswer{Gen: p.gen, End: end})
+		return Outcome{Effects: effects}
+	}
+	if p.lostRunAwaitingSteers {
+		p.lostRunAwaitingSteers = false
+		return m.authorizeLostRunCancel(p, effects)
+	}
 	if p.disconnecting {
 		return m.finishDisconnect(p, m.phase, effects)
 	}
@@ -818,6 +865,9 @@ func (m *Machine) stepStreamEnded(ev EventStreamEnded) Outcome {
 			p.quietRunning = false
 			effects = append(effects, EffectCancelTimer{Kind: TimerHoldQuiet})
 		}
+		if p.lostRunAwaitingSteers {
+			effects = append(effects, m.abortLostRunSteerWait(p)...)
+		}
 		return Outcome{Effects: effects}
 	}
 
@@ -884,10 +934,13 @@ func (m *Machine) stepStreamResumed() Outcome {
 	if m.prompt == nil {
 		return Outcome{Reason: reasonNoPrompt}
 	}
+	p := m.prompt
+	if m.phase == PhaseHeld {
+		return m.enterOrContinueHold(p, "")
+	}
 	if m.phase != PhaseRunning {
 		return Outcome{Reason: reasonNotRunning}
 	}
-	p := m.prompt
 	if p.local {
 		return Outcome{Reason: reasonLocalPrompt}
 	}
@@ -897,6 +950,8 @@ func (m *Machine) stepStreamResumed() Outcome {
 	p.lostRunActive = true
 	p.lostRunIdleStreak = 0
 	p.lostRunConfirming = false
+	p.lostRunCancelling = false
+	p.lostRunAwaitingSteers = false
 	p.lostRunFence = p.nextFence()
 	return Outcome{Effects: []Effect{EffectScheduleTimer{Kind: TimerLostRunCheck, Fence: p.lostRunFence}}}
 }
@@ -959,7 +1014,6 @@ func (m *Machine) stepLostRunCheckResult(ev EventLostRunCheckResult) Outcome {
 		return Outcome{Effects: []Effect{EffectScheduleTimer{Kind: TimerLostRunCheck, Fence: p.lostRunFence}}}
 	}
 	p.lostRunConfirming = true
-	p.steers.closed = true
 	p.lostRunFence = p.nextFence()
 	return Outcome{Effects: []Effect{EffectConfirmLostRun{Fence: p.lostRunFence}}}
 }
@@ -975,33 +1029,91 @@ func (m *Machine) stepLostRunConfirmResult(ev EventLostRunConfirmResult) Outcome
 	if !p.lostRunConfirming || ev.Fence != p.lostRunFence {
 		return Outcome{Reason: reasonStaleFence}
 	}
-	p.lostRunConfirming = false
-	if ev.Settled {
+	if ev.Deleted {
+		p.lostRunConfirming = false
 		p.lostRunActive = false
 		p.lostRunIdleStreak = 0
-		if m.phase == PhaseRunning || m.phase == PhaseHeld {
-			p.steers.closed = false
-		}
+		m.deleting = true
+		return Outcome{Reason: reasonSessionDeleting}
+	}
+	if ev.Settled {
+		p.lostRunConfirming = false
+		p.lostRunActive = false
+		p.lostRunIdleStreak = 0
 		return Outcome{Reason: reasonLostRunSettled}
 	}
 	if m.phase != PhaseRunning {
+		p.lostRunConfirming = false
 		return Outcome{Reason: reasonNotRunning}
 	}
+	if ev.Fence.WorkRev != p.workRev {
+		return m.restartLostRunChecks(p, reasonWorkChanged)
+	}
 	if !ev.Confirmed {
-		p.lostRunIdleStreak = 0
-		p.steers.closed = false
-		p.lostRunFence = p.nextFence()
-		return Outcome{
-			Effects: []Effect{EffectScheduleTimer{Kind: TimerLostRunCheck, Fence: p.lostRunFence}},
-			Reason:  reasonLostRunUnconfirmed,
-		}
+		return m.restartLostRunChecks(p, reasonLostRunUnconfirmed)
+	}
+	p.lostRunStored = ev.Stored
+	if p.steers.posting > 0 && !p.steerWaitExpired {
+		p.lostRunAwaitingSteers = true
+		return Outcome{Effects: m.beginSteerWait(p)}
+	}
+	return m.authorizeLostRunCancel(p, nil)
+}
+
+func (m *Machine) restartLostRunChecks(p *promptState, reason string) Outcome {
+	p.lostRunConfirming = false
+	p.lostRunCancelling = false
+	p.lostRunAwaitingSteers = false
+	p.lostRunIdleStreak = 0
+	p.lostRunFence = p.nextFence()
+	return Outcome{
+		Effects: []Effect{EffectScheduleTimer{Kind: TimerLostRunCheck, Fence: p.lostRunFence}},
+		Reason:  reason,
+	}
+}
+
+func (m *Machine) abortLostRunSteerWait(p *promptState) []Effect {
+	p.lostRunConfirming = false
+	p.lostRunAwaitingSteers = false
+	var effects []Effect
+	if p.awaitingSteers {
+		p.awaitingSteers = false
+		effects = append(effects, EffectCancelTimer{Kind: TimerSteerWait})
+	}
+	p.lostRunFence = p.nextFence()
+	effects = append(effects, EffectScheduleTimer{Kind: TimerLostRunCheck, Fence: p.lostRunFence})
+	return effects
+}
+
+func (m *Machine) authorizeLostRunCancel(p *promptState, effects []Effect) Outcome {
+	p.lostRunConfirming = false
+	p.lostRunCancelling = true
+	p.lostRunFence = p.nextFence()
+	effects = append(effects, EffectCancelLostRun{Fence: p.lostRunFence, Stored: p.lostRunStored})
+	return Outcome{Effects: effects}
+}
+
+func (m *Machine) stepLostRunCancelResult(ev EventLostRunCancelResult) Outcome {
+	if m.prompt == nil {
+		return Outcome{Reason: reasonNoPrompt}
+	}
+	p := m.prompt
+	if ev.Fence.PromptGen != p.gen {
+		return Outcome{Reason: reasonStaleGen}
+	}
+	if !p.lostRunCancelling || ev.Fence != p.lostRunFence {
+		return Outcome{Reason: reasonStaleFence}
+	}
+	p.lostRunCancelling = false
+	if m.phase != PhaseRunning {
+		return Outcome{Reason: reasonNotRunning}
+	}
+	if !ev.Cancelled {
+		return m.restartLostRunChecks(p, reasonLostRunUnconfirmed)
 	}
 	p.lostRunActive = false
 	p.steers.dropped = true
-	cancelFence := p.nextFence()
-	out := m.commitAnswer(p, End{Err: ErrRunLost}, reasonLostRunConfirmed)
-	out.Effects = append([]Effect{EffectCancelCrush{Fence: cancelFence, CancelRoot: true}}, out.Effects...)
-	return out
+	return m.commitAnswer(p, End{Err: ErrRunLost}, reasonLostRunConfirmed)
 }
 
 func (m *Machine) enterOrContinueHold(p *promptState, reason string) Outcome {
@@ -1034,15 +1146,19 @@ func (m *Machine) commitAnswer(p *promptState, end End, reason string) Outcome {
 	if m.phase != PhaseClosed {
 		m.phase = PhaseAnswering
 	}
-	effects = append(effects,
-		EffectCommitAnswer{
-			Gen:               p.gen,
-			End:               end,
-			ClaimedChildCalls: claimed,
-			Reason:            reason,
-		},
-		EffectFlushAndAnswer{Gen: p.gen, End: end},
-	)
+	effects = append(effects, EffectCommitAnswer{
+		Gen:               p.gen,
+		End:               end,
+		ClaimedChildCalls: claimed,
+		Reason:            reason,
+	})
+	if p.steers.posting > 0 && !p.steerWaitExpired {
+		endCopy := end
+		p.pendingAnswer = &endCopy
+		effects = append(effects, m.beginSteerWait(p)...)
+	} else {
+		effects = append(effects, EffectFlushAndAnswer{Gen: p.gen, End: end})
+	}
 	return Outcome{
 		Effects:    effects,
 		Reason:     reason,
@@ -1100,6 +1216,8 @@ func (m *Machine) cancelHoldAndLostTimers(p *promptState) []Effect {
 		p.lostRunActive = false
 		p.lostRunIdleStreak = 0
 		p.lostRunConfirming = false
+		p.lostRunCancelling = false
+		p.lostRunAwaitingSteers = false
 		effects = append(effects, EffectCancelTimer{Kind: TimerLostRunCheck})
 	}
 	return effects

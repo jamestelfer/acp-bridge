@@ -135,11 +135,14 @@ type stepOpts struct {
 	holdingTrMu     bool
 	fromRunner      bool
 	skipCancelCrush bool
+	refreshWork     bool
+	expectedPrompt  *prompt
 }
 
 // stepTurn serializes one Event into s.turn under the repository lock order
 // (w.trMu -> s.mu), executes synchronous commit effects (failChildCalls) while
-// still holding w.trMu, and queues runner effects onto the active prompt.
+// still holding w.trMu, and queues runner effects onto the active prompt only
+// after final child updates have been reserved on the sender FIFO.
 func (a *Agent) stepTurn(ctx context.Context, s *session, sid string, ev turn.Event, opts stepOpts) turn.Outcome {
 	if !opts.holdingTrMu {
 		if w := a.dir(s.cwd); w != nil {
@@ -148,17 +151,24 @@ func (a *Agent) stepTurn(ctx context.Context, s *session, sid string, ev turn.Ev
 		}
 	}
 
-	ev = a.refreshBusyCheckSnapshot(s, sid, ev)
+	ev = a.refreshTurnSnapshot(s, sid, ev, opts.refreshWork)
 	cfg := a.turnConfig()
 
 	s.mu.Lock()
 	out, p, activePrompt, commit, runnerEffects, enteredHold := a.stepTurnLocked(ctx, s, cfg, ev, opts)
 	s.mu.Unlock()
 
-	if enteredHold && activePrompt != nil {
-		runnerEffects = a.seedHoldWork(s, sid, cfg, activePrompt, runnerEffects, opts.fromRunner)
-	}
 	a.afterStepTurn(ctx, s, sid, p, ev, out.Reason, commit)
+	if enteredHold && activePrompt != nil {
+		runnerEffects = a.seedHoldWork(s, sid, cfg, activePrompt, runnerEffects)
+	}
+	if !opts.fromRunner && activePrompt != nil && len(runnerEffects) > 0 {
+		s.mu.Lock()
+		if s.prompt == activePrompt {
+			activePrompt.enqueueLocked(runnerEffects...)
+		}
+		s.mu.Unlock()
+	}
 
 	if opts.fromRunner {
 		out.Effects = runnerEffects
@@ -166,20 +176,35 @@ func (a *Agent) stepTurn(ctx context.Context, s *session, sid string, ev turn.Ev
 	return out
 }
 
-func (a *Agent) refreshBusyCheckSnapshot(s *session, sid string, ev turn.Event) turn.Event {
-	res, ok := ev.(turn.EventBusyCheckResult)
-	if !ok {
+func (a *Agent) refreshTurnSnapshot(s *session, sid string, ev turn.Event, refreshWork bool) turn.Event {
+	switch e := ev.(type) {
+	case turn.EventBusyCheckResult:
+		idle, waitingOn, rootBusy, activeLookups, _ := a.workSnapshot(s, sid, s.currentPrompt())
+		e.Idle = idle
+		e.WaitingOn = waitingOn
+		e.RootBusy = rootBusy
+		e.ActiveLookups = activeLookups
+		return e
+	case turn.EventWorkChanged:
+		if !refreshWork {
+			return ev
+		}
+		idle, waitingOn, rootBusy, activeLookups, busyChildren := a.workSnapshot(s, sid, s.currentPrompt())
+		e.Idle = idle
+		e.WaitingOn = waitingOn
+		e.RootBusy = rootBusy
+		e.ActiveLookups = activeLookups
+		e.BusyChildren = busyChildren
+		return e
+	default:
 		return ev
 	}
-	idle, waitingOn, rootBusy, activeLookups, _ := a.workSnapshot(s, sid, s.currentPrompt())
-	res.Idle = idle
-	res.WaitingOn = waitingOn
-	res.RootBusy = rootBusy
-	res.ActiveLookups = activeLookups
-	return res
 }
 
 func (a *Agent) stepTurnLocked(ctx context.Context, s *session, cfg turn.Config, ev turn.Event, opts stepOpts) (turn.Outcome, *prompt, *prompt, *turn.EffectCommitAnswer, []turn.Effect, bool) {
+	if opts.expectedPrompt != nil && s.prompt != opts.expectedPrompt {
+		return turn.Outcome{Reason: "stale_prompt_gen"}, s.prompt, nil, nil, nil, false
+	}
 	m := s.machineLocked(cfg)
 	prevPhase := m.Phase()
 	p := s.prompt
@@ -188,14 +213,22 @@ func (a *Agent) stepTurnLocked(ctx context.Context, s *session, cfg turn.Config,
 		s.lastUser = um.MessageID
 	}
 	s.trackSteerPostingLocked(ev, out.Effects)
+	s.forgetSteerTimestampsLocked(out.Effects)
 	commit, runnerEffects := partitionEffects(out.Effects, opts.skipCancelCrush)
 	enteredHold := out.Transition != nil && out.Transition.To == turn.PhaseHeld
 	activePrompt := s.prompt
-	if !opts.fromRunner && activePrompt != nil && len(runnerEffects) > 0 {
-		activePrompt.enqueueLocked(runnerEffects...)
-	}
 	a.observeLostRunLocked(ctx, p, prevPhase, ev, out, commit)
 	return out, p, activePrompt, commit, runnerEffects, enteredHold
+}
+
+func (s *session) forgetSteerTimestampsLocked(effects []turn.Effect) {
+	for _, eff := range effects {
+		if forgot, ok := eff.(turn.EffectForgetSteers); ok {
+			for _, id := range forgot.SteerIDs {
+				delete(s.steerSentAt, id)
+			}
+		}
+	}
 }
 
 func partitionEffects(effects []turn.Effect, skipCancelCrush bool) (*turn.EffectCommitAnswer, []turn.Effect) {
@@ -206,7 +239,7 @@ func partitionEffects(effects []turn.Effect, skipCancelCrush bool) (*turn.Effect
 		case turn.EffectCommitAnswer:
 			c := e
 			commit = &c
-		case turn.EffectSteerDecision, turn.EffectUserMessageMatched, turn.EffectBeginRejected:
+		case turn.EffectSteerDecision, turn.EffectUserMessageMatched, turn.EffectBeginRejected, turn.EffectForgetSteers:
 		case turn.EffectCancelCrush:
 			if !skipCancelCrush {
 				runnerEffects = append(runnerEffects, eff)
@@ -218,10 +251,13 @@ func partitionEffects(effects []turn.Effect, skipCancelCrush bool) (*turn.Effect
 	return commit, runnerEffects
 }
 
-func (a *Agent) seedHoldWork(s *session, sid string, cfg turn.Config, activePrompt *prompt, runnerEffects []turn.Effect, fromRunner bool) []turn.Effect {
+func (a *Agent) seedHoldWork(s *session, sid string, cfg turn.Config, activePrompt *prompt, runnerEffects []turn.Effect) []turn.Effect {
 	idle, waitingOn, rootBusy, activeLookups, busyChildren := a.workSnapshot(s, sid, activePrompt)
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.prompt != activePrompt {
+		return runnerEffects
+	}
 	holdOut := s.machineLocked(cfg).Step(turn.EventWorkChanged{
 		Idle:          idle,
 		WaitingOn:     waitingOn,
@@ -234,13 +270,7 @@ func (a *Agent) seedHoldWork(s *session, sid string, cfg turn.Config, activeProm
 	if len(extra) == 0 {
 		return runnerEffects
 	}
-	if fromRunner {
-		return append(runnerEffects, extra...)
-	}
-	if s.prompt == activePrompt {
-		activePrompt.enqueueLocked(extra...)
-	}
-	return runnerEffects
+	return append(runnerEffects, extra...)
 }
 
 func (a *Agent) afterStepTurn(ctx context.Context, s *session, sid string, p *prompt, ev turn.Event, reason string, commit *turn.EffectCommitAnswer) {
@@ -275,6 +305,7 @@ func (s *session) trackSteerPostingLocked(ev turn.Event, effects []turn.Effect) 
 				s.steerIdle = nil
 			}
 		}
+	default:
 	}
 }
 
@@ -329,10 +360,9 @@ type promptCoord struct {
 }
 
 func (c *promptCoord) Step(ev turn.Event) turn.Outcome {
-	_, isLostConfirm := ev.(turn.EventLostRunConfirmResult)
 	return c.a.stepTurn(c.ctx, c.s, c.sid, ev, stepOpts{
-		fromRunner:      true,
-		skipCancelCrush: isLostConfirm,
+		fromRunner:     true,
+		expectedPrompt: c.p,
 	})
 }
 
@@ -385,8 +415,12 @@ func (b *promptBackend) BusySessions() []string {
 	return b.a.work.Sessions(b.p.work)
 }
 
-func (b *promptBackend) ConfirmLost(ctx context.Context) (confirmed bool, settled bool) {
+func (b *promptBackend) ConfirmLost(ctx context.Context) lostConfirmOutcome {
 	return b.a.confirmLost(ctx, b.s, b.p, b.sid)
+}
+
+func (b *promptBackend) CancelLostRun(ctx context.Context, stored bool) bool {
+	return b.a.cancelConfirmedLostRun(ctx, b.s, b.p, b.sid, stored)
 }
 
 func (b *promptBackend) OnSessionDeleted() {

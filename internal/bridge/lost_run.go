@@ -89,6 +89,7 @@ func (a *Agent) observeLostRunEventLocked(ctx context.Context, p *prompt, prevPh
 		if e.Settled {
 			p.lost.idle = 0
 		}
+	default:
 	}
 }
 
@@ -171,20 +172,19 @@ func lostRunCommitOutcome(inConfirm bool, commit *turn.EffectCommitAnswer) strin
 	}
 }
 
-// confirmLost makes sure, before the prompt fails, that its run has ended and
-// that Crush did not store how. It reads the stored messages again, and settles
-// the prompt when they end the run. It then cancels the session, so that a
-// prompt Crush still has queued does not run once the editor was told it
-// failed.
-func (a *Agent) confirmLost(ctx context.Context, s *session, p *prompt, sid string) (confirmed bool, settled bool) {
+// confirmLost performs the read-only observation phase of lost-run recovery:
+// it reads stored messages again, settles the prompt when they end the run,
+// and rechecks Crush's busy state. Cancellation is NOT issued here; internal/turn
+// validates the live WorkRev and generation before emitting EffectCancelLostRun.
+func (a *Agent) confirmLost(ctx context.Context, s *session, p *prompt, sid string) lostConfirmOutcome {
 	backend, w := a.backend(s.cwd), a.dir(s.cwd)
 	st := s.status()
 	if st.prompt != p {
-		return false, false
+		return lostConfirmOutcome{}
 	}
 	if backend == nil || w == nil {
 		a.resetLostRunIdle(ctx, s, p, "failed check")
-		return false, false
+		return lostConfirmOutcome{}
 	}
 	s.mu.Lock()
 	p.lost.inConfirm = true
@@ -196,16 +196,33 @@ func (a *Agent) confirmLost(ctx context.Context, s *session, p *prompt, sid stri
 	}()
 	turnMsgs, ok := a.confirmLostCatchUp(ctx, backend, w, s, p, sid, st)
 	if !ok {
-		return false, false
+		return lostConfirmOutcome{}
 	}
-	if !p.ownRunEnded() && !a.confirmLostStillIdle(ctx, backend, w, s, p, sid) {
-		return false, false
+	current, ended := p.ownRunState()
+	if !current {
+		return lostConfirmOutcome{}
 	}
-	if p.ownRunEnded() || a.settleStoredTurn(ctx, s, sid, turnMsgs) {
+	if !ended {
+		stillIdle, deleted := a.confirmLostStillIdle(ctx, backend, w, s, p, sid)
+		if deleted {
+			return lostConfirmOutcome{deleted: true}
+		}
+		if !stillIdle {
+			return lostConfirmOutcome{}
+		}
+	}
+	current, ended = p.ownRunState()
+	if !current {
+		return lostConfirmOutcome{}
+	}
+	if ended || a.settleStoredTurn(ctx, s, sid, turnMsgs) {
+		if s.currentPrompt() != p {
+			return lostConfirmOutcome{}
+		}
 		a.finishLostRunFromStored(ctx, backend, w, s, p, sid)
-		return false, true
+		return lostConfirmOutcome{settled: true}
 	}
-	return a.cancelConfirmedLostRun(ctx, backend, s, p, sid, len(turnMsgs) > 0), false
+	return lostConfirmOutcome{confirmed: true, stored: len(turnMsgs) > 0}
 }
 
 func (a *Agent) confirmLostCatchUp(ctx context.Context, backend Backend, w *workspace, s *session, p *prompt, sid string, st turnStatus) ([]*crushevent.Message, bool) {
@@ -231,22 +248,22 @@ func (a *Agent) confirmLostCatchUp(ctx context.Context, backend Backend, w *work
 	return turnMsgs, true
 }
 
-func (a *Agent) confirmLostStillIdle(ctx context.Context, backend Backend, w *workspace, s *session, p *prompt, sid string) bool {
+func (a *Agent) confirmLostStillIdle(ctx context.Context, backend Backend, w *workspace, s *session, p *prompt, sid string) (idle bool, deleted bool) {
 	bctx, bcancel := context.WithTimeout(ctx, a.timing.RestCheckWait)
 	busy, berr := backend.SessionBusy(bctx, sid)
 	bcancel()
 	switch {
 	case errors.Is(berr, crush.ErrNoSession):
 		a.sessionDeleted(w, sid)
-		return false
+		return false, true
 	case berr != nil:
 		a.resetLostRunIdle(ctx, s, p, "failed check")
-		return false
+		return false, false
 	case busy:
 		a.resetLostRunIdle(ctx, s, p, "crush busy")
-		return false
+		return false, false
 	default:
-		return true
+		return true, false
 	}
 }
 
@@ -262,8 +279,11 @@ func (a *Agent) finishLostRunFromStored(ctx context.Context, backend Backend, w 
 	a.streams.rebuildHold(hctx, backend, w, p)
 }
 
-func (a *Agent) cancelConfirmedLostRun(ctx context.Context, backend Backend, s *session, p *prompt, sid string, stored bool) bool {
-	a.awaitSteersSent(ctx, s.steerIdleChan())
+func (a *Agent) cancelConfirmedLostRun(ctx context.Context, s *session, p *prompt, sid string, stored bool) bool {
+	backend := a.backend(s.cwd)
+	if backend == nil || s.currentPrompt() != p {
+		return false
+	}
 	cctx, ccancel := context.WithTimeout(ctx, a.timing.RestCheckWait)
 	defer ccancel()
 	if err := backend.Cancel(cctx, sid); err != nil {

@@ -1,5 +1,7 @@
 # Turn state machine
 
+The [implementation assessment](turn-state-machine-assessment.md) reviews PR #291 against this design and its transition plan.
+
 **Design proposal for contributors.** Start with the decision to answer a prompt. Keep the surrounding request handler sequential and preserve the existing ACP and Crush contracts. This proposal builds on the [concurrency review](concurrency.md) and the [current architecture](../architecture.md#locking-and-ownership). It describes a target design, not an accepted ADR.
 
 An editor sends a prompt. Crush finishes its run, and a subagent still owes a report. The report can start another run. Meanwhile the editor can cancel, send another prompt, or stop reading. Each participant has a perfectly reasonable idea of what “finished” means.

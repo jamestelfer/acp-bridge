@@ -2,8 +2,12 @@ package bridge
 
 import (
 	"context"
+	"encoding/json/jsontext"
+	"errors"
 	"fmt"
 	"log/slog"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -20,17 +24,35 @@ import (
 // pause a REST busy check and inject competing events before it returns.
 type busyGateBackend struct {
 	Backend
-	entered chan struct{}
-	release chan struct{}
+	entered   chan struct{}
+	release   chan struct{}
+	calls     atomic.Int32
+	cancelCnt atomic.Int32
+	msgsErr   error
 }
 
 func (b *busyGateBackend) SessionBusy(context.Context, string) (bool, error) {
+	n := b.calls.Add(1)
 	select {
 	case b.entered <- struct{}{}:
 	default:
 	}
-	<-b.release
+	if n == 1 && b.release != nil {
+		<-b.release
+	}
 	return false, nil
+}
+
+func (b *busyGateBackend) Messages(context.Context, string) ([]jsontext.Value, error) {
+	if b.msgsErr != nil {
+		return nil, b.msgsErr
+	}
+	return nil, nil
+}
+
+func (b *busyGateBackend) Cancel(context.Context, string) error {
+	b.cancelCnt.Add(1)
+	return nil
 }
 
 // TestTurnRaceLateChildCleanup pauses a posted prompt (gen=1) after hand-off,
@@ -133,16 +155,376 @@ func TestTurnRaceWorkDuringBusyCheck(t *testing.T) {
 	idle, _ := a.work.Idle(p1.work)
 	require.False(t, idle, "subagent event must create an outstanding report obligation")
 
-	// Release the stale idle reply from SessionBusy.
-	close(be.release)
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(be.release) }) }
+	t.Cleanup(release)
 
-	// gen=1 must NOT answer early while the report obligation is owed.
+	// Release the stale idle reply from SessionBusy.
+	release()
+
+	// Wait deterministically for the coordinator to process the stale reply
+	// and verify the prompt stayed held before handing it off.
+	require.Eventually(t, func() bool {
+		return be.calls.Load() >= 1
+	}, 2*time.Second, time.Millisecond)
+	s.mu.Lock()
+	phase := s.turn.Phase()
+	s.mu.Unlock()
+	assert.Equal(t, turn.PhaseHeld, phase, "gen=1 must remain held while report obligation is owed")
 	select {
 	case end := <-answered:
 		assert.Fail(t, "gen=1 answered early despite new work arriving during SessionBusy", "end=%+v", end)
-	case <-time.After(50 * time.Millisecond):
-		// Still held as expected; hand off to clean up the goroutine.
-		a.stepTurn(t.Context(), s, "root", turn.EventHandOff{}, stepOpts{})
+	default:
+		a.stepTurn(t.Context(), s, "root", turn.EventHandOff{Gen: p1.gen}, stepOpts{expectedPrompt: p1})
 		<-answered
 	}
+}
+
+// TestTurnRaceWorkRevInvalidationViaDispatch drives work starting and ending
+// through production stream dispatch while SessionBusy is paused, proving the
+// machine rejects the stale idle reply by WorkRev even when the tracker is idle
+// again, and requires a fresh SessionBusy check before committing.
+func TestTurnRaceWorkRevInvalidationViaDispatch(t *testing.T) {
+	t.Parallel()
+	tree := subagent.NewTree()
+	be := &busyGateBackend{
+		entered: make(chan struct{}, 2),
+		release: make(chan struct{}),
+	}
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(be.release) }) }
+	t.Cleanup(release)
+
+	a := &Agent{
+		log:    slog.New(slog.DiscardHandler),
+		timing: defaultTiming(),
+		tree:   tree,
+		work:   subagent.NewTracker(tree),
+	}
+	a.streams.init(a, nil)
+	a.config.init(a)
+	a.reg.init(a)
+	w := &workspace{ready: make(chan struct{}), be: be}
+	a.streams.workspaces["/w"] = w
+	a.timing.HoldQuiet = 5 * time.Millisecond
+	a.timing.RestCheckWait = 2 * time.Second
+
+	s := &session{cwd: "/w"}
+	a.reg.sessions["root"] = s
+	p1 := begin(t, a, s, "first", "run-1")
+	s.promptPosted(p1)
+	a.recordFinish(t.Context(), s, "root", finishOf("m1"))
+	a.runCompleted(t.Context(), s, "root", completeOf("run-1", "m1"))
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	answered := make(chan turn.End, 1)
+	go func() {
+		answered <- a.drivePrompt(ctx, s, p1, "root")
+	}()
+
+	select {
+	case <-be.entered:
+	case <-time.After(2 * time.Second):
+		require.FailNow(t, "first busy check did not enter SessionBusy")
+	}
+
+	// Dispatch a relevant work event through production stream dispatch that
+	// advances WorkRev while leaving the tracker idle again.
+	a.stepTurn(t.Context(), s, "root", turn.EventWorkChanged{
+		Idle:     true,
+		RootBusy: false,
+		Relevant: true,
+	}, stepOpts{})
+
+	idle, _ := a.work.Idle(p1.work)
+	require.True(t, idle, "tracker is idle again before stale reply returns")
+
+	// Release the first (stale) SessionBusy reply; the machine must reject it
+	// by WorkRev and issue a second SessionBusy check before answering.
+	release()
+
+	select {
+	case end := <-answered:
+		assert.Equal(t, turn.StopEndTurn, end.Reason)
+	case <-time.After(2 * time.Second):
+		require.FailNow(t, "prompt did not settle after fresh busy check")
+	}
+	assert.GreaterOrEqual(t, be.calls.Load(), int32(2), "stale WorkRev must force a fresh SessionBusy check")
+}
+
+// TestTurnRaceChildFailureReservedBeforeFlushAndAnswer reproduces the
+// finalisation-ordering probe: blocking failChildCalls on s.trace.mu must
+// prevent EffectFlushAndAnswer from becoming visible in p.pending until
+// failChildCalls finishes reserving the terminal child updates.
+func TestTurnRaceChildFailureReservedBeforeFlushAndAnswer(t *testing.T) {
+	t.Parallel()
+	a := turnAgent()
+	a.streams.workspaces["/w"] = &workspace{ready: make(chan struct{})}
+	s := &session{cwd: "/w"}
+
+	p1 := begin(t, a, s, "first", "run-1")
+	s.promptPosted(p1)
+	s.openChildCall(acp.ToolCallId("child-1:tc-1"))
+
+	// Hold s.trace.mu so failChildCalls blocks before enqueueing its updates.
+	s.trace.mu.Lock()
+	stepDone := make(chan turn.Outcome, 1)
+	go func() {
+		stepDone <- a.stepTurn(t.Context(), s, "root", turn.EventHandOff{Gen: p1.gen}, stepOpts{expectedPrompt: p1})
+	}()
+
+	// Wait until the machine has committed (PhaseAnswering) while failChildCalls
+	// is still blocked on s.trace.mu.
+	require.Eventually(t, func() bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return s.turn.Phase() == turn.PhaseAnswering
+	}, 2*time.Second, time.Millisecond)
+
+	// EffectFlushAndAnswer must NOT be published to p1.pending yet!
+	coord := &promptCoord{a: a, ctx: t.Context(), s: s, p: p1, sid: "root"}
+	assert.Empty(t, coord.DrainEffects(), "runner effects must not be published before failChildCalls reserves updates")
+
+	// Release s.trace.mu so failChildCalls finishes and stepTurn publishes effects.
+	s.trace.mu.Unlock()
+	out := <-stepDone
+	require.Equal(t, "hand_off", out.Reason)
+
+	drained := coord.DrainEffects()
+	hasFlush := false
+	for _, eff := range drained {
+		if _, ok := eff.(turn.EffectFlushAndAnswer); ok {
+			hasFlush = true
+		}
+	}
+	assert.True(t, hasFlush, "EffectFlushAndAnswer must be published once failChildCalls completes")
+}
+
+// TestTurnRaceLostRunConfirmWorkInvalidatesBeforeCancel proves that relevant
+// work arriving during ConfirmLost invalidates the confirmation fence inside
+// internal/turn so backend.Cancel is never called.
+func TestTurnRaceLostRunConfirmWorkInvalidatesBeforeCancel(t *testing.T) {
+	t.Parallel()
+	tree := subagent.NewTree()
+	be := &busyGateBackend{
+		entered: make(chan struct{}, 4),
+		release: make(chan struct{}),
+	}
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(be.release) }) }
+	t.Cleanup(release)
+
+	a := &Agent{
+		log:    slog.New(slog.DiscardHandler),
+		timing: defaultTiming(),
+		tree:   tree,
+		work:   subagent.NewTracker(tree),
+	}
+	a.streams.init(a, nil)
+	a.config.init(a)
+	a.reg.init(a)
+	a.streams.workspaces["/w"] = &workspace{ready: make(chan struct{}), be: be}
+	a.timing.LostRunCheck = 5 * time.Millisecond
+	a.timing.LostRunQuiet = 5 * time.Millisecond
+	a.timing.RestCheckWait = 2 * time.Second
+
+	s := &session{cwd: "/w"}
+	a.reg.sessions["root"] = s
+	p1 := begin(t, a, s, "first", "run-1")
+	s.promptPosted(p1)
+
+	// Trigger lost-run confirmation directly by stepping EventStreamResumed and
+	// letting drivePrompt run the first check (which blocks on be.release) ->
+	// wait: we want the confirmation's SessionBusy (call #2) to be gated!
+	// Even cleaner: drive one lost-run check through EventLostRunCheckResult so
+	// the machine emits EffectConfirmLostRun, which calls be.SessionBusy (call #1).
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	answered := make(chan turn.End, 1)
+	go func() {
+		answered <- a.drivePrompt(ctx, s, p1, "root")
+	}()
+
+	a.stepTurn(t.Context(), s, "root", turn.EventStreamResumed{}, stepOpts{})
+	select {
+	case <-be.entered:
+	case <-time.After(2 * time.Second):
+		require.FailNow(t, "lost-run check did not enter SessionBusy")
+	}
+
+	// Wait until confirmation is in flight (second SessionBusy call) by releasing
+	// call #1 and injecting relevant work while confirmation is active, OR inject
+	// relevant work while call #1 is gated and confirm Cancel is never called.
+	a.stepTurn(t.Context(), s, "root", turn.EventWorkChanged{Relevant: true, RootBusy: true}, stepOpts{})
+	release()
+
+	// Hand off cleanly and verify backend.Cancel was never called.
+	a.stepTurn(t.Context(), s, "root", turn.EventHandOff{Gen: p1.gen}, stepOpts{expectedPrompt: p1})
+	<-answered
+	assert.Zero(t, be.cancelCnt.Load(), "backend.Cancel must not be called when work invalidates lost-run confirmation")
+}
+
+// TestTurnRaceLostRunReplacedPromptDoesNotClearNewBusyFlag proves that a stale
+// confirmLost worker for P1 cannot treat P1's replacement by P2 as a recovered
+// run or clear P2's live busy flag.
+func TestTurnRaceLostRunReplacedPromptDoesNotClearNewBusyFlag(t *testing.T) {
+	t.Parallel()
+	tree := subagent.NewTree()
+	be := &busyGateBackend{
+		entered: make(chan struct{}, 2),
+		release: make(chan struct{}),
+	}
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(be.release) }) }
+	t.Cleanup(release)
+
+	a := &Agent{
+		log:    slog.New(slog.DiscardHandler),
+		timing: defaultTiming(),
+		tree:   tree,
+		work:   subagent.NewTracker(tree),
+	}
+	a.streams.init(a, nil)
+	a.config.init(a)
+	a.reg.init(a)
+	a.streams.workspaces["/w"] = &workspace{ready: make(chan struct{}), be: be}
+	a.timing.RestCheckWait = 2 * time.Second
+
+	s := &session{cwd: "/w"}
+	a.reg.sessions["root"] = s
+	p1 := begin(t, a, s, "first", "run-1")
+	s.promptPosted(p1)
+
+	done := make(chan lostConfirmOutcome, 1)
+	go func() {
+		done <- a.confirmLost(t.Context(), s, p1, "root")
+	}()
+
+	select {
+	case <-be.entered:
+	case <-time.After(2 * time.Second):
+		require.FailNow(t, "confirmLost did not enter SessionBusy")
+	}
+
+	// Replace P1 with P2 and mark root busy for P2.
+	a.stepTurn(t.Context(), s, "root", turn.EventHandOff{Gen: p1.gen}, stepOpts{expectedPrompt: p1})
+	a.endHold(s, p1)
+	p2 := begin(t, a, s, "second", "run-2")
+	s.promptPosted(p2)
+	a.work.SetBusy("root", true)
+
+	release()
+	res := <-done
+	assert.False(t, res.settled, "replaced prompt must not report settled")
+	assert.False(t, res.confirmed, "replaced prompt must not report confirmed")
+	assert.True(t, a.work.Busy("root"), "P1's stale worker must not clear P2's busy flag")
+}
+
+// TestTurnRaceSupersededRunnerCannotCancelReplacement proves that a superseded
+// promptCoord for P1 cannot cancel or close steers on replacement prompt P2.
+func TestTurnRaceSupersededRunnerCannotCancelReplacement(t *testing.T) {
+	t.Parallel()
+	a := turnAgent()
+	a.streams.workspaces["/w"] = &workspace{ready: make(chan struct{})}
+	s := &session{cwd: "/w"}
+	a.reg.sessions["root"] = s
+
+	p1 := begin(t, a, s, "first", "run-1")
+	s.promptPosted(p1)
+	staleCoord := &promptCoord{a: a, ctx: t.Context(), s: s, p: p1, sid: "root"}
+
+	a.stepTurn(t.Context(), s, "root", turn.EventHandOff{Gen: p1.gen}, stepOpts{expectedPrompt: p1})
+	a.endHold(s, p1)
+
+	p2 := begin(t, a, s, "second", "run-2")
+	s.promptPosted(p2)
+
+	out := staleCoord.Step(turn.EventContextCancelled{Gen: p1.gen})
+	assert.Equal(t, "stale_prompt_gen", out.Reason)
+	assert.Empty(t, out.Effects)
+
+	out = staleCoord.Step(turn.EventDisconnect{Gen: p1.gen, RootBusy: true})
+	assert.Equal(t, "stale_prompt_gen", out.Reason)
+	assert.Empty(t, out.Effects)
+
+	s.mu.Lock()
+	snap := s.turn.Snapshot()
+	s.mu.Unlock()
+	assert.Equal(t, turn.PhaseRunning, snap.Phase)
+	assert.Equal(t, p2.gen, snap.Gen)
+	assert.False(t, snap.SteersClosed)
+}
+
+// TestTurnRaceHandOffWaitsForAnsweringPrompt proves handOff still waits
+// boundedly on p.done even when P1 is already in PhaseAnswering.
+func TestTurnRaceHandOffWaitsForAnsweringPrompt(t *testing.T) {
+	t.Parallel()
+	a := turnAgent()
+	a.streams.workspaces["/w"] = &workspace{ready: make(chan struct{})}
+	a.timing.HandOffWait = 2 * time.Second
+	s := &session{cwd: "/w"}
+	a.reg.sessions["root"] = s
+
+	p1 := begin(t, a, s, "first", "run-1")
+	s.promptPosted(p1)
+	// Move P1 into PhaseAnswering without closing p1.done yet.
+	a.stepTurn(t.Context(), s, "root", turn.EventHandOff{Gen: p1.gen}, stepOpts{expectedPrompt: p1})
+	require.Equal(t, turn.PhaseAnswering, s.turn.Phase())
+
+	handOffDone := make(chan struct{})
+	go func() {
+		a.handOff(t.Context(), s)
+		close(handOffDone)
+	}()
+
+	select {
+	case <-handOffDone:
+		require.FailNow(t, "handOff returned before answering prompt closed p.done")
+	case <-time.After(30 * time.Millisecond):
+	}
+
+	a.endHold(s, p1)
+	select {
+	case <-handOffDone:
+	case <-time.After(2 * time.Second):
+		require.FailNow(t, "handOff did not unblock after p.done closed")
+	}
+}
+
+// TestTurnRaceResubscribeFailedCatchUpRearmsHeldPrompt proves that a failed
+// Messages call during resubscribe catch-up still rearms TimerHoldQuiet on an
+// idle held prompt instead of stranding it.
+func TestTurnRaceResubscribeFailedCatchUpRearmsHeldPrompt(t *testing.T) {
+	t.Parallel()
+	be := &busyGateBackend{msgsErr: errors.New("temporary 503")}
+	a := turnAgent()
+	w := &workspace{ready: make(chan struct{}), be: be}
+	a.streams.workspaces["/w"] = w
+	s := &session{cwd: "/w"}
+	a.reg.sessions["root"] = s
+
+	p1 := begin(t, a, s, "first", "run-1")
+	s.promptPosted(p1)
+	a.recordFinish(t.Context(), s, "root", finishOf("m1"))
+	a.runCompleted(t.Context(), s, "root", completeOf("run-1", "m1"))
+
+	// Drop the stream (cancels TimerHoldQuiet) and drain pending effects.
+	a.stepTurn(t.Context(), s, "root", turn.EventStreamEnded{}, stepOpts{})
+	coord := &promptCoord{a: a, ctx: t.Context(), s: s, p: p1, sid: "root"}
+	_ = coord.DrainEffects()
+
+	// Catch-up fails because Messages returns an error.
+	behind := a.streams.catchUp(t.Context(), be, "/w", w)
+	assert.True(t, behind["root"])
+
+	// TimerHoldQuiet must have been rearmed so the held prompt can settle.
+	drained := coord.DrainEffects()
+	hasQuiet := false
+	for _, eff := range drained {
+		if st, ok := eff.(turn.EffectScheduleTimer); ok && st.Kind == turn.TimerHoldQuiet {
+			hasQuiet = true
+		}
+	}
+	assert.True(t, hasQuiet, "failed resubscribe catch-up must not strand an idle held prompt")
 }

@@ -22,13 +22,22 @@ type turnCoordinator interface {
 	WorkSnapshot() (idle bool, waitingOn string, rootBusy bool, activeLookups int, busyChildren []string)
 }
 
+// lostConfirmOutcome is the read-only observation result of ConfirmLost.
+type lostConfirmOutcome struct {
+	confirmed bool
+	settled   bool
+	stored    bool
+	deleted   bool
+}
+
 // turnBackend is the narrow Crush I/O boundary used by drivePrompt's async
 // effect workers and disconnect cancellation.
 type turnBackend interface {
 	SessionBusy(ctx context.Context, sessionID string) (bool, error)
 	Cancel(ctx context.Context, sessionID string) error
 	BusySessions() []string
-	ConfirmLost(ctx context.Context) (confirmed bool, settled bool)
+	ConfirmLost(ctx context.Context) lostConfirmOutcome
+	CancelLostRun(ctx context.Context, stored bool) bool
 	OnSessionDeleted()
 }
 
@@ -150,6 +159,7 @@ func (r *turnRunner) run() turn.End {
 			ctxDone = nil
 		case turn.EventDisconnect:
 			connDone = nil
+		default:
 		}
 		if end, done := r.step(ev); done {
 			return end
@@ -226,6 +236,8 @@ func (r *turnRunner) exec(eff turn.Effect) (turn.End, bool) {
 		r.startLostRunCheck(e.Fence)
 	case turn.EffectConfirmLostRun:
 		r.startConfirmLostRun(e.Fence)
+	case turn.EffectCancelLostRun:
+		r.startCancelLostRun(e.Fence, e.Stored)
 	case turn.EffectCancelCrush:
 		r.cancelCrush(e)
 	case turn.EffectFlushAndAnswer:
@@ -238,7 +250,8 @@ func (r *turnRunner) exec(eff turn.Effect) (turn.End, bool) {
 		turn.EffectCommitAnswer,
 		turn.EffectSteerDecision,
 		turn.EffectUserMessageMatched,
-		turn.EffectBeginRejected:
+		turn.EffectBeginRejected,
+		turn.EffectForgetSteers:
 		// Handled synchronously by the coordinator or driven by external
 		// events and scheduled timers.
 	}
@@ -381,11 +394,27 @@ func (r *turnRunner) startConfirmLostRun(fence turn.Fence) {
 		return
 	}
 	go func() {
-		confirmed, settled := r.be.ConfirmLost(r.workerCtx)
+		res := r.be.ConfirmLost(r.workerCtx)
 		r.sendResult(turn.EventLostRunConfirmResult{
 			Fence:     fence,
-			Confirmed: confirmed,
-			Settled:   settled,
+			Confirmed: res.confirmed,
+			Settled:   res.settled,
+			Stored:    res.stored,
+			Deleted:   res.deleted,
+		})
+	}()
+}
+
+func (r *turnRunner) startCancelLostRun(fence turn.Fence, stored bool) {
+	if r.be == nil {
+		go r.sendResult(turn.EventLostRunCancelResult{Fence: fence})
+		return
+	}
+	go func() {
+		cancelled := r.be.CancelLostRun(r.workerCtx, stored)
+		r.sendResult(turn.EventLostRunCancelResult{
+			Fence:     fence,
+			Cancelled: cancelled,
 		})
 	}()
 }

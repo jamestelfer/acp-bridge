@@ -165,8 +165,8 @@ type Config struct {
 	// HoldLimitEnabled reports whether a hold limit timer should be scheduled
 	// when a prompt enters PhaseHeld.
 	HoldLimitEnabled bool
-	// MaxUncheckedSteer is how many consecutive failed busy checks are retried
-	// while an unread steer exists (defaults to 5 when <= 0).
+	// MaxUncheckedSteer is the number of consecutive failed busy checks at
+	// which retries stop while an unread steer exists (defaults to 5 when <= 0).
 	MaxUncheckedSteer int
 	// LostRunQuietChecks is how many consecutive idle LostRunCheck results are
 	// required before emitting EffectConfirmLostRun (defaults to 1 when <= 0).
@@ -207,12 +207,16 @@ type Snapshot struct {
 }
 
 // Event is a typed input to Machine.Step.
+//
+//sumtype:decl
 type Event interface {
 	turnEvent()
 }
 
 // Effect is a typed action requested by Machine.Step for the coordinator or
 // runner to perform.
+//
+//sumtype:decl
 type Effect interface {
 	turnEffect()
 }
@@ -411,12 +415,15 @@ func (EventTimerFired) turnEvent() {}
 // --- Competing ending and lifecycle events ---
 
 // EventHandOff signals that a newer prompt is taking over the session.
-type EventHandOff struct{}
+type EventHandOff struct {
+	Gen uint64
+}
 
 func (EventHandOff) turnEvent() {}
 
 // EventCancel signals that session/cancel arrived for the session.
 type EventCancel struct {
+	Gen          uint64
 	BusyChildren []string
 	RootBusy     bool
 }
@@ -424,12 +431,15 @@ type EventCancel struct {
 func (EventCancel) turnEvent() {}
 
 // EventContextCancelled signals that the ACP SDK cancelled the prompt's context.
-type EventContextCancelled struct{}
+type EventContextCancelled struct {
+	Gen uint64
+}
 
 func (EventContextCancelled) turnEvent() {}
 
 // EventDisconnect signals that the editor connection closed (conn.Done()).
 type EventDisconnect struct {
+	Gen          uint64
 	RootBusy     bool
 	BusyChildren []string
 }
@@ -495,14 +505,26 @@ type EventLostRunCheckResult struct {
 
 func (EventLostRunCheckResult) turnEvent() {}
 
-// EventLostRunConfirmResult delivers the outcome of EffectConfirmLostRun.
+// EventLostRunConfirmResult delivers the read-only observation outcome of
+// EffectConfirmLostRun.
 type EventLostRunConfirmResult struct {
 	Fence     Fence
 	Confirmed bool
 	Settled   bool
+	Stored    bool
+	Deleted   bool
 }
 
 func (EventLostRunConfirmResult) turnEvent() {}
+
+// EventLostRunCancelResult delivers the outcome of a machine-authorised
+// EffectCancelLostRun call to Crush.
+type EventLostRunCancelResult struct {
+	Fence     Fence
+	Cancelled bool
+}
+
+func (EventLostRunCancelResult) turnEvent() {}
 
 // --- Effects ---
 
@@ -537,13 +559,31 @@ type EffectCheckLostRun struct {
 
 func (EffectCheckLostRun) turnEffect() {}
 
-// EffectConfirmLostRun asks drivePrompt to run catch-up, recheck idle, close
-// steers, and cancel the session in Crush, feeding EventLostRunConfirmResult back.
+// EffectConfirmLostRun asks drivePrompt to run read-only stored catch-up and
+// idle confirmation, feeding EventLostRunConfirmResult back without cancelling.
 type EffectConfirmLostRun struct {
 	Fence Fence
 }
 
 func (EffectConfirmLostRun) turnEffect() {}
+
+// EffectCancelLostRun asks drivePrompt to cancel the session in Crush after
+// the machine validated the live WorkRev and generation, feeding
+// EventLostRunCancelResult back.
+type EffectCancelLostRun struct {
+	Fence  Fence
+	Stored bool
+}
+
+func (EffectCancelLostRun) turnEffect() {}
+
+// EffectForgetSteers reports unread steer IDs forgotten by the machine so the
+// coordinator can drop their timestamps.
+type EffectForgetSteers struct {
+	SteerIDs []uint64
+}
+
+func (EffectForgetSteers) turnEffect() {}
 
 // EffectWaitSteersSent asks drivePrompt to wait for in-flight steer POSTs
 // (bounded by SteerWait) before proceeding with cancellation or disconnect.

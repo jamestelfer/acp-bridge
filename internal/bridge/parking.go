@@ -39,23 +39,48 @@ type parking struct {
 
 // park reports whether ev waits for a parent lookup rather than being handled
 // now. The first event of a child session the tree does not know starts the
-// lookup; later events of the session queue behind it.
+// lookup; later events of the session queue behind it. Starting a new lookup
+// serialises through w.trMu so it cannot slip past an idle-answer commit.
 func (a *Agent) park(cwd string, w *workspace, ev *crushevent.Event, keys crushevent.Keys) bool {
 	id := keys.SessionID
 	if id == "" {
 		return false
 	}
-	w.park.mu.Lock()
-	defer w.park.mu.Unlock()
 	pe := parkedEvent{ev: *ev, keys: keys}
+	w.park.mu.Lock()
 	if q, ok := w.park.queues[id]; ok {
 		w.park.queues[id] = append(q, pe)
+		w.park.mu.Unlock()
 		return true
 	}
 	if !a.needsParents(keys) {
+		w.park.mu.Unlock()
 		return false
 	}
 	if at, ok := w.park.failed[id]; ok && time.Since(at) < a.timing.LearnTreeWait {
+		w.park.mu.Unlock()
+		return false
+	}
+	w.park.mu.Unlock()
+
+	// Slow path: admit a new lookup under w.trMu -> w.park.mu so activeLookups
+	// and WorkRev advance atomically with respect to idle-answer commits.
+	w.trMu.Lock()
+	w.park.mu.Lock()
+	if q, ok := w.park.queues[id]; ok {
+		w.park.queues[id] = append(q, pe)
+		w.park.mu.Unlock()
+		w.trMu.Unlock()
+		return true
+	}
+	if !a.needsParents(keys) {
+		w.park.mu.Unlock()
+		w.trMu.Unlock()
+		return false
+	}
+	if at, ok := w.park.failed[id]; ok && time.Since(at) < a.timing.LearnTreeWait {
+		w.park.mu.Unlock()
+		w.trMu.Unlock()
 		return false
 	}
 	if w.park.queues == nil {
@@ -63,6 +88,9 @@ func (a *Agent) park(cwd string, w *workspace, ev *crushevent.Event, keys crushe
 	}
 	w.park.queues[id] = []parkedEvent{pe}
 	w.park.active.Add(1)
+	w.park.mu.Unlock()
+	a.pokeParkedHoldsLocked(cwd)
+	w.trMu.Unlock()
 	go a.lookupThenDrain(cwd, w, id)
 	return true
 }
@@ -151,21 +179,25 @@ func (a *Agent) hasParked(cwd string) bool {
 }
 
 // pokeParkedHolds wakes the prompts held in the directory to look at their
-// work again, once a queue of parked events is empty.
+// work again, once a queue of parked events is empty. The work snapshot is
+// refreshed inside stepTurn under w.trMu so concurrent drains cannot apply an
+// older snapshot after a newer one.
 func (a *Agent) pokeParkedHolds(cwd string) {
+	a.pokeParkedHoldsWithOpts(cwd, false)
+}
+
+func (a *Agent) pokeParkedHoldsLocked(cwd string) {
+	a.pokeParkedHoldsWithOpts(cwd, true)
+}
+
+func (a *Agent) pokeParkedHoldsWithOpts(cwd string, holdingTrMu bool) {
 	for id, s := range a.sessionsIn(cwd) {
-		p := s.currentPrompt()
-		if p == nil {
+		if s.currentPrompt() == nil {
 			continue
 		}
-		idle, waitingOn, rootBusy, activeLookups, busyChildren := a.workSnapshot(s, id, p)
-		a.stepTurn(a.serveCtx, s, id, turn.EventWorkChanged{
-			Idle:          idle,
-			WaitingOn:     waitingOn,
-			RootBusy:      rootBusy,
-			ActiveLookups: activeLookups,
-			BusyChildren:  busyChildren,
-			Relevant:      true,
-		}, stepOpts{})
+		a.stepTurn(a.serveCtx, s, id, turn.EventWorkChanged{Relevant: true}, stepOpts{
+			holdingTrMu: holdingTrMu,
+			refreshWork: true,
+		})
 	}
 }

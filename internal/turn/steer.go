@@ -25,7 +25,7 @@ func (m *Machine) Steerable(rootBusy, hasAsks bool) bool {
 		return false
 	}
 	p := m.prompt
-	if p.local || p.compacting || p.steers.closed || !p.root.TakesSteers() {
+	if p.local || p.compacting || p.steers.closed || p.lostRunConfirming || p.lostRunCancelling || !p.root.TakesSteers() {
 		return false
 	}
 	//exhaustive:enforce
@@ -127,7 +127,9 @@ func (m *Machine) stepSteerDropped(ev EventSteerDropped) Outcome {
 		m.prompt.steers.dropped = true
 		return Outcome{}
 	}
-	m.forgetSteers(ev.Gen)
+	if ids := m.forgetSteers(ev.Gen); len(ids) > 0 {
+		return Outcome{Effects: []Effect{EffectForgetSteers{SteerIDs: ids}}}
+	}
 	return Outcome{}
 }
 
@@ -250,8 +252,16 @@ func (m *Machine) steersOver(p *promptState) bool {
 	return (p.steers.settled && !hasEndError(p.end)) || p.steers.dropped
 }
 
-func (m *Machine) forgetSteers(gen uint64) {
-	m.unread = slices.DeleteFunc(m.unread, func(u unreadSteer) bool { return u.gen <= gen })
+func (m *Machine) forgetSteers(gen uint64) []uint64 {
+	var forgotten []uint64
+	m.unread = slices.DeleteFunc(m.unread, func(u unreadSteer) bool {
+		if u.gen <= gen {
+			forgotten = append(forgotten, u.steerID)
+			return true
+		}
+		return false
+	})
+	return forgotten
 }
 
 func (m *Machine) maySteerRun(p *promptState) bool {
@@ -259,6 +269,9 @@ func (m *Machine) maySteerRun(p *promptState) bool {
 }
 
 func (m *Machine) shouldCancelRootOnDisconnect(p *promptState, rootBusy bool) bool {
+	if p.ownEnded && p.root == RootOther {
+		return false
+	}
 	steered := m.maySteerRun(p) && p.root != RootOther
 	owns := p.echo != "" || (p.ownEnded && p.root.TakesSteers())
 	return owns && (!p.ownEnded || rootBusy || steered)

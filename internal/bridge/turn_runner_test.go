@@ -81,14 +81,15 @@ func (c *stubTurnCoordinator) recordedEvents() []turn.Event {
 }
 
 type stubTurnBackend struct {
-	mu            sync.Mutex
-	sessions      []string
-	sessionBusyFn func(ctx context.Context, sessionID string) (bool, error)
-	cancelFn      func(ctx context.Context, sessionID string) error
-	confirmLostFn func(ctx context.Context) (bool, bool)
-	onDeletedFn   func()
-	cancelledIDs  []string
-	deletedCalls  int
+	mu              sync.Mutex
+	sessions        []string
+	sessionBusyFn   func(ctx context.Context, sessionID string) (bool, error)
+	cancelFn        func(ctx context.Context, sessionID string) error
+	confirmLostFn   func(ctx context.Context) lostConfirmOutcome
+	cancelLostRunFn func(ctx context.Context, stored bool) bool
+	onDeletedFn     func()
+	cancelledIDs    []string
+	deletedCalls    int
 }
 
 func (b *stubTurnBackend) SessionBusy(ctx context.Context, sessionID string) (bool, error) {
@@ -114,11 +115,18 @@ func (b *stubTurnBackend) BusySessions() []string {
 	return append([]string(nil), b.sessions...)
 }
 
-func (b *stubTurnBackend) ConfirmLost(ctx context.Context) (bool, bool) {
+func (b *stubTurnBackend) ConfirmLost(ctx context.Context) lostConfirmOutcome {
 	if b.confirmLostFn != nil {
 		return b.confirmLostFn(ctx)
 	}
-	return false, false
+	return lostConfirmOutcome{}
+}
+
+func (b *stubTurnBackend) CancelLostRun(ctx context.Context, stored bool) bool {
+	if b.cancelLostRunFn != nil {
+		return b.cancelLostRunFn(ctx, stored)
+	}
+	return true
 }
 
 func (b *stubTurnBackend) OnSessionDeleted() {
@@ -544,8 +552,8 @@ func TestDrivePromptLostRunEffects(t *testing.T) {
 			coord.enqueue(turn.EffectConfirmLostRun{Fence: wantFence})
 
 			be := &stubTurnBackend{
-				confirmLostFn: func(_ context.Context) (bool, bool) {
-					return true, false
+				confirmLostFn: func(_ context.Context) lostConfirmOutcome {
+					return lostConfirmOutcome{confirmed: true, stored: true}
 				},
 			}
 
@@ -621,6 +629,7 @@ func TestDrivePromptCancelGraceStartsAfterSteerWait(t *testing.T) {
 							},
 						}
 					}
+				default:
 				}
 				return turn.Outcome{}
 			})
@@ -709,6 +718,7 @@ func TestDrivePromptCancelGraceStartsAfterSteerWait(t *testing.T) {
 							},
 						}
 					}
+				default:
 				}
 				return turn.Outcome{}
 			})
@@ -732,8 +742,10 @@ func TestDrivePromptCancelGraceStartsAfterSteerWait(t *testing.T) {
 			cancel()
 			synctest.Wait()
 
-			// Steer POST finishes after 500ms: coordinator cancels SteerWait and starts CancelGrace.
-			steerDoneAt := 500 * time.Millisecond
+			// Steer POST finishes after 1.5s: coordinator cancels SteerWait (original
+			// deadline at 3s) and starts CancelGrace (fires at 3.5s), so the runner
+			// stays alive past SteerWait's original deadline and proves cancellation.
+			steerDoneAt := 1500 * time.Millisecond
 			time.Sleep(steerDoneAt)
 			coord.enqueue(
 				turn.EffectCancelTimer{Kind: turn.TimerSteerWait},
@@ -757,6 +769,11 @@ func TestDrivePromptCancelGraceStartsAfterSteerWait(t *testing.T) {
 			end := <-done
 			assert.Equal(t, turn.StopCancelled, end.Reason)
 			assert.Equal(t, steerDoneAt+tm.CancelGrace, cancelGraceFiredAt)
+			for _, ev := range coord.recordedEvents() {
+				if tf, ok := ev.(turn.EventTimerFired); ok {
+					assert.NotEqual(t, turn.TimerSteerWait, tf.Kind, "cancelled SteerWait must not fire")
+				}
+			}
 		})
 	})
 }

@@ -54,14 +54,22 @@ Add three rules to [.golangci.yaml](../../.golangci.yaml):
        - "**/internal/turn/*.go"
        - "!**/*_test.go"
      deny:
-       - pkg: ^time$
+       - pkg: time$
          desc: internal/turn is pure; request timers as effects and handle expiry as events.
-       - pkg: ^context$
+       - pkg: context$
          desc: internal/turn performs no I/O or cancellation waits.
-       - pkg: ^sync(/.*)?$
+       - pkg: sync$
          desc: The coordinator in internal/bridge owns locking; internal/turn is single-threaded.
-       - pkg: ^(net/http|io|os|log/slog)$
-         desc: internal/turn performs no I/O or logging; return structured reasons in decisions.
+       - pkg: sync/
+         desc: The coordinator in internal/bridge owns locking; internal/turn is single-threaded.
+       - pkg: net/http$
+         desc: internal/turn performs no I/O; return structured reasons in decisions.
+       - pkg: io$
+         desc: internal/turn performs no I/O; return structured reasons in decisions.
+       - pkg: os$
+         desc: internal/turn performs no I/O; return structured reasons in decisions.
+       - pkg: log/slog$
+         desc: internal/turn performs no logging; return structured reasons in decisions.
        - pkg: github.com/jamestelfer/acp-bridge/
          desc: internal/turn is a leaf package and must not import other internal packages.
        - pkg: github.com/coder/acp-go-sdk

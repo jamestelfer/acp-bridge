@@ -228,7 +228,8 @@ func (a *Agent) steerSent(ctx context.Context, s *session, sid string, p *prompt
 func (s *session) steersDropped(gen uint64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.machineLocked(turn.Config{}).Step(turn.EventSteerDropped{Gen: gen})
+	out := s.machineLocked(turn.Config{}).Step(turn.EventSteerDropped{Gen: gen})
+	s.forgetSteerTimestampsLocked(out.Effects)
 }
 
 // steerIdleChan returns a channel closed when all in-flight steer POSTs for s

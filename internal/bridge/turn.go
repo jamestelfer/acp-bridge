@@ -75,13 +75,18 @@ func (p *prompt) enqueueLocked(effects ...turn.Effect) {
 	}
 }
 
-func (p *prompt) ownRunEnded() bool {
+func (p *prompt) ownRunState() (current bool, ended bool) {
 	p.s.mu.Lock()
 	defer p.s.mu.Unlock()
 	if p.s.turn == nil || p.s.prompt != p {
-		return true
+		return false, false
 	}
-	return p.s.turn.Snapshot().OwnEnded
+	return true, p.s.turn.Snapshot().OwnEnded
+}
+
+func (p *prompt) ownRunEnded() bool {
+	current, ended := p.ownRunState()
+	return !current || ended
 }
 
 func (p *prompt) stopped() bool {
@@ -144,7 +149,8 @@ func (s *session) finishPrompt(p *prompt) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.prompt == p {
-		s.machineLocked(turn.Config{}).Step(turn.EventPromptFinished{Gen: p.gen})
+		out := s.machineLocked(turn.Config{}).Step(turn.EventPromptFinished{Gen: p.gen})
+		s.forgetSteerTimestampsLocked(out.Effects)
 		s.prompt = nil
 	}
 }

@@ -68,6 +68,13 @@ func (m *Machine) stepRunCompleted(ev EventRunCompleted) Outcome {
 	if ev.RunID != p.run.id {
 		return Outcome{Reason: reasonRunIDMismatch}
 	}
+	if p.lostRunCancelling && ev.Cancelled {
+		p.lostRunCancelling = false
+		p.lostRunActive = false
+		p.steers.dropped = true
+		p.run.ended = true
+		return m.commitAnswer(p, End{Err: ErrRunLost}, reasonLostRunConfirmed)
+	}
 	p.run.complete = &completedRun{
 		messageID: ev.MessageID,
 		cancelled: ev.Cancelled,
@@ -165,6 +172,9 @@ func (m *Machine) settleOwnRun(p *promptState, fin *End) Outcome {
 		p.lostRunActive = false
 		p.lostRunIdleStreak = 0
 		p.lostRunConfirming = false
+		p.lostRunCancelling = false
+		p.lostRunAwaitingSteers = false
+		p.lostRunStored = false
 		preEffects = append(preEffects, EffectCancelTimer{Kind: TimerLostRunCheck})
 	}
 
@@ -199,7 +209,7 @@ func (m *Machine) afterOwnRunSettled(p *promptState, end End, preEffects []Effec
 		out.Effects = append(preEffects, out.Effects...)
 		return out
 	case PhaseCancelling:
-		out := m.checkCancelComplete(p, nil)
+		out := m.checkCancelComplete(p, p.busyChildren)
 		out.Effects = append(preEffects, out.Effects...)
 		return out
 	case PhaseHeld, PhaseAnswering, PhaseClosed, PhaseIdle, PhaseExternal:
