@@ -122,7 +122,7 @@ func (b *stubTurnBackend) ConfirmLost(ctx context.Context) lostConfirmOutcome {
 	return lostConfirmOutcome{}
 }
 
-func (b *stubTurnBackend) CancelLostRun(ctx context.Context, stored bool) bool {
+func (b *stubTurnBackend) CancelLostRun(ctx context.Context, _ turn.Fence, stored bool) bool {
 	if b.cancelLostRunFn != nil {
 		return b.cancelLostRunFn(ctx, stored)
 	}

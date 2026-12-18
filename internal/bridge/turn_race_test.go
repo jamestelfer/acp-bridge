@@ -31,6 +31,7 @@ type busyGateBackend struct {
 	calls     atomic.Int32
 	cancelCnt atomic.Int32
 	msgsErr   error
+	onMsgs    func()
 }
 
 func (b *busyGateBackend) SessionBusy(context.Context, string) (bool, error) {
@@ -52,6 +53,9 @@ func (b *busyGateBackend) SessionBusy(context.Context, string) (bool, error) {
 }
 
 func (b *busyGateBackend) Messages(context.Context, string) ([]jsontext.Value, error) {
+	if b.onMsgs != nil {
+		b.onMsgs()
+	}
 	if b.msgsErr != nil {
 		return nil, b.msgsErr
 	}
@@ -114,8 +118,12 @@ func TestTurnRaceWorkDuringBusyCheck(t *testing.T) {
 		entered: make(chan struct{}, 1),
 		release: make(chan struct{}),
 	}
+	busyResultProcessed := make(chan struct{}, 1)
 	a := &Agent{
-		log:    slog.New(slog.DiscardHandler),
+		log: slog.New(&stepNotifyHandler{
+			event:  "busy_check_result",
+			notify: busyResultProcessed,
+		}),
 		timing: defaultTiming(),
 		tree:   tree,
 		work:   subagent.NewTracker(tree),
@@ -170,11 +178,13 @@ func TestTurnRaceWorkDuringBusyCheck(t *testing.T) {
 	// Release the stale idle reply from SessionBusy.
 	release()
 
-	// Wait deterministically for the coordinator to process the stale reply
+	// Wait deterministically for the coordinator to process EventBusyCheckResult
 	// and verify the prompt stayed held before handing it off.
-	require.Eventually(t, func() bool {
-		return be.calls.Load() >= 1
-	}, 2*time.Second, time.Millisecond)
+	select {
+	case <-busyResultProcessed:
+	case <-time.After(2 * time.Second):
+		require.FailNow(t, "coordinator did not process EventBusyCheckResult")
+	}
 	s.mu.Lock()
 	phase := s.turn.Phase()
 	s.mu.Unlock()
@@ -552,6 +562,9 @@ func TestTurnRaceResubscribeFailedCatchUpRearmsHeldPrompt(t *testing.T) {
 	a.stepTurn(t.Context(), s, "root", turn.EventStreamEnded{}, stepOpts{})
 	coord := &promptCoord{a: a, ctx: t.Context(), s: s, p: p1, sid: "root"}
 	_ = coord.DrainEffects()
+	// Drain any effects from EventStreamResumed right before Messages fails so
+	// the assertion only inspects effects produced after the failed read.
+	be.onMsgs = func() { _ = coord.DrainEffects() }
 
 	// Catch-up fails because Messages returns an error.
 	behind := a.streams.catchUp(t.Context(), be, "/w", w)
@@ -566,4 +579,155 @@ func TestTurnRaceResubscribeFailedCatchUpRearmsHeldPrompt(t *testing.T) {
 		}
 	}
 	assert.True(t, hasQuiet, "failed resubscribe catch-up must not strand an idle held prompt")
+}
+
+// TestTurnRaceStaleTimerCancelDoesNotStopReplacementTimer proves that an older
+// EffectCancelTimer carrying an earlier fence cannot stop a replacement timer
+// armed with a newer fence.
+func TestTurnRaceStaleTimerCancelDoesNotStopReplacementTimer(t *testing.T) {
+	t.Parallel()
+	var tm turnTimer
+	oldFence := turn.Fence{PromptGen: 1, WorkRev: 1, Attempt: 1}
+	newFence := turn.Fence{PromptGen: 1, WorkRev: 2, Attempt: 2}
+
+	tm.start(time.Hour, newFence)
+	require.NotNil(t, tm.ch())
+
+	tm.stopFence(oldFence)
+	assert.NotNil(t, tm.ch(), "stale fence must not cancel replacement timer")
+
+	tm.stopFence(newFence)
+	assert.Nil(t, tm.ch(), "matching fence must cancel active timer")
+}
+
+// TestTurnRaceLostRunCancelRevalidatesFenceBeforeDispatch proves that
+// cancelConfirmedLostRun rechecks AllowLostRunCancel before calling
+// backend.Cancel so fresh work arriving after authorization suppresses the
+// session-wide Crush cancel.
+func TestTurnRaceLostRunCancelRevalidatesFenceBeforeDispatch(t *testing.T) {
+	t.Parallel()
+	tree := subagent.NewTree()
+	be := &busyGateBackend{}
+	a := &Agent{
+		log:    slog.New(slog.DiscardHandler),
+		timing: defaultTiming(),
+		tree:   tree,
+		work:   subagent.NewTracker(tree),
+	}
+	a.streams.init(a, nil)
+	a.config.init(a)
+	a.reg.init(a)
+	a.streams.workspaces["/w"] = &workspace{ready: make(chan struct{}), be: be}
+	a.timing.LostRunCheck = 5 * time.Millisecond
+	a.timing.LostRunQuiet = 5 * time.Millisecond
+
+	s := &session{cwd: "/w"}
+	a.reg.sessions["root"] = s
+	p1 := begin(t, a, s, "first", "run-1")
+	s.promptPosted(p1)
+
+	out := a.stepTurn(t.Context(), s, "root", turn.EventStreamResumed{}, stepOpts{})
+	var lostFence turn.Fence
+	for _, eff := range out.Effects {
+		if st, ok := eff.(turn.EffectScheduleTimer); ok && st.Kind == turn.TimerLostRunCheck {
+			lostFence = st.Fence
+		}
+	}
+	out = a.stepTurn(t.Context(), s, "root", turn.EventTimerFired{Kind: turn.TimerLostRunCheck, Fence: lostFence}, stepOpts{})
+	var chkFence turn.Fence
+	for _, eff := range out.Effects {
+		if chk, ok := eff.(turn.EffectCheckLostRun); ok {
+			chkFence = chk.Fence
+		}
+	}
+	out = a.stepTurn(t.Context(), s, "root", turn.EventLostRunCheckResult{Fence: chkFence, Busy: false}, stepOpts{})
+	var confirmFence turn.Fence
+	for _, eff := range out.Effects {
+		if conf, ok := eff.(turn.EffectConfirmLostRun); ok {
+			confirmFence = conf.Fence
+		}
+	}
+	out = a.stepTurn(t.Context(), s, "root", turn.EventLostRunConfirmResult{Fence: confirmFence, Confirmed: true}, stepOpts{})
+	var cancelFence turn.Fence
+	for _, eff := range out.Effects {
+		if c, ok := eff.(turn.EffectCancelLostRun); ok {
+			cancelFence = c.Fence
+		}
+	}
+	require.NotZero(t, cancelFence.Attempt)
+
+	// New relevant work arrives BEFORE the worker dispatches backend.Cancel.
+	a.stepTurn(t.Context(), s, "root", turn.EventWorkChanged{Relevant: true, RootBusy: true}, stepOpts{})
+
+	cancelled := a.cancelConfirmedLostRun(t.Context(), s, p1, "root", cancelFence, false)
+	assert.False(t, cancelled)
+	assert.Zero(t, be.cancelCnt.Load(), "stale fence must suppress backend.Cancel dispatch")
+}
+
+// TestTurnRaceReplacedPromptRunnerExitsLocally proves that if a successor
+// prompt replaces p1 before p1 receives EffectFlushAndAnswer, p1's drivePrompt
+// exits cleanly on its next event instead of hanging indefinitely.
+func TestTurnRaceReplacedPromptRunnerExitsLocally(t *testing.T) {
+	t.Parallel()
+	tree := subagent.NewTree()
+	be := &busyGateBackend{}
+	a := &Agent{
+		log:    slog.New(slog.DiscardHandler),
+		timing: defaultTiming(),
+		tree:   tree,
+		work:   subagent.NewTracker(tree),
+	}
+	a.streams.init(a, nil)
+	a.config.init(a)
+	a.reg.init(a)
+	a.streams.workspaces["/w"] = &workspace{ready: make(chan struct{}), be: be}
+
+	s := &session{cwd: "/w"}
+	a.reg.sessions["root"] = s
+	p1 := begin(t, a, s, "first", "run-1")
+	s.promptPosted(p1)
+
+	ctx1, cancel1 := context.WithCancel(t.Context())
+	defer cancel1()
+	answered := make(chan turn.End, 1)
+	go func() {
+		answered <- a.drivePrompt(ctx1, s, p1, "root")
+	}()
+
+	// Replace p1 with p2 before p1 settles.
+	_ = begin(t, a, s, "second", "run-2")
+
+	// Cancelling p1's context steps EventContextCancelled -> stale_prompt_gen -> local exit.
+	cancel1()
+	select {
+	case end := <-answered:
+		assert.Equal(t, turn.StopCancelled, end.Reason)
+	case <-time.After(2 * time.Second):
+		require.FailNow(t, "replaced prompt runner hung instead of exiting locally")
+	}
+}
+
+type stepNotifyHandler struct {
+	event  string
+	notify chan struct{}
+}
+
+func (h *stepNotifyHandler) Enabled(context.Context, slog.Level) bool { return true }
+func (h *stepNotifyHandler) WithAttrs([]slog.Attr) slog.Handler       { return h }
+func (h *stepNotifyHandler) WithGroup(string) slog.Handler            { return h }
+func (h *stepNotifyHandler) Handle(_ context.Context, r slog.Record) error {
+	if r.Message != "turn step" {
+		return nil
+	}
+	r.Attrs(func(attr slog.Attr) bool {
+		if attr.Key == "event" && attr.Value.String() == h.event {
+			select {
+			case h.notify <- struct{}{}:
+			default:
+			}
+			return false
+		}
+		return true
+	})
+	return nil
 }

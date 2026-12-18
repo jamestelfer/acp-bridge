@@ -797,16 +797,13 @@ func (a *Agent) cancelSession(ctx context.Context, s *session, id string) error 
 	// withdrawing permissions so steer admission closes atomically, then let
 	// drivePrompt drain admitted steers and execute EffectCancelCrush.
 	if st.prompt != nil && st.active() && (st.Posted || st.Local) {
-		children := a.work.BusyChildren(st.prompt.work)
 		out := a.stepTurn(ctx, s, id, turn.EventCancel{
-			Gen:          st.gen,
-			BusyChildren: children,
-			RootBusy:     a.work.Busy(id),
+			Gen: st.gen,
 		}, stepOpts{expectedPrompt: st.prompt})
 		s.withdrawQuestions(func(k *ask) bool { return k.origin == id })
 		withdrawn := s.withdrawPermissions(causeCancelled, func(*ask) bool { return true })
 		var err error
-		if out.Reason == "" {
+		if out.Reason == "" || out.Reason == "cancel_confirmed" {
 			select {
 			case <-st.prompt.cancelDone:
 				err = st.prompt.cancelErr

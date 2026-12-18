@@ -539,17 +539,16 @@ func (r *streamRunner) rebuildHold(ctx context.Context, b Backend, w *workspace,
 			a.log.WarnContext(ctx, "held session's state not read from crush", "busy_session_id", id, "error", err)
 			continue
 		}
+		w.trMu.Lock()
 		a.work.SetBusy(id, busy)
+		w.trMu.Unlock()
 	}
-	idle, waitingOn, rootBusy, activeLookups, busyChildren := a.workSnapshot(h.s, h.sid, h)
 	a.stepTurn(ctx, h.s, h.sid, turn.EventWorkChanged{
-		Idle:          idle,
-		WaitingOn:     waitingOn,
-		RootBusy:      rootBusy,
-		ActiveLookups: activeLookups,
-		BusyChildren:  busyChildren,
-		Relevant:      true,
-	}, stepOpts{})
+		Relevant: true,
+	}, stepOpts{
+		refreshWork:    true,
+		expectedPrompt: h,
+	})
 }
 
 // parseStored decodes each stored message once. A message that does not decode

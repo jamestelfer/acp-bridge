@@ -843,7 +843,8 @@ func TestLostRun(t *testing.T) {
 		assert.NotEmpty(t, out.Reason)
 		assert.Empty(t, out.Effects)
 
-		// OwnEnded prompt (PhaseHeld): does not start TimerLostRunCheck; rearms HoldQuiet when idle.
+		// OwnEnded prompt (PhaseHeld): does not start TimerLostRunCheck and does not
+		// rearm HoldQuiet early before catch-up completes.
 		mHeld := turn.NewMachine(turn.Config{})
 		startPostedPrompt(t, mHeld, "r1", "hi")
 		settlePromptToHeld(t, mHeld, "r1", "m1", turn.End{Reason: turn.StopEndTurn})
@@ -853,6 +854,11 @@ func TestLostRun(t *testing.T) {
 		_, hasLost := findTimer(out.Effects, turn.TimerLostRunCheck)
 		assert.False(t, hasLost)
 		_, hasQuiet := findTimer(out.Effects, turn.TimerHoldQuiet)
+		assert.False(t, hasQuiet)
+
+		// Rearming happens when catch-up finishes and reports fresh work state.
+		out = mHeld.Step(turn.EventWorkChanged{Idle: true, Relevant: true})
+		_, hasQuiet = findTimer(out.Effects, turn.TimerHoldQuiet)
 		assert.True(t, hasQuiet)
 
 		// Normal running prompt: schedules TimerLostRunCheck.
@@ -1058,35 +1064,48 @@ func TestLostRun(t *testing.T) {
 		assert.True(t, m.Steerable(true, false))
 	})
 
-	t.Run("cancelled run_complete during EffectCancelLostRun still commits ErrRunLost", func(t *testing.T) {
-		m := turn.NewMachine(turn.Config{LostRunQuietChecks: 1})
-		startPostedPrompt(t, m, "r1", "hi")
-		out := m.Step(turn.EventStreamResumed{})
-		timer, ok := findTimer(out.Effects, turn.TimerLostRunCheck)
-		require.True(t, ok)
+	t.Run("cancelled run_complete during EffectCancelLostRun waits for cancel result to distinguish ErrRunLost from StopCancelled", func(t *testing.T) {
+		runToCancel := func(t *testing.T) (*turn.Machine, turn.EffectCancelLostRun) {
+			t.Helper()
+			m := turn.NewMachine(turn.Config{LostRunQuietChecks: 1})
+			startPostedPrompt(t, m, "r1", "hi")
+			out := m.Step(turn.EventStreamResumed{})
+			timer, ok := findTimer(out.Effects, turn.TimerLostRunCheck)
+			require.True(t, ok)
 
-		out = m.Step(turn.EventTimerFired{Kind: turn.TimerLostRunCheck, Fence: timer.Fence})
-		chk, ok := findEffect[turn.EffectCheckLostRun](out.Effects)
-		require.True(t, ok)
-		out = m.Step(turn.EventLostRunCheckResult{Fence: chk.Fence, Busy: false})
-		confirm, ok := findEffect[turn.EffectConfirmLostRun](out.Effects)
-		require.True(t, ok)
-		out = m.Step(turn.EventLostRunConfirmResult{Fence: confirm.Fence, Confirmed: true})
-		cancelEff, ok := findEffect[turn.EffectCancelLostRun](out.Effects)
-		require.True(t, ok)
+			out = m.Step(turn.EventTimerFired{Kind: turn.TimerLostRunCheck, Fence: timer.Fence})
+			chk, ok := findEffect[turn.EffectCheckLostRun](out.Effects)
+			require.True(t, ok)
+			out = m.Step(turn.EventLostRunCheckResult{Fence: chk.Fence, Busy: false})
+			confirm, ok := findEffect[turn.EffectConfirmLostRun](out.Effects)
+			require.True(t, ok)
+			out = m.Step(turn.EventLostRunConfirmResult{Fence: confirm.Fence, Confirmed: true})
+			cancelEff, ok := findEffect[turn.EffectCancelLostRun](out.Effects)
+			require.True(t, ok)
+			return m, cancelEff
+		}
 
-		// SSE run_complete{cancelled: true} from our own Cancel POST arrives before
-		// the HTTP EventLostRunCancelResult.
-		out = m.Step(turn.EventRunCompleted{RunID: "r1", Cancelled: true})
-		assert.Equal(t, turn.PhaseAnswering, m.Phase())
+		// Case 1: our lost-run cancel succeeds -> ErrRunLost.
+		m1, cancelEff1 := runToCancel(t)
+		out := m1.Step(turn.EventRunCompleted{RunID: "r1", Cancelled: true})
+		assert.Equal(t, turn.PhaseRunning, m1.Phase())
+		assert.False(t, hasEffect[turn.EffectCommitAnswer](out.Effects))
+
+		out = m1.Step(turn.EventLostRunCancelResult{Fence: cancelEff1.Fence, Cancelled: true})
+		assert.Equal(t, turn.PhaseAnswering, m1.Phase())
 		commit, ok := findEffect[turn.EffectCommitAnswer](out.Effects)
 		require.True(t, ok)
 		require.ErrorIs(t, commit.End.Err, turn.ErrRunLost)
 
-		// Late HTTP result is safely ignored.
-		out = m.Step(turn.EventLostRunCancelResult{Fence: cancelEff.Fence, Cancelled: true})
-		assert.NotEmpty(t, out.Reason)
-		assert.Empty(t, out.Effects)
+		// Case 2: another client cancelled the run and our lost-run cancel fails ->
+		// retained completion settles normally with StopCancelled.
+		m2, cancelEff2 := runToCancel(t)
+		m2.Step(turn.EventRunCompleted{RunID: "r1", Cancelled: true})
+		assert.Equal(t, turn.PhaseRunning, m2.Phase())
+
+		m2.Step(turn.EventLostRunCancelResult{Fence: cancelEff2.Fence, Cancelled: false})
+		assert.Equal(t, turn.PhaseHeld, m2.Phase())
+		assert.Equal(t, turn.StopCancelled, m2.Snapshot().End.Reason)
 	})
 }
 
@@ -1096,11 +1115,13 @@ func TestAssessmentRegressions(t *testing.T) {
 		startPostedPrompt(t, m, "r1", "hi")
 		gen := m.Snapshot().Gen
 
-		m.Step(turn.EventCancel{Gen: gen, RootBusy: true, BusyChildren: []string{"child-1"}})
+		out := m.Step(turn.EventCancel{Gen: gen, RootBusy: true, BusyChildren: []string{"child-1"}})
 		assert.Equal(t, turn.PhaseCancelling, m.Phase())
+		cancelEff, ok := findEffect[turn.EffectCancelCrush](out.Effects)
+		require.True(t, ok)
 
-		// Root goes idle while child-1 is still busy.
-		out := m.Step(turn.EventWorkChanged{Idle: false, RootBusy: false, BusyChildren: []string{"child-1"}, Relevant: true})
+		// Root cancel finishes; child-1 is still busy.
+		out = m.Step(turn.EventRootCancelDone{Fence: cancelEff.Fence, RootBusy: false, BusyChildren: []string{"child-1"}})
 		assert.Equal(t, turn.PhaseCancelling, m.Phase())
 		assert.False(t, hasEffect[turn.EffectCommitAnswer](out.Effects))
 
@@ -1234,5 +1255,136 @@ func TestAssessmentRegressions(t *testing.T) {
 		forgot, ok := findEffect[turn.EffectForgetSteers](out.Effects)
 		require.True(t, ok)
 		assert.Equal(t, []uint64{42}, forgot.SteerIDs)
+	})
+
+	t.Run("explicit cancel waits for EventRootCancelDone and reconciles newly busy children", func(t *testing.T) {
+		m := turn.NewMachine(turn.Config{})
+		startPostedPrompt(t, m, "r1", "p1")
+		settlePromptToHeld(t, m, "r1", "m1", turn.End{Reason: turn.StopEndTurn})
+		gen := m.Snapshot().Gen
+
+		// Own run ended, root idle, no busy children yet: EventCancel must NOT commit
+		// ahead of root Cancel completion.
+		out := m.Step(turn.EventCancel{Gen: gen, RootBusy: false, BusyChildren: nil})
+		assert.Empty(t, out.Reason)
+		assert.Equal(t, turn.PhaseCancelling, m.Phase())
+		assert.False(t, hasEffect[turn.EffectCommitAnswer](out.Effects))
+		cancelEff, ok := findEffect[turn.EffectCancelCrush](out.Effects)
+		require.True(t, ok)
+
+		// Child becomes busy while root cancel was in flight: EventRootCancelDone
+		// reconciles child-late into cancelledKids, emits EffectCancelChildren, and keeps PhaseCancelling.
+		out = m.Step(turn.EventRootCancelDone{Fence: cancelEff.Fence, RootBusy: false, BusyChildren: []string{"child-late"}})
+		assert.Equal(t, turn.PhaseCancelling, m.Phase())
+		assert.False(t, hasEffect[turn.EffectCommitAnswer](out.Effects))
+		cancelKids, ok := findEffect[turn.EffectCancelChildren](out.Effects)
+		require.True(t, ok)
+		assert.Equal(t, []string{"child-late"}, cancelKids.ChildTargets)
+
+		// Once child-late stops, cancellation commits.
+		out = m.Step(turn.EventWorkChanged{Idle: true, RootBusy: false, BusyChildren: nil, Relevant: true})
+		assert.Equal(t, turn.PhaseAnswering, m.Phase())
+		assert.True(t, hasEffect[turn.EffectCommitAnswer](out.Effects))
+	})
+
+	t.Run("own run settlement during lost-run steer wait retires wait so returning POST arms hold quiet", func(t *testing.T) {
+		m := turn.NewMachine(turn.Config{LostRunQuietChecks: 1})
+		startPostedPrompt(t, m, "r1", "p1")
+		gen := m.Snapshot().Gen
+		m.Step(turn.EventUserMessage{MessageID: "u1", Text: "p1", Prompted: true})
+		m.Step(turn.EventSteerBegin{TargetGen: gen, SteerID: 1, Text: "s1", RootBusy: true})
+
+		out := m.Step(turn.EventStreamResumed{})
+		timer, _ := findTimer(out.Effects, turn.TimerLostRunCheck)
+		out = m.Step(turn.EventTimerFired{Kind: turn.TimerLostRunCheck, Fence: timer.Fence})
+		chk, _ := findEffect[turn.EffectCheckLostRun](out.Effects)
+		out = m.Step(turn.EventLostRunCheckResult{Fence: chk.Fence, Busy: false})
+		confirm, _ := findEffect[turn.EffectConfirmLostRun](out.Effects)
+		out = m.Step(turn.EventLostRunConfirmResult{Fence: confirm.Fence, Confirmed: true})
+		_, hasSteerWait := findTimer(out.Effects, turn.TimerSteerWait)
+		require.True(t, hasSteerWait)
+
+		// Own run settles while steer POST is still in flight -> PhaseHeld + cancel TimerSteerWait + rebuild hold.
+		m.Step(turn.EventWorkChanged{Idle: true})
+		m.Step(turn.EventFinishRecorded{MessageID: "m1", End: turn.End{Reason: turn.StopEndTurn}})
+		out = m.Step(turn.EventRunCompleted{RunID: "r1", MessageID: "m1"})
+		assert.Equal(t, turn.PhaseHeld, m.Phase())
+		assert.True(t, hasEffect[turn.EffectRebuildLostRunHold](out.Effects))
+		cancelledSteerWait := false
+		for _, eff := range out.Effects {
+			if ct, ok := eff.(turn.EffectCancelTimer); ok && ct.Kind == turn.TimerSteerWait {
+				cancelledSteerWait = true
+			}
+		}
+		assert.True(t, cancelledSteerWait)
+
+		// Steer POST returns -> must schedule TimerHoldQuiet, NOT TimerCancelGrace.
+		out = m.Step(turn.EventSteerSent{Gen: gen, SteerID: 1, Taken: true})
+		_, hasQuiet := findTimer(out.Effects, turn.TimerHoldQuiet)
+		assert.True(t, hasQuiet)
+		_, hasCancelGrace := findTimer(out.Effects, turn.TimerCancelGrace)
+		assert.False(t, hasCancelGrace)
+	})
+
+	t.Run("expired steer wait does not skip wait for a newly admitted steer POST", func(t *testing.T) {
+		m := turn.NewMachine(turn.Config{LostRunQuietChecks: 1})
+		startPostedPrompt(t, m, "r1", "p1")
+		gen := m.Snapshot().Gen
+		m.Step(turn.EventUserMessage{MessageID: "u1", Text: "p1", Prompted: true})
+		m.Step(turn.EventSteerBegin{TargetGen: gen, SteerID: 1, Text: "s1", RootBusy: true})
+
+		out := m.Step(turn.EventStreamResumed{})
+		timer, _ := findTimer(out.Effects, turn.TimerLostRunCheck)
+		out = m.Step(turn.EventTimerFired{Kind: turn.TimerLostRunCheck, Fence: timer.Fence})
+		chk, _ := findEffect[turn.EffectCheckLostRun](out.Effects)
+		out = m.Step(turn.EventLostRunCheckResult{Fence: chk.Fence, Busy: false})
+		confirm, _ := findEffect[turn.EffectConfirmLostRun](out.Effects)
+		out = m.Step(turn.EventLostRunConfirmResult{Fence: confirm.Fence, Confirmed: true})
+		sw, ok := findTimer(out.Effects, turn.TimerSteerWait)
+		require.True(t, ok)
+
+		// Steer wait expires, lost-run cancel fails, steering reopens.
+		out = m.Step(turn.EventTimerFired{Kind: turn.TimerSteerWait, Fence: sw.Fence})
+		cancelEff, ok := findEffect[turn.EffectCancelLostRun](out.Effects)
+		require.True(t, ok)
+		m.Step(turn.EventLostRunCancelResult{Fence: cancelEff.Fence, Cancelled: false})
+
+		// First POST finishes, then a new steer POST #2 is admitted.
+		m.Step(turn.EventSteerSent{Gen: gen, SteerID: 1, Taken: false})
+		out = m.Step(turn.EventSteerBegin{TargetGen: gen, SteerID: 2, Text: "s2", RootBusy: true})
+		dec, ok := findEffect[turn.EffectSteerDecision](out.Effects)
+		require.True(t, ok)
+		require.True(t, dec.Admitted)
+
+		// Hand-off must defer EffectFlushAndAnswer and wait for POST #2.
+		out = m.Step(turn.EventHandOff{Gen: gen})
+		assert.False(t, hasEffect[turn.EffectFlushAndAnswer](out.Effects))
+		_, hasWait := findTimer(out.Effects, turn.TimerSteerWait)
+		assert.True(t, hasWait)
+	})
+
+	t.Run("AllowLostRunCancel rejects fence once WorkRev advances", func(t *testing.T) {
+		m := turn.NewMachine(turn.Config{LostRunQuietChecks: 1})
+		startPostedPrompt(t, m, "r1", "p1")
+		out := m.Step(turn.EventStreamResumed{})
+		timer, _ := findTimer(out.Effects, turn.TimerLostRunCheck)
+		out = m.Step(turn.EventTimerFired{Kind: turn.TimerLostRunCheck, Fence: timer.Fence})
+		chk, _ := findEffect[turn.EffectCheckLostRun](out.Effects)
+		out = m.Step(turn.EventLostRunCheckResult{Fence: chk.Fence, Busy: false})
+		confirm, _ := findEffect[turn.EffectConfirmLostRun](out.Effects)
+		out = m.Step(turn.EventLostRunConfirmResult{Fence: confirm.Fence, Confirmed: true})
+		cancelEff, ok := findEffect[turn.EffectCancelLostRun](out.Effects)
+		require.True(t, ok)
+
+		assert.True(t, m.AllowLostRunCancel(cancelEff.Fence))
+
+		// Relevant work advances WorkRev -> fence is no longer authorized.
+		m.Step(turn.EventWorkChanged{Relevant: true, RootBusy: true})
+		assert.False(t, m.AllowLostRunCancel(cancelEff.Fence))
+
+		// Worker reports Cancelled: false -> machine restarts lost-run checks.
+		out = m.Step(turn.EventLostRunCancelResult{Fence: cancelEff.Fence, Cancelled: false})
+		_, hasNextCheck := findTimer(out.Effects, turn.TimerLostRunCheck)
+		assert.True(t, hasNextCheck)
 	})
 }

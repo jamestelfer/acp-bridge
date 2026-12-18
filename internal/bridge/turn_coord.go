@@ -134,7 +134,6 @@ func (a *Agent) workSnapshot(s *session, sid string, p *prompt) (idle bool, wait
 
 type stepOpts struct {
 	holdingTrMu    bool
-	fromRunner     bool
 	refreshWork    bool
 	expectedPrompt *prompt
 }
@@ -163,7 +162,7 @@ func (a *Agent) stepTurn(ctx context.Context, s *session, sid string, ev turn.Ev
 	if enteredHold && activePrompt != nil {
 		runnerEffects = a.seedHoldWork(s, sid, cfg, activePrompt, runnerEffects)
 	}
-	if !opts.fromRunner && activePrompt != nil && len(runnerEffects) > 0 {
+	if activePrompt != nil && len(runnerEffects) > 0 {
 		s.mu.Lock()
 		if s.prompt == activePrompt {
 			activePrompt.enqueueLocked(runnerEffects...)
@@ -171,9 +170,6 @@ func (a *Agent) stepTurn(ctx context.Context, s *session, sid string, ev turn.Ev
 		s.mu.Unlock()
 	}
 
-	if opts.fromRunner {
-		out.Effects = runnerEffects
-	}
 	return out
 }
 
@@ -195,6 +191,21 @@ func (a *Agent) refreshTurnSnapshot(s *session, sid string, ev turn.Event, refre
 		e.WaitingOn = waitingOn
 		e.RootBusy = rootBusy
 		e.ActiveLookups = activeLookups
+		e.BusyChildren = busyChildren
+		return e
+	case turn.EventCancel:
+		_, _, rootBusy, _, busyChildren := a.workSnapshot(s, sid, s.currentPrompt())
+		e.RootBusy = rootBusy
+		e.BusyChildren = busyChildren
+		return e
+	case turn.EventDisconnect:
+		_, _, rootBusy, _, busyChildren := a.workSnapshot(s, sid, s.currentPrompt())
+		e.RootBusy = rootBusy
+		e.BusyChildren = busyChildren
+		return e
+	case turn.EventRootCancelDone:
+		_, _, rootBusy, _, busyChildren := a.workSnapshot(s, sid, s.currentPrompt())
+		e.RootBusy = rootBusy
 		e.BusyChildren = busyChildren
 		return e
 	default:
@@ -289,6 +300,8 @@ func eventFence(ev turn.Event) (turn.Fence, bool) {
 	case turn.EventLostRunConfirmResult:
 		return e.Fence, true
 	case turn.EventLostRunCancelResult:
+		return e.Fence, true
+	case turn.EventRootCancelDone:
 		return e.Fence, true
 	default:
 		return turn.Fence{}, false
@@ -421,10 +434,11 @@ type promptCoord struct {
 }
 
 func (c *promptCoord) Step(ev turn.Event) turn.Outcome {
-	return c.a.stepTurn(c.ctx, c.s, c.sid, ev, stepOpts{
-		fromRunner:     true,
+	out := c.a.stepTurn(c.ctx, c.s, c.sid, ev, stepOpts{
 		expectedPrompt: c.p,
 	})
+	out.Effects = nil
+	return out
 }
 
 func (c *promptCoord) DrainEffects() []turn.Effect {
@@ -480,8 +494,8 @@ func (b *promptBackend) ConfirmLost(ctx context.Context) lostConfirmOutcome {
 	return b.a.confirmLost(ctx, b.s, b.p, b.sid)
 }
 
-func (b *promptBackend) CancelLostRun(ctx context.Context, stored bool) bool {
-	return b.a.cancelConfirmedLostRun(ctx, b.s, b.p, b.sid, stored)
+func (b *promptBackend) CancelLostRun(ctx context.Context, fence turn.Fence, stored bool) bool {
+	return b.a.cancelConfirmedLostRun(ctx, b.s, b.p, b.sid, fence, stored)
 }
 
 func (b *promptBackend) RebuildLostRunHold(ctx context.Context) {

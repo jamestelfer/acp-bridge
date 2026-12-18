@@ -455,6 +455,19 @@ type EventCancel struct {
 func (EventCancel) turnEvent()   {}
 func (EventCancel) Name() string { return "cancel" }
 
+// EventRootCancelDone reports that the root Crush Cancel request issued for
+// an explicit cancellation has returned, along with the current work snapshot
+// read at the coordinator boundary so newly busy held children can be
+// reconciled before confirming cancellation.
+type EventRootCancelDone struct {
+	Fence        Fence
+	RootBusy     bool
+	BusyChildren []string
+}
+
+func (EventRootCancelDone) turnEvent()   {}
+func (EventRootCancelDone) Name() string { return "root_cancel_done" }
+
 // EventContextCancelled signals that the ACP SDK cancelled the prompt's context.
 type EventContextCancelled struct {
 	Gen uint64
@@ -575,9 +588,12 @@ type EffectScheduleTimer struct {
 func (EffectScheduleTimer) turnEffect()    {}
 func (e EffectScheduleTimer) Name() string { return "schedule_timer:" + e.Kind.String() }
 
-// EffectCancelTimer asks drivePrompt to stop timer Kind.
+// EffectCancelTimer asks drivePrompt to stop timer Kind. When Fence is
+// non-zero, only a timer armed with that exact Fence is stopped so an older
+// cancellation cannot stop a replacement timer.
 type EffectCancelTimer struct {
-	Kind TimerKind
+	Kind  TimerKind
+	Fence Fence
 }
 
 func (EffectCancelTimer) turnEffect()    {}
@@ -661,6 +677,15 @@ type EffectCancelCrush struct {
 
 func (EffectCancelCrush) turnEffect()  {}
 func (EffectCancelCrush) Name() string { return "cancel_crush" }
+
+// EffectCancelChildren asks drivePrompt to cancel held subagent sessions that
+// became busy while the root Cancel request was in flight.
+type EffectCancelChildren struct {
+	ChildTargets []string
+}
+
+func (EffectCancelChildren) turnEffect()  {}
+func (EffectCancelChildren) Name() string { return "cancel_children" }
 
 // EffectCommitAnswer is handled synchronously by the coordinator under trMu:
 // it enqueues fail updates for ClaimedChildCalls onto the ordered sender before

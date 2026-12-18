@@ -69,7 +69,7 @@ func (m *Machine) stepSteerBegin(ev EventSteerBegin) Outcome {
 	effects := []Effect{EffectSteerDecision{SteerID: ev.SteerID, Admitted: true}}
 	if p.quietRunning {
 		p.quietRunning = false
-		effects = append(effects, EffectCancelTimer{Kind: TimerHoldQuiet})
+		effects = append(effects, EffectCancelTimer{Kind: TimerHoldQuiet, Fence: p.quietFence})
 	}
 	return Outcome{Effects: effects}
 }
@@ -93,9 +93,11 @@ func (m *Machine) stepSteerSent(ev EventSteerSent) Outcome {
 	if p.steers.posting > 0 {
 		return Outcome{}
 	}
-	if p.awaitingSteers {
-		p.awaitingSteers = false
-		return m.proceedAfterSteerWait(p, []Effect{EffectCancelTimer{Kind: TimerSteerWait}})
+	p.steerWaitExpiredBegun = 0
+	if p.steerWait != steerWaitNone {
+		purpose := p.steerWait
+		p.steerWait = steerWaitNone
+		return m.proceedAfterSteerWait(p, purpose, []Effect{EffectCancelTimer{Kind: TimerSteerWait, Fence: p.steerWaitFence}})
 	}
 	if m.phase == PhaseHeld && p.holdIdle && p.activeLookups == 0 && !p.quietRunning && p.busyCheck == nil {
 		return Outcome{Effects: []Effect{m.scheduleQuiet(p)}}

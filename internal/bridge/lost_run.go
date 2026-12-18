@@ -279,9 +279,15 @@ func (a *Agent) finishLostRunFromStored(ctx context.Context, s *session, p *prom
 	a.streams.rebuildHold(hctx, backend, w, p)
 }
 
-func (a *Agent) cancelConfirmedLostRun(ctx context.Context, s *session, p *prompt, sid string, stored bool) bool {
+func (a *Agent) cancelConfirmedLostRun(ctx context.Context, s *session, p *prompt, sid string, fence turn.Fence, stored bool) bool {
 	backend := a.backend(s.cwd)
-	if backend == nil || s.currentPrompt() != p {
+	if backend == nil {
+		return false
+	}
+	s.mu.Lock()
+	allowed := s.prompt == p && s.turn != nil && s.turn.AllowLostRunCancel(fence)
+	s.mu.Unlock()
+	if !allowed {
 		return false
 	}
 	cctx, ccancel := context.WithTimeout(ctx, a.timing.RestCheckWait)

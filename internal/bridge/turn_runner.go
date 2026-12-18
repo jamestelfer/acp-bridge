@@ -37,7 +37,7 @@ type turnBackend interface {
 	Cancel(ctx context.Context, sessionID string) error
 	BusySessions() []string
 	ConfirmLost(ctx context.Context) lostConfirmOutcome
-	CancelLostRun(ctx context.Context, stored bool) bool
+	CancelLostRun(ctx context.Context, fence turn.Fence, stored bool) bool
 	RebuildLostRunHold(ctx context.Context)
 	FinishCancel(err error)
 	OnRootCancelled()
@@ -139,6 +139,13 @@ func (t *turnTimer) stop() {
 	}
 }
 
+func (t *turnTimer) stopFence(fence turn.Fence) {
+	if fence != (turn.Fence{}) && t.fence != fence {
+		return
+	}
+	t.stop()
+}
+
 func (t *turnTimer) fired() turn.Fence {
 	t.active = false
 	return t.fence
@@ -224,6 +231,19 @@ func (r *turnRunner) drain() (turn.End, bool) {
 
 func (r *turnRunner) step(ev turn.Event) (turn.End, bool) {
 	out := r.coord.Step(ev)
+	if out.Reason == "stale_prompt_gen" {
+		if end, done := r.drain(); done {
+			return end, true
+		}
+		r.stopAllTimers()
+		if r.flusher != nil {
+			r.flusher.Flush(context.WithoutCancel(r.ctx))
+		}
+		return turn.End{Reason: turn.StopCancelled}, true
+	}
+	if end, done := r.drain(); done {
+		return end, true
+	}
 	return r.execAll(out.Effects)
 }
 
@@ -241,7 +261,7 @@ func (r *turnRunner) exec(eff turn.Effect) (turn.End, bool) {
 	case turn.EffectScheduleTimer:
 		r.scheduleTimer(e.Kind, e.Fence)
 	case turn.EffectCancelTimer:
-		r.cancelTimer(e.Kind)
+		r.cancelTimer(e.Kind, e.Fence)
 	case turn.EffectRunBusyCheck:
 		r.startBusyCheck(e.Fence)
 	case turn.EffectCheckLostRun:
@@ -254,6 +274,8 @@ func (r *turnRunner) exec(eff turn.Effect) (turn.End, bool) {
 		r.startRebuildLostRunHold()
 	case turn.EffectCancelCrush:
 		r.cancelCrush(e)
+	case turn.EffectCancelChildren:
+		r.cancelChildren(e.ChildTargets)
 	case turn.EffectFlushAndAnswer:
 		r.stopAllTimers()
 		if r.flusher != nil {
@@ -316,9 +338,9 @@ func (r *turnRunner) scheduleTimer(kind turn.TimerKind, fence turn.Fence) {
 	}
 }
 
-func (r *turnRunner) cancelTimer(kind turn.TimerKind) {
+func (r *turnRunner) cancelTimer(kind turn.TimerKind, fence turn.Fence) {
 	if slot := r.timerSlot(kind); slot != nil {
-		slot.stop()
+		slot.stopFence(fence)
 	}
 }
 
@@ -425,7 +447,7 @@ func (r *turnRunner) startCancelLostRun(fence turn.Fence, stored bool) {
 		return
 	}
 	go func() {
-		cancelled := r.be.CancelLostRun(r.workerCtx, stored)
+		cancelled := r.be.CancelLostRun(r.workerCtx, fence, stored)
 		r.sendResult(turn.EventLostRunCancelResult{
 			Fence:     fence,
 			Cancelled: cancelled,
@@ -477,7 +499,25 @@ func (r *turnRunner) cancelCrush(eff turn.EffectCancelCrush) {
 				r.log.WarnContext(cctx, "crush session not cancelled", "session_id", r.sid, "error", rootErr)
 			}
 		}
+		r.sendResult(turn.EventRootCancelDone{Fence: eff.Fence})
 		for _, child := range eff.ChildTargets {
+			r.log.InfoContext(cctx, "cancelling held subagent", "child_session_id", child)
+			if err := r.be.Cancel(cctx, child); err != nil {
+				r.log.WarnContext(cctx, "held subagent not cancelled", "child_session_id", child, "error", err)
+			}
+		}
+	}()
+}
+
+func (r *turnRunner) cancelChildren(targets []string) {
+	if r.be == nil || len(targets) == 0 {
+		return
+	}
+	kids := slices.Clone(targets)
+	go func() {
+		cctx, cancel := context.WithTimeout(context.WithoutCancel(r.ctx), r.timing.RestCheckWait)
+		defer cancel()
+		for _, child := range kids {
 			r.log.InfoContext(cctx, "cancelling held subagent", "child_session_id", child)
 			if err := r.be.Cancel(cctx, child); err != nil {
 				r.log.WarnContext(cctx, "held subagent not cancelled", "child_session_id", child, "error", err)

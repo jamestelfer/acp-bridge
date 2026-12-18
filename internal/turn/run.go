@@ -35,6 +35,9 @@ func (m *Machine) stepFinishRecorded(ev EventFinishRecorded) Outcome {
 	}
 	p.run.finishes[ev.MessageID] = ev.End
 	if p.run.complete != nil && p.run.complete.messageID == ev.MessageID {
+		if p.lostRunCancelling && p.run.complete.cancelled {
+			return Outcome{}
+		}
 		return m.settleOwnRun(p, &ev.End)
 	}
 	return Outcome{}
@@ -51,17 +54,13 @@ func (m *Machine) stepRunCompleted(ev EventRunCompleted) Outcome {
 	if ev.RunID != p.run.id {
 		return Outcome{Reason: reasonRunIDMismatch}
 	}
-	if p.lostRunCancelling && ev.Cancelled {
-		p.lostRunCancelling = false
-		p.lostRunActive = false
-		p.steers.dropped = true
-		p.run.ended = true
-		return m.commitAnswer(p, End{Err: ErrRunLost}, reasonLostRunConfirmed)
-	}
 	p.run.complete = &completedRun{
 		messageID: ev.MessageID,
 		cancelled: ev.Cancelled,
 		runError:  ev.RunError,
+	}
+	if p.lostRunCancelling && ev.Cancelled {
+		return Outcome{}
 	}
 	if ev.MessageID == "" {
 		return m.settleOwnRun(p, nil)
@@ -107,12 +106,7 @@ func (m *Machine) stepStoredSettled(ev EventStoredSettled) Outcome {
 	if p.run.complete == nil {
 		p.run.complete = &completedRun{messageID: ev.MessageID}
 	}
-	wasConfirming := p.lostRunConfirming
-	out := m.settleOwnRun(p, &fin)
-	if wasConfirming && m.phase == PhaseHeld {
-		out.Effects = append(out.Effects, EffectRebuildLostRunHold{Fence: p.nextFence()})
-	}
-	return out
+	return m.settleOwnRun(p, &fin)
 }
 
 func (m *Machine) stepLocalSettled(ev EventLocalSettled) Outcome {
@@ -154,16 +148,20 @@ func (m *Machine) settleOwnRun(p *promptState, fin *End) Outcome {
 	var preEffects []Effect
 	if p.run.grace {
 		p.run.grace = false
-		preEffects = append(preEffects, EffectCancelTimer{Kind: TimerFinishGrace})
+		preEffects = append(preEffects, EffectCancelTimer{Kind: TimerFinishGrace, Fence: p.run.graceFence})
 	}
+	wasConfirming := p.lostRunConfirming
 	if p.lostRunActive {
+		if p.steerWait == steerWaitLostRun {
+			p.steerWait = steerWaitNone
+			preEffects = append(preEffects, EffectCancelTimer{Kind: TimerSteerWait, Fence: p.steerWaitFence})
+		}
 		p.lostRunActive = false
 		p.lostRunIdleStreak = 0
 		p.lostRunConfirming = false
 		p.lostRunCancelling = false
-		p.lostRunAwaitingSteers = false
 		p.lostRunStored = false
-		preEffects = append(preEffects, EffectCancelTimer{Kind: TimerLostRunCheck})
+		preEffects = append(preEffects, EffectCancelTimer{Kind: TimerLostRunCheck, Fence: p.lostRunFence})
 	}
 
 	end := resolveRunEnd(p.run.complete, fin)
@@ -177,7 +175,11 @@ func (m *Machine) settleOwnRun(p *promptState, fin *End) Outcome {
 	if p.steers.end != nil && !hasEndError(end) {
 		p.end = *p.steers.end
 	}
-	return m.afterOwnRunSettled(p, end, preEffects)
+	out := m.afterOwnRunSettled(p, end, preEffects)
+	if wasConfirming && m.phase == PhaseHeld {
+		out.Effects = append(out.Effects, EffectRebuildLostRunHold{Fence: p.nextFence()})
+	}
+	return out
 }
 
 func (m *Machine) afterOwnRunSettled(p *promptState, end End, preEffects []Effect) Outcome {
