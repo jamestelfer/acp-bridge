@@ -4,6 +4,8 @@ import (
 	"context"
 	"maps"
 	"slices"
+
+	"github.com/jamestelfer/acp-bridge/internal/turn"
 )
 
 // A session plays three roles, and each is looked up by its own accessor so
@@ -43,31 +45,26 @@ func (a *Agent) closeSession(id, reason string, failed error) *session {
 	if s == nil {
 		return nil
 	}
-	p, ok := a.forget(s, id, reason, failed)
-	if !ok {
+	if !a.forget(s, id, reason, failed) {
 		return nil
-	}
-	if p != nil {
-		p.poke() // after Forget settled the hold, or a waiting prompt sees the report still owed
 	}
 	return s
 }
 
-// forget is closeSession's work under the directory's trMu. It returns the
-// prompt in the session, for the caller to wake, and whether the bridge still
-// tracked s as id: another drop may have had the lock first, and the session may
-// have been loaded again since.
-func (a *Agent) forget(s *session, id, reason string, failed error) (p *prompt, ok bool) {
+// forget is closeSession's work under the directory's trMu. It reports whether
+// the bridge still tracked s as id: another drop may have had the lock first,
+// and the session may have been loaded again since.
+func (a *Agent) forget(s *session, id, reason string, failed error) bool {
 	w := a.dir(s.cwd)
 	if w != nil {
 		w.trMu.Lock()
 		defer w.trMu.Unlock()
 	}
 	if a.session(id) != s {
-		return nil, false
+		return false
 	}
 	ids := a.tree.Subtree(id, a.owned)
-	p = s.close(reason, failed)
+	a.closeSessionState(s, id, reason, failed)
 	a.spans.abandonSession(s, reason)
 	a.mu.Lock()
 	for _, i := range ids {
@@ -79,7 +76,7 @@ func (a *Agent) forget(s *session, id, reason string, failed error) (p *prompt, 
 	if w != nil {
 		w.tr.Forget(ids...)
 	}
-	return p, true
+	return true
 }
 
 // dropAll drops every session the bridge tracks, for a shutdown, and returns
@@ -97,13 +94,12 @@ func (a *Agent) dropAll(reason string) map[string]*session {
 	return out
 }
 
-// close ends the session for good: no prompt can begin, every ask, settled or
-// not, is withdrawn and its handler's context ended (which also ends a Grant
-// that hangs). It returns the prompt in the session, for the caller to wake, which
-// failed, when set, ends.
-func (s *session) close(cause string, failed error) *prompt {
+// closeSessionState ends the session for good: no prompt can begin, every ask
+// is withdrawn and its handler's context ended, and any active prompt is
+// committed and woken via EventSessionClosed. The caller holds w.trMu.
+func (a *Agent) closeSessionState(s *session, id, cause string, failed error) {
 	s.mu.Lock()
-	s.phase, s.closed = phaseClosed, failed
+	s.closed = failed
 	var cancels []context.CancelFunc
 	for run, k := range s.asks {
 		delete(s.asks, run)
@@ -113,13 +109,11 @@ func (s *session) close(cause string, failed error) *prompt {
 		}
 	}
 	clear(s.failedGrants)
-	p := s.prompt
-	if p != nil && failed != nil {
-		sendEnd(p, turnEnd{err: failed})
-	}
 	s.mu.Unlock()
+
+	a.stepTurn(a.serveCtx, s, id, turn.EventSessionClosed{Err: failed}, stepOpts{holdingTrMu: true})
+
 	for _, cancel := range cancels {
 		cancel()
 	}
-	return p
 }

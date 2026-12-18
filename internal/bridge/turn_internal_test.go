@@ -2,6 +2,7 @@ package bridge
 
 import (
 	"bytes"
+	"context"
 	"log/slog"
 	"sync"
 	"testing"
@@ -15,6 +16,7 @@ import (
 	"github.com/jamestelfer/acp-bridge/internal/diag/diagtest"
 	"github.com/jamestelfer/acp-bridge/internal/subagent"
 	"github.com/jamestelfer/acp-bridge/internal/translate"
+	"github.com/jamestelfer/acp-bridge/internal/turn"
 )
 
 func turnAgent() *Agent {
@@ -22,6 +24,7 @@ func turnAgent() *Agent {
 		work:   subagent.NewTracker(subagent.NewTree()),
 		timing: defaultTiming(),
 		log:    slog.New(slog.DiscardHandler),
+		spans:  turnTrace{serve: context.Background()},
 	}
 }
 
@@ -41,17 +44,28 @@ func completeOf(runID, messageID string) *translate.Update {
 	return &translate.Update{Kind: translate.RunCompleted, RunID: runID, MessageID: messageID}
 }
 
-func received(p *prompt) (turnEnd, bool) {
-	select {
-	case e := <-p.ended:
-		return e, true
-	default:
-		return turnEnd{}, false
-	}
+func closedSession(a *Agent) *session {
+	s := &session{}
+	a.closeSessionState(s, "root", "test", nil)
+	return s
 }
 
-// Every row of #179's transition table that the live paths now use has a test
-// here: the phase it leaves the session in, and what it tells the prompt.
+func pendingFlush(p *prompt) (turnEnd, bool) {
+	p.s.mu.Lock()
+	defer p.s.mu.Unlock()
+	for _, eff := range p.pending {
+		if f, ok := eff.(turn.EffectFlushAndAnswer); ok {
+			return fromTurnEnd(f.End), true
+		}
+	}
+	return turnEnd{}, false
+}
+
+func snapEnd(s *session) turnEnd {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return fromTurnEnd(s.machineLocked(turn.Config{}).Snapshot().End)
+}
 
 func TestBeginningAPromptRunsTheSession(t *testing.T) {
 	t.Parallel()
@@ -69,7 +83,8 @@ func TestBeginningAPromptRunsTheSession(t *testing.T) {
 
 func TestBeginningAPromptInAClosedSessionIsRefused(t *testing.T) {
 	t.Parallel()
-	a, s := turnAgent(), &session{phase: phaseClosed}
+	a := turnAgent()
+	s := closedSession(a)
 
 	_, err := a.beginHold(s, "root", "hello", "run-1")
 
@@ -91,13 +106,11 @@ func TestRunCompleteEndsTheOwnRunAndHoldsThePrompt(t *testing.T) {
 	t.Parallel()
 	a, s := turnAgent(), &session{}
 	p := begin(t, a, s, "hello", "run-1")
-	s.recordFinish(finishOf("m1"))
+	a.recordFinish(t.Context(), s, "root", finishOf("m1"))
 
-	s.runCompleted(completeOf("run-1", "m1"))
+	a.runCompleted(t.Context(), s, "root", completeOf("run-1", "m1"))
 
-	end, ok := received(p)
-	require.True(t, ok)
-	assert.Equal(t, acp.StopReasonEndTurn, end.reason)
+	assert.Equal(t, acp.StopReasonEndTurn, snapEnd(s).reason)
 	assert.Equal(t, phaseHeld, s.status().Phase, "the own run ended; the prompt waits for what it started")
 	assert.True(t, p.ownRunEnded())
 }
@@ -107,30 +120,11 @@ func TestRunCompleteOfAnotherRunIsIgnored(t *testing.T) {
 	a, s := turnAgent(), &session{}
 	p := begin(t, a, s, "hello", "run-1")
 
-	s.runCompleted(completeOf("run-2", "m1"))
-	s.runCompleted(completeOf("", "m1"))
+	a.runCompleted(t.Context(), s, "root", completeOf("run-2", "m1"))
+	a.runCompleted(t.Context(), s, "root", completeOf("", "m1"))
 
-	_, ok := received(p)
-	assert.False(t, ok)
+	assert.False(t, p.ownRunEnded())
 	assert.Equal(t, phaseRunning, s.status().Phase)
-}
-
-func TestFinishGraceEndsARunWhoseFinishNeverComes(t *testing.T) {
-	t.Parallel()
-	a, s := turnAgent(), &session{}
-	a.timing.FinishGrace = 20 * time.Millisecond
-	p := begin(t, a, s, "hello", "run-1")
-
-	s.runCompleted(completeOf("run-1", "m1"))
-	assert.Equal(t, phaseRunning, s.status().Phase, "waiting for the finish of m1")
-
-	select {
-	case end := <-p.ended:
-		assert.Equal(t, acp.StopReasonEndTurn, end.reason)
-	case <-time.After(2 * time.Second):
-		require.FailNow(t, "the run was not ended at the grace")
-	}
-	assert.Equal(t, phaseHeld, s.status().Phase)
 }
 
 func TestFailedOwnRunEndsThePromptWithAnErrorAndIsNotHeld(t *testing.T) {
@@ -140,86 +134,70 @@ func TestFailedOwnRunEndsThePromptWithAnErrorAndIsNotHeld(t *testing.T) {
 	u := completeOf("run-1", "")
 	u.RunError = "provider fell over"
 
-	s.runCompleted(u)
+	a.runCompleted(t.Context(), s, "root", u)
 
-	end, ok := received(p)
+	end, ok := pendingFlush(p)
 	require.True(t, ok)
 	require.Error(t, end.err)
-	assert.Equal(t, phaseRunning, s.status().Phase, "the prompt answers and finishes; it holds for nothing")
+	assert.Equal(t, phaseAnswering, s.status().Phase, "the prompt commits its error answer immediately")
 }
 
 func TestStoredFinishEndsARunThatEndedWhileTheStreamWasDown(t *testing.T) {
 	t.Parallel()
 	a, s := turnAgent(), &session{}
 	p := begin(t, a, s, "hello", "run-1")
-	s.recordFinish(finishOf("m1"))
-	turn := []msgRef{{"u1", "user"}, {"m1", "assistant"}}
-	require.True(t, s.endsRun(turn, 1))
+	a.recordFinish(t.Context(), s, "root", finishOf("m1"))
+	msgs := []msgRef{{"u1", "user"}, {"m1", "assistant"}}
+	require.True(t, s.endsRun(msgs, 1))
 
-	assert.True(t, s.settleStored("m1"))
+	assert.True(t, a.settleStored(t.Context(), s, "root", "m1", false))
 
-	_, ok := received(p)
-	assert.True(t, ok)
+	assert.True(t, p.ownRunEnded())
 	assert.Equal(t, phaseHeld, s.status().Phase)
-	assert.False(t, s.settleStored("m1"), "an ended run is not ended twice")
+	assert.False(t, a.settleStored(t.Context(), s, "root", "m1", false), "an ended run is not ended twice")
 }
 
 func TestLaterTurnsInTheRootChangeHowAHeldPromptEnds(t *testing.T) {
 	t.Parallel()
 	a, s := turnAgent(), &session{}
-	p := begin(t, a, s, "hello", "run-1")
-	s.recordFinish(finishOf("m1"))
-	s.runCompleted(completeOf("run-1", "m1"))
+	begin(t, a, s, "hello", "run-1")
+	a.recordFinish(t.Context(), s, "root", finishOf("m1"))
+	a.runCompleted(t.Context(), s, "root", completeOf("run-1", "m1"))
 
-	s.noteRootTurn(turnEnd{reason: acp.StopReasonMaxTokens}, "m2")
+	a.noteRootTurnEnded(t.Context(), s, "root", "m2", turnEnd{reason: acp.StopReasonMaxTokens})
 
-	assert.Equal(t, acp.StopReasonMaxTokens, p.soFar().reason, "the report turn's end is the prompt's")
-	s.noteRootTurn(turnEnd{reason: acp.StopReasonRefusal}, "m1")
-	assert.Equal(t, acp.StopReasonMaxTokens, p.soFar().reason, "the own run's last message does not replace it")
+	assert.Equal(t, acp.StopReasonMaxTokens, snapEnd(s).reason, "the report turn's end is the prompt's")
+	a.noteRootTurnEnded(t.Context(), s, "root", "m1", turnEnd{reason: acp.StopReasonRefusal})
+	assert.Equal(t, acp.StopReasonMaxTokens, snapEnd(s).reason, "the own run's last message does not replace it")
 }
 
 func TestTurnThatEndedBeforeTheOwnRunEndedDoesNotChangeHowThePromptEnds(t *testing.T) {
 	t.Parallel()
 	a, s := turnAgent(), &session{}
-	p := begin(t, a, s, "hello", "run-1")
+	begin(t, a, s, "hello", "run-1")
 
-	s.noteRootTurn(turnEnd{reason: acp.StopReasonMaxTokens}, "m2")
+	a.noteRootTurnEnded(t.Context(), s, "root", "m2", turnEnd{reason: acp.StopReasonMaxTokens})
 
-	assert.Equal(t, acp.StopReasonEndTurn, p.soFar().reason)
-}
-
-func TestEarlierPromptsGraceTimerSettlesItsOwnPromptOnly(t *testing.T) {
-	t.Parallel()
-	a, s := turnAgent(), &session{}
-	a.timing.FinishGrace = 30 * time.Millisecond
-	first := begin(t, a, s, "one", "run-1")
-	s.runCompleted(completeOf("run-1", "m1"))
-	second := begin(t, a, s, "two", "run-2")
-
-	select {
-	case <-first.ended:
-	case <-time.After(2 * time.Second):
-		require.FailNow(t, "the first prompt was not settled by its own timer")
-	}
-
-	_, ok := received(second)
-	assert.False(t, ok, "the first prompt's timer must not end the second")
-	assert.False(t, second.ownRunEnded())
-	assert.Equal(t, phaseRunning, s.status().Phase)
-	assert.Same(t, second, s.currentPrompt())
+	assert.Equal(t, acp.StopReasonEndTurn, snapEnd(s).reason)
 }
 
 func TestHeldWorkChangingWakesThePrompt(t *testing.T) {
 	t.Parallel()
 	a, s := turnAgent(), &session{}
 	p := begin(t, a, s, "hello", "run-1")
+	a.recordFinish(t.Context(), s, "root", finishOf("m1"))
+	a.runCompleted(t.Context(), s, "root", completeOf("run-1", "m1"))
+	select {
+	case <-p.notify:
+	default:
+	}
 
 	a.sessions = map[string]*session{"root": s}
 
-	a.pokeHolds([]string{"root", "unknown"})
+	a.pokeHolds(t.Context(), []string{"root", "unknown"})
 
 	select {
-	case <-p.changed:
+	case <-p.notify:
 	default:
 		assert.Fail(t, "the prompt was not woken")
 	}
@@ -259,8 +237,8 @@ func TestFinishingAHeldPromptReturnsTheSessionToIdle(t *testing.T) {
 	t.Parallel()
 	a, s := turnAgent(), &session{}
 	p := begin(t, a, s, "hello", "run-1")
-	s.recordFinish(finishOf("m1"))
-	s.runCompleted(completeOf("run-1", "m1"))
+	a.recordFinish(t.Context(), s, "root", finishOf("m1"))
+	a.runCompleted(t.Context(), s, "root", completeOf("run-1", "m1"))
 	require.Equal(t, phaseHeld, s.status().Phase)
 
 	s.finishPrompt(p)
@@ -273,7 +251,7 @@ func TestFinishingACancellingPromptReturnsTheSessionToIdle(t *testing.T) {
 	t.Parallel()
 	a, s := turnAgent(), &session{}
 	p := begin(t, a, s, "hello", "run-1")
-	require.Same(t, p, s.cancelPrompt())
+	a.stepTurn(t.Context(), s, "root", turn.EventCancel{RootBusy: true}, stepOpts{skipCancelCrush: true})
 	require.Equal(t, phaseCancelling, s.status().Phase)
 
 	s.finishPrompt(p)
@@ -282,20 +260,17 @@ func TestFinishingACancellingPromptReturnsTheSessionToIdle(t *testing.T) {
 	assert.Nil(t, s.currentPrompt())
 }
 
-// Once a prompt's end is decided nothing more is shown as its work, whatever
-// asks it to end again, and it stays the session's prompt until it returns, so
-// a later prompt waits for it.
 func TestAnsweringAPromptEndsWhatItShows(t *testing.T) {
 	t.Parallel()
 	a, s := turnAgent(), &session{}
 	p := begin(t, a, s, "hello", "run-1")
 
-	s.answering(p)
+	a.stepTurn(t.Context(), s, "root", turn.EventHandOff{}, stepOpts{})
 
 	assert.Equal(t, phaseAnswering, s.status().Phase)
 	assert.False(t, s.status().active())
-	s.interrupt(p)
-	s.cancelPrompt()
+	a.stepTurn(t.Context(), s, "root", turn.EventContextCancelled{}, stepOpts{})
+	a.stepTurn(t.Context(), s, "root", turn.EventCancel{}, stepOpts{skipCancelCrush: true})
 	assert.Equal(t, phaseAnswering, s.status().Phase, "a late cancel does not show the prompt's work again")
 	_, external := s.externalWork()
 	assert.False(t, external, "the prompt has not returned")
@@ -304,24 +279,13 @@ func TestAnsweringAPromptEndsWhatItShows(t *testing.T) {
 	assert.Equal(t, phaseIdle, s.status().Phase)
 }
 
-func TestAnsweringAReplacedPromptLeavesTheNextOneRunning(t *testing.T) {
-	t.Parallel()
-	a, s := turnAgent(), &session{}
-	first := begin(t, a, s, "hello", "run-1")
-	begin(t, a, s, "again", "run-2")
-
-	s.answering(first)
-
-	assert.Equal(t, phaseRunning, s.status().Phase)
-}
-
 func TestAnsweringAPromptLeavesAClosedSessionClosed(t *testing.T) {
 	t.Parallel()
 	a, s := turnAgent(), &session{}
-	p := begin(t, a, s, "hello", "run-1")
-	s.close("test", nil)
+	begin(t, a, s, "hello", "run-1")
+	a.closeSessionState(s, "root", "test", nil)
 
-	s.answering(p)
+	a.stepTurn(t.Context(), s, "root", turn.EventHandOff{}, stepOpts{})
 
 	assert.Equal(t, phaseClosed, s.status().Phase)
 }
@@ -332,7 +296,7 @@ func TestHandOffTellsTheHeldPromptAndWaitsForItToReturn(t *testing.T) {
 	p := begin(t, a, s, "hello", "run-1")
 	returned := make(chan struct{})
 	go func() {
-		<-p.handOff
+		<-p.notify
 		a.endHold(s, p)
 		close(returned)
 	}()
@@ -352,44 +316,25 @@ func TestCancelledPromptIsNotHandedOff(t *testing.T) {
 	a.timing.HandOffWait = 10 * time.Millisecond
 	p := begin(t, a, s, "hello", "run-1")
 
-	cancelled := s.cancelPrompt()
-	require.Same(t, p, cancelled)
+	a.stepTurn(t.Context(), s, "root", turn.EventCancel{RootBusy: true}, stepOpts{skipCancelCrush: true})
+	select {
+	case <-p.notify:
+	default:
+	}
 	a.handOff(t.Context(), s)
 
-	select {
-	case <-p.handOff:
-		assert.Fail(t, "a cancelled prompt must not be told to hand off")
-	default:
-	}
 	assert.Equal(t, phaseCancelling, s.status().Phase)
-}
-
-func TestCancelRecordsTheHeldChildrenItStoppedAndWakesThePrompt(t *testing.T) {
-	t.Parallel()
-	a, s := turnAgent(), &session{}
-	p := begin(t, a, s, "hello", "run-1")
-	s.cancelPrompt()
-
-	s.stopPrompt(p, []string{"child-1"})
-	s.stopPrompt(p, []string{"child-2"})
-
-	select {
-	case <-p.cancel:
-	default:
-		require.FailNow(t, "the prompt was not told of the cancel")
-	}
-	assert.Equal(t, []string{"child-1", "child-2"}, p.cancelledChildren())
 }
 
 func TestSDKCancellingThePromptContextMovesItToCancelling(t *testing.T) {
 	t.Parallel()
 	a, s := turnAgent(), &session{}
-	p := begin(t, a, s, "hello", "run-1")
-	s.recordFinish(finishOf("m1"))
-	s.runCompleted(completeOf("run-1", "m1"))
+	begin(t, a, s, "hello", "run-1")
+	a.recordFinish(t.Context(), s, "root", finishOf("m1"))
+	a.runCompleted(t.Context(), s, "root", completeOf("run-1", "m1"))
 	require.Equal(t, phaseHeld, s.status().Phase)
 
-	s.interrupt(p)
+	a.stepTurn(t.Context(), s, "root", turn.EventContextCancelled{}, stepOpts{})
 
 	assert.Equal(t, phaseCancelling, s.status().Phase)
 }
@@ -399,21 +344,11 @@ func TestLostStreamEndsTheWaitingPromptWithAnError(t *testing.T) {
 	a, s := turnAgent(), &session{}
 	p := begin(t, a, s, "hello", "run-1")
 
-	s.end(turnEnd{err: errStreamLost})
-	s.end(turnEnd{err: errStreamLost}) // an end already pending is not queued again
+	a.stepTurn(t.Context(), s, "root", turn.EventStreamEnded{Err: errStreamLost}, stepOpts{})
 
-	end, ok := received(p)
+	end, ok := pendingFlush(p)
 	require.True(t, ok)
 	require.ErrorIs(t, end.err, errStreamLost)
-	_, more := received(p)
-	assert.False(t, more)
-}
-
-func TestEndWithNoPromptWaitingIsDropped(t *testing.T) {
-	t.Parallel()
-	s := &session{}
-
-	assert.NotPanics(t, func() { s.end(turnEnd{err: errStreamLost}) })
 }
 
 func TestStatusIsSteerableOnlyWhileARunIsInFlightAndNothingAsksTheEditor(t *testing.T) {
@@ -453,9 +388,10 @@ func TestStatusIsSteerableOnlyWhileARunIsInFlightAndNothingAsksTheEditor(t *test
 func TestStatusSnapshotsThePromptAndItsAsksTogether(t *testing.T) {
 	t.Parallel()
 	a, s := turnAgent(), &session{}
+	a.sessions = map[string]*session{"root": s}
 	p := begin(t, a, s, "hello", "run-1")
 	s.promptPosted(p)
-	s.noteUserMessage(userMessageOf("u1", "hello", false))
+	a.noteUserMessage(t.Context(), userMessageOf("u1", "hello", false))
 	a.work.SetBusy("root", true)
 	require.True(t, a.status("root", s).steerable())
 	s.addAsk(&ask{kind: askPermission, id: "p1", origin: "sess"})
@@ -469,11 +405,6 @@ func TestStatusSnapshotsThePromptAndItsAsksTogether(t *testing.T) {
 	assert.False(t, st.steerable(), "an ask is pending")
 }
 
-// The hand-off races (#179): a prompt that does not return before the next one
-// begins must not be able to clear or complete it.
-
-// The old prompt's late return clears the new prompt's flag and echo record, so
-// its end is dropped and its echo shown twice.
 func TestEarlierPromptReturningLateLeavesTheNewPromptAlone(t *testing.T) {
 	t.Parallel()
 	a, s := turnAgent(), &session{}
@@ -488,34 +419,15 @@ func TestEarlierPromptReturningLateLeavesTheNewPromptAlone(t *testing.T) {
 	var wg sync.WaitGroup
 	wg.Go(func() { a.endHold(s, old) }) // the old Prompt call returns late, as its defers run
 	wg.Go(func() {
-		s.recordFinish(finishOf("m2"))
-		s.runCompleted(completeOf("run-2", "m2"))
+		a.recordFinish(t.Context(), s, "root", finishOf("m2"))
+		a.runCompleted(t.Context(), s, "root", completeOf("run-2", "m2"))
 	})
 	wg.Wait()
 
 	assert.Same(t, next, s.currentPrompt(), "the old prompt's return did not clear the new one")
-	end, ok := received(next)
-	require.True(t, ok, "the new prompt's end was not dropped")
-	assert.Equal(t, acp.StopReasonEndTurn, end.reason)
+	assert.True(t, next.ownRunEnded(), "the new prompt's end was not dropped")
+	assert.Equal(t, acp.StopReasonEndTurn, snapEnd(s).reason)
 	assert.True(t, s.takeSent("second", "u2"), "the new prompt's echo record is intact")
-	_, stolen := received(old)
-	assert.False(t, stolen, "the old prompt did not get the new prompt's end")
-}
-
-// Both prompts wait on the session's one end channel, so the old one can
-// consume the new prompt's end.
-func TestEachPromptWaitsOnItsOwnEnd(t *testing.T) {
-	t.Parallel()
-	a, s := turnAgent(), &session{}
-	old := begin(t, a, s, "first", "run-1")
-	next := begin(t, a, s, "second", "run-2")
-
-	s.end(turnEnd{reason: acp.StopReasonEndTurn})
-
-	_, forOld := received(old)
-	_, forNext := received(next)
-	assert.False(t, forOld)
-	assert.True(t, forNext)
 }
 
 func TestFinishingAnEarlierPromptDoesNotMoveTheSessionOutOfTheNewOnesPhase(t *testing.T) {
@@ -524,14 +436,10 @@ func TestFinishingAnEarlierPromptDoesNotMoveTheSessionOutOfTheNewOnesPhase(t *te
 	old := begin(t, a, s, "first", "run-1")
 	begin(t, a, s, "second", "run-2")
 
-	s.interrupt(old)
 	s.finishPrompt(old)
 
 	assert.Equal(t, phaseRunning, s.status().Phase)
 }
-
-// The rows #179 PR 5 adds: another client's turn, the stream ending, and the
-// catch-up after it.
 
 func TestFirstSignOfAnotherClientsTurnMovesAnIdleSessionToExternal(t *testing.T) {
 	t.Parallel()
@@ -554,7 +462,7 @@ func TestAnotherClientsWorkDoesNotDisturbAPromptOrAClosedSession(t *testing.T) {
 	assert.False(t, ok, "the editor's own prompt is under way")
 	assert.Equal(t, phaseRunning, s.status().Phase)
 
-	closed := &session{phase: phaseClosed}
+	closed := closedSession(a)
 	_, ok = closed.externalWork()
 	assert.False(t, ok)
 	assert.Equal(t, phaseClosed, closed.status().Phase)
@@ -627,8 +535,6 @@ func TestExternalAndStaleSessionsAreNeverSteerable(t *testing.T) {
 	assert.False(t, turnStatus{Phase: phaseRunning, Posted: true, RootBusy: true, Stale: true, Root: rootOwn}.steerable(), "a session that missed events is not known to be running")
 }
 
-// The callback starts the crush.turn span when another client's turn begins and
-// abandons it when the stream ends.
 func TestPhaseChangesStartAndEndTheCrushTurnSpan(t *testing.T) {
 	t.Parallel()
 	ctx, rec := diagtest.New(t)

@@ -16,6 +16,7 @@ import (
 	"github.com/jamestelfer/acp-bridge/internal/crushevent"
 	"github.com/jamestelfer/acp-bridge/internal/diag"
 	"github.com/jamestelfer/acp-bridge/internal/subagent"
+	"github.com/jamestelfer/acp-bridge/internal/turn"
 )
 
 // session/delete removes a stored session from Crush for good (ADR 26). The
@@ -112,13 +113,20 @@ func (a *Agent) endDelete(id string, s *session, d *deletion) {
 func (s *session) setDeleting(deleting bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.deleting = deleting
+	if deleting {
+		s.machineLocked(turn.Config{}).Step(turn.EventSessionDeleting{})
+	} else {
+		s.machineLocked(turn.Config{}).Step(turn.EventSessionDeleteAborted{})
+	}
 }
 
 func (s *session) isDeleting() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.deleting
+	if s.turn == nil {
+		return false
+	}
+	return s.turn.Snapshot().Deleting
 }
 
 // deleteSession finds the session, stops it and deletes it. s is the session when

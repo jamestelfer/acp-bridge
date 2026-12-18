@@ -253,6 +253,9 @@ func (m *Machine) stepEnding(ev Event) (Outcome, bool) {
 	case EventSessionDeleting:
 		m.deleting = true
 		return Outcome{}, true
+	case EventSessionDeleteAborted:
+		m.deleting = false
+		return Outcome{}, true
 	case EventSessionClosed:
 		return m.stepSessionClosed(e), true
 	case EventExternalWork:
@@ -964,14 +967,16 @@ func (m *Machine) stepLostRunConfirmResult(ev EventLostRunConfirmResult) Outcome
 		return Outcome{Reason: reasonStaleFence}
 	}
 	p.lostRunConfirming = false
-	if m.phase != PhaseRunning {
-		return Outcome{Reason: reasonNotRunning}
-	}
 	if ev.Settled {
 		p.lostRunActive = false
 		p.lostRunIdleStreak = 0
-		p.steers.closed = false
+		if m.phase == PhaseRunning || m.phase == PhaseHeld {
+			p.steers.closed = false
+		}
 		return Outcome{Reason: reasonLostRunSettled}
+	}
+	if m.phase != PhaseRunning {
+		return Outcome{Reason: reasonNotRunning}
 	}
 	if !ev.Confirmed {
 		p.lostRunIdleStreak = 0
@@ -1042,7 +1047,7 @@ func (m *Machine) claimChildCalls(p *promptState) []string {
 	}
 	var claimed []string
 	for id, ownerGen := range m.childOpen {
-		if ownerGen == p.gen {
+		if ownerGen == p.gen || ownerGen == 0 {
 			claimed = append(claimed, id)
 			delete(m.childOpen, id)
 		}

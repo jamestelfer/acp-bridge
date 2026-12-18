@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"slices"
+	"sync/atomic"
 	"time"
 
 	"github.com/jamestelfer/acp-bridge/internal/crush"
@@ -83,12 +84,13 @@ type turnRunner struct {
 	flusher       turnFlusher
 	results       chan turn.Event
 
-	finishGrace  turnTimer
-	holdQuiet    turnTimer
-	holdLimit    turnTimer
-	cancelGrace  turnTimer
-	steerWait    turnTimer
-	lostRunCheck turnTimer
+	finishGrace       turnTimer
+	holdQuiet         turnTimer
+	holdLimit         turnTimer
+	cancelGrace       turnTimer
+	steerWait         turnTimer
+	lostRunCheck      turnTimer
+	lostRunBusyFailed atomic.Bool
 }
 
 type turnTimer struct {
@@ -362,12 +364,13 @@ func (r *turnRunner) startLostRunCheck(fence turn.Fence) {
 			return
 		}
 		if err != nil {
-			if r.workerCtx.Err() == nil && r.ctx.Err() == nil {
+			if !r.lostRunBusyFailed.Swap(true) && r.workerCtx.Err() == nil && r.ctx.Err() == nil {
 				r.log.WarnContext(rctx, "lost run not checked: crush did not say whether the session is busy", "error", err)
 			}
 			r.sendResult(turn.EventLostRunCheckResult{Fence: fence, Failed: true})
 			return
 		}
+		r.lostRunBusyFailed.Store(false)
 		r.sendResult(turn.EventLostRunCheckResult{Fence: fence, Busy: busy})
 	}()
 }

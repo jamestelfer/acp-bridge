@@ -10,6 +10,7 @@ import (
 	"github.com/jamestelfer/acp-bridge/internal/crush"
 	"github.com/jamestelfer/acp-bridge/internal/crushevent"
 	"github.com/jamestelfer/acp-bridge/internal/subagent"
+	"github.com/jamestelfer/acp-bridge/internal/turn"
 )
 
 // parkedEvent is an event held back while the bridge reads where its session
@@ -152,9 +153,19 @@ func (a *Agent) hasParked(cwd string) bool {
 // pokeParkedHolds wakes the prompts held in the directory to look at their
 // work again, once a queue of parked events is empty.
 func (a *Agent) pokeParkedHolds(cwd string) {
-	for _, s := range a.sessionsIn(cwd) {
-		if p := s.currentPrompt(); p != nil {
-			p.poke()
+	for id, s := range a.sessionsIn(cwd) {
+		p := s.currentPrompt()
+		if p == nil {
+			continue
 		}
+		idle, waitingOn, rootBusy, activeLookups, busyChildren := a.workSnapshot(s, id, p)
+		a.stepTurn(a.serveCtx, s, id, turn.EventWorkChanged{
+			Idle:          idle,
+			WaitingOn:     waitingOn,
+			RootBusy:      rootBusy,
+			ActiveLookups: activeLookups,
+			BusyChildren:  busyChildren,
+			Relevant:      true,
+		}, stepOpts{})
 	}
 }

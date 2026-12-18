@@ -1,179 +1,125 @@
 package bridge
 
 import (
+	"errors"
 	"slices"
 	"strings"
 
-	"github.com/coder/acp-go-sdk"
-
 	"github.com/jamestelfer/acp-bridge/internal/subagent"
 	"github.com/jamestelfer/acp-bridge/internal/translate"
+	"github.com/jamestelfer/acp-bridge/internal/turn"
 )
 
-// phase is where a session's turn is. session.mu guards it.
-type phase uint8
+// phase is where a session's turn is. session.mu guards it via session.turn.
+type phase = turn.Phase
 
 const (
-	phaseIdle phase = iota // no turn this bridge knows of
-	// phaseExternal is another Crush client's turn. The session is in it from
-	// the first update that shows the turn until the turn ends, a prompt of this
-	// editor starts, or the event stream ends. turnTrace records the turn as a
-	// crush.turn span when the phase changes.
-	phaseExternal
-	phaseRunning    // this editor's prompt waits for its own run
-	phaseHeld       // its own run ended; the prompt waits for the work it started (ADR 15)
-	phaseCancelling // session/cancel, or the SDK cancelled the prompt; waiting for Crush to confirm
-	// phaseAnswering is a prompt whose end is decided, until it returns. What it
-	// showed is on its way to the editor and its response follows, so nothing
-	// more is shown as its work.
-	phaseAnswering
-	phaseClosed // dropSession closed the session; no prompt begins and no transition leaves it
+	phaseIdle       = turn.PhaseIdle
+	phaseExternal   = turn.PhaseExternal
+	phaseRunning    = turn.PhaseRunning
+	phaseHeld       = turn.PhaseHeld
+	phaseCancelling = turn.PhaseCancelling
+	phaseAnswering  = turn.PhaseAnswering
+	phaseClosed     = turn.PhaseClosed
 )
-
-func (p phase) String() string {
-	switch p {
-	case phaseIdle:
-		return "idle"
-	case phaseExternal:
-		return "external"
-	case phaseRunning:
-		return "running"
-	case phaseHeld:
-		return "held"
-	case phaseCancelling:
-		return "cancelling"
-	case phaseAnswering:
-		return "answering"
-	case phaseClosed:
-		return "closed"
-	}
-	return "unknown"
-}
-
-// promptPhase reports whether p is a phase in which a prompt of this editor is
-// in the session and its end is not decided.
-func (p phase) promptPhase() bool {
-	return p == phaseRunning || p == phaseHeld || p == phaseCancelling
-}
 
 // prompt is one session/prompt call, and everything the call owns: a later
 // prompt in the same session can never clear or complete it, and its own end
-// can never be taken by an earlier prompt. The session guards the fields with
-// session.mu; the channels are made once and are safe to use without it.
+// can never be taken by an earlier prompt. The session guards the mutable
+// fields with session.mu; the channels are made once and are safe to use
+// without it.
 type prompt struct {
-	s   *session
-	gen uint64 // the prompt's number among the session's prompts
-
-	text   string // the prompt as Crush stores it, until Crush echoes it back; then ""
-	echo   string // the ID of that echo, the prompt's own user message
-	posted bool   // Crush accepted the prompt: its run is in flight
-	// before is the ID of the last user message read before the prompt began, which
-	// is not the prompt's own, whatever its text.
-	before string
-
-	// run is the Crush run the prompt started (see run.go).
-	run promptRun
-	// local: the bridge runs the turn with a call of its own, whose return ends
-	// it, rather than a Crush run. Set before the prompt waits, by its goroutine,
-	// which reads it without the lock.
-	local bool
-
-	// root is whose turn the session runs, and userMessages the user messages
-	// that were read for it, by ID.
-	root         rootTurn
-	queued       bool   // p began while another turn ran, so its own run waits behind that
-	compacting   bool   // Crush compacts the session on its own
-	sent         string // the prompt as Crush stores it; unlike text, kept
-	userMessages map[string]bool
-	steers       promptSteers
+	s      *session
+	sid    string
+	gen    uint64 // the prompt's number among the session's prompts
+	before string // ID of the last user message read before the prompt began
+	runID  string
+	text   string
 
 	// work is what the prompt holds for (hold.go).
-	work      *subagent.Hold
-	end       turnEnd  // how the prompt ends if it ends now
-	ownEnded  bool     // the prompt's own run has ended
-	ownLast   string   // the last message of the prompt's own run
-	cancelled []string // held children that session/cancel stopped
+	work *subagent.Hold
 
-	ended   chan turnEnd  // receives the own run's end, or a lost stream; capacity 1
-	changed chan struct{} // receives when the held work may have changed; capacity 1
-	resumed chan struct{} // receives when the event stream is back after a drop; capacity 1
-	handOff chan struct{} // closed when a later prompt in the session takes over
-	cancel  chan struct{} // closed on session/cancel
+	// pending holds runner effects queued by external goroutines for
+	// drivePrompt to drain. Guarded by s.mu.
+	pending []turn.Effect
+
+	// lost holds diagnostic state for lost-run logging and span attributes.
+	// Guarded by s.mu.
+	lost lostRunDiag
+
+	notify  chan struct{} // wakes drivePrompt when pending has effects; capacity 1
 	done    chan struct{} // closed when the Prompt call has returned
-	// Each channel is closed once, by whoever sets its flag under session.mu.
-	handing, stopping, closing bool
+	closing bool          // guards close(done) under s.mu
 }
 
-func (a *Agent) newPrompt(s *session, text string, work *subagent.Hold, runID string) *prompt {
+func (a *Agent) newPrompt(s *session, sid, text string, work *subagent.Hold, runID string) *prompt {
 	return &prompt{
-		s:       s,
-		text:    text,
-		sent:    text,
-		run:     promptRun{id: runID, grace: a.timing.FinishGrace, finishes: map[string]turnEnd{}},
-		work:    work,
-		end:     turnEnd{reason: acp.StopReasonEndTurn},
-		ended:   make(chan turnEnd, 1),
-		changed: make(chan struct{}, 1),
-		resumed: make(chan struct{}, 1),
-		handOff: make(chan struct{}),
-		cancel:  make(chan struct{}),
-		done:    make(chan struct{}),
+		s:      s,
+		sid:    sid,
+		runID:  runID,
+		text:   text,
+		work:   work,
+		notify: make(chan struct{}, 1),
+		done:   make(chan struct{}),
 	}
 }
 
-// poke wakes the prompt to look at its work again.
-func (p *prompt) poke() {
+func (p *prompt) enqueueLocked(effects ...turn.Effect) {
+	if len(effects) == 0 {
+		return
+	}
+	p.pending = append(p.pending, effects...)
 	select {
-	case p.changed <- struct{}{}:
+	case p.notify <- struct{}{}:
 	default:
 	}
-}
-
-// streamResumed tells the prompt that the event stream dropped and is back, so
-// its run may have ended unseen.
-func (p *prompt) streamResumed() {
-	select {
-	case p.resumed <- struct{}{}:
-	default:
-	}
-}
-
-// soFar returns how the prompt ends if it ends now.
-func (p *prompt) soFar() turnEnd {
-	p.s.mu.Lock()
-	defer p.s.mu.Unlock()
-	return p.end
 }
 
 func (p *prompt) ownRunEnded() bool {
 	p.s.mu.Lock()
 	defer p.s.mu.Unlock()
-	return p.ownEnded
+	if p.s.turn == nil || p.s.prompt != p {
+		return true
+	}
+	return p.s.turn.Snapshot().OwnEnded
 }
 
-// beginPrompt makes p the session's prompt: the session is running it from here
-// until finishPrompt. A prompt that replaces another before that one returned
-// is the session's prompt from now on; the earlier one can no longer change it.
-// rootBusy is whether the stream shows a run in the session already: p's own
-// run then waits behind it.
-func (s *session) beginPrompt(p *prompt, rootBusy bool) error {
+func (p *prompt) stopped() bool {
+	p.s.mu.Lock()
+	defer p.s.mu.Unlock()
+	if p.s.turn == nil || p.s.prompt != p {
+		return false
+	}
+	snap := p.s.turn.Snapshot()
+	return snap.Phase == phaseCancelling || (snap.Phase == phaseAnswering && snap.End.Reason == turn.StopCancelled)
+}
+
+// beginPrompt makes p the session's prompt through turn.Machine.
+func (s *session) beginPrompt(p *prompt, cfg turn.Config, rootBusy bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	switch {
-	case s.phase == phaseClosed:
-		return cmpOrErr(s.closed, errClosing)
-	case s.deleting:
-		return errDeleting
-	}
-	s.gens++
-	p.gen, p.before = s.gens, s.lastUser
-	if rootBusy || s.phase == phaseExternal {
-		p.queued = true
-		if !s.ended {
-			p.root = rootOther
+	m := s.machineLocked(cfg)
+	before := s.lastUser
+	out := m.Step(turn.EventPromptBegin{
+		RunID:    p.runID,
+		Text:     p.text,
+		RootBusy: rootBusy,
+	})
+	for _, eff := range out.Effects {
+		if rej, ok := eff.(turn.EffectBeginRejected); ok {
+			switch {
+			case errors.Is(rej.Err, turn.ErrClosed):
+				return cmpOrErr(s.closed, errClosing)
+			case errors.Is(rej.Err, turn.ErrDeleting):
+				return errDeleting
+			default:
+				return rej.Err
+			}
 		}
 	}
-	s.prompt, s.phase = p, phaseRunning
+	snap := m.Snapshot()
+	p.gen, p.before = snap.Gen, before
+	s.prompt = p
 	return nil
 }
 
@@ -181,14 +127,14 @@ func (s *session) beginPrompt(p *prompt, rootBusy bool) error {
 func (s *session) promptPosted(p *prompt) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	p.posted = true
+	s.machineLocked(turn.Config{}).Step(turn.EventPromptPosted{Gen: p.gen})
 }
 
 // runsLocally records that the bridge runs p's turn with a call of its own.
 func (s *session) runsLocally(p *prompt) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	p.local = true
+	s.machineLocked(turn.Config{}).Step(turn.EventPromptLocal{Gen: p.gen})
 }
 
 // finishPrompt ends p's hold on the session, once its Prompt call is about to
@@ -196,31 +142,10 @@ func (s *session) runsLocally(p *prompt) {
 func (s *session) finishPrompt(p *prompt) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if p.run.timer != nil {
-		p.run.timer.Stop()
-	}
-	p.run.ended = true
-	if s.steersOverLocked(p) {
-		s.forgetSteersLocked(p.gen)
-	}
 	if s.prompt == p {
+		s.machineLocked(turn.Config{}).Step(turn.EventPromptFinished{Gen: p.gen})
 		s.prompt = nil
-		if s.phase != phaseClosed {
-			s.phase = phaseIdle
-		}
 	}
-}
-
-// answering records that p's end is decided, and reports whether Crush accepted
-// p. It leaves the session alone when a later prompt has replaced p, or the
-// session is closed.
-func (s *session) answering(p *prompt) (posted bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.prompt == p && s.phase.promptPhase() {
-		s.phase = phaseAnswering
-	}
-	return p.posted
 }
 
 // closeDone tells a prompt that waits for p to return that it has.
@@ -240,130 +165,40 @@ func (s *session) currentPrompt() *prompt {
 	return s.prompt
 }
 
-// end completes the session's waiting prompt. It does nothing when no prompt
-// waits, or when an end is already pending.
-func (s *session) end(e turnEnd) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.prompt != nil {
-		sendEnd(s.prompt, e)
-	}
-}
-
-func sendEnd(p *prompt, e turnEnd) {
-	select {
-	case p.ended <- e:
-	default:
-	}
-}
-
-// holdLocked records that p's own run ended and the prompt is held for its
-// work, unless it failed or was replaced. The caller holds s.mu.
-func (s *session) holdLocked(p *prompt, end turnEnd) {
-	if s.prompt == p && s.phase == phaseRunning && end.err == nil {
-		s.phase = phaseHeld
-	}
-}
-
-// interrupt records that the SDK cancelled p's context.
-func (s *session) interrupt(p *prompt) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.prompt == p && s.phase.promptPhase() {
-		s.phase = phaseCancelling
-	}
-}
-
-// handOffPrompt tells the prompt in the session, if there is one, that a later
-// prompt takes over, and returns it. A prompt that a cancel stopped is not
-// handed off.
-func (s *session) handOffPrompt() *prompt {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	p := s.prompt
-	if p != nil && !p.handing {
-		p.handing = true
-		close(p.handOff)
-	}
-	return p
-}
-
-// cancelPrompt records session/cancel for the session's prompt, if it has one,
-// and returns it. The prompt is not handed off afterwards.
-func (s *session) cancelPrompt() *prompt {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	p := s.prompt
-	if p == nil {
-		return nil
-	}
-	p.handing = true // a cancelled prompt is not handed off
-	if s.phase.promptPhase() {
-		s.phase = phaseCancelling
-	}
-	return p
-}
-
-// stopPrompt records the held children session/cancel stopped, then tells p it
-// was cancelled: the prompt waits for those children's runs to end, so they
-// are recorded before it is told.
-func (s *session) stopPrompt(p *prompt, children []string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	p.cancelled = append(p.cancelled, children...)
-	if !p.stopping {
-		p.stopping = true
-		close(p.cancel)
-	}
-}
-
-// stopped reports whether session/cancel stopped p.
-func (p *prompt) stopped() bool {
-	p.s.mu.Lock()
-	defer p.s.mu.Unlock()
-	return p.stopping
-}
-
-// cancelledChildren returns the held children session/cancel stopped.
-func (p *prompt) cancelledChildren() []string {
-	p.s.mu.Lock()
-	defer p.s.mu.Unlock()
-	return slices.Clone(p.cancelled)
-}
-
 // takeSent reports whether user message messageID, with text text, is the echo
-// of a steer, or of the editor's own prompt. The first message that matches the
-// prompt is its echo.
+// of a steer, or of the editor's own prompt.
 func (s *session) takeSent(text, messageID string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.steered[messageID] || s.takeSentLocked(text, messageID)
-}
-
-func (s *session) takeSentLocked(text, messageID string) bool {
-	p := s.prompt
-	if p == nil || p.local {
-		return false // a compaction is not echoed
+	m := s.machineLocked(turn.Config{})
+	snap := m.Snapshot()
+	if s.steeredIDs[messageID] {
+		return true
 	}
-	if p.echo != "" {
-		return p.echo == messageID
+	if !snap.HasPrompt || snap.Local {
+		return false
 	}
-	if p.text != text || text == "" && p.queued {
-		return false // any client's skill without arguments has no text
+	if snap.Echo != "" {
+		return snap.Echo == messageID
 	}
-	p.text, p.echo = "", messageID
-	return true
-}
-
-// noteRootTurn records how a later turn in the root ended, in its message
-// messageID, such as the turn a subagent's report started. The held prompt
-// answers with the last one.
-func (s *session) noteRootTurn(end turnEnd, messageID string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if p := s.prompt; p != nil && p.ownEnded && messageID != p.ownLast {
-		p.end = end
+	out := m.Step(turn.EventUserMessage{
+		MessageID: messageID,
+		Text:      text,
+		Prompted:  true,
+	})
+	for _, eff := range out.Effects {
+		if matched, ok := eff.(turn.EffectUserMessageMatched); ok {
+			if matched.MatchedSteerID != 0 {
+				if s.steeredIDs == nil {
+					s.steeredIDs = map[string]bool{}
+				}
+				s.steeredIDs[messageID] = true
+				return true
+			}
+			return matched.IsEcho
+		}
 	}
+	return false
 }
 
 // transition is a change of a session's phase, passed to turnTrace once the
@@ -388,11 +223,11 @@ const (
 func (s *session) externalWork() (transition, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.phase != phaseIdle {
+	out := s.machineLocked(turn.Config{}).Step(turn.EventExternalWork{})
+	if out.Transition == nil {
 		return transition{}, false
 	}
-	s.phase = phaseExternal
-	return transition{from: phaseIdle, to: phaseExternal, cause: causeExternalWork}, true
+	return transition{from: out.Transition.From, to: out.Transition.To, cause: out.Transition.Cause}, true
 }
 
 // externalEnded records that the other client's turn ended. It reports whether
@@ -400,11 +235,11 @@ func (s *session) externalWork() (transition, bool) {
 func (s *session) externalEnded(u *translate.Update) (transition, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.phase != phaseExternal {
+	out := s.machineLocked(turn.Config{}).Step(turn.EventExternalEnded{})
+	if out.Transition == nil {
 		return transition{}, false
 	}
-	s.phase = phaseIdle
-	return transition{from: phaseExternal, to: phaseIdle, cause: causeTurnEnded, update: u}, true
+	return transition{from: out.Transition.From, to: out.Transition.To, cause: out.Transition.Cause, update: u}, true
 }
 
 // streamEnded records that the directory's event stream ended: another client's
@@ -413,13 +248,14 @@ func (s *session) externalEnded(u *translate.Update) (transition, bool) {
 func (s *session) streamEnded() (transition, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.stale = true
-	s.ended = false // another may have begun unseen
-	if s.phase != phaseExternal {
+	out := s.machineLocked(turn.Config{}).Step(turn.EventStreamEnded{})
+	if p := s.prompt; p != nil && len(out.Effects) > 0 {
+		p.enqueueLocked(out.Effects...)
+	}
+	if out.Transition == nil {
 		return transition{}, false
 	}
-	s.phase = phaseIdle
-	return transition{from: phaseExternal, to: phaseIdle, cause: causeStreamEnded}, true
+	return transition{from: out.Transition.From, to: out.Transition.To, cause: out.Transition.Cause}, true
 }
 
 // caughtUp records that the session's state was read again from Crush after the
@@ -427,7 +263,7 @@ func (s *session) streamEnded() (transition, bool) {
 func (s *session) caughtUp() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.stale = false
+	s.machineLocked(turn.Config{}).Step(turn.EventCaughtUp{})
 }
 
 // turnStatus is a snapshot of where a session's turn is, read under one lock.
@@ -477,10 +313,20 @@ func (s *session) status() turnStatus {
 }
 
 func (s *session) statusLocked() turnStatus {
-	st := turnStatus{Phase: s.phase, Stale: s.stale, History: s.history, prompt: s.prompt, gen: s.gens}
-	if p := s.prompt; p != nil {
-		st.Posted, st.Own, st.Pending, st.Local = p.posted, p.echo, p.text, p.local
-		st.Compacting, st.Root, st.SteersClosed = p.local || p.compacting, p.root, p.steers.closed
+	snap := s.machineLocked(turn.Config{}).Snapshot()
+	st := turnStatus{
+		Phase:        snap.Phase,
+		Posted:       snap.Posted,
+		Stale:        snap.Stale,
+		Own:          snap.Echo,
+		Pending:      snap.Pending,
+		Compacting:   snap.Compacting,
+		Local:        snap.Local,
+		History:      s.history,
+		Root:         snap.Root,
+		SteersClosed: snap.SteersClosed,
+		prompt:       s.prompt,
+		gen:          snap.Gen,
 	}
 	for _, k := range s.asks {
 		st.Asks = append(st.Asks, askRef{k.kind, k.id, k.origin})
@@ -491,28 +337,26 @@ func (s *session) statusLocked() turnStatus {
 	return st
 }
 
-// status is session.status with RootBusy read from the subagent tracker. The
-// two reads are not atomic with each other, as awaitCancelled's never were.
+// status is session.status with RootBusy read from the subagent tracker.
 func (a *Agent) status(id string, s *session) turnStatus {
 	st := s.status()
-	st.RootBusy = a.work.Busy(id)
+	if a.work != nil {
+		st.RootBusy = a.work.Busy(id)
+	}
 	return st
 }
 
-// steerable reports whether a steer can join the turn the session runs (ADR 24):
-// the prompt, a subagent's report or an earlier steer started it, and no question
-// or permission waits on the editor. The turn must show itself running: one that
-// ended while the event stream was down does not. Another client's turn never
-// takes one, nor does a run Crush has queued behind it.
+// steerable reports whether a steer can join the turn the session runs (ADR 24).
 func (st turnStatus) steerable() bool {
-	if len(st.Asks) > 0 || st.Stale || st.Compacting || st.SteersClosed || !st.RootBusy || !st.Root.takesSteers() {
+	if len(st.Asks) > 0 || st.Stale || st.Compacting || st.SteersClosed || !st.RootBusy || !st.Root.TakesSteers() {
 		return false
 	}
+	//exhaustive:enforce
 	switch st.Phase {
 	case phaseRunning:
-		return st.Posted // the own run is in flight from POST to its run_complete
+		return st.Posted
 	case phaseHeld:
-		return true // a report turn, or a steered one
+		return true
 	case phaseIdle, phaseExternal, phaseCancelling, phaseAnswering, phaseClosed:
 	}
 	return false
@@ -520,4 +364,4 @@ func (st turnStatus) steerable() bool {
 
 // active reports whether a prompt of this editor is in the session and its end
 // is not decided: an update shown now reaches the editor before its response.
-func (st turnStatus) active() bool { return st.Phase.promptPhase() }
+func (st turnStatus) active() bool { return st.Phase.PromptPhase() }

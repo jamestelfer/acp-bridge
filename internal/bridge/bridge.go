@@ -25,6 +25,7 @@ import (
 	"github.com/jamestelfer/acp-bridge/internal/diag"
 	"github.com/jamestelfer/acp-bridge/internal/subagent"
 	"github.com/jamestelfer/acp-bridge/internal/translate"
+	"github.com/jamestelfer/acp-bridge/internal/turn"
 )
 
 // Backend is the part of a Crush workspace the bridge uses. *crush.Workspace
@@ -346,39 +347,31 @@ type session struct {
 	// trace holds the spans of the turn the session is in.
 	trace sessionTrace
 
-	// mu guards the turn state: the phase, stale, the prompt, deleting, closed,
-	// the asks with their spans, and the failed grants. Turns
-	// started by other clients (the Crush TUI) also end in this session; their
-	// ends must not complete a later prompt, which is why the prompt is its own
-	// value. mu is a leaf: nothing is sent, no call is made and no channel
-	// operation can block under it.
-	mu       sync.Mutex
-	phase    phase
-	stale    bool            // the event stream dropped and the session has not caught up since
-	ended    bool            // the last turn the stream showed has ended, though its run may not have
-	lastUser string          // the last user message the bridge read for a turn, by ID
-	history  int             // how many of the messages Crush had stored when the bridge attached it still has
-	gens     uint64          // prompts begun in the session
-	prompt   *prompt         // the prompt of this editor in the session; nil in phaseIdle and phaseExternal
-	deleting bool            // session/delete is under way, so no prompt begins
-	closed   error           // why the session was closed, for a prompt that comes later
-	asks     map[uint64]*ask // the pending permission requests and question batches, by registration number
-	askSpans map[uint64]*ask // those of them whose span is open
-	askRuns  uint64
-	// unread are the steers Crush has, or may have, and has not put in the
-	// conversation, oldest first. They outlive the prompt they were sent to when
-	// its run fails. steered are the user messages that steers became, by ID.
-	unread  []*steerMessage
-	steered map[string]bool
+	// mu guards the turn state machine, the active prompt, the asks with their
+	// spans, and the failed grants. mu is a leaf: nothing is sent, no call is
+	// made and no channel operation can block under it.
+	mu           sync.Mutex
+	turn         *turn.Machine
+	lastUser     string // the last user message the bridge read for a turn, by ID
+	history      int    // how many of the messages Crush had stored when the bridge attached it still has
+	prompt       *prompt
+	closed       error           // why the session was closed, for a prompt that comes later
+	asks         map[uint64]*ask // the pending permission requests and question batches, by registration number
+	askSpans     map[uint64]*ask // those of them whose span is open
+	askRuns      uint64
+	steerSeq     uint64               // monotonic steer ID for turn.Machine
+	steerSentAt  map[uint64]time.Time // when each admitted steer was sent, for logs
+	steeredIDs   map[string]bool      // user message IDs matched to steers, for takeSent
+	steerPosting int                  // steers currently in flight to Crush
+	steerIdle    chan struct{}        // closed when steerPosting returns to zero
 	// failedGrants are the permission IDs, with their tool calls, whose answer
 	// did not reach Crush; a request that comes again is explained once.
 	failedGrants map[string]string
 
 	// views holds how the subagents' tool calls shown in the session appear,
-	// by ACP tool call ID, and childOpen those of them not yet finished.
-	viewsMu   sync.Mutex
-	views     map[acp.ToolCallId]toolView
-	childOpen map[acp.ToolCallId]bool
+	// by ACP tool call ID.
+	viewsMu sync.Mutex
+	views   map[acp.ToolCallId]toolView
 	// liveOutput holds the update that waits to be written with each running
 	// tool call's output, by ACP tool call ID.
 	liveOutputMu sync.Mutex
@@ -801,7 +794,7 @@ func (a *Agent) runPrompt(ctx context.Context, s *session, id acp.SessionId, p c
 	a.tap.addEndAttrs(ctx, slog.String("run_id", p.RunID))
 	a.log.InfoContext(ctx, "prompt started")
 	if err := post(ctx, a.backend(s.cwd), sid, p, h); err != nil {
-		a.finishShowing(ctx, s, id, h)
+		a.flush(ctx, s.cwd)
 		return acp.PromptResponse{}, err
 	}
 	s.promptPosted(h)
@@ -811,8 +804,7 @@ func (a *Agent) runPrompt(ctx context.Context, s *session, id acp.SessionId, p c
 	// is posted on a goroutine of its own, so there the read can come first.
 	go a.syncMode(context.WithoutCancel(ctx), a.backend(s.cwd), s.cwd, "")
 
-	end := a.awaitRun(ctx, s, h, sid)
-	a.finishShowing(ctx, s, id, h)
+	end := fromTurnEnd(a.drivePrompt(ctx, s, h, sid))
 	return a.answer(ctx, s, end)
 }
 
@@ -871,10 +863,11 @@ func (a *Agent) Cancel(ctx context.Context, n acp.CancelNotification) error {
 func (a *Agent) cancelSession(ctx context.Context, s *session, id string) error {
 	// Steers stop before the permissions below are withdrawn: the turn would take
 	// one again once nothing waits on the editor.
-	var steersSent <-chan struct{}
 	st := s.status()
-	if p := st.prompt; p != nil {
-		steersSent = s.stopSteers(p)
+	var steersSent <-chan struct{}
+	if st.prompt != nil && st.active() {
+		a.stepTurn(ctx, s, id, turn.EventContextCancelled{}, stepOpts{})
+		steersSent = s.steerIdleChan()
 	}
 	s.withdrawQuestions(func(k *ask) bool { return k.origin == id })
 	// The editor's dialogs close now. Crush is told the requests were denied once
@@ -886,9 +879,9 @@ func (a *Agent) cancelSession(ctx context.Context, s *session, id string) error 
 	backend := a.backend(s.cwd)
 	err := backend.Cancel(ctx, id)
 	if err == nil {
-		s.steersDropped(st.prompt, st.gen)
+		s.steersDropped(st.gen)
 	}
-	a.cancelHeld(ctx, s, backend)
+	a.cancelHeld(ctx, s, id, backend)
 	a.denyWithdrawn(ctx, backend, withdrawn)
 	return err
 }
@@ -1227,7 +1220,7 @@ func (a *Agent) dispatch(w *workspace, ev *crushevent.Event, keys crushevent.Key
 		}
 		a.forward(w, u)
 	}
-	a.pokeHolds(roots)
+	a.pokeHolds(ctx, roots)
 }
 
 // noteDeleted records that Crush deleted a message of the session, such as the
@@ -1311,7 +1304,7 @@ func (a *Agent) catchUp(ctx context.Context, b Backend, cwd string, w *workspace
 		h := st.prompt
 		// A run that ended in the gap and left no finish is not caught up, so
 		// the prompt checks for one from now on (lost_run.go).
-		h.streamResumed()
+		a.stepTurn(ctx, s, id, turn.EventStreamResumed{}, stepOpts{})
 		if _, err := a.catchUpOwn(ctx, b, w, s, id, st); err != nil {
 			a.log.WarnContext(ctx, "turn not caught up after the event stream closed", "session_id", id, "error", err)
 			behind[id] = true
@@ -1348,7 +1341,7 @@ func (a *Agent) catchUpOwn(ctx context.Context, b Backend, w *workspace, s *sess
 		return nil, nil
 	}
 	if st.Own == "" && endsTurn(parsed[:len(parsed)-len(turn)]) {
-		s.missedTurnEnd(st.prompt, turn)
+		s.missedTurnEnd(turn)
 	}
 	a.catchUpTurn(ctx, w, s, id, turn)
 	return turn, nil
@@ -1379,7 +1372,7 @@ func (a *Agent) catchUpTurn(ctx context.Context, w *workspace, s *session, id st
 		a.noteUserMessage(ctx, m)
 		a.forwardAll(w, updates)
 		if !ended && s.endsRun(stored, i) {
-			ended = s.settleStored(stored[i].id)
+			ended = a.settleStored(ctx, s, id, stored[i].id, true)
 		}
 	}
 }
@@ -1421,7 +1414,15 @@ func (a *Agent) rebuildHold(ctx context.Context, b Backend, w *workspace, h *pro
 		}
 		a.work.SetBusy(id, busy)
 	}
-	h.poke()
+	idle, waitingOn, rootBusy, activeLookups, busyChildren := a.workSnapshot(h.s, h.sid, h)
+	a.stepTurn(ctx, h.s, h.sid, turn.EventWorkChanged{
+		Idle:          idle,
+		WaitingOn:     waitingOn,
+		RootBusy:      rootBusy,
+		ActiveLookups: activeLookups,
+		BusyChildren:  busyChildren,
+		Relevant:      true,
+	}, stepOpts{})
 }
 
 // parseStored decodes each stored message once. A message that does not decode
@@ -1488,9 +1489,10 @@ func userText(turn []*crushevent.Message) string {
 }
 
 // failTurns ends every turn waiting in cwd with errStreamLost.
+// The caller holds the directory's trMu.
 func (a *Agent) failTurns(cwd string) {
-	for _, s := range a.sessionsIn(cwd) {
-		s.end(turnEnd{err: errStreamLost})
+	for id, s := range a.sessionsIn(cwd) {
+		a.stepTurn(a.serveCtx, s, id, turn.EventStreamEnded{Err: errStreamLost}, stepOpts{holdingTrMu: true})
 		a.spans.abandonOpen(s, "stream lost")
 	}
 }
@@ -1666,13 +1668,13 @@ func (a *Agent) forward(w *workspace, u *translate.Update) {
 
 // endRootTurn ends the turn Crush finished in a session the editor sees: its
 // open questions, its span, and the prompt waiting on it.
-func (a *Agent) endRootTurn(_ context.Context, s *session, _ acp.SessionId, u *translate.Update) {
+func (a *Agent) endRootTurn(ctx context.Context, s *session, sid acp.SessionId, u *translate.Update) {
 	s.withdrawQuestions(func(k *ask) bool { return k.origin == u.SessionID })
 	_, wasExternal := s.externalEnded(u)
 	a.spans.endTurn(s, u, wasExternal)
-	s.noteTurnEnd(turnEndOf(u))
-	s.recordFinish(u)
-	s.noteRootTurn(turnEndOf(u), u.MessageID)
+	end := turnEndOf(u)
+	a.noteRootTurnEnded(ctx, s, string(sid), u.MessageID, end)
+	a.recordFinish(ctx, s, string(sid), u)
 }
 
 // showUserChunk shows a user message's text, unless it is the echo of the

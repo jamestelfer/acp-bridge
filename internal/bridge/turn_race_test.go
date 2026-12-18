@@ -13,6 +13,7 @@ import (
 
 	"github.com/jamestelfer/acp-bridge/internal/crushevent"
 	"github.com/jamestelfer/acp-bridge/internal/subagent"
+	"github.com/jamestelfer/acp-bridge/internal/turn"
 )
 
 // busyGateBackend stubs Backend.SessionBusy with explicit gates so tests can
@@ -32,55 +33,52 @@ func (b *busyGateBackend) SessionBusy(context.Context, string) (bool, error) {
 	return false, nil
 }
 
-// TestTurnRaceLateChildCleanup pauses a posted prompt (gen=1) after hand-off
-// before stopShowing, starts gen=2 which opens a child tool call, releases
-// gen=1, and asserts gen=2's child call is not claimed or failed by gen=1.
-//
-// Baseline characterisation (Gate 0): FAILS on current code because
-// stopShowing calls s.takeOpenChildCalls() whenever p.posted is true, even
-// after gen=2 replaced gen=1. Un-skipped in Gate 1.
+// TestTurnRaceLateChildCleanup pauses a posted prompt (gen=1) after hand-off,
+// starts gen=2 which opens a child tool call, releases gen=1 to finish, and
+// asserts gen=2's child call is not claimed or closed by gen=1.
 func TestTurnRaceLateChildCleanup(t *testing.T) {
 	t.Parallel()
-	t.Skip("baseline defect: superseded gen=1 claims gen=2's open child calls (fixed in Gate 1)")
 	a := turnAgent()
 	a.workspaces = map[string]*workspace{"/w": {ready: make(chan struct{})}}
 	s := &session{cwd: "/w"}
 
 	p1 := begin(t, a, s, "first", "run-1")
 	s.promptPosted(p1)
-	require.Equal(t, p1, s.handOffPrompt())
+	p1Call := acp.ToolCallId("child-1:tc-1")
+	s.openChildCall(p1Call)
 
-	// Pause p1 after hand-off, before stopShowing.
-	beforeStop := make(chan struct{})
-	done := make(chan []acp.ToolCallId, 1)
+	// Hand off p1: EffectCommitAnswer claims p1's open child calls atomically.
+	out := a.stepTurn(t.Context(), s, "root", turn.EventHandOff{}, stepOpts{})
+	require.Equal(t, "hand_off", out.Reason)
+	assert.False(t, s.childCallOpen(p1Call), "gen=1's own open child call was claimed on commit")
+
+	// Pause p1's teardown before endHold.
+	beforeFinish := make(chan struct{})
+	done := make(chan struct{})
 	go func() {
-		<-beforeStop
-		done <- a.stopShowing(s, p1)
+		<-beforeFinish
+		a.endHold(s, p1)
+		close(done)
 	}()
 
-	// gen=2 starts and opens a child tool call while p1 is paused.
+	// gen=2 starts and opens a child tool call while p1 is still returning.
 	p2 := begin(t, a, s, "second", "run-2")
 	s.promptPosted(p2)
 	childCall := acp.ToolCallId("child-2:tc-1")
 	s.openChildCall(childCall)
 
-	// Release p1 and verify it does not claim gen=2's child call.
-	close(beforeStop)
-	claimed := <-done
-	assert.Empty(t, claimed, "superseded gen=1 must not claim gen=2's open child tool call")
+	// Release p1 and verify it does not claim or close gen=2's child call.
+	close(beforeFinish)
+	<-done
 	assert.True(t, s.childCallOpen(childCall), "gen=2's child tool call must remain open")
+	assert.Same(t, p2, s.currentPrompt())
 }
 
-// TestTurnRaceWorkDuringBusyCheck pauses restBusy for gen=1, delivers a
+// TestTurnRaceWorkDuringBusyCheck pauses SessionBusy for gen=1, delivers a
 // subagent event that creates a new report obligation, returns the earlier idle
 // reply, and asserts gen=1 does not commit an early answer.
-//
-// Baseline characterisation (Gate 0): FAILS on current code because
-// confirmIdle commits on the stale restBusy reply without re-checking workRev
-// or a.work.Idle under the coordinator lock. Un-skipped in Gate 1.
 func TestTurnRaceWorkDuringBusyCheck(t *testing.T) {
 	t.Parallel()
-	t.Skip("baseline defect: confirmIdle commits despite new work arriving during restBusy (fixed in Gate 1)")
 	tree := subagent.NewTree()
 	be := &busyGateBackend{
 		entered: make(chan struct{}, 1),
@@ -101,24 +99,24 @@ func TestTurnRaceWorkDuringBusyCheck(t *testing.T) {
 	a.sessions["root"] = s
 	p1 := begin(t, a, s, "first", "run-1")
 	s.promptPosted(p1)
-	s.recordFinish(finishOf("m1"))
-	s.runCompleted(completeOf("run-1", "m1"))
+	a.recordFinish(t.Context(), s, "root", finishOf("m1"))
+	a.runCompleted(t.Context(), s, "root", completeOf("run-1", "m1"))
 
-	// Start awaitWork in the background; it will enter SessionBusy after HoldQuiet.
+	// Start drivePrompt in the background; it will enter SessionBusy after HoldQuiet.
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	answered := make(chan turnEnd, 1)
+	answered := make(chan turn.End, 1)
 	go func() {
-		answered <- a.awaitWork(ctx, s, p1, "root")
+		answered <- a.drivePrompt(ctx, s, p1, "root")
 	}()
 
 	select {
 	case <-be.entered:
 	case <-time.After(2 * time.Second):
-		require.FailNow(t, "restBusy did not enter SessionBusy")
+		require.FailNow(t, "busy check did not enter SessionBusy")
 	}
 
-	// While restBusy is paused, deliver subagent events creating a new report obligation.
+	// While SessionBusy is paused, deliver subagent events creating a new report obligation.
 	var parser crushevent.Parser
 	child := subagent.ChildID("msg-1", "call_1")
 	for _, raw := range []string{
@@ -139,11 +137,10 @@ func TestTurnRaceWorkDuringBusyCheck(t *testing.T) {
 	// gen=1 must NOT answer early while the report obligation is owed.
 	select {
 	case end := <-answered:
-		assert.Fail(t, "gen=1 answered early despite new work arriving during restBusy", "end=%+v", end)
+		assert.Fail(t, "gen=1 answered early despite new work arriving during SessionBusy", "end=%+v", end)
 	case <-time.After(50 * time.Millisecond):
-		// Still held as expected; cancel to clean up the goroutine.
-		cancel()
-		s.handOffPrompt()
+		// Still held as expected; hand off to clean up the goroutine.
+		a.stepTurn(t.Context(), s, "root", turn.EventHandOff{}, stepOpts{})
 		<-answered
 	}
 }

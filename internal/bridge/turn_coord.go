@@ -1,0 +1,406 @@
+package bridge
+
+import (
+	"context"
+	"errors"
+
+	"github.com/coder/acp-go-sdk"
+
+	"github.com/jamestelfer/acp-bridge/internal/turn"
+)
+
+// turnConfig builds the pure policy thresholds for a session's turn.Machine
+// from the Agent's timing settings.
+func (a *Agent) turnConfig() turn.Config {
+	quietChecks := 1
+	if a.timing.LostRunCheck > 0 && a.timing.LostRunQuiet > 0 {
+		quietChecks = max(1, int((a.timing.LostRunQuiet+a.timing.LostRunCheck-1)/a.timing.LostRunCheck))
+	}
+	return turn.Config{
+		HoldLimitEnabled:   a.timing.HoldLimit > 0,
+		MaxUncheckedSteer:  maxUncheckedSteer,
+		LostRunQuietChecks: quietChecks,
+	}
+}
+
+func (s *session) machineLocked(cfg turn.Config) *turn.Machine {
+	if s.turn == nil {
+		s.turn = turn.NewMachine(cfg)
+	}
+	return s.turn
+}
+
+func toTurnStopReason(r acp.StopReason) turn.StopReason {
+	switch r {
+	case acp.StopReasonEndTurn:
+		return turn.StopEndTurn
+	case acp.StopReasonMaxTokens:
+		return turn.StopMaxTokens
+	case acp.StopReasonMaxTurnRequests:
+		return turn.StopMaxTurnRequests
+	case acp.StopReasonRefusal:
+		return turn.StopRefusal
+	case acp.StopReasonCancelled:
+		return turn.StopCancelled
+	default:
+		return turn.StopReason(r)
+	}
+}
+
+func fromTurnStopReason(r turn.StopReason) acp.StopReason {
+	//exhaustive:enforce
+	switch r {
+	case turn.StopEndTurn:
+		return acp.StopReasonEndTurn
+	case turn.StopMaxTokens:
+		return acp.StopReasonMaxTokens
+	case turn.StopMaxTurnRequests:
+		return acp.StopReasonMaxTurnRequests
+	case turn.StopRefusal:
+		return acp.StopReasonRefusal
+	case turn.StopCancelled:
+		return acp.StopReasonCancelled
+	}
+	return acp.StopReason(r)
+}
+
+func toTurnEnd(e turnEnd) turn.End {
+	return turn.End{
+		Reason:   toTurnStopReason(e.reason),
+		Err:      e.err,
+		Provider: e.provider,
+		Model:    e.model,
+	}
+}
+
+func fromTurnEnd(e turn.End) turnEnd {
+	out := turnEnd{
+		reason:   fromTurnStopReason(e.Reason),
+		err:      e.Err,
+		provider: e.Provider,
+		model:    e.Model,
+	}
+	switch {
+	case out.err != nil:
+		switch {
+		case errors.Is(out.err, turn.ErrClosed):
+			out.err = errClosing
+		case errors.Is(out.err, turn.ErrDeleting):
+			out.err = errDeleting
+		case errors.Is(out.err, turn.ErrRunLost):
+			out.err = errRunLost
+		}
+	case e.RunError != "":
+		out.err = turnFailure("", "", e.RunError)
+	}
+	if out.reason == "" && out.err == nil {
+		out.reason = acp.StopReasonEndTurn
+	}
+	return out
+}
+
+func toToolCallIDs(ids []string) []acp.ToolCallId {
+	if len(ids) == 0 {
+		return nil
+	}
+	out := make([]acp.ToolCallId, len(ids))
+	for i, id := range ids {
+		out[i] = acp.ToolCallId(id)
+	}
+	return out
+}
+
+func (a *Agent) workSnapshot(s *session, sid string, p *prompt) (idle bool, waitingOn string, rootBusy bool, activeLookups int, busyChildren []string) {
+	if a.work == nil {
+		idle = true
+	} else {
+		if p != nil && p.work != nil {
+			idle, waitingOn = a.work.Idle(p.work)
+			busyChildren = a.work.BusyChildren(p.work)
+		} else {
+			idle = true
+		}
+		if sid != "" {
+			rootBusy = a.work.Busy(sid)
+		}
+	}
+	activeLookups = a.activeLookups(s.cwd)
+	if idle && activeLookups > 0 {
+		waitingOn = "events of a session whose parents are being read"
+	}
+	return idle, waitingOn, rootBusy, activeLookups, busyChildren
+}
+
+type stepOpts struct {
+	holdingTrMu     bool
+	fromRunner      bool
+	skipCancelCrush bool
+}
+
+// stepTurn serializes one Event into s.turn under the repository lock order
+// (w.trMu -> s.mu), executes synchronous commit effects (failChildCalls) while
+// still holding w.trMu, and queues runner effects onto the active prompt.
+func (a *Agent) stepTurn(ctx context.Context, s *session, sid string, ev turn.Event, opts stepOpts) turn.Outcome {
+	if !opts.holdingTrMu {
+		if w := a.dir(s.cwd); w != nil {
+			w.trMu.Lock()
+			defer w.trMu.Unlock()
+		}
+	}
+
+	ev = a.refreshBusyCheckSnapshot(s, sid, ev)
+	cfg := a.turnConfig()
+
+	s.mu.Lock()
+	out, p, activePrompt, commit, runnerEffects, enteredHold := a.stepTurnLocked(ctx, s, cfg, ev, opts)
+	s.mu.Unlock()
+
+	if enteredHold && activePrompt != nil {
+		runnerEffects = a.seedHoldWork(s, sid, cfg, activePrompt, runnerEffects, opts.fromRunner)
+	}
+	a.afterStepTurn(ctx, s, sid, p, ev, out.Reason, commit)
+
+	if opts.fromRunner {
+		out.Effects = runnerEffects
+	}
+	return out
+}
+
+func (a *Agent) refreshBusyCheckSnapshot(s *session, sid string, ev turn.Event) turn.Event {
+	res, ok := ev.(turn.EventBusyCheckResult)
+	if !ok {
+		return ev
+	}
+	idle, waitingOn, rootBusy, activeLookups, _ := a.workSnapshot(s, sid, s.currentPrompt())
+	res.Idle = idle
+	res.WaitingOn = waitingOn
+	res.RootBusy = rootBusy
+	res.ActiveLookups = activeLookups
+	return res
+}
+
+func (a *Agent) stepTurnLocked(ctx context.Context, s *session, cfg turn.Config, ev turn.Event, opts stepOpts) (turn.Outcome, *prompt, *prompt, *turn.EffectCommitAnswer, []turn.Effect, bool) {
+	m := s.machineLocked(cfg)
+	prevPhase := m.Phase()
+	p := s.prompt
+	out := m.Step(ev)
+	if um, ok := ev.(turn.EventUserMessage); ok && (um.Prompted || um.Report) {
+		s.lastUser = um.MessageID
+	}
+	s.trackSteerPostingLocked(ev, out.Effects)
+	commit, runnerEffects := partitionEffects(out.Effects, opts.skipCancelCrush)
+	enteredHold := out.Transition != nil && out.Transition.To == turn.PhaseHeld
+	activePrompt := s.prompt
+	if !opts.fromRunner && activePrompt != nil && len(runnerEffects) > 0 {
+		activePrompt.enqueueLocked(runnerEffects...)
+	}
+	a.observeLostRunLocked(ctx, p, prevPhase, ev, out, commit)
+	return out, p, activePrompt, commit, runnerEffects, enteredHold
+}
+
+func partitionEffects(effects []turn.Effect, skipCancelCrush bool) (*turn.EffectCommitAnswer, []turn.Effect) {
+	var commit *turn.EffectCommitAnswer
+	runnerEffects := make([]turn.Effect, 0, len(effects))
+	for _, eff := range effects {
+		switch e := eff.(type) {
+		case turn.EffectCommitAnswer:
+			c := e
+			commit = &c
+		case turn.EffectSteerDecision, turn.EffectUserMessageMatched, turn.EffectBeginRejected:
+		case turn.EffectCancelCrush:
+			if !skipCancelCrush {
+				runnerEffects = append(runnerEffects, eff)
+			}
+		default:
+			runnerEffects = append(runnerEffects, eff)
+		}
+	}
+	return commit, runnerEffects
+}
+
+func (a *Agent) seedHoldWork(s *session, sid string, cfg turn.Config, activePrompt *prompt, runnerEffects []turn.Effect, fromRunner bool) []turn.Effect {
+	idle, waitingOn, rootBusy, activeLookups, busyChildren := a.workSnapshot(s, sid, activePrompt)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	holdOut := s.machineLocked(cfg).Step(turn.EventWorkChanged{
+		Idle:          idle,
+		WaitingOn:     waitingOn,
+		RootBusy:      rootBusy,
+		ActiveLookups: activeLookups,
+		BusyChildren:  busyChildren,
+		Relevant:      false,
+	})
+	_, extra := partitionEffects(holdOut.Effects, false)
+	if len(extra) == 0 {
+		return runnerEffects
+	}
+	if fromRunner {
+		return append(runnerEffects, extra...)
+	}
+	if s.prompt == activePrompt {
+		activePrompt.enqueueLocked(extra...)
+	}
+	return runnerEffects
+}
+
+func (a *Agent) afterStepTurn(ctx context.Context, s *session, sid string, p *prompt, ev turn.Event, reason string, commit *turn.EffectCommitAnswer) {
+	if res, ok := ev.(turn.EventBusyCheckResult); ok && res.BusyID != "" && reason == "busy_in_crush" {
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		a.log.DebugContext(ctx, "held work still busy in crush", "busy_session_id", res.BusyID)
+	}
+	if commit != nil {
+		a.failChildCalls(s, acp.SessionId(sid), toToolCallIDs(commit.ClaimedChildCalls))
+		a.logCommit(ctx, p, commit)
+	}
+}
+
+func (s *session) trackSteerPostingLocked(ev turn.Event, effects []turn.Effect) {
+	switch ev.(type) {
+	case turn.EventSteerBegin:
+		for _, eff := range effects {
+			if d, ok := eff.(turn.EffectSteerDecision); ok && d.Admitted {
+				if s.steerPosting == 0 {
+					s.steerIdle = make(chan struct{})
+				}
+				s.steerPosting++
+			}
+		}
+	case turn.EventSteerSent:
+		if s.steerPosting > 0 {
+			s.steerPosting--
+			if s.steerPosting == 0 && s.steerIdle != nil {
+				close(s.steerIdle)
+				s.steerIdle = nil
+			}
+		}
+	}
+}
+
+func (a *Agent) logCommit(ctx context.Context, p *prompt, commit *turn.EffectCommitAnswer) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	switch commit.Reason {
+	case "cancel_grace":
+		a.log.WarnContext(ctx, "crush did not confirm the cancelled turn")
+	case "hold_limit":
+		waitingOn := ""
+		if p != nil && p.work != nil && a.work != nil {
+			_, waitingOn = a.work.Idle(p.work)
+			if waitingOn == "" && a.hasParked(p.s.cwd) {
+				waitingOn = "events of a session whose parents are being read"
+			}
+		}
+		a.log.WarnContext(ctx, "held prompt reached its limit; later work reaches the editor out of turn",
+			"limit", a.timing.HoldLimit, "waiting_on", waitingOn)
+	case "hold_settled":
+		held := 0
+		if p != nil && p.work != nil && a.work != nil {
+			held = len(a.work.Held(p.work))
+		}
+		a.log.InfoContext(ctx, "held prompt settled", "held_children", held)
+	}
+}
+
+// drivePrompt runs the turn effect runner for p until EffectFlushAndAnswer
+// settles the prompt.
+func (a *Agent) drivePrompt(ctx context.Context, s *session, p *prompt, sid string) turn.End {
+	s.mu.Lock()
+	p.lost.promptCtx = ctx
+	s.mu.Unlock()
+	var connDone <-chan struct{}
+	if a.editor.conn != nil {
+		connDone = a.editor.conn.Done()
+	}
+	coord := &promptCoord{a: a, ctx: ctx, s: s, p: p, sid: sid}
+	be := &promptBackend{a: a, s: s, p: p, sid: sid}
+	flusher := &promptFlusher{a: a, cwd: s.cwd}
+	return drivePrompt(ctx, a.log, sid, connDone, a.timing, coord, be, flusher)
+}
+
+type promptCoord struct {
+	a   *Agent
+	ctx context.Context
+	s   *session
+	p   *prompt
+	sid string
+}
+
+func (c *promptCoord) Step(ev turn.Event) turn.Outcome {
+	_, isLostConfirm := ev.(turn.EventLostRunConfirmResult)
+	return c.a.stepTurn(c.ctx, c.s, c.sid, ev, stepOpts{
+		fromRunner:      true,
+		skipCancelCrush: isLostConfirm,
+	})
+}
+
+func (c *promptCoord) DrainEffects() []turn.Effect {
+	c.s.mu.Lock()
+	defer c.s.mu.Unlock()
+	if len(c.p.pending) == 0 {
+		return nil
+	}
+	out := c.p.pending
+	c.p.pending = nil
+	return out
+}
+
+func (c *promptCoord) Notify() <-chan struct{} {
+	return c.p.notify
+}
+
+func (c *promptCoord) WorkSnapshot() (idle bool, waitingOn string, rootBusy bool, activeLookups int, busyChildren []string) {
+	return c.a.workSnapshot(c.s, c.sid, c.p)
+}
+
+type promptBackend struct {
+	a   *Agent
+	s   *session
+	p   *prompt
+	sid string
+}
+
+func (b *promptBackend) SessionBusy(ctx context.Context, sessionID string) (bool, error) {
+	be := b.a.backend(b.s.cwd)
+	if be == nil {
+		return false, errors.New("no backend for session")
+	}
+	return be.SessionBusy(ctx, sessionID)
+}
+
+func (b *promptBackend) Cancel(ctx context.Context, sessionID string) error {
+	be := b.a.backend(b.s.cwd)
+	if be == nil {
+		return nil
+	}
+	return be.Cancel(ctx, sessionID)
+}
+
+func (b *promptBackend) BusySessions() []string {
+	if b.a.work == nil || b.p.work == nil {
+		return nil
+	}
+	return b.a.work.Sessions(b.p.work)
+}
+
+func (b *promptBackend) ConfirmLost(ctx context.Context) (confirmed bool, settled bool) {
+	return b.a.confirmLost(ctx, b.s, b.p, b.sid)
+}
+
+func (b *promptBackend) OnSessionDeleted() {
+	b.a.sessionDeleted(b.a.dir(b.s.cwd), b.sid)
+}
+
+type promptFlusher struct {
+	a   *Agent
+	cwd string
+}
+
+func (f *promptFlusher) Flush(ctx context.Context) {
+	if f.a.editor.conn == nil {
+		return
+	}
+	f.a.flush(ctx, f.cwd)
+}

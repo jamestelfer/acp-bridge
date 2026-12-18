@@ -5,13 +5,13 @@ import (
 	"context"
 	"encoding/json/v2"
 	"log/slog"
-	"maps"
 	"slices"
 
 	"github.com/coder/acp-go-sdk"
 
 	"github.com/jamestelfer/acp-bridge/internal/subagent"
 	"github.com/jamestelfer/acp-bridge/internal/translate"
+	"github.com/jamestelfer/acp-bridge/internal/turn"
 )
 
 // A subagent runs in a Crush session of its own, a child of the session that
@@ -242,42 +242,33 @@ func (s *session) viewOf(id acp.ToolCallId) toolView {
 }
 
 // openChildCall records that s shows the subagent's tool call id, and has not
-// yet shown it finished.
+// yet shown it finished. Ownership is tagged with the active prompt's gen.
 func (s *session) openChildCall(id acp.ToolCallId) {
-	s.viewsMu.Lock()
-	defer s.viewsMu.Unlock()
-	if s.childOpen == nil {
-		s.childOpen = map[acp.ToolCallId]bool{}
-	}
-	s.childOpen[id] = true
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.machineLocked(turn.Config{}).Step(turn.EventChildCallOpened{ToolCallID: string(id)})
 }
 
 // childCallOpen reports whether s shows the subagent's tool call id as
 // unfinished.
 func (s *session) childCallOpen(id acp.ToolCallId) bool {
-	s.viewsMu.Lock()
-	defer s.viewsMu.Unlock()
-	return s.childOpen[id]
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.turn == nil {
+		return false
+	}
+	return s.turn.HasOpenChildCall(string(id))
 }
 
 // closeChildCall reports whether s shows the subagent's tool call id as
 // unfinished, and records it finished.
 func (s *session) closeChildCall(id acp.ToolCallId) bool {
-	s.viewsMu.Lock()
-	defer s.viewsMu.Unlock()
-	open := s.childOpen[id]
-	delete(s.childOpen, id)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m := s.machineLocked(turn.Config{})
+	open := m.HasOpenChildCall(string(id))
+	m.Step(turn.EventChildCallClosed{ToolCallID: string(id)})
 	return open
-}
-
-// takeOpenChildCalls returns the subagents' tool calls s shows unfinished, and
-// records them finished.
-func (s *session) takeOpenChildCalls() []acp.ToolCallId {
-	s.viewsMu.Lock()
-	defer s.viewsMu.Unlock()
-	out := slices.Sorted(maps.Keys(s.childOpen))
-	clear(s.childOpen)
-	return out
 }
 
 // failChildCalls fails, when a prompt answers, the subagent tool calls it showed

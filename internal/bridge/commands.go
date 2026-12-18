@@ -248,7 +248,7 @@ func (a *Agent) postCompact(s *session) postFunc {
 			case err != nil:
 				end.err = internalError("crush did not compact the session: " + err.Error())
 			}
-			s.settleLocal(p, end)
+			a.settleLocal(ctx, s, sid, p, end)
 		}()
 		return nil
 	}

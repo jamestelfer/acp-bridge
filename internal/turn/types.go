@@ -458,6 +458,12 @@ type EventSessionDeleting struct{}
 
 func (EventSessionDeleting) turnEvent() {}
 
+// EventSessionDeleteAborted clears the deleting flag when a deletion did not
+// complete.
+type EventSessionDeleteAborted struct{}
+
+func (EventSessionDeleteAborted) turnEvent() {}
+
 // EventSessionClosed permanently closes the session.
 type EventSessionClosed struct {
 	Err error

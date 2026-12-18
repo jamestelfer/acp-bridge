@@ -175,10 +175,21 @@ func newParkingHarness(t *testing.T, be Backend) (*Agent, *workspace, *session, 
 	a.workspaces["/work"] = w
 	root := &session{cwd: "/work"}
 	a.sessions["root"] = root
-	p := a.newPrompt(root, "prompt", nil, "run-1")
-	root.phase = phaseHeld
-	root.prompt = p
+	p := beginHeldPrompt(t, a, root, "root", "run-1")
 	return a, w, root, p
+}
+
+func beginHeldPrompt(t *testing.T, a *Agent, s *session, sid, runID string) *prompt {
+	t.Helper()
+	p := a.newPrompt(s, sid, "prompt", nil, runID)
+	require.NoError(t, s.beginPrompt(p, a.turnConfig(), false))
+	a.recordFinish(t.Context(), s, sid, finishOf("m-"+runID))
+	a.runCompleted(t.Context(), s, sid, completeOf(runID, "m-"+runID))
+	select {
+	case <-p.notify:
+	default:
+	}
+	return p
 }
 
 func parseChildMessage(t *testing.T, sessID, msgID string) (crushevent.Event, crushevent.Keys) {
@@ -239,13 +250,13 @@ func TestParkActiveLookupsStaysPositiveUntilFinalDispatch(t *testing.T) {
 	assert.Equal(t, 1, a.activeLookups("/work"))
 	assert.True(t, a.hasParked("/work"))
 	select {
-	case <-p.changed:
+	case <-p.notify:
 		require.FailNow(t, "held prompt woken before final dispatch finished")
 	default:
 	}
 	w.trMu.Unlock()
 
-	awaitWake(t, p.changed, "held prompt was not woken after drain finished")
+	awaitWake(t, p.notify, "held prompt was not woken after drain finished")
 	assert.Zero(t, a.activeLookups("/work"))
 	assert.False(t, a.hasParked("/work"))
 
@@ -267,7 +278,7 @@ func TestParkActiveLookupsReturnsToZeroOnNotFound(t *testing.T) {
 	awaitWake(t, be.entered[child], "lookup did not start")
 
 	close(be.release[child])
-	awaitWake(t, p.changed, "held prompt was not woken after ErrNotFound")
+	awaitWake(t, p.notify, "held prompt was not woken after ErrNotFound")
 	assert.Zero(t, a.activeLookups("/work"))
 	assert.False(t, a.hasParked("/work"))
 
@@ -288,7 +299,7 @@ func TestParkActiveLookupsReturnsToZeroOnTimeout(t *testing.T) {
 	assert.Equal(t, 1, a.activeLookups("/work"))
 	awaitWake(t, be.entered[child], "lookup did not start")
 
-	awaitWake(t, p.changed, "held prompt was not woken after LearnTreeWait timeout")
+	awaitWake(t, p.notify, "held prompt was not woken after LearnTreeWait timeout")
 	assert.Zero(t, a.activeLookups("/work"))
 	assert.False(t, a.hasParked("/work"))
 	assert.False(t, a.tree.Known(child), "timeout is transient and not recorded in tree")
@@ -301,9 +312,7 @@ func TestParkActiveLookupsReturnsToZeroOnSessionDrop(t *testing.T) {
 	a, w, _, p := newParkingHarness(t, be)
 
 	other := &session{cwd: "/work"}
-	otherPrompt := a.newPrompt(other, "other", nil, "run-2")
-	other.phase = phaseHeld
-	other.prompt = otherPrompt
+	otherPrompt := beginHeldPrompt(t, a, other, "other", "run-2")
 	a.sessions["other"] = other
 
 	ev, keys := parseChildMessage(t, child, "msg-1")
@@ -313,16 +322,16 @@ func TestParkActiveLookupsReturnsToZeroOnSessionDrop(t *testing.T) {
 
 	// Drop the root session while the child's lookup is still in flight.
 	require.NotNil(t, a.dropSession("root", "closed"))
-	awaitWake(t, p.changed, "dropped session's prompt was woken by dropSession")
+	awaitWake(t, p.notify, "dropped session's prompt was woken by dropSession")
 	assert.Equal(t, 1, a.activeLookups("/work"), "lookup is still in flight")
 	select {
-	case <-otherPrompt.changed:
+	case <-otherPrompt.notify:
 		require.FailNow(t, "other held prompt woken while lookup is still in flight")
 	default:
 	}
 
 	close(be.release[child])
-	awaitWake(t, otherPrompt.changed, "remaining held prompt was not woken after drain finished")
+	awaitWake(t, otherPrompt.notify, "remaining held prompt was not woken after drain finished")
 	assert.Zero(t, a.activeLookups("/work"))
 	assert.False(t, a.hasParked("/work"))
 }
@@ -350,10 +359,10 @@ func TestParkActiveLookupsTracksMultipleChildren(t *testing.T) {
 	close(be.release[child1])
 	require.Eventually(t, func() bool { return a.activeLookups("/work") == 1 }, 2*time.Second, time.Millisecond)
 	assert.True(t, a.hasParked("/work"))
-	awaitWake(t, p.changed, "first drain pokes held prompts")
+	awaitWake(t, p.notify, "first drain pokes held prompts")
 
 	close(be.release[child2])
-	awaitWake(t, p.changed, "second drain pokes held prompts")
+	awaitWake(t, p.notify, "second drain pokes held prompts")
 	assert.Zero(t, a.activeLookups("/work"))
 	assert.False(t, a.hasParked("/work"))
 }

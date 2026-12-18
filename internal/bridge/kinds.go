@@ -103,8 +103,8 @@ func withdrawBatch(_ *Agent, _ context.Context, s *session, _ acp.SessionId, u *
 	s.withdrawQuestions(func(k *ask) bool { return k.id == u.BatchID })
 }
 
-func completeRun(_ *Agent, _ context.Context, s *session, _ acp.SessionId, u *translate.Update) {
-	s.runCompleted(u)
+func completeRun(a *Agent, ctx context.Context, s *session, sid acp.SessionId, u *translate.Update) {
+	a.runCompleted(ctx, s, string(sid), u)
 }
 
 func reloadCommands(a *Agent, ctx context.Context, w *workspace, _ *translate.Update) {
