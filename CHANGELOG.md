@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.8.1](https://github.com/jamestelfer/acp-bridge/compare/v0.8.0...v0.8.1) (2026-12-19)
+
+
+### Bug Fixes
+
+* **deps:** update node.js to v26.15.1 ([#290](https://github.com/jamestelfer/acp-bridge/issues/290)) ([dc15690](https://github.com/jamestelfer/acp-bridge/commit/dc156908ccf6bd345b539f0eb135c129f356bb97))
+
 ## [0.8.0](https://github.com/jamestelfer/acp-bridge/compare/v0.7.0...v0.8.0) (2026-12-17)
 
 
