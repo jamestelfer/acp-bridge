@@ -123,7 +123,7 @@ func (m *Machine) stepLocalSettled(ev EventLocalSettled) Outcome {
 	p.run.ended = true
 	p.ownEnded = true
 	p.end = ev.End
-	return m.afterOwnRunSettled(p, ev.End, nil)
+	return m.afterOwnRunSettled(p, ev.End, nil, false)
 }
 
 func (m *Machine) stepRootTurnEnded(ev EventRootTurnEnded) Outcome {
@@ -141,6 +141,18 @@ func (m *Machine) stepRootTurnEnded(ev EventRootTurnEnded) Outcome {
 		p.end = ev.End
 	}
 	return Outcome{}
+}
+
+func (m *Machine) resumeRetainedCompletion(p *promptState) Outcome {
+	if p.run.complete.messageID == "" {
+		return m.settleOwnRun(p, nil)
+	}
+	if fin, ok := p.run.finishes[p.run.complete.messageID]; ok {
+		return m.settleOwnRun(p, &fin)
+	}
+	p.run.grace = true
+	p.run.graceFence = p.nextFence()
+	return Outcome{Effects: []Effect{EffectScheduleTimer{Kind: TimerFinishGrace, Fence: p.run.graceFence}}}
 }
 
 func (m *Machine) settleOwnRun(p *promptState, fin *End) Outcome {
@@ -175,14 +187,14 @@ func (m *Machine) settleOwnRun(p *promptState, fin *End) Outcome {
 	if p.steers.end != nil && !hasEndError(end) {
 		p.end = *p.steers.end
 	}
-	out := m.afterOwnRunSettled(p, end, preEffects)
+	out := m.afterOwnRunSettled(p, end, preEffects, wasConfirming)
 	if wasConfirming && m.phase == PhaseHeld {
 		out.Effects = append(out.Effects, EffectRebuildLostRunHold{Fence: p.nextFence()})
 	}
 	return out
 }
 
-func (m *Machine) afterOwnRunSettled(p *promptState, end End, preEffects []Effect) Outcome {
+func (m *Machine) afterOwnRunSettled(p *promptState, end End, preEffects []Effect, deferQuiet bool) Outcome {
 	//exhaustive:enforce
 	switch m.phase {
 	case PhaseRunning:
@@ -195,7 +207,7 @@ func (m *Machine) afterOwnRunSettled(p *promptState, end End, preEffects []Effec
 			e := end
 			p.failedOwnEnd = &e
 		}
-		out := m.enterOrContinueHold(p, "")
+		out := m.enterOrContinueHold(p, "", deferQuiet)
 		out.Effects = append(preEffects, out.Effects...)
 		return out
 	case PhaseCancelling:

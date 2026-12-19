@@ -32,6 +32,7 @@ type busyGateBackend struct {
 	cancelCnt atomic.Int32
 	msgsErr   error
 	onMsgs    func()
+	cancelFn  func(context.Context, string) error
 }
 
 func (b *busyGateBackend) SessionBusy(context.Context, string) (bool, error) {
@@ -62,8 +63,11 @@ func (b *busyGateBackend) Messages(context.Context, string) ([]jsontext.Value, e
 	return nil, nil
 }
 
-func (b *busyGateBackend) Cancel(context.Context, string) error {
+func (b *busyGateBackend) Cancel(ctx context.Context, id string) error {
 	b.cancelCnt.Add(1)
+	if b.cancelFn != nil {
+		return b.cancelFn(ctx, id)
+	}
 	return nil
 }
 
@@ -705,6 +709,121 @@ func TestTurnRaceReplacedPromptRunnerExitsLocally(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		require.FailNow(t, "replaced prompt runner hung instead of exiting locally")
 	}
+}
+
+// TestTurnRaceLateCancelDoesNotCancelSuccessorPrompt proves that a
+// session/cancel whose reader target set excludes the currently active prompt
+// does not cancel that successor prompt or send a session-wide Cancel to Crush.
+func TestTurnRaceLateCancelDoesNotCancelSuccessorPrompt(t *testing.T) {
+	t.Parallel()
+	be := &busyGateBackend{}
+	a := turnAgent()
+	a.streams.workspaces["/w"] = &workspace{ready: make(chan struct{}), be: be}
+	s := &session{cwd: "/w"}
+	a.reg.sessions["root"] = s
+
+	// Reader saw P1, then C1, then P2.
+	a.promptCancels.arrived(acp.AgentMethodSessionPrompt, "root", "p1-key")
+	a.promptCancels.arrived(acp.AgentMethodSessionCancel, "root", "c1-key")
+	a.promptCancels.arrived(acp.AgentMethodSessionPrompt, "root", "p2-key")
+
+	// P2 is now the active posted prompt when C1's handler runs.
+	p2 := begin(t, a, s, "second", "run-2")
+	p2.reqKey = "p2-key"
+	s.promptPosted(p2)
+
+	target := a.promptCancels.cancel("c1-key", "root")
+	err := a.cancelSession(t.Context(), s, "root", target)
+	require.NoError(t, err)
+	assert.Equal(t, turn.PhaseRunning, s.turn.Phase(), "late cancel for P1 must not cancel P2")
+	assert.Zero(t, be.cancelCnt.Load(), "late cancel for P1 must not send backend.Cancel for P2")
+}
+
+// TestTurnRaceCancelPreservesLongerCallerDeadline proves that cancelSession
+// preserves a caller's longer deadline (such as DeleteSession's DeleteWait)
+// instead of truncating the root Cancel request to RestCheckWait.
+func TestTurnRaceCancelPreservesLongerCallerDeadline(t *testing.T) {
+	t.Parallel()
+	be := &busyGateBackend{
+		cancelFn: func(ctx context.Context, _ string) error {
+			select {
+			case <-time.After(60 * time.Millisecond):
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		},
+	}
+	a := turnAgent()
+	a.timing.RestCheckWait = 15 * time.Millisecond
+	a.timing.CancelGrace = 2 * time.Second
+	a.streams.workspaces["/w"] = &workspace{ready: make(chan struct{}), be: be}
+	s := &session{cwd: "/w"}
+	a.reg.sessions["root"] = s
+
+	p1 := begin(t, a, s, "first", "run-1")
+	s.promptPosted(p1)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	answered := make(chan turn.End, 1)
+	go func() {
+		answered <- a.drivePrompt(ctx, s, p1, "root")
+	}()
+
+	delCtx, delCancel := context.WithTimeout(t.Context(), time.Second)
+	defer delCancel()
+	err := a.cancelSession(delCtx, s, "root", cancelTarget{})
+	require.NoError(t, err, "root cancel should inherit caller deadline longer than RestCheckWait")
+
+	a.recordFinish(t.Context(), s, "root", finishOf("m1"))
+	a.runCompleted(t.Context(), s, "root", completeOf("run-1", "m1"))
+	<-answered
+}
+
+// TestTurnRaceSecondCancelRetriesAfterFailedFirstCancel proves that a second
+// cancelSession (such as a retry or DeleteSession) joins an in-flight cancel
+// and issues a fresh backend.Cancel if the first attempt failed while the
+// prompt is still in PhaseCancelling.
+func TestTurnRaceSecondCancelRetriesAfterFailedFirstCancel(t *testing.T) {
+	t.Parallel()
+	transient := errors.New("temporary 503")
+	var calls atomic.Int32
+	be := &busyGateBackend{
+		cancelFn: func(context.Context, string) error {
+			if calls.Add(1) == 1 {
+				return transient
+			}
+			return nil
+		},
+	}
+	a := turnAgent()
+	a.timing.CancelGrace = 2 * time.Second
+	a.streams.workspaces["/w"] = &workspace{ready: make(chan struct{}), be: be}
+	s := &session{cwd: "/w"}
+	a.reg.sessions["root"] = s
+
+	p1 := begin(t, a, s, "first", "run-1")
+	s.promptPosted(p1)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	answered := make(chan turn.End, 1)
+	go func() {
+		answered <- a.drivePrompt(ctx, s, p1, "root")
+	}()
+
+	err1 := a.cancelSession(t.Context(), s, "root", cancelTarget{})
+	require.ErrorIs(t, err1, transient)
+	assert.Equal(t, turn.PhaseCancelling, s.turn.Phase())
+
+	err2 := a.cancelSession(t.Context(), s, "root", cancelTarget{})
+	require.NoError(t, err2)
+	assert.Equal(t, int32(2), be.cancelCnt.Load(), "second cancel must retry after failed first cancel")
+
+	a.recordFinish(t.Context(), s, "root", finishOf("m1"))
+	a.runCompleted(t.Context(), s, "root", completeOf("run-1", "m1"))
+	<-answered
 }
 
 type stepNotifyHandler struct {

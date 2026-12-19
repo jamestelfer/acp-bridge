@@ -23,7 +23,7 @@ When two valid designs compete, prefer the first over the second (existing proto
 
 - **Preserve the editor's intent over finishing sooner.** Record prompt and cancel order at the input reader and carry it through validation and dispatch, rather than cancelling whichever handler happens to be running.
 - **Keep one decision together over maximising parallelism.** Serialise the short step that admits new work or commits an answer; overlap slow reads and writes outside it.
-- **Protect unrelated work over preserving a global order.** A slow child lookup lets other sessions keep translating events, while retaining the conservative workspace-wide hold until every affected root is known.
+- **Protect unrelated work over preserving a global order.** A slow child lookup lets other sessions keep translating events, while holding the workspace until the lookup finishes, fails, or times out.
 - **Prefer explicit uncertainty over a simpler success path.** Preserve the distinction between idle, busy, and a failed check so steering and recovery rules can make different decisions from the same evidence.
 - **Prefer a readable request path over architectural uniformity.** Keep straight-line request/response paths sequential; introduce machine events only where a decision must survive a wait, a hand-off, or a retry.
 - **Prefer a testable rule over a reusable abstraction.** Name events and effects in bridge terms (`ReportOwed`, `SteerAccepted`) rather than generic `Activity`; extract a shared mechanism only after two uses agree on ownership, expiry, and failure behaviour.

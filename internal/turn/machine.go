@@ -442,16 +442,28 @@ func (m *Machine) stepWorkChanged(ev EventWorkChanged) Outcome {
 	}
 
 	if m.phase == PhaseCancelling {
-		out := m.checkCancelComplete(p, p.busyChildren)
-		out.Effects = append(preEffects, out.Effects...)
-		return out
+		return m.stepWorkChangedCancelling(p, preEffects)
 	}
 	if m.phase != PhaseHeld {
 		return Outcome{Effects: preEffects}
 	}
 
+	return m.stepWorkChangedHeld(p, ev.Relevant, preEffects)
+}
+
+func (m *Machine) stepWorkChangedCancelling(p *promptState, preEffects []Effect) Outcome {
+	if p.cancelByEvent && !p.disconnecting && p.steerWait == steerWaitNone {
+		if added := p.addCancelChildren(p.busyChildren); len(added) > 0 {
+			preEffects = append(preEffects, EffectCancelChildren{ChildTargets: added})
+		}
+	}
+	out := m.checkCancelComplete(p, p.busyChildren)
+	out.Effects = append(preEffects, out.Effects...)
+	return out
+}
+
+func (m *Machine) stepWorkChangedHeld(p *promptState, relevant bool, effects []Effect) Outcome {
 	effectivelyIdle := p.holdIdle && p.activeLookups == 0
-	effects := preEffects
 	if !effectivelyIdle {
 		if p.quietRunning {
 			p.quietRunning = false
@@ -465,7 +477,7 @@ func (m *Machine) stepWorkChanged(ev EventWorkChanged) Outcome {
 		}
 		return Outcome{Effects: effects}
 	}
-	if ev.Relevant {
+	if relevant {
 		effects = append(effects, m.scheduleQuiet(p))
 	}
 	return Outcome{Effects: effects}
@@ -678,14 +690,19 @@ func (m *Machine) stepCancel(ev EventCancel) Outcome {
 		return Outcome{Reason: reasonAlreadyCancelling}
 	}
 	prev := m.phase
+	hadLostRunCancel := p.lostRunCancelling
 	p.cancelling = true
-	p.cancelByEvent = true
 	p.steers.closed = true
 	p.rootBusy = ev.RootBusy
 	p.busyChildren = slices.Clone(ev.BusyChildren)
 	p.cancelledKids = slices.Clone(ev.BusyChildren)
 	effects := m.cancelHoldAndLostTimers(p)
 	m.phase = PhaseCancelling
+	if hadLostRunCancel && p.run.complete != nil && !p.run.ended {
+		out := m.resumeRetainedCompletion(p)
+		effects = append(effects, out.Effects...)
+	}
+	p.cancelByEvent = true
 
 	if p.steers.posting > 0 && !p.steerWaitDone() {
 		effects = append(effects, m.ensureSteerWait(p, steerWaitCancel)...)
@@ -830,18 +847,23 @@ func (m *Machine) stepRootCancelDone(ev EventRootCancelDone) Outcome {
 	p.rootCancelPending = false
 	p.rootBusy = ev.RootBusy
 	p.busyChildren = slices.Clone(ev.BusyChildren)
-	var added []string
-	for _, kid := range ev.BusyChildren {
-		if !slices.Contains(p.cancelledKids, kid) {
-			p.cancelledKids = append(p.cancelledKids, kid)
-			added = append(added, kid)
-		}
-	}
+	added := p.addCancelChildren(ev.BusyChildren)
 	out := m.checkCancelComplete(p, p.busyChildren)
 	if len(added) > 0 {
 		out.Effects = append([]Effect{EffectCancelChildren{ChildTargets: added}}, out.Effects...)
 	}
 	return out
+}
+
+func (p *promptState) addCancelChildren(busyChildren []string) []string {
+	var added []string
+	for _, kid := range busyChildren {
+		if !slices.Contains(p.cancelledKids, kid) {
+			p.cancelledKids = append(p.cancelledKids, kid)
+			added = append(added, kid)
+		}
+	}
+	return added
 }
 
 func (m *Machine) finishDisconnect(p *promptState, prev Phase, effects []Effect) Outcome {
@@ -906,7 +928,7 @@ func (m *Machine) stepStreamEnded(ev EventStreamEnded) Outcome {
 	end := End{Err: ev.Err}
 	if p.steers.begun > 0 && p.ownEnded {
 		p.failedOwnEnd = &end
-		return m.enterOrContinueHold(p, reasonStreamEndedAwaitSteers)
+		return m.enterOrContinueHold(p, reasonStreamEndedAwaitSteers, false)
 	}
 	return m.commitAnswer(p, end, reasonStreamEnded)
 }
@@ -1155,15 +1177,7 @@ func (m *Machine) stepLostRunCancelResult(ev EventLostRunCancelResult) Outcome {
 	}
 	if !ev.Cancelled {
 		if p.run.complete != nil && !p.run.ended {
-			if p.run.complete.messageID == "" {
-				return m.settleOwnRun(p, nil)
-			}
-			if fin, ok := p.run.finishes[p.run.complete.messageID]; ok {
-				return m.settleOwnRun(p, &fin)
-			}
-			p.run.grace = true
-			p.run.graceFence = p.nextFence()
-			return Outcome{Effects: []Effect{EffectScheduleTimer{Kind: TimerFinishGrace, Fence: p.run.graceFence}}}
+			return m.resumeRetainedCompletion(p)
 		}
 		return m.restartLostRunChecks(p, reasonLostRunUnconfirmed)
 	}
@@ -1172,7 +1186,7 @@ func (m *Machine) stepLostRunCancelResult(ev EventLostRunCancelResult) Outcome {
 	return m.commitAnswer(p, End{Err: ErrRunLost}, reasonLostRunConfirmed)
 }
 
-func (m *Machine) enterOrContinueHold(p *promptState, reason string) Outcome {
+func (m *Machine) enterOrContinueHold(p *promptState, reason string, deferQuiet bool) Outcome {
 	prev := m.phase
 	var effects []Effect
 	if m.phase == PhaseRunning {
@@ -1183,7 +1197,7 @@ func (m *Machine) enterOrContinueHold(p *promptState, reason string) Outcome {
 			effects = append(effects, EffectScheduleTimer{Kind: TimerHoldLimit, Fence: p.holdLimitFence})
 		}
 	}
-	if p.holdIdle && p.activeLookups == 0 && p.steers.posting == 0 && !p.quietRunning && p.busyCheck == nil {
+	if !deferQuiet && p.holdIdle && p.activeLookups == 0 && p.steers.posting == 0 && !p.quietRunning && p.busyCheck == nil {
 		effects = append(effects, m.scheduleQuiet(p))
 	}
 	return Outcome{

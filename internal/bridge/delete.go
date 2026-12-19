@@ -277,7 +277,7 @@ func (a *Agent) stopSession(ctx context.Context, w *workspace, id string, s *ses
 	defer cancel()
 	if s != nil {
 		a.promptCancels.cancel("", id) // the ones still being prepared too, such as one that shows a form
-		err = a.cancelSession(ctx, s, id)
+		err = a.cancelSession(ctx, s, id, cancelTarget{})
 	}
 	for _, at := range a.sharing(w) {
 		if err == nil && (s == nil || at.cwd != s.cwd) {

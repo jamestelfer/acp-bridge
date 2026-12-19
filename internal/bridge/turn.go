@@ -1,10 +1,12 @@
 package bridge
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/jamestelfer/acp-bridge/internal/subagent"
 	"github.com/jamestelfer/acp-bridge/internal/translate"
@@ -33,6 +35,7 @@ type prompt struct {
 	s      *session
 	sid    string
 	gen    uint64 // the prompt's number among the session's prompts
+	reqKey string // ACP tap span ID for this prompt request, when seen by the tap
 	before string // ID of the last user message read before the prompt began
 	runID  string
 	text   string
@@ -48,12 +51,13 @@ type prompt struct {
 	// Guarded by s.mu.
 	lost lostRunDiag
 
-	notify     chan struct{} // wakes drivePrompt when pending has effects; capacity 1
-	done       chan struct{} // closed when the Prompt call has returned
-	closing    bool          // guards close(done) under s.mu
-	cancelDone chan struct{} // closed once drivePrompt finishes EffectCancelCrush
-	cancelOnce sync.Once
-	cancelErr  error
+	notify         chan struct{} // wakes drivePrompt when pending has effects; capacity 1
+	done           chan struct{} // closed when the Prompt call has returned
+	closing        bool          // guards close(done) under s.mu
+	cancelDone     chan struct{} // closed once drivePrompt finishes EffectCancelCrush
+	cancelOnce     sync.Once
+	cancelErr      error
+	cancelDeadline time.Time // latest caller deadline for EffectCancelCrush; guarded by s.mu
 }
 
 func (a *Agent) newPrompt(s *session, sid, text string, work *subagent.Hold, runID string) *prompt {
@@ -74,6 +78,30 @@ func (p *prompt) finishCancel(err error) {
 		p.cancelErr = err
 		close(p.cancelDone)
 	})
+}
+
+func (p *prompt) extendCancelDeadline(ctx context.Context) {
+	dl, ok := ctx.Deadline()
+	if !ok {
+		return
+	}
+	p.s.mu.Lock()
+	if dl.After(p.cancelDeadline) {
+		p.cancelDeadline = dl
+	}
+	p.s.mu.Unlock()
+}
+
+func (p *prompt) cancelTimeout(fallback time.Duration) time.Duration {
+	p.s.mu.Lock()
+	dl := p.cancelDeadline
+	p.s.mu.Unlock()
+	if !dl.IsZero() {
+		if rem := time.Until(dl); rem > fallback {
+			return rem
+		}
+	}
+	return fallback
 }
 
 func (p *prompt) enqueueLocked(effects ...turn.Effect) {

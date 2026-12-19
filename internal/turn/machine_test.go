@@ -1387,4 +1387,77 @@ func TestAssessmentRegressions(t *testing.T) {
 		_, hasNextCheck := findTimer(out.Effects, turn.TimerLostRunCheck)
 		assert.True(t, hasNextCheck)
 	})
+
+	t.Run("explicit cancel settles retained cancelled run_complete from lost-run cancel", func(t *testing.T) {
+		m := turn.NewMachine(turn.Config{LostRunQuietChecks: 1})
+		startPostedPrompt(t, m, "r1", "p1")
+		gen := m.Snapshot().Gen
+		out := m.Step(turn.EventStreamResumed{})
+		timer, _ := findTimer(out.Effects, turn.TimerLostRunCheck)
+		out = m.Step(turn.EventTimerFired{Kind: turn.TimerLostRunCheck, Fence: timer.Fence})
+		chk, _ := findEffect[turn.EffectCheckLostRun](out.Effects)
+		out = m.Step(turn.EventLostRunCheckResult{Fence: chk.Fence, Busy: false})
+		confirm, _ := findEffect[turn.EffectConfirmLostRun](out.Effects)
+		m.Step(turn.EventLostRunConfirmResult{Fence: confirm.Fence, Confirmed: true})
+
+		// Cancelled run_complete without message ID arrives while lost-run cancel is pending.
+		m.Step(turn.EventRunCompleted{RunID: "r1", Cancelled: true})
+		require.False(t, m.Snapshot().OwnEnded)
+
+		// Explicit cancel takes over and settles the retained completion.
+		out = m.Step(turn.EventCancel{Gen: gen, RootBusy: false})
+		assert.Equal(t, turn.PhaseCancelling, m.Phase())
+		assert.True(t, m.Snapshot().OwnEnded)
+		cancelEff, ok := findEffect[turn.EffectCancelCrush](out.Effects)
+		require.True(t, ok)
+
+		// Once root cancel returns, cancellation commits immediately without waiting for grace.
+		out = m.Step(turn.EventRootCancelDone{Fence: cancelEff.Fence, RootBusy: false})
+		assert.Equal(t, turn.PhaseAnswering, m.Phase())
+		assert.True(t, hasEffect[turn.EffectCommitAnswer](out.Effects))
+	})
+
+	t.Run("settlement during lost-run confirmation defers hold quiet until rebuild completes", func(t *testing.T) {
+		m := turn.NewMachine(turn.Config{LostRunQuietChecks: 1})
+		startPostedPrompt(t, m, "r1", "p1")
+		m.Step(turn.EventWorkChanged{Idle: true})
+		out := m.Step(turn.EventStreamResumed{})
+		timer, _ := findTimer(out.Effects, turn.TimerLostRunCheck)
+		out = m.Step(turn.EventTimerFired{Kind: turn.TimerLostRunCheck, Fence: timer.Fence})
+		chk, _ := findEffect[turn.EffectCheckLostRun](out.Effects)
+		m.Step(turn.EventLostRunCheckResult{Fence: chk.Fence, Busy: false})
+
+		// Own run settles while confirming: emits EffectRebuildLostRunHold and does NOT arm TimerHoldQuiet yet.
+		m.Step(turn.EventFinishRecorded{MessageID: "m1", End: turn.End{Reason: turn.StopEndTurn}})
+		out = m.Step(turn.EventRunCompleted{RunID: "r1", MessageID: "m1"})
+		assert.Equal(t, turn.PhaseHeld, m.Phase())
+		assert.True(t, hasEffect[turn.EffectRebuildLostRunHold](out.Effects))
+		_, hasQuiet := findTimer(out.Effects, turn.TimerHoldQuiet)
+		assert.False(t, hasQuiet, "TimerHoldQuiet must wait for rebuildHold's EventWorkChanged")
+
+		// Rebuild completes with idle work snapshot -> arms TimerHoldQuiet.
+		out = m.Step(turn.EventWorkChanged{Idle: true, Relevant: true})
+		_, hasQuiet = findTimer(out.Effects, turn.TimerHoldQuiet)
+		assert.True(t, hasQuiet)
+	})
+
+	t.Run("newly busy held child during explicit cancel emits EffectCancelChildren on EventWorkChanged", func(t *testing.T) {
+		m := turn.NewMachine(turn.Config{})
+		startPostedPrompt(t, m, "r1", "p1")
+		gen := m.Snapshot().Gen
+
+		out := m.Step(turn.EventCancel{Gen: gen, RootBusy: true, BusyChildren: nil})
+		cancelEff, ok := findEffect[turn.EffectCancelCrush](out.Effects)
+		require.True(t, ok)
+
+		// Child becomes busy before root cancel returns.
+		out = m.Step(turn.EventWorkChanged{RootBusy: true, BusyChildren: []string{"child-early"}, Relevant: true})
+		kids, ok := findEffect[turn.EffectCancelChildren](out.Effects)
+		require.True(t, ok)
+		assert.Equal(t, []string{"child-early"}, kids.ChildTargets)
+
+		// Root cancel returns with the same child still busy: deduplicated (no second EffectCancelChildren).
+		out = m.Step(turn.EventRootCancelDone{Fence: cancelEff.Fence, RootBusy: false, BusyChildren: []string{"child-early"}})
+		assert.False(t, hasEffect[turn.EffectCancelChildren](out.Effects))
+	})
 }

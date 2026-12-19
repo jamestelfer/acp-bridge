@@ -131,6 +131,8 @@ func (b *stubTurnBackend) CancelLostRun(ctx context.Context, _ turn.Fence, store
 
 func (b *stubTurnBackend) RebuildLostRunHold(context.Context) {}
 
+func (b *stubTurnBackend) CancelTimeout(fallback time.Duration) time.Duration { return fallback }
+
 func (b *stubTurnBackend) FinishCancel(error) {}
 
 func (b *stubTurnBackend) OnRootCancelled() {}

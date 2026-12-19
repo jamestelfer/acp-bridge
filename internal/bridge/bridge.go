@@ -709,6 +709,7 @@ func (a *Agent) runPrompt(ctx context.Context, s *session, id acp.SessionId, p c
 	if err != nil {
 		return acp.PromptResponse{}, err
 	}
+	h.reqKey = promptKeyFromContext(ctx)
 	ended := false
 	finishHold := func() {
 		if !ended {
@@ -776,6 +777,10 @@ func (a *Agent) recordTurnEnd(ctx context.Context, s *session, end turnEnd) {
 // Cancel stops the running turn, and the held subagents with a run in flight.
 // The prompt answers StopReasonCancelled once Crush has ended those runs.
 func (a *Agent) Cancel(ctx context.Context, n acp.CancelNotification) error {
+	return a.cancelWithTarget(ctx, n, cancelTarget{})
+}
+
+func (a *Agent) cancelWithTarget(ctx context.Context, n acp.CancelNotification, target cancelTarget) error {
 	ctx = a.adopt(ctx, n.Meta)
 	defer a.tap.endNotification(ctx)
 	s, err := a.lookup(n.SessionId)
@@ -783,34 +788,30 @@ func (a *Agent) Cancel(ctx context.Context, n acp.CancelNotification) error {
 		return err
 	}
 	a.log.InfoContext(ctx, "cancel requested", "session_id", string(n.SessionId))
-	return a.cancelSession(ctx, s, string(n.SessionId))
+	return a.cancelSession(ctx, s, string(n.SessionId), target)
 }
 
 // cancelSession stops what the session runs, and settles what waits on the editor
 // in it. When an active posted prompt is driven by drivePrompt, cancellation
 // flows through turn.Machine (EventCancel -> EffectWaitSteersSent ->
 // EffectCancelCrush) so steer waiting and Crush cancellation stay effect-driven.
-func (a *Agent) cancelSession(ctx context.Context, s *session, id string) error {
+func (a *Agent) cancelSession(ctx context.Context, s *session, id string, target cancelTarget) error {
 	st := s.status()
+	if target.skips(st.prompt) {
+		return nil
+	}
 	backend := a.backend(s.cwd)
 	// Active posted/local prompt: feed EventCancel into turn.Machine before
 	// withdrawing permissions so steer admission closes atomically, then let
 	// drivePrompt drain admitted steers and execute EffectCancelCrush.
 	if st.prompt != nil && st.active() && (st.Posted || st.Local) {
+		st.prompt.extendCancelDeadline(ctx)
 		out := a.stepTurn(ctx, s, id, turn.EventCancel{
 			Gen: st.gen,
 		}, stepOpts{expectedPrompt: st.prompt})
 		s.withdrawQuestions(func(k *ask) bool { return k.origin == id })
 		withdrawn := s.withdrawPermissions(causeCancelled, func(*ask) bool { return true })
-		var err error
-		if out.Reason == "" || out.Reason == "cancel_confirmed" {
-			select {
-			case <-st.prompt.cancelDone:
-				err = st.prompt.cancelErr
-			case <-ctx.Done():
-				err = ctx.Err()
-			}
-		}
+		err := a.awaitCancel(ctx, backend, s, id, st, out.Reason)
 		a.denyWithdrawn(ctx, backend, withdrawn)
 		return err
 	}
@@ -825,6 +826,34 @@ func (a *Agent) cancelSession(ctx context.Context, s *session, id string) error 
 	}
 	a.denyWithdrawn(ctx, backend, withdrawn)
 	return err
+}
+
+func (a *Agent) awaitCancel(ctx context.Context, backend Backend, s *session, id string, st turnStatus, reason string) error {
+	switch reason {
+	case "", "cancel_confirmed":
+		select {
+		case <-st.prompt.cancelDone:
+			return st.prompt.cancelErr
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	case "already_cancelling":
+		select {
+		case <-st.prompt.cancelDone:
+			if st.prompt.cancelErr == nil {
+				return nil
+			}
+			err := backend.Cancel(ctx, id)
+			if err == nil {
+				s.steersDropped(st.gen)
+			}
+			return err
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	default:
+		return nil
+	}
 }
 
 func (a *Agent) session(id string) *session { return a.reg.session(id) }

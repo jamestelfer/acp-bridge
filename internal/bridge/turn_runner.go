@@ -39,6 +39,7 @@ type turnBackend interface {
 	ConfirmLost(ctx context.Context) lostConfirmOutcome
 	CancelLostRun(ctx context.Context, fence turn.Fence, stored bool) bool
 	RebuildLostRunHold(ctx context.Context)
+	CancelTimeout(fallback time.Duration) time.Duration
 	FinishCancel(err error)
 	OnRootCancelled()
 	OnSessionDeleted()
@@ -457,6 +458,15 @@ func (r *turnRunner) startCancelLostRun(fence turn.Fence, stored bool) {
 
 func (r *turnRunner) startRebuildLostRunHold() {
 	if r.be == nil {
+		idle, waitingOn, rootBusy, activeLookups, busyChildren := r.coord.WorkSnapshot()
+		go r.sendResult(turn.EventWorkChanged{
+			Idle:          idle,
+			WaitingOn:     waitingOn,
+			RootBusy:      rootBusy,
+			ActiveLookups: activeLookups,
+			BusyChildren:  busyChildren,
+			Relevant:      true,
+		})
 		return
 	}
 	go r.be.RebuildLostRunHold(r.workerCtx)
@@ -486,8 +496,9 @@ func (r *turnRunner) cancelCrush(eff turn.EffectCancelCrush) {
 		return
 	}
 	r.cancelStarted = true
+	timeout := r.be.CancelTimeout(r.timing.RestCheckWait)
 	go func() {
-		cctx, cancel := context.WithTimeout(context.WithoutCancel(r.ctx), r.timing.RestCheckWait)
+		cctx, cancel := context.WithTimeout(context.WithoutCancel(r.ctx), timeout)
 		defer cancel()
 		var rootErr error
 		defer func() { r.be.FinishCancel(rootErr) }()

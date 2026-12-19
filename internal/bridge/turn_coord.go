@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"time"
 
 	"github.com/coder/acp-go-sdk"
 
@@ -500,6 +501,10 @@ func (b *promptBackend) CancelLostRun(ctx context.Context, fence turn.Fence, sto
 
 func (b *promptBackend) RebuildLostRunHold(ctx context.Context) {
 	b.a.finishLostRunFromStored(ctx, b.s, b.p, b.sid)
+}
+
+func (b *promptBackend) CancelTimeout(fallback time.Duration) time.Duration {
+	return b.p.cancelTimeout(fallback)
 }
 
 func (b *promptBackend) FinishCancel(err error) {
