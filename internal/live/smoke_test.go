@@ -804,18 +804,18 @@ var modelChecks = []struct {
 					TextResourceContents: &acp.TextResourceContents{
 						Uri:      "file://" + filepath.ToSlash(filepath.Join(cwd, "note.txt")),
 						MimeType: &noteMime,
-						Text:     "secret_token=SMOKE_ATTACH_7391\n",
+						Text:     "note_code=SMOKE_ATTACH_7391\n",
 					},
 				},
 			},
 		}
 
-		ask := acp.TextBlock("Read the attached note and repeat the exact secret_token value from it. " +
+		ask := acp.TextBlock("Read the attached note and repeat the exact note_code value from it. " +
 			"Then name the single colour that fills the attached image, in one word.")
 		resp, err := b.turn(ctx, sid, ask, note, img)
 		if reqErr, ok := errors.AsType[*acp.RequestError](err); ok && strings.Contains(string(reqErr.Data), "does not accept images") {
 			assert.Equal(t, acp.NewInvalidParams(nil).Code, reqErr.Code, "an image for a model without vision is refused as invalid params")
-			resp = prompt(t, ctx, b, sid, acp.TextBlock("Read the attached note and repeat the exact secret_token value from it."), note)
+			resp = prompt(t, ctx, b, sid, acp.TextBlock("Read the attached note and repeat the exact note_code value from it."), note)
 			assert.Equal(t, acp.StopReasonEndTurn, resp.StopReason)
 			assert.Contains(t, ed.resetText(), "SMOKE_ATTACH_7391")
 			return
