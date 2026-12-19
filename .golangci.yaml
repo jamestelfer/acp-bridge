@@ -30,10 +30,12 @@ linters:
     - prealloc      # Suggest slice preallocations
     - revive        # Flexible linting framework
     - depguard      # Enforce project dependency boundaries
+    - gochecksumtype # Check exhaustiveness of sum type switches on turn.Event and turn.Effect
 
     # Logging and diagnostics invariants (ADR 14)
     - sloglint      # Structured, context-carrying slog calls
     - forbidigo     # Output and wrapper boundaries
+    - exhaustive    # Enforce exhaustive switches on turn phases, events, and effects
 
     # Tests in internal/bridge run in parallel (#182); see the exclusion below
     - paralleltest
@@ -63,6 +65,32 @@ linters:
           deny:
             - pkg: log$
               desc: Log with log/slog through the logger from internal/diag; the standard log package writes to stderr.
+        turn-pure-core:
+          list-mode: lax
+          files:
+            - "**/internal/turn/*.go"
+            - "!**/*_test.go"
+          deny:
+            - pkg: time$
+              desc: internal/turn is pure; request timers as effects and handle expiry as events.
+            - pkg: context$
+              desc: internal/turn performs no I/O or cancellation waits.
+            - pkg: sync$
+              desc: The coordinator in internal/bridge owns locking; internal/turn is single-threaded.
+            - pkg: sync/
+              desc: The coordinator in internal/bridge owns locking; internal/turn is single-threaded.
+            - pkg: net/http$
+              desc: internal/turn performs no I/O; return structured reasons in decisions.
+            - pkg: io$
+              desc: internal/turn performs no I/O; return structured reasons in decisions.
+            - pkg: os$
+              desc: internal/turn performs no I/O; return structured reasons in decisions.
+            - pkg: log/slog$
+              desc: internal/turn performs no logging; return structured reasons in decisions.
+            - pkg: github.com/jamestelfer/acp-bridge/
+              desc: internal/turn is a leaf package and must not import other internal packages.
+            - pkg: github.com/coder/acp-go-sdk
+              desc: Keep protocol types in internal/bridge; map stop reasons at the boundary.
 
     sloglint:
       no-global: all            # use the logger the code was given, never slog.Default
@@ -90,6 +118,14 @@ linters:
           msg: diagnostic output is built in internal/diag only (diag.Open, diag.NewLogger), so every record carries trace context.
         - pattern: Connection.*(SendNotification|SendRequestNoResult)|^acp\.SendRequest$
           msg: send to the editor through the editorConn wrapper in internal/bridge/editor.go, which stamps the sender's trace context.
+        - pattern: ^time\.AfterFunc$
+          msg: turn timers are effect-driven in drivePrompt; do not use time.AfterFunc in turn state.
+
+    exhaustive:
+      explicit-exhaustive: true
+      default-signifies-exhaustive: false
+      check:
+        - switch
 
     staticcheck:
       checks: ["all", "-ST1000"]  # Disable package comment requirement
@@ -183,6 +219,17 @@ linters:
           - sloglint
         text: "key is forbidden"
         # diag stamps trace_id, span_id and parent_span_id itself.
+
+      # Turn timer boundary: forbid time.AfterFunc in turn state files only.
+      - path-except: ^internal/bridge/(turn(_runner)?|run|hold|lost_run)\.go$
+        linters:
+          - forbidigo
+        text: 'time\.AfterFunc'
+
+      # Enforce exhaustive switches in internal/turn and internal/bridge only.
+      - path-except: ^internal/(turn|bridge)/
+        linters:
+          - exhaustive
 
       # Allow dynamic errors in certain contexts
       - text: "G204"  # Subprocess with variable (command injection)

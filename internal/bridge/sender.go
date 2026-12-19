@@ -76,11 +76,11 @@ func (q *sender) flush(done <-chan struct{}) {
 func (a *Agent) enqueue(sid string, write func()) (deep, tracked bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	s := a.sessions[sid]
+	s := a.reg.sessions[sid]
 	if s == nil {
 		return false, false
 	}
-	w := a.workspaces[s.cwd]
+	w := a.streams.workspaces[s.cwd]
 	if w == nil {
 		return false, false
 	}
@@ -150,13 +150,6 @@ func (a *Agent) sendBuilt(ctx context.Context, sid acp.SessionId, guard sync.Loc
 	}
 }
 
-// eventHandled runs afterEvent behind the updates the event queued.
-func (a *Agent) eventHandled(w *workspace) {
-	if a.afterEvent != nil {
-		w.out.later(a.afterEvent)
-	}
-}
-
 // flushAll waits, up to ReplyWait for all of them together, for every
 // directory's queued updates to be written before the bridge exits. Unlike
 // flush, it waits after the editor's connection has closed too: an editor that
@@ -164,7 +157,7 @@ func (a *Agent) eventHandled(w *workspace) {
 // is gone.
 func (a *Agent) flushAll(ctx context.Context) {
 	a.mu.Lock()
-	dirs := slices.Collect(maps.Values(a.workspaces))
+	dirs := slices.Collect(maps.Values(a.streams.workspaces))
 	a.mu.Unlock()
 	wait, cancel := context.WithTimeout(context.WithoutCancel(ctx), a.timing.ReplyWait)
 	defer cancel()

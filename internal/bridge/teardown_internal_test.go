@@ -16,6 +16,7 @@ import (
 	"github.com/jamestelfer/acp-bridge/internal/diag"
 	"github.com/jamestelfer/acp-bridge/internal/subagent"
 	"github.com/jamestelfer/acp-bridge/internal/translate"
+	"github.com/jamestelfer/acp-bridge/internal/turn"
 )
 
 type droppable struct {
@@ -35,15 +36,17 @@ func newDroppable(t *testing.T) *droppable {
 	tree := subagent.NewTree()
 	a := &Agent{
 		log: diag.NewLogger(new(discard), slog.LevelDebug), timing: defaultTiming(),
-		sessions: map[string]*session{}, workspaces: map[string]*workspace{},
 		tree: tree, work: subagent.NewTracker(tree),
 		spans: turnTrace{serve: t.Context()},
 	}
+	a.streams.init(a, nil)
+	a.config.init(a)
+	a.reg.init(a)
 	a.timing.HoldQuiet = 20 * time.Millisecond
 	w := &workspace{ready: make(chan struct{}), tr: translate.New()}
-	a.workspaces["/p"] = w
+	a.streams.workspaces["/p"] = w
 	root := &session{cwd: "/p"}
-	a.sessions["root"] = root
+	a.reg.sessions["root"] = root
 	d := &droppable{a: a, w: w, root: root, child: subagent.ChildID("msg-1", "call_1")}
 	var parser crushevent.Parser
 	d.observe = func(data string) {
@@ -114,11 +117,8 @@ func TestDropSessionSettlesTheHoldOfAHeldRootThatOwesAReport(t *testing.T) {
 	d := newDroppable(t)
 	idle, why := d.a.work.Idle(d.p.work)
 	require.False(t, idle, why)
-	ended := make(chan turnEnd, 1)
-	go func() { ended <- d.a.awaitWork(t.Context(), d.root, d.p, "root") }()
-	d.p.poke()
-	require.Eventually(t, func() bool { return len(d.p.changed) == 0 }, 2*time.Second, time.Millisecond,
-		"the prompt is waiting: it took the poke") // a poke before the settle would be spent on it
+	ended := make(chan turn.End, 1)
+	go func() { ended <- d.a.drivePrompt(t.Context(), d.root, d.p, "root") }()
 
 	d.a.dropSession("root", "the bridge is stopping")
 
@@ -155,14 +155,14 @@ func TestDropSessionRefusesALaterPromptAndIsRepeatable(t *testing.T) {
 	assert.NotNil(t, d.a.dropSession("root", "closed"))
 	assert.Nil(t, d.a.dropSession("root", "closed"), "a session already dropped")
 
-	assert.ErrorIs(t, d.root.beginPrompt(&prompt{}, false), errClosing)
+	assert.ErrorIs(t, d.root.beginPrompt(&prompt{}, turn.Config{}, false), errClosing)
 }
 
 func TestDropSessionLeavesOtherSessionsAlone(t *testing.T) {
 	t.Parallel()
 	d := newDroppable(t)
 	other := &session{cwd: "/p"}
-	d.a.sessions["other"] = other
+	d.a.reg.sessions["other"] = other
 
 	d.a.dropSession("root", "closed")
 

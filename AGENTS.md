@@ -111,6 +111,14 @@ Cite PRs, issues, ADRs, tests or file paths, never commit hashes. Branches are s
 - Logging and diagnostics: log with `log/slog` through the logger from `internal/diag`, always the `*Context` methods and a constant message. Lint rejects the standard `log` package, `os.Stdout`/`os.Stderr` and `fmt.Print*` outside `cmd/acp-bridge/main.go`, and direct SDK sends to the editor. `REVIEW.md` holds the rules lint cannot check.
 - `http.Server` always gets an explicit `ReadHeaderTimeout` and `IdleTimeout`.
 
+### Turn state machine
+
+- **Decide in `internal/turn`, act in `internal/bridge`.** Turn lifecycle decisions (run matching, steer admission, busy-check commit, open child-call ownership, cancellation, and lost-run policy) live in `internal/turn`. Goroutines, timers, HTTP calls, and editor flushes live in `drivePrompt` and never make policy decisions.
+- **No silent authority.** Every async effect (timer, REST check, cancel worker) carries `(promptGen, workRev)` or an attempt ID. Results return as typed events; `internal/turn` decides whether to accept or discard them.
+- **One linearisation point per commitment.** Never read two independently locked snapshots and act on their combination. Any event that can invalidate a commit passes through the same coordinator boundary as the commit itself.
+- **No `time.AfterFunc` or bare channels for turn state.** Turn timers are effects owned by `drivePrompt`, tested with `testing/synctest`.
+- **Bug fixes start as pure event replays.** Reproduce a stuck or premature turn as a sequence of `turn.Event` values in `internal/turn` before touching `fakeCrush` or live tests.
+
 ## Releases
 
 release-please opens a release PR from Conventional Commits on `main`. Merging it creates a draft release and pushes the `v*` tag; `release.yml` then runs the shared chinmina GoReleaser workflow, which builds the matrix, generates `install.sh` via binstaller, attests provenance, publishes the draft, and commits the Homebrew cask to `jamestelfer/homebrew-tap` and the Nix recipe to `jamestelfer/nixpkgs`. The workflows mint keyless tokens through octo-sts, against the `release-please-acp-bridge`, `release-acp-bridge` and `release-tap` trust policies in `jamestelfer/.github`. Repository configuration follows `docs/reference/repository-configuration.md` in `chinmina/.github`.

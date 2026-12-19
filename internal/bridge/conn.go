@@ -100,7 +100,7 @@ func (a *Agent) messageArrived(method string, p rpcParams, key string) {
 	if method == acp.AgentMethodSessionSetMode ||
 		method == acp.AgentMethodSessionSetConfigOption && p.configID() == string(modeConfigID) {
 		if s := a.visibleSession(p.SessionID); s != nil {
-			a.modeTurns.arrived(key, s.cwd)
+			a.config.turns.arrived(key, s.cwd)
 		}
 	}
 	if method == agentMethodSessionSteering {
@@ -112,7 +112,7 @@ func (a *Agent) messageArrived(method string, p rpcParams, key string) {
 // not its handler ran.
 func (a *Agent) messageAnswered(key string) {
 	a.promptCancels.retire(key)
-	a.modeTurns.retire(key)
+	a.config.turns.retire(key)
 	a.steerTurns.retire(key)
 }
 
@@ -165,7 +165,7 @@ func (a *Agent) handleACP(ctx context.Context, method string, params acp.ExtRequ
 		}
 		// Registered only once valid, so a malformed prompt never replaces
 		// the one running.
-		reqCtx, cancel := context.WithCancel(ctx)
+		reqCtx, cancel := context.WithCancel(withPromptKey(ctx, key))
 		donePrompt := a.promptCancels.register(key, string(req.SessionId), cancel)
 		defer donePrompt()
 		resp, err := a.Prompt(reqCtx, req)
@@ -178,16 +178,16 @@ func (a *Agent) handleACP(ctx context.Context, method string, params acp.ExtRequ
 	case acp.AgentMethodSessionSetMode:
 		// An invalid request never takes its turn. It is given up here, not only
 		// as the response is written, which a slow editor can hold up.
-		defer a.modeTurns.retire(messageKey(params))
+		defer a.config.turns.retire(messageKey(params))
 		return dispatchRequest(ctx, params, a.SetSessionMode)
 	case acp.AgentMethodSessionSetConfigOption:
-		defer a.modeTurns.retire(messageKey(params)) // as above, for the mode option
+		defer a.config.turns.retire(messageKey(params)) // as above, for the mode option
 		return dispatchRequest(ctx, params, a.SetSessionConfigOption)
 	case agentMethodSessionSteering:
 		defer a.steerTurns.retire(messageKey(params)) // as for a mode change
 		return dispatchRequest(ctx, params, a.steer)
 	case agentMethodSessionSetModel:
-		return dispatchRequest(ctx, params, a.setSessionModel)
+		return dispatchRequest(ctx, params, a.config.setSessionModel)
 	default:
 		return nil, acp.NewMethodNotFound(method)
 	}
@@ -202,8 +202,42 @@ func (a *Agent) handleCancel(ctx context.Context, params acp.ExtRequest) *acp.Re
 		a.promptCancels.retire(key)
 		return reqErr
 	}
-	a.promptCancels.cancel(key, string(req.SessionId))
-	return toReqErr(a.Cancel(ctx, req))
+	target := a.promptCancels.cancel(key, string(req.SessionId))
+	return toReqErr(a.cancelWithTarget(ctx, req, target))
+}
+
+type promptKeyContextKey struct{}
+
+func withPromptKey(ctx context.Context, key string) context.Context {
+	if key == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, promptKeyContextKey{}, key)
+}
+
+func promptKeyFromContext(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	key, _ := ctx.Value(promptKeyContextKey{}).(string)
+	return key
+}
+
+// cancelTarget records which prompts a session/cancel was sent after when the
+// input reader saw it. When scoped is false (session deletion or direct
+// Agent.Cancel), cancellation applies to the whole session.
+type cancelTarget struct {
+	scoped bool
+	keys   map[string]bool
+}
+
+func (t cancelTarget) skips(p *prompt) bool {
+	return t.scoped && p != nil && p.reqKey != "" && !t.keys[p.reqKey]
+}
+
+type cancelEntry struct {
+	sessionID string
+	seq       uint64
 }
 
 // promptCancels tracks, per session, the prompts in flight and their cancel
@@ -225,7 +259,7 @@ type promptCancels struct {
 	seq     uint64
 	prompts map[string]*promptEntry          // by key
 	bySess  map[string]map[*promptEntry]bool // in-flight prompts by session
-	cancels map[string]string                // session/cancel key → session, until its handler runs
+	cancels map[string]cancelEntry           // session/cancel key → session + arrival seq, until its handler runs
 }
 
 // promptEntry is one session/prompt in flight.
@@ -256,7 +290,7 @@ func (c *promptCancels) arrived(method, sessionID, key string) {
 		for e := range c.bySess[sessionID] {
 			e.cancelled = true
 		}
-		c.cancels[key] = sessionID
+		c.cancels[key] = cancelEntry{sessionID: sessionID, seq: c.seq}
 	}
 }
 
@@ -296,21 +330,33 @@ func (c *promptCancels) register(key, sessionID string, cancel context.CancelFun
 }
 
 // cancel interrupts the prompts that the session/cancel known by key was sent
-// after. A cancel the tap did not see cancels every prompt of sessionID.
-func (c *promptCancels) cancel(key, sessionID string) {
+// after, and returns the target set so cancelSession will not cancel a prompt
+// sent after the cancel. A cancel the tap did not see cancels every prompt of
+// sessionID.
+func (c *promptCancels) cancel(key, sessionID string) cancelTarget {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.init()
-	tapSession, seen := c.cancels[key]
+	entry, seen := c.cancels[key]
 	delete(c.cancels, key)
 	if seen {
-		sessionID = tapSession
+		sessionID = entry.sessionID
 	}
+	var keys map[string]bool
 	for e := range c.bySess[sessionID] {
-		if (e.cancelled || !seen) && e.cancel != nil {
-			e.cancel()
+		if !seen || (e.cancelled && e.seq <= entry.seq) {
+			if seen && e.key != "" {
+				if keys == nil {
+					keys = map[string]bool{}
+				}
+				keys[e.key] = true
+			}
+			if e.cancel != nil {
+				e.cancel()
+			}
 		}
 	}
+	return cancelTarget{scoped: seen, keys: keys}
 }
 
 // retire forgets the message known by key once it has been answered, whether
@@ -332,7 +378,7 @@ func (c *promptCancels) init() {
 	if c.prompts == nil {
 		c.prompts = map[string]*promptEntry{}
 		c.bySess = map[string]map[*promptEntry]bool{}
-		c.cancels = map[string]string{}
+		c.cancels = map[string]cancelEntry{}
 	}
 }
 

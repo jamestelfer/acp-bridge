@@ -67,11 +67,11 @@ func compact() command {
 
 // fetchCommands reads the commands Crush offers in the directory. A list that
 // cannot be read is left out, and the rest are offered.
-func (a *Agent) fetchCommands(ctx context.Context, b Backend) []command {
+func (c *dirConfig) fetchCommands(ctx context.Context, b Backend) []command {
 	list := []command{compact()}
 	skills, err := b.Skills(ctx)
 	if err != nil {
-		a.log.WarnContext(ctx, "skills not read; not offered as commands", "error", err)
+		c.a.log.WarnContext(ctx, "skills not read; not offered as commands", "error", err)
 	}
 	for _, sk := range skills {
 		if !sk.UserInvocable {
@@ -84,7 +84,7 @@ func (a *Agent) fetchCommands(ctx context.Context, b Backend) []command {
 	}
 	prompts, err := b.MCPPrompts(ctx)
 	if err != nil {
-		a.log.WarnContext(ctx, "MCP prompts not read; not offered as commands", "error", err)
+		c.a.log.WarnContext(ctx, "MCP prompts not read; not offered as commands", "error", err)
 	}
 	for _, p := range prompts {
 		list = append(list, command{
@@ -129,14 +129,14 @@ func commandsValue(list []command, seq uint64) dirValue {
 // refreshCommands reads the directory's commands and advertises them to every
 // session the editor knows there, when they changed. A session the editor
 // learns of later is sent them when it is shown.
-func (a *Agent) refreshCommands(ctx context.Context, cwd string) {
+func (c *dirConfig) refreshCommands(ctx context.Context, cwd string) {
 	ctx = context.WithoutCancel(ctx)
-	w, b := a.dir(cwd), a.backend(cwd)
+	w, b := c.a.dir(cwd), c.a.backend(cwd)
 	if w == nil || b == nil {
 		return
 	}
 	seq := w.cmdSeq.Add(1)
-	list := a.fetchCommands(ctx, b)
+	list := c.fetchCommands(ctx, b)
 	w.trMu.Lock()
 	defer w.trMu.Unlock()
 	if w.cmds.seq > seq {
@@ -145,7 +145,7 @@ func (a *Agent) refreshCommands(ctx context.Context, cwd string) {
 	same := w.cmds.loaded && slices.EqualFunc(w.cmds.list, list, sameCommand)
 	w.cmds = commandSet{loaded: true, seq: seq, list: list}
 	if !same {
-		a.publish(ctx, cwd, w, slotCommands, commandsValue(list, seq), "")
+		c.publish(ctx, cwd, w, slotCommands, commandsValue(list, seq), "")
 	}
 }
 
@@ -158,17 +158,17 @@ func sameCommand(x, y command) bool {
 // followUp brings the session up to date once the editor has the session/new,
 // session/load or session/resume response that carries answer: it sends what the
 // response does not carry, then the directory's commands, read again from Crush.
-func (a *Agent) followUp(ctx context.Context, id, cwd string, answer answerSeqs) {
-	s := a.session(id)
+func (c *dirConfig) followUp(ctx context.Context, id, cwd string, answer answerSeqs) {
+	s := c.a.session(id)
 	if s == nil {
 		return
 	}
-	a.afterAnswer(ctx, s, cwd, func(written writtenState) {
-		a.showSession(ctx, id, answer, written)
-		a.refreshCommands(ctx, cwd)
-		if a.advertised != nil {
-			a.flush(ctx, cwd)
-			a.advertised(id)
+	c.afterAnswer(ctx, s, cwd, func(written writtenState) {
+		c.showSession(ctx, id, answer, written)
+		c.refreshCommands(ctx, cwd)
+		if c.advertised != nil {
+			c.a.flush(ctx, cwd)
+			c.advertised(id)
 		}
 	})
 }
@@ -176,7 +176,7 @@ func (a *Agent) followUp(ctx context.Context, id, cwd string, answer answerSeqs)
 // matchCommand returns the advertised command a prompt's text invokes, and the
 // text after it. A prompt that names no advertised command, such as a path,
 // is not one.
-func (a *Agent) matchCommand(ctx context.Context, cwd, text string) (command, string, bool) {
+func (c *dirConfig) matchCommand(ctx context.Context, cwd, text string) (command, string, bool) {
 	rest, ok := strings.CutPrefix(text, "/")
 	if !ok {
 		return command{}, "", false
@@ -185,7 +185,7 @@ func (a *Agent) matchCommand(ctx context.Context, cwd, text string) (command, st
 	if i := strings.IndexAny(name, "\n\t"); i >= 0 {
 		name, args = name[:i], rest[i+1:]
 	}
-	w := a.dir(cwd)
+	w := c.a.dir(cwd)
 	if w == nil {
 		return command{}, "", false
 	}
@@ -193,7 +193,7 @@ func (a *Agent) matchCommand(ctx context.Context, cwd, text string) (command, st
 	loaded := w.cmds.loaded
 	w.trMu.Unlock()
 	if !loaded {
-		a.refreshCommands(ctx, cwd)
+		c.refreshCommands(ctx, cwd)
 	}
 	w.trMu.Lock()
 	cmd, found := w.cmds.find(name)
@@ -202,7 +202,8 @@ func (a *Agent) matchCommand(ctx context.Context, cwd, text string) (command, st
 }
 
 // runCommand runs a slash command the prompt invokes.
-func (a *Agent) runCommand(ctx context.Context, s *session, id acp.SessionId, p crush.Prompt, cmd command, args string) (acp.PromptResponse, error) {
+func (c *dirConfig) runCommand(ctx context.Context, s *session, id acp.SessionId, p crush.Prompt, cmd command, args string) (acp.PromptResponse, error) {
+	a := c.a
 	a.log.InfoContext(ctx, "slash command", "command", cmd.name)
 	switch cmd.kind {
 	case cmdCompact:
@@ -210,7 +211,7 @@ func (a *Agent) runCommand(ctx context.Context, s *session, id acp.SessionId, p 
 			return acp.PromptResponse{}, a.refuseContent(ctx, id, err)
 		}
 		p.Text = "" // Crush stores no user message for a compaction
-		return a.runPrompt(ctx, s, id, p, a.postCompact(s))
+		return a.runPrompt(ctx, s, id, p, c.postCompact(s))
 	case cmdSkill:
 		skill, err := a.backend(s.cwd).ReadSkill(ctx, cmd.skillID)
 		if err != nil {
@@ -223,7 +224,7 @@ func (a *Agent) runCommand(ctx context.Context, s *session, id acp.SessionId, p 
 		})
 		return a.runPrompt(ctx, s, id, p, a.postPrompt)
 	case cmdMCP:
-		return a.runMCPPrompt(ctx, s, id, p, cmd, args)
+		return c.runMCPPrompt(ctx, s, id, p, cmd, args)
 	}
 	return a.runPrompt(ctx, s, id, p, a.postPrompt)
 }
@@ -232,13 +233,14 @@ func (a *Agent) runCommand(ctx context.Context, s *session, id acp.SessionId, p 
 // call returns once the summary is stored and sends no run_complete, so the
 // call's return ends the prompt's run. session/cancel reaches Crush through
 // its cancel endpoint, which deletes the summary and ends the call.
-func (a *Agent) postCompact(s *session) postFunc {
+func (c *dirConfig) postCompact(s *session) postFunc {
+	a := c.a
 	return func(ctx context.Context, backend Backend, sid string, _ crush.Prompt, p *prompt) error {
 		s.runsLocally(p)
-		ended := a.compactionsEnded(s.cwd, sid)
+		ended := c.compactionsEnded(s.cwd, sid)
 		go func() {
 			err := backend.Summarize(context.WithoutCancel(ctx), sid)
-			a.awaitCompactionShown(s.cwd, sid, ended)
+			c.awaitCompactionShown(s.cwd, sid, ended)
 			end := turnEnd{reason: acp.StopReasonEndTurn}
 			switch {
 			case p.stopped():
@@ -248,7 +250,7 @@ func (a *Agent) postCompact(s *session) postFunc {
 			case err != nil:
 				end.err = internalError("crush did not compact the session: " + err.Error())
 			}
-			s.settleLocal(p, end)
+			a.settleLocal(ctx, s, sid, p, end)
 		}()
 		return nil
 	}
@@ -256,8 +258,8 @@ func (a *Agent) postCompact(s *session) postFunc {
 
 // compactionsEnded is how many of the session's compactions the editor has
 // been sent the end of.
-func (a *Agent) compactionsEnded(cwd, sid string) int {
-	w := a.dir(cwd)
+func (c *dirConfig) compactionsEnded(cwd, sid string) int {
+	w := c.a.dir(cwd)
 	if w == nil {
 		return 0
 	}
@@ -271,19 +273,20 @@ func (a *Agent) compactionsEnded(cwd, sid string) int {
 // answers the summarize call as it publishes the summary's last update, which
 // the event stream may deliver after the answer. An empty session, which
 // Crush leaves as it is, waits the whole grace.
-func (a *Agent) awaitCompactionShown(cwd, sid string, before int) {
-	deadline := time.Now().Add(a.timing.FinishGrace)
-	for a.compactionsEnded(cwd, sid) <= before && time.Now().Before(deadline) {
+func (c *dirConfig) awaitCompactionShown(cwd, sid string, before int) {
+	deadline := time.Now().Add(c.a.timing.FinishGrace)
+	for c.compactionsEnded(cwd, sid) <= before && time.Now().Before(deadline) {
 		time.Sleep(5 * time.Millisecond)
 	}
 }
 
 // runMCPPrompt expands an MCP prompt with the arguments typed after it, asks
 // for them when they are missing, and runs the result as the prompt.
-func (a *Agent) runMCPPrompt(ctx context.Context, s *session, id acp.SessionId, p crush.Prompt, cmd command, args string) (acp.PromptResponse, error) {
+func (c *dirConfig) runMCPPrompt(ctx context.Context, s *session, id acp.SessionId, p crush.Prompt, cmd command, args string) (acp.PromptResponse, error) {
+	a := c.a
 	values := parseArguments(cmd.prompt.Arguments, args)
 	if needsArguments(cmd.prompt.Arguments, values, args) {
-		asked, ok, err := a.askArguments(ctx, id, cmd, values)
+		asked, ok, err := c.askArguments(ctx, id, cmd, values)
 		if err != nil {
 			return acp.PromptResponse{}, err
 		}
@@ -366,7 +369,8 @@ func missingArguments(defs []crush.MCPPromptArgument, values map[string]string) 
 // it offers form elicitation. ok is false when the user cancelled or declined.
 // Without forms, values comes back as it is, and the caller explains what is
 // missing.
-func (a *Agent) askArguments(ctx context.Context, id acp.SessionId, cmd command, values map[string]string) (map[string]string, bool, error) {
+func (c *dirConfig) askArguments(ctx context.Context, id acp.SessionId, cmd command, values map[string]string) (map[string]string, bool, error) {
+	a := c.a
 	if !a.clientCaps().elicitationForm {
 		return values, true, nil
 	}

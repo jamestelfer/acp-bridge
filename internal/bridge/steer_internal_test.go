@@ -1,72 +1,34 @@
 package bridge
 
 import (
-	"context"
 	"testing"
 	"testing/synctest"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/jamestelfer/acp-bridge/internal/crushevent"
+	"github.com/jamestelfer/acp-bridge/internal/turn"
 )
 
 func userMessageOf(id, text string, hidden bool) *crushevent.Message {
-	return &crushevent.Message{ID: id, Role: "user", Parts: []crushevent.Part{{Type: "text", Text: &crushevent.Text{Text: text, Hidden: hidden}}}}
+	return &crushevent.Message{
+		ID:        id,
+		SessionID: "root",
+		Role:      "user",
+		Parts:     []crushevent.Part{{Type: "text", Text: &crushevent.Text{Text: text, Hidden: hidden}}},
+	}
 }
 
 // steerablePrompt is a prompt whose own run is under way.
 func steerablePrompt(t *testing.T, a *Agent, s *session) *prompt {
 	t.Helper()
+	a.reg.sessions["root"] = s
 	p := begin(t, a, s, "hello", "run-1")
 	s.promptPosted(p)
-	s.noteUserMessage(userMessageOf("u1", "hello", false))
+	a.noteUserMessage(t.Context(), userMessageOf("u1", "hello", false))
 	a.work.SetBusy("root", true)
 	return p
-}
-
-// busyReader is a Backend that only answers whether a session is busy.
-type busyReader struct {
-	Backend
-	busy func() bool
-}
-
-func (b busyReader) SessionBusy(context.Context, string) (bool, error) { return b.busy(), nil }
-
-// A steer that Crush takes after it was asked whether the session is busy, and
-// before the prompt ends on the answer, has a run the answer does not show.
-func TestASteerSentDuringTheBusyCheckKeepsThePromptHeld(t *testing.T) {
-	t.Parallel()
-	for name, sentBefore := range map[string]bool{"sent during the check": false, "on its way before the check": true} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			a, s := turnAgent(), &session{cwd: "/p"}
-			p := steerablePrompt(t, a, s)
-			send := func() {
-				m, _ := s.beginSteer(p, "use tabs", true)
-				require.NotNil(t, m)
-				if !sentBefore {
-					s.steerSent(p, m, true)
-				}
-			}
-			a.workspaces = map[string]*workspace{"/p": {be: busyReader{busy: func() bool { // idle when asked
-				if !sentBefore {
-					send()
-				}
-				return false
-			}}}}
-			if sentBefore {
-				send()
-			}
-			checks := 0
-
-			_, done := a.confirmIdle(t.Context(), s, p, true, &checks)
-
-			assert.False(t, done)
-			assert.True(t, a.status("root", s).steerable(), "it still takes steers")
-		})
-	}
 }
 
 // The editor's answer is about the turn the steer was checked against, and the
@@ -75,10 +37,10 @@ func TestASteerDoesNotJoinALaterPrompt(t *testing.T) {
 	t.Parallel()
 	a, s := turnAgent(), &session{}
 	checked := steerablePrompt(t, a, s)
+	a.noteRootTurnEnded(t.Context(), s, "root", "m1", turnEnd{})
 	later := begin(t, a, s, "next", "run-2")
 	s.promptPosted(later)
-	s.noteUserMessage(userMessageOf("u9", "next", false))
-	later.root = rootOwn
+	a.noteUserMessage(t.Context(), userMessageOf("u9", "next", false))
 	require.True(t, a.status("root", s).steerable())
 
 	_, ok := s.beginSteer(checked, "use tabs", true)
@@ -86,55 +48,42 @@ func TestASteerDoesNotJoinALaterPrompt(t *testing.T) {
 	assert.False(t, ok)
 }
 
-// Only checks that fail one after another end the wait for a steer.
-func TestABusyAnswerStartsTheCountOfFailedChecksAgain(t *testing.T) {
-	t.Parallel()
-	a, s := turnAgent(), &session{cwd: "/p"}
-	p := steerablePrompt(t, a, s)
-	m, _ := s.beginSteer(p, "use tabs", true)
-	s.steerSent(p, m, true)
-	a.workspaces = map[string]*workspace{"/p": {be: busyReader{busy: func() bool { return true }}}}
-	for range maxUncheckedSteer - 1 {
-		require.True(t, s.recheckSteer(p, true))
-	}
-	checks := 0
-
-	_, done := a.confirmIdle(t.Context(), s, p, true, &checks)
-
-	require.False(t, done)
-	assert.True(t, s.recheckSteer(p, true))
-}
-
-func TestAPromptThatSettledTakesNoMoreSteers(t *testing.T) {
-	t.Parallel()
-	a, s := turnAgent(), &session{cwd: "/p"}
-	p := steerablePrompt(t, a, s)
-	a.workspaces = map[string]*workspace{"/p": {be: busyReader{busy: func() bool { return false }}}}
-	checks := 0
-
-	_, done := a.confirmIdle(t.Context(), s, p, true, &checks)
-
-	require.True(t, done)
-	_, ok := s.beginSteer(p, "too late", true)
-	assert.False(t, ok)
-}
-
 // A Crush that never answers a steer does not hold up a cancel for ever.
 func TestClosingSteersWaitsForAtMostSteerWait(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		a, s := turnAgent(), &session{}
+		a, s := turnAgent(), &session{cwd: "/w"}
+		a.streams.workspaces["/w"] = &workspace{ready: make(chan struct{})}
+		a.reg.sessions["root"] = s
 		p := steerablePrompt(t, a, s)
-		m, _ := s.beginSteer(p, "use tabs", true)
-		require.NotNil(t, m)
+		steerID, ok := s.beginSteer(p, "use tabs", true)
+		require.True(t, ok)
 
-		began := time.Now()
-		a.closeSteers(t.Context(), s, p)
-		assert.Equal(t, a.timing.SteerWait, time.Since(began))
+		// Cancel while steer POST is in flight: machine enters PhaseCancelling
+		// and schedules TimerSteerWait instead of immediately cancelling Crush.
+		out := a.stepTurn(t.Context(), s, "root", turn.EventCancel{Gen: p.gen, RootBusy: true}, stepOpts{expectedPrompt: p})
+		var waitFence turn.Fence
+		for _, eff := range out.Effects {
+			if st, ok := eff.(turn.EffectScheduleTimer); ok && st.Kind == turn.TimerSteerWait {
+				waitFence = st.Fence
+			}
+			_, isCancel := eff.(turn.EffectCancelCrush)
+			assert.False(t, isCancel, "must wait for admitted steer before cancelling Crush")
+		}
+		require.NotZero(t, waitFence.Attempt)
 
-		s.steerSent(p, m, true)
-		a.closeSteers(t.Context(), s, p)
-		assert.Equal(t, a.timing.SteerWait, time.Since(began), "Crush has answered, so there is nothing to wait for")
+		// Once TimerSteerWait fires, machine emits EffectCancelCrush without waiting further.
+		out = a.stepTurn(t.Context(), s, "root", turn.EventTimerFired{Kind: turn.TimerSteerWait, Fence: waitFence}, stepOpts{expectedPrompt: p})
+		hasCancel := false
+		for _, eff := range out.Effects {
+			if _, ok := eff.(turn.EffectCancelCrush); ok {
+				hasCancel = true
+			}
+		}
+		assert.True(t, hasCancel, "EffectCancelCrush must fire once SteerWait expires")
+
+		// Late steer completion is harmless.
+		a.steerSent(t.Context(), s, "root", p, steerID, true)
 	})
 }
 
@@ -142,46 +91,35 @@ func TestASteerIsReadOnceAndOnlyItsOwnMessageCounts(t *testing.T) {
 	t.Parallel()
 	a, s := turnAgent(), &session{}
 	p := steerablePrompt(t, a, s)
-	first, _ := s.beginSteer(p, "again", true)
-	s.steerSent(p, first, true)
-	second, _ := s.beginSteer(p, "again", true)
-	s.steerSent(p, second, true)
-	third, _ := s.beginSteer(p, "again", true)
+	first, ok := s.beginSteer(p, "again", true)
+	require.True(t, ok)
+	a.steerSent(t.Context(), s, "root", p, first, true)
+	second, ok := s.beginSteer(p, "again", true)
+	require.True(t, ok)
+	a.steerSent(t.Context(), s, "root", p, second, true)
+	third, ok := s.beginSteer(p, "again", true)
+	require.True(t, ok)
 
-	assert.Same(t, first, s.noteUserMessage(userMessageOf("u2", "again", false)))
-	assert.Nil(t, s.noteUserMessage(userMessageOf("u2", "again", false)), "the same message, updated")
-	assert.True(t, s.maySteerRun(p))
-	assert.Same(t, second, s.noteUserMessage(userMessageOf("u3", "again", false)))
+	a.noteUserMessage(t.Context(), userMessageOf("u2", "again", false))
+	assert.True(t, s.takeSent("again", "u2"))
+	a.noteUserMessage(t.Context(), userMessageOf("u2", "again", false))
+	a.noteUserMessage(t.Context(), userMessageOf("u3", "again", false))
+	assert.True(t, s.takeSent("again", "u3"))
 	assert.Equal(t, rootOwn, s.status().Root, "they joined the prompt's own turn")
 
-	s.steerSent(p, third, true)
-	assert.Nil(t, s.noteUserMessage(userMessageOf("x1", "again", true)), "hidden: another client's")
-	assert.Nil(t, s.noteUserMessage(userMessageOf("x2", "something else", false)), "another client's steer")
-	assert.True(t, s.maySteerRun(p))
+	a.steerSent(t.Context(), s, "root", p, third, true)
+	a.noteUserMessage(t.Context(), userMessageOf("x1", "again", true))
+	assert.False(t, s.takeSent("again", "x1"), "hidden: another client's")
+	a.noteUserMessage(t.Context(), userMessageOf("x2", "something else", false))
 	assert.Equal(t, rootOther, s.status().Root, "it may be another client's turn by now")
 }
 
-func TestARefusedSteerIsNotWaitedFor(t *testing.T) {
-	t.Parallel()
-	a, s := turnAgent(), &session{}
-	p := steerablePrompt(t, a, s)
-	m, _ := s.beginSteer(p, "use tabs", true)
-
-	s.steerSent(p, m, false)
-
-	assert.False(t, s.maySteerRun(p))
-}
-
-// session/cancel can stop the steers while a lost run's cancel is failing.
+// session/cancel stops steers and a failed lost-run cancel does not reopen them.
 func TestACancelledPromptDoesNotTakeSteersAgain(t *testing.T) {
 	t.Parallel()
 	a, s := turnAgent(), &session{}
-	p := steerablePrompt(t, a, s)
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	s.stopSteers(p)
-
-	s.reopenSteers(ctx, p)
+	steerablePrompt(t, a, s)
+	a.stepTurn(t.Context(), s, "root", turn.EventContextCancelled{}, stepOpts{})
 
 	assert.False(t, a.status("root", s).steerable())
 }
