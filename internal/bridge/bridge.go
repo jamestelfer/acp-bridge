@@ -514,23 +514,33 @@ func (s *session) resetAnnounced() {
 	clear(s.announced)
 }
 
-// clientCaps are the optional capabilities the editor's first initialize
-// offered, which the bridge gates its renderings on. Before initialize, and for
-// anything the editor did not offer, the ACP v1 baseline applies: none.
+// clientCaps are what the editor's first initialize said that the bridge gates
+// its renderings on: the optional capabilities it offered, and whether it needs
+// a workaround. Before initialize, and for anything the editor did not offer,
+// the ACP v1 baseline applies: none.
 type clientCaps struct {
 	elicitationForm   bool // question batches can be asked as one form
 	sessionCompaction bool // session.compaction (#156)
 	configBoolean     bool // session.configOptions.boolean (#160)
 	subagents         bool // subagents (#149)
+	providerInName    bool // model names carry their provider (ADR 29)
 }
 
-func capsOf(c acp.ClientCapabilities) clientCaps {
+func capsOf(req acp.InitializeRequest) clientCaps {
+	c := req.ClientCapabilities
 	return clientCaps{
 		elicitationForm:   c.Elicitation != nil && c.Elicitation.Form != nil,
 		sessionCompaction: c.Session != nil && c.Session.Compaction != nil,
 		configBoolean:     c.Session != nil && c.Session.ConfigOptions != nil && c.Session.ConfigOptions.Boolean != nil,
 		subagents:         c.Subagents != nil,
+		providerInName:    req.ClientInfo != nil && isT3Code(req.ClientInfo.Name),
 	}
+}
+
+// isT3Code reports whether an ACP client name is one of T3 Code's. Its chats
+// use t3-code, and its model catalogue probes t3-code-<purpose>.
+func isT3Code(name string) bool {
+	return name == "t3-code" || strings.HasPrefix(name, "t3-code-")
 }
 
 // clientCaps returns the capabilities in effect: the first initialize's, or
@@ -547,7 +557,7 @@ var _ acp.Agent = (*Agent)(nil)
 // Initialize negotiates capabilities.
 func (a *Agent) Initialize(ctx context.Context, req acp.InitializeRequest) (acp.InitializeResponse, error) {
 	ctx = a.adopt(ctx, req.Meta)
-	offered := capsOf(req.ClientCapabilities)
+	offered := capsOf(req)
 	first := a.caps.CompareAndSwap(nil, &offered)
 	in := a.clientCaps() // the first initialize's, which a repeat does not change
 	if !first {

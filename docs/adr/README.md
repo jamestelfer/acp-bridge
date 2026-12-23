@@ -32,6 +32,7 @@ Each record states one decision, its context and its consequences. Records are n
 | [0026](0026-delete-sessions.md) | Delete sessions, and drop the ones another client deletes | Accepted |
 | [0027](0027-session-load-resume-and-paginated-list.md) | Session load, resume, and paginated cross-directory list semantics | Accepted |
 | [0028](0028-pure-turn-state-machine.md) | Pure turn state machine | Accepted |
+| [0029](0029-provider-in-model-names-for-t3-code.md) | Put the provider in model names for T3 Code | Accepted |
 
 Template:
 
