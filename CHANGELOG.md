@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.9.0](https://github.com/jamestelfer/acp-bridge/compare/v0.8.1...v0.9.0) (2026-12-23)
+
+
+### Features
+
+* show each model's provider in T3 Code's model picker ([#304](https://github.com/jamestelfer/acp-bridge/issues/304)) ([9745029](https://github.com/jamestelfer/acp-bridge/commit/9745029dee4052646b5c5d2d8c37cacac8034baa))
+
 ## [0.8.1](https://github.com/jamestelfer/acp-bridge/compare/v0.8.0...v0.8.1) (2026-12-19)
 
 
