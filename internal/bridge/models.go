@@ -123,9 +123,18 @@ func modelReasoningMeta(m crush.Model) acp.Meta {
 	return meta
 }
 
+// modelDisplayName is the name the editor shows for a model. T3 Code shows only
+// a model's name, so there it includes the provider (ADR 29).
+func modelDisplayName(name, provider string, caps clientCaps) string {
+	if !caps.providerInName || provider == "" {
+		return name
+	}
+	return name + " (" + provider + ")"
+}
+
 // sessionModelsState builds the unstable models object from Crush's model list.
 // It returns nil when Crush offers no models.
-func sessionModelsState(models crush.Models) *sessionModelState {
+func sessionModelsState(models crush.Models, caps clientCaps) *sessionModelState {
 	if len(models.Available) == 0 {
 		return nil
 	}
@@ -137,7 +146,7 @@ func sessionModelsState(models crush.Models) *sessionModelState {
 		ref := crush.ModelRef{Provider: m.Provider, Model: m.ID}
 		info := sessionModelInfo{
 			ModelID: string(modelValue(ref)),
-			Name:    cmp.Or(m.Name, m.ID),
+			Name:    modelDisplayName(cmp.Or(m.Name, m.ID), cmp.Or(m.ProviderName, m.Provider), caps),
 			Meta:    modelReasoningMeta(*m),
 		}
 		if m.ProviderName != "" {
@@ -154,7 +163,7 @@ func sessionModelsState(models crush.Models) *sessionModelState {
 	case !found:
 		available = append(available, sessionModelInfo{
 			ModelID: current,
-			Name:    curRef.Model,
+			Name:    modelDisplayName(curRef.Model, curRef.Provider, caps),
 		})
 	}
 	return &sessionModelState{
@@ -165,7 +174,7 @@ func sessionModelsState(models crush.Models) *sessionModelState {
 
 // modelConfigOption describes a session's model choice as an ACP select option.
 // It returns false when Crush offers no models.
-func modelConfigOption(models crush.Models) (acp.SessionConfigOption, bool) {
+func modelConfigOption(models crush.Models, caps clientCaps) (acp.SessionConfigOption, bool) {
 	if len(models.Available) == 0 {
 		return acp.SessionConfigOption{}, false
 	}
@@ -178,7 +187,7 @@ func modelConfigOption(models crush.Models) (acp.SessionConfigOption, bool) {
 		ref := crush.ModelRef{Provider: m.Provider, Model: m.ID}
 		choice := acp.SessionConfigSelectOption{
 			Value: modelValue(ref),
-			Name:  cmp.Or(m.Name, m.ID),
+			Name:  modelDisplayName(cmp.Or(m.Name, m.ID), cmp.Or(m.ProviderName, m.Provider), caps),
 			Meta:  modelReasoningMeta(*m),
 		}
 		if m.ProviderName != "" {
@@ -194,7 +203,7 @@ func modelConfigOption(models crush.Models) (acp.SessionConfigOption, bool) {
 	case curRef.Model == "":
 		current = choices[0].Value // Crush has no model set; show the first it offers
 	case !found:
-		choices = append(choices, acp.SessionConfigSelectOption{Value: current, Name: curRef.Model})
+		choices = append(choices, acp.SessionConfigSelectOption{Value: current, Name: modelDisplayName(curRef.Model, curRef.Provider, caps)})
 	}
 
 	opt := acp.NewSessionConfigOptionSelect(current, acp.SessionConfigSelectOptions{Ungrouped: &choices})
@@ -279,7 +288,7 @@ func thoughtLevelOption(current crush.Model, sel crush.SelectedModel, caps clien
 // configurable for the active model, thought_level).
 func nonModeOptions(models crush.Models, current crush.Model, hasCurrent bool, caps clientCaps) []acp.SessionConfigOption {
 	var opts []acp.SessionConfigOption
-	if opt, ok := modelConfigOption(models); ok {
+	if opt, ok := modelConfigOption(models, caps); ok {
 		opts = append(opts, opt)
 	}
 	if hasCurrent {
@@ -414,7 +423,7 @@ func (c *dirConfig) sessionConfig(ctx context.Context, backend Backend, sid stri
 	return sessionConfigResult{
 		options: append(nonMode.list, modeConfigOption(mode)),
 		seq:     nonMode.seq,
-		models:  sessionModelsState(models),
+		models:  sessionModelsState(models, c.a.clientCaps()),
 	}
 }
 

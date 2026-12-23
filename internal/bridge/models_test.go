@@ -947,6 +947,27 @@ func TestSessionResponsesIncludeModelsWithPerModelReasoningMeta(t *testing.T) {
 		assert.Len(t, avail, 5)
 	})
 
+	t.Run("names include the provider for T3 Code", func(t *testing.T) {
+		t.Parallel()
+		r := startRaw(t, withModels(newFakeCrush("sess-1", nil)))
+		r.send(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientInfo":{"name":"t3-code-provider-test","version":"0.0.0"}}}`)
+		r.next()
+
+		r.send(`{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/work/proj","mcpServers":[]}}`)
+		resp := decodeWireResponse(t, r.next())
+		require.Nil(t, resp.Error)
+
+		models, ok := resp.Result["models"].(map[string]any)
+		require.True(t, ok)
+		avail, ok := models["availableModels"].([]any)
+		require.True(t, ok)
+		require.NotEmpty(t, avail)
+		first, ok := avail[0].(map[string]any)
+		require.True(t, ok)
+		assert.Equal(t, "Claude Sonnet 4.6 (Anthropic)", first["name"])
+		assert.Equal(t, "anthropic/claude-sonnet-4-6", first["modelId"])
+	})
+
 	t.Run("omitted when Crush offers no models", func(t *testing.T) {
 		t.Parallel()
 		backend := newFakeCrush("sess-1", nil)
@@ -1078,4 +1099,67 @@ func TestConfigTelemetryAtInfoLevel(t *testing.T) {
 	assert.Empty(t, modelLogs[0].String("reasoning_effort"))
 	assert.Equal(t, false, modelLogs[0]["think"])
 	assert.Equal(t, false, modelLogs[0]["thought_level_available"])
+}
+
+func openSessionAs(t *testing.T, conn *acp.ClientSideConnection, client *acp.Implementation) acp.NewSessionResponse {
+	t.Helper()
+	_, err := conn.Initialize(t.Context(), acp.InitializeRequest{
+		ProtocolVersion: acp.ProtocolVersionNumber,
+		ClientInfo:      client,
+	})
+	require.NoError(t, err)
+	resp, err := conn.NewSession(t.Context(), acp.NewSessionRequest{Cwd: "/work/proj", McpServers: []acp.McpServer{}})
+	require.NoError(t, err)
+	return resp
+}
+
+func choiceNames(sel *acp.SessionConfigOptionSelect) []string {
+	var out []string
+	if sel.Options.Ungrouped != nil {
+		for _, o := range *sel.Options.Ungrouped {
+			out = append(out, o.Name)
+		}
+	}
+	return out
+}
+
+func TestModelNamesIncludeTheProviderForT3Code(t *testing.T) {
+	t.Parallel()
+	plain := []string{"Claude Sonnet 4.6", "qwen/qwen3-coder", "Gemini 4 Hydrogen", "local-llm"}
+	labelled := []string{
+		"Claude Sonnet 4.6 (Anthropic)", "qwen/qwen3-coder (openrouter)",
+		"Gemini 4 Hydrogen (Google Vertex AI)", "local-llm (custom)",
+	}
+	for name, c := range map[string]struct {
+		client *acp.Implementation
+		want   []string
+	}{
+		"T3 Code chat":            {&acp.Implementation{Name: "t3-code", Version: "0.0.0"}, labelled},
+		"T3 Code catalogue probe": {&acp.Implementation{Name: "t3-code-provider-test", Version: "0.0.0"}, labelled},
+		"another editor":          {&acp.Implementation{Name: "zed", Version: "1.0.0"}, plain},
+		"a similar name":          {&acp.Implementation{Name: "t3-codex", Version: "1.0.0"}, plain},
+		"no client info":          {nil, plain},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			backend := withModels(newFakeCrush("sess-1", nil))
+			backend.models.Available[1].ProviderName = ""
+			backend.models.Current = crush.SelectedModel{Provider: "custom", Model: "local-llm"}
+			conn := connect(t, backend, &editor{})
+
+			resp := openSessionAs(t, conn, c.client)
+
+			sel := modelOption(t, resp.ConfigOptions)
+			assert.Equal(t, c.want, choiceNames(sel))
+			assert.Equal(t, []acp.SessionConfigValueId{
+				"anthropic/claude-sonnet-4-6", "openrouter/qwen/qwen3-coder",
+				"vertexai/gemini-4-hydrogen", "custom/local-llm",
+			}, values(sel), "model IDs do not change")
+
+			changed, err := setModel(t, conn, resp.SessionId, "anthropic/claude-sonnet-4-6")
+			require.NoError(t, err)
+			assert.Equal(t, c.want[:3], choiceNames(modelOption(t, changed.ConfigOptions)),
+				"a model change keeps the same names")
+		})
+	}
 }
