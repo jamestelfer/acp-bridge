@@ -4,7 +4,7 @@ gcloud        = "594.0.1"
 go            = "1.27.5"
 golangci-lint = "2.16.0"
 goreleaser    = "2.20.6"
-just          = "1.59.0"
+just          = "1.60.0"
 node          = "26.15.1"
 
 [tool_alias]
