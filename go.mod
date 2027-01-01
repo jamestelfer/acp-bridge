@@ -7,7 +7,7 @@ require (
 	github.com/coder/acp-go-sdk v0.20.0
 	github.com/gkampitakis/go-snaps v0.5.26
 	github.com/stretchr/testify v1.12.1
-	github.com/urfave/cli/v3 v3.15.2
+	github.com/urfave/cli/v3 v3.17.1
 	golang.org/x/sys v0.51.0
 )
 
@@ -19,9 +19,9 @@ require (
 	github.com/maruel/natural v1.3.2 // indirect
 	github.com/rogpeppe/go-internal v1.16.0 // indirect
 	github.com/sergi/go-diff v1.4.5 // indirect
-	github.com/tidwall/gjson v1.21.3 // indirect
-	github.com/tidwall/match v1.2.0 // indirect
-	github.com/tidwall/pretty v1.3.1 // indirect
-	github.com/tidwall/sjson v1.2.12 // indirect
+	github.com/tidwall/gjson v1.22.2 // indirect
+	github.com/tidwall/match v1.2.3 // indirect
+	github.com/tidwall/pretty v1.4.0 // indirect
+	github.com/tidwall/sjson v1.2.13 // indirect
 	go.yaml.in/yaml/v3 v3.0.6 // indirect
 )
